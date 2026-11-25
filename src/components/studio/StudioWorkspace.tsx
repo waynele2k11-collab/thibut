@@ -1,6 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -68,6 +75,11 @@ const LazyMainStageCanvas = dynamic<MainStageCanvasProps>(
     ),
   }
 );
+
+/** `useSyncExternalStore` needs a subscribe function; nothing ever changes here. */
+function subscribeToNothing(): () => void {
+  return () => {};
+}
 
 export interface StudioWorkspaceProps {
   isAdmin?: boolean;
@@ -280,6 +292,15 @@ function StudioWorkspaceContainer({
     [artworkSvgString]
   );
 
+  // The preview SVG embeds font addresses made absolute with the browser's origin, so the
+  // server and the browser produce different text for it. Draw it in the browser only;
+  // otherwise React reports a hydration mismatch on this image.
+  const isBrowser = useSyncExternalStore(
+    subscribeToNothing,
+    () => true,
+    () => false
+  );
+
   // Live lightweight preview SVG for the compact mobile preview ribbon (reflects real ink + seal)
   const mobilePreviewSvgUri = useMemo(() => {
     const svg = generateInstantSvgString({
@@ -336,14 +357,16 @@ function StudioWorkspaceContainer({
       >
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-12 h-12 rounded-lg bg-background border border-surface-variant p-1 flex items-center justify-center shrink-0 overflow-hidden relative">
-            <Image
-              src={mobilePreviewSvgUri}
-              alt={renderedText}
-              width={48}
-              height={48}
-              unoptimized
-              className="w-full h-full object-contain"
-            />
+            {isBrowser ? (
+              <Image
+                src={mobilePreviewSvgUri}
+                alt={renderedText}
+                width={48}
+                height={48}
+                unoptimized
+                className="w-full h-full object-contain"
+              />
+            ) : null}
           </div>
           <div className="min-w-0">
             <p
