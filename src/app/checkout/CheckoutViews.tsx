@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { CatalogThumb } from "@/components/catalog/CatalogThumb";
 import Link from "next/link";
 import {
   CheckCircle2,
@@ -70,10 +71,9 @@ export function CheckoutLineCard({ line }: { line: CheckoutLineDisplay }) {
       <div className="flex flex-col sm:flex-row items-start gap-6">
         <div className="w-32 h-32 rounded bg-surface-container-low border border-surface-variant overflow-hidden shrink-0 relative flex items-center justify-center">
           {line.catalogImageUrl && (
-            <Image
+            <CatalogThumb
               src={line.catalogImageUrl}
               alt={line.designTitle}
-              fill
               sizes="128px"
               className="object-cover pointer-events-none select-none"
             />

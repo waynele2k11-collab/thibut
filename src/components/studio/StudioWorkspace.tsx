@@ -142,6 +142,7 @@ function StudioWorkspaceContainer({
   const sampleAvailable = isAdmin && sampleCatalog !== undefined;
   const [sampleMode, setSampleMode] = useState(sampleAvailable);
   const sampleActive = sampleAvailable && sampleMode;
+  const sampleDirtyRef = useRef(false);
   const sampleStageRef = useRef<SampleStageRef | null>(null);
 
   const {
@@ -306,9 +307,14 @@ function StudioWorkspaceContainer({
   );
 
   // The same brush text, in the chosen ink and with the seal, for the admin sample stage.
+  // Built only for the admin sample builder (the public Studio does no extra work), and empty
+  // when no text is typed: the builder then draws no lettering, not a placeholder.
+  const sampleHasText = sampleActive && state.inputText.trim() !== "";
   const sampleArtworkSvg = useMemo(
     () =>
-      generateInstantSvgString({
+      !sampleHasText
+        ? ""
+        : generateInstantSvgString({
         text: renderedText,
         tradition: state.tradition,
         fontFamily: state.fontFamily,
@@ -321,6 +327,7 @@ function StudioWorkspaceContainer({
         sealFontFamily: state.sealFontFamily,
       }),
     [
+      sampleHasText,
       renderedText,
       state.tradition,
       state.fontFamily,
@@ -475,7 +482,20 @@ function StudioWorkspaceContainer({
             <button
               type="button"
               aria-pressed={!sampleMode}
-              onClick={() => setSampleMode(false)}
+              onClick={() => {
+                // Leaving the builder takes its images off the stage: ask first.
+                if (
+                  sampleMode &&
+                  sampleDirtyRef.current &&
+                  !window.confirm(
+                    "This sample has not been saved. Switching to the classic stage removes its images. Switch anyway?"
+                  )
+                ) {
+                  return;
+                }
+                sampleDirtyRef.current = false;
+                setSampleMode(false);
+              }}
               className={`min-h-11 px-3 rounded-lg border font-label-caps text-[10px] uppercase tracking-wide cursor-pointer ${
                 !sampleMode
                   ? "bg-primary text-on-primary border-primary"
@@ -566,6 +586,16 @@ function StudioWorkspaceContainer({
           <div className="w-full min-h-[75vh] lg:min-h-0 lg:flex-1 overflow-hidden">
             <LazySampleStudio
               artworkSvg={sampleArtworkSvg}
+              lettering={{
+                text: sampleHasText ? renderedText : "",
+                fontFamily: state.fontFamily,
+                sealOn: state.hasSeal,
+                sealText: state.sealText,
+                sealFontFamily: state.sealFontFamily,
+              }}
+              onDirtyChange={(dirty) => {
+                sampleDirtyRef.current = dirty;
+              }}
               catalog={sampleCatalog}
               stageRef={sampleStageRef}
               onStartAnother={() => setState({ inputText: "", selectedInterpretationId: null })}

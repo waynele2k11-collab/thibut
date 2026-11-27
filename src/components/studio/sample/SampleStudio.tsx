@@ -2,9 +2,8 @@
 
 // Admin Studio samples: the panel around the piece-shaped stage. Admin only: StudioWorkspace
 // renders this component only when its `isAdmin` prop is true.
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
 import {
   ArrowDown,
   ArrowLeft,
@@ -25,6 +24,8 @@ import { withPngDpi } from "@/lib/keepsake-editor/png";
 import {
   MAX_SAMPLE_IMAGES,
   NUDGE_STEP,
+  brushFontFamily,
+  missingGlyphsMessage,
   parseMm,
   pieceSizeProblem,
   proofPixels,
@@ -43,11 +44,13 @@ import {
   SAMPLE_IMAGE_MAX_BYTES,
   SAMPLE_TITLE_MAX,
 } from "@/lib/studio/sample/save-sample";
+import { adminPath } from "@/lib/admin-path";
+import { fallbackDrawnChars } from "./glyph-check";
 import type {
   SampleBackground,
-  SampleSelection,
   SampleStageProps,
   SampleStageRef,
+  SampleStageStatus,
 } from "./SampleStage";
 
 const LazySampleStage = dynamic<SampleStageProps>(
@@ -78,9 +81,22 @@ export interface SampleCatalog {
   products: SampleProductOption[];
 }
 
+/** What the lettering on the stage is made of, so its fonts can be checked before export. */
+export interface SampleLettering {
+  /** The brush text as drawn. Empty when no text is typed. */
+  text: string;
+  fontFamily: string;
+  sealOn: boolean;
+  sealText: string;
+  sealFontFamily: string;
+}
+
 export interface SampleStudioProps {
-  /** The brush text and seal as the Studio draws them, in the chosen ink. */
+  /** The brush text and seal as the Studio draws them, in the chosen ink. Empty: no text. */
   artworkSvg: string;
+  lettering: SampleLettering;
+  /** Told whenever the stage gains or loses work that has not been saved. */
+  onDirtyChange?: (dirty: boolean) => void;
   catalog: SampleCatalog;
   /** Clears the text for the next sample; size, fonts and brush settings stay. */
   onStartAnother: () => void;
@@ -108,13 +124,57 @@ function download(blob: Blob, name: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+function newSaveKey(): string {
+  return crypto.randomUUID();
+}
+
+/**
+ * Throws, naming the characters, when any character of the lettering would be drawn in a
+ * stand-in font. The server's font registry is asked first; for a font it cannot check (or if
+ * the request fails) the browser compares how each character is actually drawn.
+ */
+async function assertLetteringDrawable(artworkSvg: string, lettering: SampleLettering): Promise<void> {
+  if (!artworkSvg || lettering.text.trim() === "") return;
+  const checks = [{ fontFamily: brushFontFamily(artworkSvg) ?? lettering.fontFamily, text: lettering.text }];
+  if (lettering.sealOn && lettering.sealText.trim() !== "") {
+    checks.push({ fontFamily: lettering.sealFontFamily, text: lettering.sealText });
+  }
+  let results: { fontFamily: string; checked: boolean; missing: string[] }[] = [];
+  try {
+    const response = await fetch(adminPath("/studio/glyphs"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ checks }),
+    });
+    const body = (await response.json().catch(() => null)) as { ok?: boolean; results?: typeof results } | null;
+    if (response.ok && body?.ok === true && Array.isArray(body.results)) results = body.results;
+  } catch {
+    // Fall through to the in-browser check.
+  }
+  for (const [index, check] of checks.entries()) {
+    const answer = results[index];
+    const missing =
+      answer && answer.checked === true && Array.isArray(answer.missing)
+        ? answer.missing
+        : (fallbackDrawnChars(check.fontFamily, check.text) ?? []);
+    if (missing.length > 0) throw new Error(missingGlyphsMessage(check.fontFamily, missing));
+  }
+}
+
 function stamp(): string {
   const now = new Date();
   const two = (n: number) => String(n).padStart(2, "0");
   return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
 }
 
-export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: SampleStudioProps) {
+export function SampleStudio({
+  artworkSvg,
+  lettering,
+  onDirtyChange,
+  catalog,
+  onStartAnother,
+  stageRef,
+}: SampleStudioProps) {
   const ids = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [sizeId, setSizeId] = useState<string>(KEEPSAKE_SIZES[0].id);
@@ -127,10 +187,18 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
   const [heightText, setHeightText] = useState(String(KEEPSAKE_SIZES[0].hMm));
   const [sizeError, setSizeError] = useState<string | null>(null);
   const [background, setBackground] = useState<SampleBackground>("paper");
-  const [status, setStatus] = useState<{ imageCount: number; selection: SampleSelection }>({
+  const [status, setStatus] = useState<SampleStageStatus>({
     imageCount: 0,
     selection: null,
+    hasArtwork: false,
+    revision: 0,
   });
+  // One key per save: made when the save panel opens and again after each save, so a repeated
+  // click or a retried request can never make a second design.
+  const [saveKey, setSaveKey] = useState("");
+  // What was on the stage, and in the form, at the last save or at the last "start another".
+  const [savedWork, setSavedWork] = useState<string | null>(null);
+  const [savedRequest, setSavedRequest] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: "error" | "info"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState<"none" | "size" | "save">("none");
@@ -146,6 +214,29 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
   const [saved, setSaved] = useState<SavedSample | null>(null);
 
   const stage = useMemo(() => stageSizeFor(piece), [piece]);
+  const seal = useMemo(
+    () => ({ on: lettering.sealOn, fontFamily: lettering.sealFontFamily }),
+    [lettering.sealOn, lettering.sealFontFamily]
+  );
+  const hasText = artworkSvg !== "";
+  const hasContent = hasText || status.imageCount > 0;
+  const work = `${status.revision}|${background}|${piece.wMm}x${piece.hMm}|${artworkSvg}`;
+  const request = `${work}|${JSON.stringify([title, description, division, subcategory, productIds, published])}`;
+  const dirty = hasContent && work !== savedWork;
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    if (!dirty) return;
+    // The browser shows its own wording; this only asks it to warn before the page is left.
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
   const subcategories = useMemo(
     () => catalog.divisions.find((d) => d.division === division)?.subcategories ?? [],
     [catalog.divisions, division]
@@ -201,13 +292,20 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
     run(async () => {
       const stageApi = stageRef.current;
       if (!stageApi) throw new Error("The stage is not ready yet.");
+      await assertLetteringDrawable(artworkSvg, lettering);
       const pixels = proofPixels(piece);
-      const blob = await stageApi.exportBlob({ width: pixels.width, part: "all", background, type: "image/png" });
+      const blob = await stageApi.exportBlob({
+        width: pixels.width,
+        height: pixels.height,
+        part: "all",
+        background,
+        type: "image/png",
+      });
       const withDpi = withPngDpi(new Uint8Array(await blob.arrayBuffer()), pixels.dpi);
       download(new Blob([withDpi as BlobPart], { type: "image/png" }), `studio-proof-${stamp()}.png`);
       setMessage({
         tone: "info",
-        text: `Proof downloaded at ${pixels.width} × ${pixels.height} pixels (${pixels.dpi} dpi${pixels.reduced ? ", reduced to keep the file workable" : ""}). It is a concept image, not a photograph of a finished piece.`,
+        text: `Proof downloaded at ${pixels.width} × ${pixels.height} pixels (${pixels.dpi} dpi${pixels.reduced ? ", reduced from 300 dpi to keep the picture under 12 megapixels" : ""}). It is a concept image, not a photograph of a finished piece.`,
       });
     });
 
@@ -215,22 +313,29 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
     run(async () => {
       const stageApi = stageRef.current;
       if (!stageApi) throw new Error("The stage is not ready yet.");
+      // The same size function as the proof, so the layers and the proof always match.
       const pixels = proofPixels(piece);
       const hasImages = status.imageCount > 0;
+      if (!hasText && !hasImages) throw new Error("There is nothing on the stage yet. Type some text or add an image.");
+      await assertLetteringDrawable(artworkSvg, lettering);
       const code = stamp();
-      const brush = await stageApi.exportBlob({
-        width: pixels.width,
-        part: "artwork",
-        background: "transparent",
-        type: "image/png",
-      });
-      download(
-        new Blob([withPngDpi(new Uint8Array(await brush.arrayBuffer()), pixels.dpi) as BlobPart], { type: "image/png" }),
-        HANDOFF_BRUSH_FILE
-      );
+      if (hasText) {
+        const brush = await stageApi.exportBlob({
+          width: pixels.width,
+          height: pixels.height,
+          part: "artwork",
+          background: "transparent",
+          type: "image/png",
+        });
+        download(
+          new Blob([withPngDpi(new Uint8Array(await brush.arrayBuffer()), pixels.dpi) as BlobPart], { type: "image/png" }),
+          HANDOFF_BRUSH_FILE
+        );
+      }
       if (hasImages) {
         const images = await stageApi.exportBlob({
           width: pixels.width,
+          height: pixels.height,
           part: "images",
           background: "transparent",
           type: "image/png",
@@ -240,11 +345,11 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
           HANDOFF_IMAGES_FILE
         );
       }
-      const project = handoffProjectJson(piece, title || `Studio sample ${code}`, hasImages);
+      const project = handoffProjectJson(piece, title || `Studio sample ${code}`, hasImages, hasText);
       download(new Blob([project], { type: "application/json" }), `studio-sample-${code}.keepsake.json`);
       setMessage({
         tone: "info",
-        text: `Downloaded ${hasImages ? "two layer images" : "the brush layer"} and a keepsake project file. In the Keepsake Editor, open the project file, then attach the downloaded images by name.`,
+        text: `Downloaded ${hasImages && hasText ? "two layer images" : hasImages ? "the images layer" : "the brush layer"} (${pixels.width} × ${pixels.height} pixels, ${pixels.dpi} dpi${pixels.reduced ? ", reduced from 300 dpi to keep each picture under 12 megapixels" : ""}) and a keepsake project file. In the Keepsake Editor, open the project file, then attach the downloaded images by name.`,
       });
     });
 
@@ -252,19 +357,40 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
     run(async () => {
       const stageApi = stageRef.current;
       if (!stageApi) throw new Error("The stage is not ready yet.");
+      if (!hasContent) throw new Error("There is nothing on the stage yet. Type some text or add an image.");
+      await assertLetteringDrawable(artworkSvg, lettering);
       setSaved(null);
+      const key = saveKey || newSaveKey();
+      if (!saveKey) setSaveKey(key);
+      const sentWork = work;
+      const sentRequest = request;
       const size = samplePixels(stage);
       // A solid ground: the shop shows the sample on its own, never over a page colour.
       const ground: SampleBackground = background === "transparent" ? "paper" : background;
       let blob: Blob | null = null;
-      for (const [scale, quality] of [
+      let fileName = "sample.jpg";
+      // A PNG loses nothing, so the server's own re-writing is then the only lossy step. Photos
+      // usually make it too large; then JPEG, stepping down only as far as needed.
+      const lossless = await stageApi.exportBlob({
+        width: size.width,
+        height: size.height,
+        part: "all",
+        background: ground,
+        type: "image/png",
+      });
+      if (lossless.size <= SAMPLE_IMAGE_MAX_BYTES - 200 * 1024) {
+        blob = lossless;
+        fileName = "sample.png";
+      }
+      for (const [scale, quality] of blob ? [] : ([
         [1, 0.9],
         [1, 0.8],
         [0.8, 0.8],
         [0.6, 0.75],
-      ] as const) {
+      ] as const)) {
         const attempt = await stageApi.exportBlob({
-          width: Math.round(size.width * scale),
+          width: Math.max(1, Math.round(size.width * scale)),
+          height: Math.max(1, Math.round(size.height * scale)),
           part: "all",
           background: ground,
           type: "image/jpeg",
@@ -278,10 +404,19 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
       if (!blob) throw new Error("The sample image is too large to save. Use smaller images and try again.");
 
       const form = new FormData();
-      form.append("image", blob, "sample.jpg");
+      form.append("image", blob, fileName);
       form.append(
         "details",
-        JSON.stringify({ title, description, division, subcategory, productIds, published })
+        JSON.stringify({
+          title,
+          description,
+          division,
+          subcategory,
+          productIds,
+          published,
+          saveKey: key,
+          content: { hasText, imageCount: status.imageCount },
+        })
       );
       const response = await fetch("/api/admin/studio/samples", { method: "POST", body: form });
       const body = (await response.json().catch(() => null)) as
@@ -301,6 +436,11 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
         adminUrl: body.adminUrl,
         storefrontUrl: body.storefrontUrl,
       });
+      // The server has confirmed the save. Only now: a new key for the next save, the saved
+      // state remembered, and (if asked) the stage cleared.
+      setSaveKey(newSaveKey());
+      setSavedWork(sentWork);
+      setSavedRequest(sentRequest);
       if (thenStartAnother) {
         stageApi.clearImages();
         stageApi.resetArtwork();
@@ -312,7 +452,13 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
 
   const hasSelection = status.selection !== null;
   const imageSelected = status.selection === "image";
-  const canSave = title.trim().length >= 3 && subcategory !== "" && (!published || productIds.length > 0);
+  const unchangedSinceSave = savedRequest !== null && request === savedRequest;
+  const canSave =
+    hasContent &&
+    !unchangedSinceSave &&
+    title.trim().length >= 3 &&
+    subcategory !== "" &&
+    (!published || productIds.length > 0);
 
   return (
     <section
@@ -361,7 +507,10 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
             type="button"
             className={PRIMARY_BUTTON}
             aria-expanded={panel === "save"}
-            onClick={() => setPanel(panel === "save" ? "none" : "save")}
+            onClick={() => {
+              if (panel !== "save") setSaveKey(newSaveKey());
+              setPanel(panel === "save" ? "none" : "save");
+            }}
           >
             <Save className="w-4 h-4" aria-hidden="true" />
             Save as sample
@@ -374,7 +523,7 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
               ? "Image selected:"
               : status.selection === "artwork"
                 ? "Brush text selected:"
-                : "Click an image or the brush text to select it."}
+                : "Click an image or the brush text to select it, or press Tab on the stage."}
           </span>
           <button type="button" className={BUTTON} disabled={!hasSelection} aria-label="Move left" onClick={() => stageRef.current?.nudge(-NUDGE_STEP, 0)}>
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
@@ -579,6 +728,16 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
               <input type="checkbox" className="w-5 h-5" checked={published} onChange={(event) => setPublished(event.target.checked)} />
               Publish in the shop now (leave unticked to save a draft)
             </label>
+            {!hasContent && (
+              <p className="font-body-md text-xs text-on-surface-variant">
+                The stage is empty. Type some text or add an image before saving.
+              </p>
+            )}
+            {hasContent && unchangedSinceSave && (
+              <p className="font-body-md text-xs text-on-surface-variant">
+                This sample is already saved. Change something to save it again.
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               <button type="submit" className={PRIMARY_BUTTON} disabled={busy || !canSave}>
                 {busy ? "Saving…" : "Save"}
@@ -590,15 +749,15 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
             {saved && (
               <p role="status" className="px-3 py-2 rounded-lg border border-primary bg-surface-container-lowest text-xs text-on-background">
                 “{saved.title}” was saved as {saved.published ? "a published design" : "a draft"}.{" "}
-                <Link className="underline" href={saved.adminUrl}>
-                  Open it in Catalog, Designs
-                </Link>
+                <a className="underline" href={saved.adminUrl} target="_blank" rel="noopener noreferrer">
+                  Open it in Catalog, Designs (new tab)
+                </a>
                 {saved.storefrontUrl ? (
                   <>
                     {" "}or{" "}
-                    <Link className="underline" href={saved.storefrontUrl}>
-                      see it in the shop
-                    </Link>
+                    <a className="underline" href={saved.storefrontUrl} target="_blank" rel="noopener noreferrer">
+                      see it in the shop (new tab)
+                    </a>
                   </>
                 ) : null}
                 .
@@ -609,7 +768,7 @@ export function SampleStudio({ artworkSvg, catalog, onStartAnother, stageRef }: 
       </div>
 
       <div className="flex-1 min-h-0 overflow-hidden">
-        <LazySampleStage apiRef={stageRef} stage={stage} artworkSvg={artworkSvg} background={background} onStatus={setStatus} />
+        <LazySampleStage apiRef={stageRef} stage={stage} artworkSvg={artworkSvg} seal={seal} background={background} onStatus={setStatus} />
       </div>
     </section>
   );

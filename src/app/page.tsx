@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import Image from "next/image";
+import { fillsLandscapeBox, storedCatalogImage } from "@/lib/catalog/catalogImages";
 import { ArrowRight, ImageUp, PenTool, ScanEye } from "lucide-react";
 import { ConceptRenderBadge } from "@/components/catalog/ConceptRenderBadge";
 import { DesignCard } from "@/components/catalog/DesignCard";
@@ -34,6 +35,8 @@ const STEPS = [
 export default async function Home() {
   const featured = await listFeaturedDesigns(6);
   const hero = featured[0] ?? null;
+  // A stored image (a Studio sample) bypasses the image optimizer and is shown whole.
+  const heroStored = hero ? storedCatalogImage(hero.imageUrl) : null;
 
   return (
     <div className="bg-background text-on-background min-h-screen relative font-body-md">
@@ -52,8 +55,9 @@ export default async function Home() {
                   alt={hero.title}
                   fill
                   priority
+                  unoptimized={heroStored !== null}
                   sizes="(max-width: 768px) 100vw, 50vw"
-                  className="object-cover"
+                  className={heroStored && !fillsLandscapeBox(heroStored) ? "object-contain" : "object-cover"}
                 />
                 <ConceptRenderBadge imageKind={hero.imageKind} />
               </Link>

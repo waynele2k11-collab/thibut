@@ -12,6 +12,8 @@ const nextConfig: NextConfig = {
     // src/. It must match ADMIN_BASE_PATH in src/lib/admin-path.ts; a test checks that.
     "/adm/admin/keepsake-editor": ["./assets/fonts/**/*"],
     "/adm/admin/keepsake-editor/fonts/*": ["./assets/fonts/**/*"],
+    // Admin Studio samples: the glyph check reads the font files before an export or a save.
+    "/adm/admin/studio/glyphs": ["./assets/fonts/**/*"],
   },
   outputFileTracingExcludes: {
     "/checkout": ["./assets/fonts/**/*"],

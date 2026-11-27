@@ -870,9 +870,9 @@ and is downloaded only by the Admin Studio.
 
 The Blob store is private, so a saved sample is not a public file. One new table,
 `CatalogImage` (migration `0006_catalog_images`, additive), records each stored image. The
-design lists it as `/catalog-image/<id>.<ext>`; the route of that name looks the id up and
-sends the image only while a published, public design lists it (an administrator also sees
-drafts). No storage address is ever taken from, or shown to, a visitor. The catalog form and
+design lists it as `/catalog-image/<id>-<hash>-<width>x<height>.<ext>` (see the fixes below);
+the route of that name looks the id up and sends the image only while a published, public
+design lists it (an administrator also sees drafts). No storage address is ever taken from, or shown to, a visitor. The catalog form and
 the Studio now share one design service, `src/lib/catalog/saveCatalogDesign.ts`.
 
 ### Differences from the plan
@@ -883,8 +883,8 @@ the Studio now share one design service, `src/lib/catalog/saveCatalogDesign.ts`.
   "Classic stage" at the top of the Admin Studio), not a change to the classic stage.
 - The hand-off to the editor is two pictures and a project file to open there; the admin
   attaches the two pictures by name. Nothing is sent between the two tools automatically.
-- A published image is cached for a year. Unpublishing stops new requests at once, but a
-  browser that already has the picture may keep it.
+- (Replaced by the fixes below.) A published image was first cached for a year; it is now
+  five minutes.
 
 ### What the founder must do
 
@@ -897,3 +897,45 @@ the Studio now share one design service, `src/lib/catalog/saveCatalogDesign.ts`.
 
 Everything on screen: the stage, dragging and resizing, the downloads, the font check, saving
 to storage and the picture appearing in the shop.
+
+## As built: fixes after the samples review (`docs/STUDIO_SAMPLES_REVIEW.md`)
+
+Still nothing in checkout logic, pricing, the ledger or the custom-order workflow. Migration
+`0006_catalog_images` was edited in place because it had not been applied anywhere.
+
+| Finding | What changed | Where |
+| --- | --- | --- |
+| SS-H1 | A stored image is no longer served long after unpublishing. Browsers keep it 5 minutes (`public, max-age=300, must-revalidate`, no stale serving), then must ask again; the route answers `ETag` and `304`, and checks "still published" before either. The image optimizer is bypassed (`unoptimized`) wherever a stored image is shown, because it keeps its own copy. The address carries the content hash and pixel size, so one address is one exact picture. After unpublishing, a browser that already has the picture can show it for at most 5 more minutes | `catalogImages.ts`, `serveCatalogImage.ts`, `src/app/catalog-image/[file]/route.ts` |
+| SS-L10 | Cart and checkout show a neutral placeholder when a kept address stops answering | `src/components/catalog/CatalogThumb.tsx` |
+| SS-M1 | The server makes the web address from the title (Vietnamese marks removed, đ to d, a-z and 0-9 only, "sample" when nothing is left, 60 characters, a short random suffix on a clash, 6 tries). The Studio has no web-address field or error. The catalog form is unchanged | `src/lib/catalog/sampleSlug.ts`, `saveCatalogDesign.ts` |
+| SS-M2 | Proof and layers are exactly film-shaped: one size function gives width and height, and the stage draws onto a canvas of exactly that size | `geometry.ts` (`proofPixels`), `SampleStage.tsx` |
+| SS-M3 | Division cards keep one shape; a stored image that is not 3:2 is shown whole on the neutral ground. The design page shows a stored image in its own proportions. Width and height are recorded on `CatalogImage` and carried in the address. The shop's static `/keepsakes/*.webp` pictures look as before | `DesignCard.tsx`, `src/app/design/[slug]/page.tsx`, `src/app/page.tsx` |
+| SS-M4 | Proof, layers and save are refused when any character would be drawn in a stand-in font, and the message names the characters. The font registry is asked first (admin-only `POST /adm/admin/studio/glyphs`); a font it cannot check is checked in the browser. The seal's font is needed only while the seal is on | `glyphs/route.ts`, `glyph-check.ts`, `geometry.ts` |
+| SS-M5 | Save is off while a save is in flight and while nothing changed since the last save. Each opening of the dialog makes a save key; the server refuses a second save with the same key (409, unique column `saveKey`). Result links open in a new tab. The browser warns before the page is left, and the Studio asks before switching to the classic stage, with unsaved work. "Save and start another" clears only after the server confirms | `SampleStudio.tsx`, `StudioWorkspace.tsx`, `save-sample.ts` |
+| SS-M6 | No text draws nothing (no "Thi Bút" placeholder in the builder). A sample of images only is allowed. A sample with neither text nor image cannot be saved or published | `StudioWorkspace.tsx`, `SampleStage.tsx`, `save-sample.ts` |
+| SS-L1 | Only files in the `catalog-images` folder are ever read, checked on each read | `catalogImages.ts` (`isCatalogImageObjectKey`) |
+| SS-L2 | Product and publishing rules are checked before the image is uploaded. Uploads whose save never finished are removed, 10 at a time, once they are an hour old, each time the Admin Studio opens | `catalogImageStore.ts` (`sweepOrphanCatalogImages`) |
+| SS-L3 | A picture that cannot be read answers 422, not 503 | `save-sample.ts` |
+| SS-L4 | The server refuses products that are inactive, not in-house, or the custom keepsake product | `saveCatalogDesign.ts` (`checkSampleDesignInputs`) |
+| SS-L5 | `ETag` on the public route, and the existing rate limiter (1,200 requests per address per 10 minutes) | `route.ts` |
+| SS-L6 | The extra SVG is built only while the admin sample builder is showing | `StudioWorkspace.tsx` |
+| SS-L7 | Keyboard: Tab and Shift+Tab select the images in order, then the brush text; arrows move; Shift+arrows (or + and -) resize; Delete removes an image; the stage shows focus | `SampleStage.tsx` |
+| SS-L8 | Exports are capped at about 12 megapixels, with a note saying the resolution was reduced; an added image over 50 megapixels is refused | `geometry.ts`, `SampleStudio.tsx` |
+| SS-L9 | No code change. "Faith & Blessings" stays on the public custom-request form, because that form lists every subcategory of every division from the same list, as it does for the other Living subcategories | `src/lib/custom-orders/request-form.ts` |
+| SS-L11 | Comment corrected | `catalogImageStore.ts` |
+| SS-L12 | The browser sends a PNG when it fits in 4 MB, so the server's re-writing is the only lossy step. A sample with large photos still goes as JPEG and is re-written once more | `SampleStudio.tsx` |
+
+### Schema (migration `0006_catalog_images`, edited in place, additive)
+
+`CatalogImage` gains `saveKey` (text, optional, unique) and an index on `(deletedAt, createdAt)`.
+
+### What the founder must do
+
+The same four steps as above (`prisma generate`, `migrate deploy`, optional seed, restart with `.next` deleted).
+
+### Not yet tested by hand
+
+Everything on screen, as above, and: the 304 answer and 5-minute life in a real browser and
+behind the host's CDN, the rate limiter on the image route, the font check against the
+deployed font files, the keyboard on the stage, the leave-page warning, and the orphan sweep
+against real storage.

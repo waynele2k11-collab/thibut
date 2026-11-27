@@ -1874,6 +1874,7 @@ test("QA Round-2 Regression Gate: fonts quarantine & tracing, zero mock/float/he
       // and the admin-only font route streams them.
       "/adm/admin/keepsake-editor": ["./assets/fonts/**/*"],
       "/adm/admin/keepsake-editor/fonts/*": ["./assets/fonts/**/*"],
+      "/adm/admin/studio/glyphs": ["./assets/fonts/**/*"],
     },
     "next.config.ts must trace ./assets/fonts/**/* strictly into /api/print-master, /api/download, /api/inngest and the admin keepsake editor (R-107)"
   );

@@ -829,6 +829,7 @@ test("R-107: public/fonts is removed, assets/fonts holds only licensed fonts, ne
       "/api/inngest": ["./assets/fonts/**/*"],
       "/adm/admin/keepsake-editor": ["./assets/fonts/**/*"],
       "/adm/admin/keepsake-editor/fonts/*": ["./assets/fonts/**/*"],
+      "/adm/admin/studio/glyphs": ["./assets/fonts/**/*"],
     });
 
     // 4. ClientCalligraphyRenderer sealFontUrl uses /api/fonts/* and never /fonts/*.ttf

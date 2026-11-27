@@ -1,5 +1,5 @@
 import { StudioWorkspace } from "@/components/studio/StudioWorkspace";
-import { loadSampleCatalog } from "@/lib/catalog/catalogImageStore";
+import { loadSampleCatalog, sweepOrphanCatalogImages } from "@/lib/catalog/catalogImageStore";
 import { loadStudioSharedCatalog } from "@/lib/studio/loadStudioEntryContext";
 import { requireAdmin } from "@/utils/admin/auth";
 
@@ -10,6 +10,8 @@ export default async function AdminStudioPage() {
   const [{ products, availableFonts }, sampleCatalog] = await Promise.all([
     loadStudioSharedCatalog(),
     loadSampleCatalog(),
+    // Tidies up after a "Save as sample" that never finished. A small batch; never throws.
+    sweepOrphanCatalogImages(),
   ]);
 
   return (

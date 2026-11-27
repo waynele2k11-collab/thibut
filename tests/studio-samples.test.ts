@@ -14,15 +14,33 @@ import { parseCatalogImagePaths } from "@/lib/catalog/adminInput";
 import {
   PRIVATE_IMAGE_CACHE,
   PUBLIC_IMAGE_CACHE,
+  catalogImageEtag,
   catalogImagePath,
+  etagMatches,
+  fillsLandscapeBox,
+  isCatalogImageObjectKey,
+  isStoredCatalogImage,
   parseCatalogImageFile,
+  storedCatalogImage,
 } from "@/lib/catalog/catalogImages";
+import {
+  SAMPLE_SLUG_BASE_MAX,
+  sampleSlugBase,
+  sampleSlugCandidate,
+  sampleSlugWithSuffix,
+} from "@/lib/catalog/sampleSlug";
+import { KEEPSAKE_SIZES } from "@/lib/keepsake-editor/sizes";
 import { serveCatalogImage, type ServeCatalogImageDeps } from "@/lib/catalog/serveCatalogImage";
 import { parseProjectFile } from "@/lib/keepsake-editor/scene";
 import { sampleDivisionOptions } from "@/lib/studio/sample/catalog-options";
 import {
+  MAX_PROOF_PIXELS,
   MAX_PROOF_SIDE_PX,
   STAGE_LONG_SIDE,
+  brushFontFamily,
+  missingGlyphs,
+  missingGlyphsMessage,
+  requiredFontFamilies,
   clampCentre,
   coverScale,
   filmSizeMm,
@@ -44,7 +62,10 @@ import {
   handoffProjectJson,
 } from "@/lib/studio/sample/handoff";
 import {
+  SAMPLE_DUPLICATE_MESSAGE,
+  SAMPLE_EMPTY_MESSAGE,
   SAMPLE_IMAGE_MAX_BYTES,
+  SaveKeyTakenError,
   parseSampleInput,
   saveStudioSample,
   type SaveSampleDeps,
@@ -58,6 +79,10 @@ const withoutComments = (source: string) =>
 
 const IMAGE_ID = "3f2b6c1e-8a4d-4c1b-9e2f-0a1b2c3d4e5f";
 const PRODUCT_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+const SAVE_KEY = "0b0f4c52-6c1d-4a55-9a53-2f6d1f0f9a11";
+const SHA = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+const IMAGE_FILE = `${IMAGE_ID}-${SHA.slice(0, 8)}-2000x1300.webp`;
+const IMAGE_PATH = `/catalog-image/${IMAGE_FILE}`;
 const PIECE = { wMm: 150, hMm: 100, marginMm: 3 };
 
 // ---------------------------------------------------------------- divisions
@@ -151,6 +176,47 @@ test("a proof is print resolution, reduced only when the piece is too large for 
   assert.deepEqual(samplePixels({ width: 500, height: 1000 }, 800), { width: 400, height: 800 });
 });
 
+test("every preset, both ways round, exports exactly film-shaped, and layers share the proof's size", () => {
+  const mm = (value: number, dpi: number) => Math.round((value / 25.4) * dpi);
+  for (const size of KEEPSAKE_SIZES) {
+    for (const piece of [
+      { wMm: size.wMm, hMm: size.hMm, marginMm: 3 },
+      turnPiece({ wMm: size.wMm, hMm: size.hMm, marginMm: 3 }),
+    ]) {
+      const film = filmSizeMm(piece);
+      const pixels = proofPixels(piece);
+      assert.equal(pixels.dpi, 300, size.id);
+      assert.equal(pixels.reduced, false, size.id);
+      // Each side is the film's own length at the stated resolution: never one side scaled
+      // from the other, which is what let a rounded stage put the height a pixel or two out.
+      assert.equal(pixels.width, mm(film.wMm, 300), `${size.id} width`);
+      assert.equal(pixels.height, mm(film.hMm, 300), `${size.id} height`);
+      assert.ok(Number.isInteger(pixels.width) && Number.isInteger(pixels.height));
+    }
+  }
+  for (const typed of [{ wMm: 123.4, hMm: 77.7, marginMm: 3 }, { wMm: 20, hMm: 600, marginMm: 3 }]) {
+    const film = filmSizeMm(typed);
+    const pixels = proofPixels(typed);
+    assert.equal(pixels.width, mm(film.wMm, pixels.dpi));
+    assert.equal(pixels.height, mm(film.hMm, pixels.dpi));
+  }
+  // About 12 megapixels at most, with a note to the admin when that reduces the resolution.
+  const huge = proofPixels({ wMm: 600, hMm: 600, marginMm: 3 });
+  assert.ok(huge.width * huge.height <= MAX_PROOF_PIXELS);
+  assert.equal(huge.reduced, true);
+  assert.equal(huge.width, huge.height);
+
+  const builder = withoutComments(read("src/components/studio/sample/SampleStudio.tsx"));
+  // One size function for the proof and the layers; each export names width and height.
+  assert.equal((builder.match(/proofPixels\(piece\)/g) ?? []).length, 2);
+  assert.equal((builder.match(/width: pixels\.width,\s+height: pixels\.height,/g) ?? []).length, 3);
+  assert.match(builder, /reduced from 300 dpi/);
+  const stage = withoutComments(read("src/components/studio/sample/SampleStage.tsx"));
+  assert.match(stage, /exact\.width = width;\s+exact\.height = height;/);
+  assert.match(stage, /element\.width !== width \|\| element\.height !== height/);
+  assert.equal(/width \/ canvas\.getWidth\(\)/.test(stage), false, "the rounded canvas no longer sets the size");
+});
+
 test("the export knows which fonts the real brush SVG needs", () => {
   const svg = generateInstantSvgString({
     text: "Tâm An",
@@ -166,9 +232,67 @@ test("the export knows which fonts the real brush SVG needs", () => {
   assert.deepEqual(primaryFontFamilies("<svg><rect/></svg>"), []);
   // The stage refuses to export while one of them is not loaded.
   const stage = read("src/components/studio/sample/SampleStage.tsx");
-  assert.match(stage, /primaryFontFamilies\(/);
+  assert.match(stage, /requiredFontFamilies\(/);
   assert.match(stage, /FONT_NOT_READY_MESSAGE/);
   assert.match(stage, /document\.fonts/);
+  assert.match(stage, /"loadingdone"/);
+
+  // The seal's font is required only while the seal is on.
+  assert.equal(brushFontFamily(svg), "UTM ThuPhap Thien An");
+  assert.deepEqual(requiredFontFamilies(svg, { on: false, fontFamily: "Ma Shan Zheng" }), ["UTM ThuPhap Thien An"]);
+  assert.deepEqual(
+    [...requiredFontFamilies(svg, { on: true, fontFamily: "Ma Shan Zheng" })].sort(),
+    ["Ma Shan Zheng", "UTM ThuPhap Thien An"]
+  );
+});
+
+test("an export fails when any character would fall back, and says which", () => {
+  const has = (ch: string) => "TâmAn".includes(ch);
+  assert.deepEqual(missingGlyphs("Tâm An", has), []);
+  // One missing character among many is enough; spaces never count; each is named once.
+  assert.deepEqual(missingGlyphs("Tâm 福 An 福 ✿", has), ["福", "✿"]);
+  // Decomposed input is checked as the composed letters the font is asked for.
+  assert.deepEqual(missingGlyphs("Ta\u0302m", has), []);
+  const message = missingGlyphsMessage("UTM ThuPhap Thien An", ["福", "✿"]);
+  assert.match(message, /福 ✿/);
+  assert.match(message, /nothing was exported/);
+
+  // The registry is asked by an admin-only route that sits outside /api so font files are traced.
+  const route = withoutComments(read("src/app/adm/admin/(panel)/studio/glyphs/route.ts"));
+  assert.ok(route.indexOf("assertAdminApi()") >= 0 && route.indexOf("assertAdminApi()") < route.indexOf("request.text()"));
+  assert.match(route, /FontRegistryService\.parseOpenTypeFont\(/);
+  assert.match(route, /charToGlyphIndex\(ch\) > 0/);
+  assert.match(read("next.config.ts"), /"\/adm\/admin\/studio\/glyphs": \["\.\/assets\/fonts\/\*\*\/\*"\]/);
+  // Proof, layers and save all check first; a font the registry cannot check is checked in the browser.
+  const builder = withoutComments(read("src/components/studio/sample/SampleStudio.tsx"));
+  assert.equal((builder.match(/await assertLetteringDrawable\(artworkSvg, lettering\)/g) ?? []).length, 3);
+  assert.match(builder, /fallbackDrawnChars\(check\.fontFamily, check\.text\)/);
+  assert.match(builder, /lettering\.sealOn && /);
+});
+
+test("empty text draws nothing; image-only is allowed; an empty sample cannot be saved", async () => {
+  const workspace = withoutComments(read("src/components/studio/StudioWorkspace.tsx"));
+  assert.match(workspace, /const sampleHasText = sampleActive && state\.inputText\.trim\(\) !== "";/);
+  assert.match(workspace, /!sampleHasText\s+\? ""\s+: generateInstantSvgString\(/);
+  const stage = withoutComments(read("src/components/studio/sample/SampleStage.tsx"));
+  assert.match(stage, /if \(!artworkSvg\) \{\s+for \(const existing of byRole\(canvas, "artwork"\)\) canvas\.remove\(existing\);/);
+
+  const imageOnly = parseSampleInput({ ...GOOD, content: { hasText: false, imageCount: 2 } });
+  assert.ok(imageOnly.ok);
+  for (const content of [undefined, {}, { hasText: false, imageCount: 0 }, { hasText: "true", imageCount: "1" }, { imageCount: 4 }, []]) {
+    assert.deepEqual(parseSampleInput({ ...GOOD, content }), { ok: false, message: SAMPLE_EMPTY_MESSAGE }, JSON.stringify(content));
+  }
+  // Published or not: refused before anything is stored.
+  const empty = fakeDeps();
+  const refused = await saveStudioSample(empty.deps, { ...GOOD, published: true, content: { hasText: false, imageCount: 0 } }, BYTES);
+  assert.deepEqual(refused, { ok: false, status: 400, message: SAMPLE_EMPTY_MESSAGE });
+  assert.deepEqual(empty.log, []);
+
+  // An image-only hand-off has no brush layer.
+  const scene = buildHandoffScene(PIECE, "Images only", true, false);
+  assert.equal(JSON.stringify(scene).includes(HANDOFF_BRUSH_FILE), false);
+  const builder = withoutComments(read("src/components/studio/sample/SampleStudio.tsx"));
+  assert.match(builder, /const hasContent = hasText \|\| status\.imageCount > 0;/);
 });
 
 // ---------------------------------------------------------------- hand-off to the keepsake editor
@@ -197,6 +321,8 @@ const GOOD = {
   subcategory: "faith-blessings",
   productIds: [PRODUCT_ID],
   published: false,
+  saveKey: SAVE_KEY,
+  content: { hasText: true, imageCount: 0 },
 };
 
 test("sample details: a draft unless published is exactly true, and nothing unknown is copied", () => {
@@ -204,9 +330,11 @@ test("sample details: a draft unless published is exactly true, and nothing unkn
   assert.ok(parsed.ok);
   assert.equal(parsed.input.published, false);
   assert.deepEqual(Object.keys(parsed.input).sort(), [
-    "description", "division", "productIds", "published", "subcategory", "title",
+    "description", "division", "productIds", "published", "saveKey", "subcategory", "title",
   ]);
-  const minimal = parseSampleInput({ title: "Abc", division: "personal", subcategory: "memorial" });
+  const minimal = parseSampleInput({
+    title: "Abc", division: "personal", subcategory: "memorial", saveKey: SAVE_KEY, content: { hasText: true },
+  });
   assert.ok(minimal.ok && minimal.input.published === false && minimal.input.productIds.length === 0);
 
   const refused: unknown[] = [
@@ -226,6 +354,9 @@ test("sample details: a draft unless published is exactly true, and nothing unkn
     { ...GOOD, productIds: ["not-an-id"] },
     { ...GOOD, productIds: Array.from({ length: 21 }, () => PRODUCT_ID) },
     { ...GOOD, productIds: [], published: true },
+    { ...GOOD, saveKey: undefined },
+    { ...GOOD, saveKey: "abc" },
+    { ...GOOD, saveKey: 5 },
   ];
   for (const raw of refused) assert.equal(parseSampleInput(raw).ok, false, JSON.stringify(raw)?.slice(0, 60));
   // Hidden characters never reach the catalog.
@@ -245,8 +376,14 @@ function fakeDeps(overrides: Partial<SaveSampleDeps> = {}) {
       log.push(`store:${bytes.byteLength}`);
       return {
         ok: true,
-        image: { objectKey: "catalog-images/abc.webp", mimeType: "image/webp", sha256: "s", width: 2000, height: 1300, sizeBytes: 9 },
+        image: { objectKey: "catalog-images/abc.webp", mimeType: "image/webp", sha256: SHA, width: 2000, height: 1300, sizeBytes: 9 },
       };
+    },
+    async saveKeyUsed() {
+      return false;
+    },
+    async checkDesignInputs() {
+      return { ok: true };
     },
     async removeStoredImage(key) {
       log.push(`remove:${key}`);
@@ -260,8 +397,8 @@ function fakeDeps(overrides: Partial<SaveSampleDeps> = {}) {
       categories.set(fullSlug, { id: "cat-new", active: true, division });
       return { id: "cat-new", active: true };
     },
-    async recordImage() {
-      log.push("record");
+    async recordImage(_image, saveKey) {
+      log.push(`record:${saveKey}`);
       return { id: IMAGE_ID };
     },
     async attachImage(imageId, designId) {
@@ -286,7 +423,7 @@ test("saving a sample creates a draft concept render through the design service"
   const result = await saveStudioSample(deps, { ...GOOD, subcategory: "wall-art" }, BYTES);
   assert.ok(result.ok);
   assert.equal(result.published, false);
-  assert.equal(result.imagePath, `/catalog-image/${IMAGE_ID}.webp`);
+  assert.equal(result.imagePath, IMAGE_PATH);
   assert.equal(designs.length, 1);
   assert.equal(designs[0].imageKind, "CONCEPT_RENDER");
   assert.equal(designs[0].published, false);
@@ -294,7 +431,7 @@ test("saving a sample creates a draft concept render through the design service"
   assert.equal(designs[0].images, result.imagePath);
   // The stored path is one the catalog's own image-path rule accepts unchanged.
   assert.deepEqual(parseCatalogImagePaths(designs[0].images), [result.imagePath]);
-  assert.deepEqual(log, ["store:4", "record", `attach:${IMAGE_ID}:design-1`]);
+  assert.deepEqual(log, ["store:4", `record:${SAVE_KEY}`, `attach:${IMAGE_ID}:design-1`]);
 });
 
 test("Faith & Blessings is created on first use; an unknown subcategory never is", async () => {
@@ -325,12 +462,20 @@ test("nothing is stored for bad details or a bad image, and a failed save leaves
   assert.equal((await saveStudioSample(bad.deps, GOOD, "bytes" as unknown as Uint8Array)).ok, false);
   assert.deepEqual(bad.log, []);
 
-  const undecodable = fakeDeps({ storeImage: async () => ({ ok: false, message: "That file is not an image." }) });
+  // A picture that cannot be read is the request's fault (422); storage being down is ours (503).
+  const undecodable = fakeDeps({
+    storeImage: async () => ({ ok: false, reason: "bad-image", message: "That file is not an image." }),
+  });
   const notImage = await saveStudioSample(undecodable.deps, { ...GOOD, subcategory: "wall-art" }, BYTES);
-  assert.deepEqual(notImage, { ok: false, status: 503, message: "That file is not an image." });
+  assert.deepEqual(notImage, { ok: false, status: 422, message: "That file is not an image." });
   assert.equal(undecodable.designs.length, 0);
+  const down = fakeDeps({
+    storeImage: async () => ({ ok: false, reason: "unavailable", message: "Image storage is not available right now." }),
+  });
+  const unavailable = await saveStudioSample(down.deps, { ...GOOD, subcategory: "wall-art" }, BYTES);
+  assert.ok(!unavailable.ok && unavailable.status === 503);
 
-  const cleaned = ["record", `discard:${IMAGE_ID}`, "remove:catalog-images/abc.webp"];
+  const cleaned = [`record:${SAVE_KEY}`, `discard:${IMAGE_ID}`, "remove:catalog-images/abc.webp"];
   const refusing = fakeDeps({ saveDesign: async () => ({ ok: false, message: "One of the selected products is not available." }) });
   const refused = await saveStudioSample(refusing.deps, { ...GOOD, subcategory: "wall-art" }, BYTES);
   assert.ok(!refused.ok && refused.status === 400 && /products/.test(refused.message));
@@ -356,22 +501,169 @@ test("nothing is stored for bad details or a bad image, and a failed save leaves
   assert.deepEqual(noRow.log, ["store:4", "remove:catalog-images/abc.webp"]);
 });
 
-// ---------------------------------------------------------------- the public image route
+test("the design rules are checked before anything is uploaded, and one save key saves once", async () => {
+  // Validate first: a refused product (inactive, not in-house) stores nothing and creates nothing.
+  const inactive = fakeDeps({
+    checkDesignInputs: async () => ({ ok: false, message: "One of the selected products is not available." }),
+  });
+  const refused = await saveStudioSample(inactive.deps, GOOD, BYTES);
+  assert.deepEqual(refused, { ok: false, status: 400, message: "One of the selected products is not available." });
+  assert.deepEqual(inactive.log, [], "no category is created and no image is stored");
 
-test("image addresses carry an id only", () => {
-  assert.equal(catalogImagePath(IMAGE_ID, "image/png"), `/catalog-image/${IMAGE_ID}.png`);
-  assert.equal(catalogImagePath(IMAGE_ID, "image/svg+xml"), null);
-  assert.equal(catalogImagePath("../../etc/passwd", "image/png"), null);
-  assert.deepEqual(parseCatalogImageFile(`${IMAGE_ID}.jpg`), { id: IMAGE_ID, extension: "jpg" });
-  const refused: unknown[] = [
-    "", IMAGE_ID, `${IMAGE_ID}.svg`, `${IMAGE_ID.toUpperCase()}.png`, `../${IMAGE_ID}.png`,
-    `catalog-images/abc.webp`, `${IMAGE_ID}.png/..`, `%2e%2e%2f${IMAGE_ID}.png`, ["a"], undefined, 5,
-    `${"0".repeat(36)}.png`,
-  ];
-  for (const file of refused) assert.equal(parseCatalogImageFile(file), null, String(file));
+  // A repeated submission with the same key is refused, before the image is stored.
+  const used = new Set<string>();
+  const once = fakeDeps({
+    saveKeyUsed: async (key) => used.has(key),
+    recordImage: async (_image, key) => {
+      if (used.has(key)) throw new SaveKeyTakenError();
+      used.add(key);
+      return { id: IMAGE_ID };
+    },
+  });
+  const first = await saveStudioSample(once.deps, { ...GOOD, subcategory: "wall-art" }, BYTES);
+  assert.ok(first.ok);
+  const second = await saveStudioSample(once.deps, { ...GOOD, subcategory: "wall-art" }, BYTES);
+  assert.deepEqual(second, { ok: false, status: 409, message: SAMPLE_DUPLICATE_MESSAGE });
+  assert.equal(once.designs.length, 1);
+  assert.deepEqual(once.log, ["store:4", `attach:${IMAGE_ID}:design-1`], "the repeat stores nothing");
+
+  // Two requests racing past the first check: the unique key stops the second, and its upload is removed.
+  const racing = fakeDeps({
+    recordImage: async () => {
+      throw new SaveKeyTakenError();
+    },
+  });
+  const lost = await saveStudioSample(racing.deps, { ...GOOD, subcategory: "wall-art" }, BYTES);
+  assert.deepEqual(lost, { ok: false, status: 409, message: SAMPLE_DUPLICATE_MESSAGE });
+  assert.deepEqual(racing.log, ["store:4", "remove:catalog-images/abc.webp"]);
+  assert.equal(racing.designs.length, 0);
+
+  const store = withoutComments(read("src/lib/catalog/catalogImageStore.ts"));
+  // The real check: in-house, active, never the custom keepsake product.
+  const service = read("src/lib/catalog/saveCatalogDesign.ts");
+  const check = service.slice(service.indexOf("export async function checkSampleDesignInputs"));
+  assert.match(check, /IN_HOUSE/);
+  assert.match(check, /ACTIVE/);
+  assert.match(check, /CUSTOM_KEEPSAKE_PRODUCT_SLUG/);
+  assert.match(store, /return checkSampleDesignInputs\(productIds\);/);
+  // A failed save gives its key back, so the next try is not called a repeat.
+  assert.match(store, /data: \{ deletedAt: new Date\(\), saveKey: null \}/);
+
+  // The dialog: one key per opening, a new one after each confirmed save, Save off while busy
+  // or unchanged, links in a new tab, and a warning before unsaved work is left.
+  const builder = withoutComments(read("src/components/studio/sample/SampleStudio.tsx"));
+  assert.match(builder, /if \(panel !== "save"\) setSaveKey\(newSaveKey\(\)\);/);
+  assert.match(builder, /crypto\.randomUUID\(\)/);
+  assert.match(builder, /saveKey: key,/);
+  assert.match(builder, /disabled=\{busy \|\| !canSave\}/);
+  assert.match(builder, /!unchangedSinceSave &&/);
+  assert.equal((builder.match(/target="_blank" rel="noopener noreferrer"/g) ?? []).length, 2);
+  assert.equal(/from "next\/link"/.test(builder), false);
+  assert.match(builder, /addEventListener\("beforeunload", warn\)/);
+  // "Save and start another" clears only after the server's answer was accepted.
+  assert.ok(builder.indexOf("body.ok !== true") < builder.indexOf("stageApi.clearImages()"));
+  const workspace = withoutComments(read("src/components/studio/StudioWorkspace.tsx"));
+  assert.match(workspace, /sampleDirtyRef\.current &&\s+!window\.confirm\(/);
 });
 
-function serveDeps(options: { published?: boolean; admin?: boolean; deleted?: boolean; mime?: string; empty?: boolean }) {
+test("uploads whose save never finished are swept in small batches when the admin Studio opens", () => {
+  const store = withoutComments(read("src/lib/catalog/catalogImageStore.ts"));
+  const sweep = store.slice(store.indexOf("export async function sweepOrphanCatalogImages"));
+  assert.match(store, /ORPHAN_SWEEP_BATCH = 10/);
+  assert.match(store, /ORPHAN_IMAGE_AGE_MS = 60 \* 60_000;/);
+  assert.match(sweep, /designId: null/);
+  assert.match(sweep, /deletedAt: null/);
+  assert.match(sweep, /take: Math\.max\(1, Math\.min\(50, batch\)\)/);
+  // Marked first, with a condition, so two sweeps never both remove; then the file goes.
+  assert.ok(sweep.indexOf("updateMany(") < sweep.indexOf("privateFileStore.remove("));
+  assert.match(sweep, /isCatalogImageObjectKey\(row\.objectKey\)/);
+  const page = read("src/app/adm/admin/(panel)/studio/page.tsx");
+  assert.ok(page.indexOf("await requireAdmin()") < page.indexOf("sweepOrphanCatalogImages()"));
+});
+
+// ---------------------------------------------------------------- web addresses made on the server
+
+test("a sample's web address is made from its title and never fails", () => {
+  assert.equal(sampleSlugBase("Nghĩa Mẹ Công Cha"), "nghia-me-cong-cha");
+  assert.equal(sampleSlugBase("Đức Phật"), "duc-phat");
+  assert.equal(sampleSlugBase("đường Đời"), "duong-doi");
+  assert.equal(sampleSlugBase("福禄寿"), "sample");
+  assert.equal(sampleSlugBase("🌸🌸"), "sample");
+  assert.equal(sampleSlugBase("  --  "), "sample");
+  assert.equal(sampleSlugBase("Tâm   An -- 2026!"), "tam-an-2026");
+  const long = sampleSlugBase("Phúc Lộc Thọ ".repeat(20));
+  assert.ok(long.length <= SAMPLE_SLUG_BASE_MAX && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(long), long);
+  assert.equal(sampleSlugBase("x".repeat(200)).length, SAMPLE_SLUG_BASE_MAX);
+  for (const title of ["Nghĩa Mẹ Công Cha", "Đức Phật", "福禄寿", "🌸", "x".repeat(200)]) {
+    assert.match(sampleSlugBase(title), /^[a-z0-9]+(-[a-z0-9]+)*$/);
+    assert.ok(sampleSlugWithSuffix(sampleSlugBase(title), "a1b2c3d4").length <= 80);
+  }
+  // The same title three times: the plain name, then two different suffixed names.
+  const base = sampleSlugBase("Đức Phật");
+  const names = [sampleSlugCandidate(base, 0, "aaaa1111"), sampleSlugCandidate(base, 1, "bbbb2222"), sampleSlugCandidate(base, 2, "cccc3333")];
+  assert.deepEqual(names, ["duc-phat", "duc-phat-bbbb2222", "duc-phat-cccc3333"]);
+  assert.equal(new Set(names).size, 3);
+  assert.throws(() => sampleSlugWithSuffix(base, "../x"));
+  assert.throws(() => sampleSlugWithSuffix(base, ""));
+
+  // The service: a bounded number of tries with a random suffix, retried on a clash; the
+  // Studio asks for it and has no web-address field to show an error on.
+  const service = withoutComments(read("src/lib/catalog/saveCatalogDesign.ts"));
+  assert.match(service, /attempt < SAMPLE_SLUG_ATTEMPTS/);
+  assert.match(service, /crypto\.randomBytes\(4\)\.toString\("hex"\)/);
+  assert.match(service, /isSlugClash\(/);
+  const store = withoutComments(read("src/lib/catalog/catalogImageStore.ts"));
+  assert.match(store, /autoSlug: true/);
+  const builder = withoutComments(read("src/components/studio/sample/SampleStudio.tsx"));
+  assert.equal(/web address|URL name|slugError|setSlug|name="slug"/i.test(builder), false, "the Studio dialog has no web-address field or error");
+});
+
+// ---------------------------------------------------------------- the public image route
+
+test("an image address names one exact picture: id, content and size", () => {
+  const facts = { id: IMAGE_ID, mimeType: "image/webp", sha256: SHA, width: 2000, height: 1300 };
+  assert.equal(catalogImagePath(facts), IMAGE_PATH);
+  assert.equal(catalogImagePath({ ...facts, mimeType: "image/svg+xml" }), null);
+  assert.equal(catalogImagePath({ ...facts, id: "../../etc/passwd" }), null);
+  assert.equal(catalogImagePath({ ...facts, sha256: "zz" }), null);
+  assert.equal(catalogImagePath({ ...facts, width: 0 }), null);
+  assert.deepEqual(parseCatalogImageFile(IMAGE_FILE), {
+    id: IMAGE_ID, version: SHA.slice(0, 8), width: 2000, height: 1300, extension: "webp",
+  });
+  const refused: unknown[] = [
+    "", IMAGE_ID, `${IMAGE_ID}.webp`, IMAGE_FILE.replace(".webp", ".svg"), IMAGE_FILE.toUpperCase(), `../${IMAGE_FILE}`,
+    `catalog-images/abc.webp`, `${IMAGE_FILE}/..`, `%2e%2e%2f${IMAGE_FILE}`, ["a"], undefined, 5,
+    IMAGE_FILE.replace("2000x1300", "0x1300"), IMAGE_FILE.replace("2000x1300", "99999x1300"),
+    IMAGE_FILE.replace("2000x1300", "2000"), `${IMAGE_FILE}?v=1`,
+  ];
+  for (const file of refused) assert.equal(parseCatalogImageFile(file), null, String(file));
+
+  // Pages read the shape from the address, with no database query.
+  assert.deepEqual(storedCatalogImage(IMAGE_PATH), { width: 2000, height: 1300 });
+  assert.equal(isStoredCatalogImage(IMAGE_PATH), true);
+  for (const other of ["/keepsakes/lotus.webp", "https://example.com/catalog-image/x.webp", "/catalog-image/x.webp", ""]) {
+    assert.equal(storedCatalogImage(other), null, other);
+  }
+  assert.equal(fillsLandscapeBox({ width: 3000, height: 2000 }), true);
+  for (const size of [{ width: 1110, height: 1110 }, { width: 1110, height: 1701 }, { width: 2291, height: 1701 }]) {
+    assert.equal(fillsLandscapeBox(size), false, JSON.stringify(size));
+  }
+
+  // Only the catalog-image folder is ever read (the row's key is checked on every read).
+  assert.equal(isCatalogImageObjectKey("local-private://catalog-images/abc.webp"), true);
+  assert.equal(isCatalogImageObjectKey("https://store.private.blob.vercel-storage.com/catalog-images/abc.webp"), true);
+  for (const key of [
+    "local-private://custom-orders/photo.jpg", "https://store.private.blob.vercel-storage.com/custom-orders/a.jpg",
+    "local-private://catalog-images/../custom-orders/a.jpg", "catalog-images-other/a.webp", "", "local-private://catalog-images",
+  ]) {
+    assert.equal(isCatalogImageObjectKey(key), false, key);
+  }
+});
+
+function serveDeps(options: {
+  published?: boolean; admin?: boolean; deleted?: boolean; mime?: string; empty?: boolean;
+  key?: string; sha?: string; width?: number;
+}) {
   const calls: string[] = [];
   const deps: ServeCatalogImageDeps = {
     async findImage(id) {
@@ -379,8 +671,11 @@ function serveDeps(options: { published?: boolean; admin?: boolean; deleted?: bo
       if (id !== IMAGE_ID) return null;
       return {
         id,
-        objectKey: "catalog-images/abc.webp",
+        objectKey: options.key ?? "local-private://catalog-images/abc.webp",
         mimeType: options.mime ?? "image/webp",
+        sha256: options.sha ?? SHA,
+        width: options.width ?? 2000,
+        height: 1300,
         deletedAt: options.deleted ? new Date(0) : null,
       };
     },
@@ -401,15 +696,16 @@ function serveDeps(options: { published?: boolean; admin?: boolean; deleted?: bo
 }
 
 test("the public gets a stored image only while a published design lists it", async () => {
-  const file = `${IMAGE_ID}.webp`;
+  const file = IMAGE_FILE;
   const open = serveDeps({ published: true });
   const sent = await serveCatalogImage(open.deps, file);
-  assert.ok(sent.ok);
+  assert.ok(sent.ok && !sent.notModified);
   assert.equal(sent.contentType, "image/webp");
   assert.equal(sent.cacheControl, PUBLIC_IMAGE_CACHE);
+  assert.equal(sent.etag, catalogImageEtag(SHA));
   // The storage address comes from the record; the design is asked for the exact site path.
   assert.deepEqual(open.calls, [
-    `find:${IMAGE_ID}`, `listed:/catalog-image/${IMAGE_ID}.webp`, "read:catalog-images/abc.webp",
+    `find:${IMAGE_ID}`, `listed:${IMAGE_PATH}`, "read:local-private://catalog-images/abc.webp",
   ]);
 
   const draft = serveDeps({ published: false });
@@ -420,11 +716,25 @@ test("the public gets a stored image only while a published design lists it", as
   const shown = await serveCatalogImage(preview.deps, file);
   assert.ok(shown.ok && shown.cacheControl === PRIVATE_IMAGE_CACHE, "an admin's draft preview is never cached publicly");
 
-  for (const options of [{ published: true, deleted: true }, { published: true, mime: "image/png" }, { published: true, empty: true }]) {
-    assert.deepEqual(await serveCatalogImage(serveDeps(options).deps, file), { ok: false }, JSON.stringify(options));
+  for (const options of [
+    { published: true, deleted: true },
+    { published: true, mime: "image/png" },
+    { published: true, empty: true },
+    // The address must match the row's content and size, and the row's file must be in the folder.
+    { published: true, sha: "0".repeat(64) },
+    { published: true, width: 1999 },
+    { published: true, admin: true, key: "local-private://custom-orders/photo.webp" },
+    { published: true, admin: true, key: "https://store.private.blob.vercel-storage.com/custom-orders/photo.webp" },
+  ]) {
+    const attempt = serveDeps(options);
+    assert.deepEqual(await serveCatalogImage(attempt.deps, file), { ok: false }, JSON.stringify(options));
+    if (options.key) assert.equal(attempt.calls.some((c) => c.startsWith("read:")), false, "a key outside the folder is never read");
   }
   const unknown = serveDeps({ published: true, admin: true });
-  assert.deepEqual(await serveCatalogImage(unknown.deps, "11111111-2222-4333-8444-555555555555.webp"), { ok: false });
+  assert.deepEqual(
+    await serveCatalogImage(unknown.deps, IMAGE_FILE.replace(IMAGE_ID, "11111111-2222-4333-8444-555555555555")),
+    { ok: false }
+  );
   const malformed = serveDeps({ published: true, admin: true });
   for (const bad of ["catalog-images/abc.webp", "..%2Fabc.webp", "", undefined, ["x"]]) {
     assert.deepEqual(await serveCatalogImage(malformed.deps, bad), { ok: false });
@@ -432,10 +742,73 @@ test("the public gets a stored image only while a published design lists it", as
   assert.deepEqual(malformed.calls, [], "a malformed address reaches neither the database nor storage");
 });
 
-test("the image route takes one id segment and nothing else from the caller", () => {
+test("a public image is kept five minutes, then asked for again, and unpublishing ends it", async () => {
+  // Five minutes, no shared-cache life of its own, no serving of stale copies.
+  assert.equal(PUBLIC_IMAGE_CACHE, "public, max-age=300, must-revalidate");
+  assert.equal(/stale-while-revalidate|stale-if-error|s-maxage|immutable/.test(PUBLIC_IMAGE_CACHE), false);
+  assert.match(PRIVATE_IMAGE_CACHE, /no-store/);
+
+  const etag = catalogImageEtag(SHA);
+  assert.match(etag, /^"[0-9a-f]{32}"$/);
+  assert.equal(etagMatches(etag, etag), true);
+  assert.equal(etagMatches(`W/${etag}`, etag), true);
+  assert.equal(etagMatches(`"other", ${etag}`, etag), true);
+  assert.equal(etagMatches("*", etag), true);
+  for (const header of [null, undefined, "", `"other"`, etag.slice(1, -1), "x".repeat(2000)]) {
+    assert.equal(etagMatches(header, etag), false, String(header).slice(0, 20));
+  }
+
+  // 304: published, same picture. Nothing is read from storage.
+  const fresh = serveDeps({ published: true });
+  const again = await serveCatalogImage(fresh.deps, IMAGE_FILE, etag);
+  assert.deepEqual(again, { ok: true, notModified: true, cacheControl: PUBLIC_IMAGE_CACHE, etag });
+  assert.equal(fresh.calls.some((c) => c.startsWith("read:")), false);
+  // A different tag gets the picture.
+  const changed = await serveCatalogImage(serveDeps({ published: true }).deps, IMAGE_FILE, `"something-else"`);
+  assert.ok(changed.ok && !changed.notModified);
+
+  // Unpublished: "not found" even to a browser that still holds the picture and its tag.
+  const gone = serveDeps({ published: false });
+  assert.deepEqual(await serveCatalogImage(gone.deps, IMAGE_FILE, etag), { ok: false });
+  assert.ok(gone.calls.includes(`listed:${IMAGE_PATH}`), "publication is checked before any 304");
+  // An administrator's draft preview is never answered 304 (it is never cached).
+  const draft = await serveCatalogImage(serveDeps({ published: false, admin: true }).deps, IMAGE_FILE, etag);
+  assert.ok(draft.ok && !draft.notModified && draft.cacheControl === PRIVATE_IMAGE_CACHE);
+
+  // The route sends the headers, answers 304 with no body, and is rate limited.
   const route = withoutComments(read("src/app/catalog-image/[file]/route.ts"));
-  assert.match(route, /serveCatalogImage\(serveCatalogImageDeps, file\)/);
-  assert.equal(/searchParams|request\.url|nextUrl|headers\.get|\.json\(\)/.test(route), false);
+  assert.match(route, /status: 304,\s+headers: \{ "Cache-Control": result\.cacheControl, ETag: result\.etag \}/);
+  assert.match(route, /ETag: result\.etag,/);
+  assert.match(route, /"Cache-Control": result\.cacheControl,/);
+  assert.match(route, /enforceDistributedRateLimit\(\{\s+bucket: "catalog-image-ip"/);
+  assert.match(route, /status: 429/);
+  assert.match(route, /export const dynamic = "force-dynamic";/);
+
+  // The image optimizer would keep its own copy far longer, so stored images bypass it
+  // everywhere they are shown; the shop's own static pictures are untouched.
+  const card = withoutComments(read("src/components/catalog/DesignCard.tsx"));
+  assert.match(card, /unoptimized=\{stored !== null\}/);
+  assert.match(card, /whole \? "object-contain" : "object-cover"/);
+  assert.match(card, /aspect-\[3\/2\]/, "the card keeps one shape");
+  const designPage = withoutComments(read("src/app/design/[slug]/page.tsx"));
+  assert.match(designPage, /unoptimized=\{stored !== null\}/);
+  assert.match(designPage, /aspectRatio: `\$\{stored\.width\} \/ \$\{stored\.height\}`/);
+  assert.match(designPage, /stored \? "" : "aspect-\[3\/2\]"/);
+  assert.match(withoutComments(read("src/app/page.tsx")), /unoptimized=\{heroStored !== null\}/);
+  const thumb = withoutComments(read("src/components/catalog/CatalogThumb.tsx"));
+  assert.match(thumb, /unoptimized=\{isStoredCatalogImage\(src\)\}/);
+  assert.match(thumb, /onError=\{\(\) => setFailed\(true\)\}/);
+  assert.match(thumb, /data-catalog-thumb="placeholder"/);
+  // The cart and checkout show a neutral placeholder when a kept address stops answering.
+  assert.match(read("src/app/cart/page.tsx"), /<CatalogThumb src=\{catalogImageUrl\}/);
+  assert.match(read("src/app/checkout/CheckoutViews.tsx"), /<CatalogThumb\s+src=\{line\.catalogImageUrl\}/);
+});
+
+test("the image route takes one file segment and the If-None-Match header, nothing else", () => {
+  const route = withoutComments(read("src/app/catalog-image/[file]/route.ts"));
+  assert.match(route, /serveCatalogImage\(serveCatalogImageDeps, file, request\.headers\.get\("if-none-match"\)\)/);
+  assert.equal(/searchParams|request\.url|nextUrl|\.json\(\)/.test(route), false);
+  assert.equal((route.match(/headers\.get\(/g) ?? []).length, 1);
   assert.equal(/prisma|@vercel\/blob|privateFileStore/.test(route), false);
   assert.match(route, /"X-Content-Type-Options": "nosniff"/);
   assert.equal(fs.existsSync(path.join(ROOT, "src/app/catalog-image/[...path]")), false);
@@ -577,6 +950,32 @@ test("images stay in the browser until the admin saves or exports", () => {
   assert.match(stage, /URL\.revokeObjectURL\(/);
   assert.equal(/fetch\(|XMLHttpRequest|sendBeacon|\/api\//.test(stage), false, "the stage itself never talks to the server");
   assert.match(stage, /MAX_SAMPLE_IMAGES/);
+  // Refused before a browser canvas is asked to hold more than it reliably can.
+  assert.match(stage, /> MAX_LOCAL_IMAGE_PIXELS/);
   const builder = withoutComments(read("src/components/studio/sample/SampleStudio.tsx"));
-  assert.equal((builder.match(/fetch\(/g) ?? []).length, 1, "one request: the save");
+  // Two requests: the save, and the font check, which sends text and font names only.
+  assert.equal((builder.match(/fetch\(/g) ?? []).length, 2);
+  assert.match(builder, /body: JSON\.stringify\(\{ checks \}\)/);
+});
+
+test("the stage can be worked by keyboard alone", () => {
+  const stage = withoutComments(read("src/components/studio/sample/SampleStage.tsx"));
+  const keys = stage.slice(stage.indexOf("const onKeyDown"));
+  assert.match(keys, /event\.key === "Tab"/);
+  // Images in order, then the brush text; Shift+Tab goes back; past the end, focus moves on.
+  assert.match(keys, /\[\.\.\.byRole\(canvas, "image"\), \.\.\.byRole\(canvas, "artwork"\)\]/);
+  assert.match(keys, /event\.shiftKey \? \(index < 0 \? items\.length - 1 : index - 1\) : index \+ 1/);
+  assert.match(keys, /Object\.hasOwn\(moves, event\.key\) && event\.shiftKey/);
+  assert.match(keys, /resizeKeepingAspect\(/);
+  assert.match(keys, /event\.key === "Delete"/);
+  assert.match(stage, /tabIndex=\{0\}/);
+  assert.match(stage, /focus-visible:(outline|ring)/);
+  assert.match(stage, /aria-label="Sample stage\. Press Tab/);
+});
+
+test("the public Studio does no extra work for the builder", () => {
+  const workspace = withoutComments(read("src/components/studio/StudioWorkspace.tsx"));
+  // sampleActive is false for the public, so the extra SVG is never built there.
+  assert.match(workspace, /const sampleHasText = sampleActive && /);
+  assert.match(workspace, /\[\s+sampleHasText,\s+renderedText,/);
 });

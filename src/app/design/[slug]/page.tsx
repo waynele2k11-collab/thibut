@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Image from "next/image";
+import { storedCatalogImage } from "@/lib/catalog/catalogImages";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "lucide-react";
@@ -52,10 +53,16 @@ export default async function DesignPage({ params }: Props) {
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 mt-4 items-start">
           <div className="flex flex-col gap-4">
-            {design.imageUrls.map((url, index) => (
+            {design.imageUrls.map((url, index) => {
+              // A stored image (a Studio sample) is shown whole, in its own proportions.
+              const stored = storedCatalogImage(url);
+              return (
               <div
                 key={url}
-                className="relative aspect-[3/2] rounded-lg overflow-hidden border border-surface-variant bg-surface-container"
+                className={`relative rounded-lg overflow-hidden border border-surface-variant bg-surface-container ${
+                  stored ? "" : "aspect-[3/2]"
+                }`}
+                style={stored ? { aspectRatio: `${stored.width} / ${stored.height}` } : undefined}
               >
                 <Image
                   src={url}
@@ -66,12 +73,14 @@ export default async function DesignPage({ params }: Props) {
                   }
                   fill
                   priority={index === 0}
+                  unoptimized={stored !== null}
                   sizes="(max-width: 1024px) 100vw, 50vw"
-                  className="object-cover"
+                  className={stored ? "object-contain" : "object-cover"}
                 />
                 <ConceptRenderBadge imageKind={design.imageKind} />
               </div>
-            ))}
+              );
+            })}
             {design.imageKind === "CONCEPT_RENDER" && (
               <p className="font-body-md text-body-md text-on-surface-variant">
                 Images are illustrative concept renders, not photographs of a finished

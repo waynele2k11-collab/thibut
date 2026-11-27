@@ -29,7 +29,17 @@ export interface SampleInput {
   subcategory: string;
   productIds: string[];
   published: boolean;
+  /**
+   * Made by the dialog for one save. The server stores it with the image; a second request
+   * with the same key is refused, so a double click cannot make two designs.
+   */
+  saveKey: string;
 }
+
+export const SAMPLE_EMPTY_MESSAGE =
+  "The stage is empty. Type some brush text or add an image before saving a sample.";
+export const SAMPLE_DUPLICATE_MESSAGE =
+  "This sample is already saved. Change something on the stage or in the details to save it again.";
 
 export type SampleInputResult = { ok: true; input: SampleInput } | { ok: false; message: string };
 
@@ -76,7 +86,25 @@ export function parseSampleInput(raw: unknown): SampleInputResult {
   if (published && productIds.length === 0) {
     return refuse("To publish a sample, choose at least one product it is offered on. Or save it as a draft.");
   }
-  return { ok: true, input: { title, description, division, subcategory, productIds, published } };
+  const saveKey = get("saveKey");
+  if (typeof saveKey !== "string" || !UUID.test(saveKey)) {
+    return refuse("The sample details could not be read. Close the save panel, open it again and save.");
+  }
+  // What the stage held when the picture was made. A stage with neither brush text nor an
+  // image is a blank picture: it is never saved, as a draft or published.
+  const content = get("content");
+  const contentRecord =
+    typeof content === "object" && content !== null && !Array.isArray(content)
+      ? (content as Record<string, unknown>)
+      : {};
+  const hasText = Object.hasOwn(contentRecord, "hasText") && contentRecord.hasText === true;
+  const imageCount = Object.hasOwn(contentRecord, "imageCount") ? contentRecord.imageCount : 0;
+  const hasImage = typeof imageCount === "number" && Number.isInteger(imageCount) && imageCount >= 1 && imageCount <= 3;
+  if (!hasText && !hasImage) return refuse(SAMPLE_EMPTY_MESSAGE);
+  return {
+    ok: true,
+    input: { title, description, division, subcategory, productIds, published, saveKey: saveKey.toLowerCase() },
+  };
 }
 
 export interface StoredSampleImage {
@@ -94,14 +122,26 @@ export interface SampleCategory {
 }
 
 export interface SaveSampleDeps {
-  /** Decodes, re-writes and privately stores the image. Null reason text is safe to show. */
-  storeImage(bytes: Uint8Array): Promise<{ ok: true; image: StoredSampleImage } | { ok: false; message: string }>;
+  /**
+   * Decodes, re-writes and privately stores the image. The message is safe to show.
+   * `reason` tells a picture that cannot be read ("bad-image") from storage being unavailable.
+   */
+  storeImage(
+    bytes: Uint8Array
+  ): Promise<
+    { ok: true; image: StoredSampleImage } | { ok: false; reason: "bad-image" | "unavailable"; message: string }
+  >;
+  /** True when an image was already recorded for this save key. */
+  saveKeyUsed(saveKey: string): Promise<boolean>;
+  /** The design rules that need the database, checked before anything is stored. */
+  checkDesignInputs(productIds: readonly string[]): Promise<{ ok: true } | { ok: false; message: string }>;
   removeStoredImage(objectKey: string): Promise<void>;
   /** A subcategory by its full slug (`<division>-<sub>`), only when its parent is that division. */
   findSubcategory(division: DivisionSlug, fullSlug: string): Promise<SampleCategory | null>;
   /** Creates a subcategory that the reference list names but the database does not have yet. */
   createSubcategory(division: DivisionSlug, fullSlug: string, name: string, sortOrder: number): Promise<SampleCategory | null>;
-  recordImage(image: StoredSampleImage): Promise<{ id: string }>;
+  /** Throws `SaveKeyTakenError` when the save key was recorded by another request meanwhile. */
+  recordImage(image: StoredSampleImage, saveKey: string): Promise<{ id: string }>;
   attachImage(imageId: string, designId: string): Promise<void>;
   discardImage(imageId: string): Promise<void>;
   /** The existing catalog design service. */
@@ -116,9 +156,17 @@ export interface SaveSampleDeps {
   }): Promise<{ ok: true; designId: string; slug: string } | { ok: false; message: string }>;
 }
 
+/** Thrown by `recordImage` when the unique save key already has a row. */
+export class SaveKeyTakenError extends Error {
+  constructor() {
+    super("Save key already used");
+    this.name = "SaveKeyTakenError";
+  }
+}
+
 export type SaveSampleResult =
   | { ok: true; designId: string; slug: string; title: string; published: boolean; imagePath: string }
-  | { ok: false; status: 400 | 503; message: string };
+  | { ok: false; status: 400 | 409 | 422 | 503; message: string };
 
 /**
  * Stores the image, then creates the design. If the design cannot be created, the stored image
@@ -139,16 +187,31 @@ export async function saveStudioSample(
     return { ok: false, status: 400, message: `The sample image is larger than ${SAMPLE_IMAGE_MAX_LABEL}.` };
   }
 
+  // Everything that can refuse the save is checked before anything is stored or created.
   // The category must exist under the chosen division, or be one the reference list names.
   const fullSlug = categorySlug(input.division, input.subcategory);
   let category = await deps.findSubcategory(input.division, fullSlug);
-  if (!category) {
-    const division = DIVISIONS.find((d) => d.slug === input.division);
-    const index = division ? division.subcategories.findIndex((s) => s.slug === input.subcategory) : -1;
-    if (!division || index < 0) {
-      return { ok: false, status: 400, message: "That subcategory does not exist." };
-    }
-    category = await deps.createSubcategory(input.division, fullSlug, division.subcategories[index].name, index);
+  const division = DIVISIONS.find((d) => d.slug === input.division);
+  const listedIndex = division ? division.subcategories.findIndex((s) => s.slug === input.subcategory) : -1;
+  if (!category && (!division || listedIndex < 0)) {
+    return { ok: false, status: 400, message: "That subcategory does not exist." };
+  }
+  if (category && !category.active) {
+    return { ok: false, status: 400, message: "That subcategory is switched off. Switch it on in Catalog, Categories first." };
+  }
+  const designCheck = await deps.checkDesignInputs(input.productIds);
+  if (!designCheck.ok) return { ok: false, status: 400, message: designCheck.message };
+  if (await deps.saveKeyUsed(input.saveKey)) {
+    return { ok: false, status: 409, message: SAMPLE_DUPLICATE_MESSAGE };
+  }
+
+  if (!category && division && listedIndex >= 0) {
+    category = await deps.createSubcategory(
+      input.division,
+      fullSlug,
+      division.subcategories[listedIndex].name,
+      listedIndex
+    );
   }
   if (!category) return { ok: false, status: 400, message: "That subcategory does not exist." };
   if (!category.active) {
@@ -156,15 +219,20 @@ export async function saveStudioSample(
   }
 
   const stored = await deps.storeImage(imageBytes);
-  if (!stored.ok) return { ok: false, status: 503, message: stored.message };
+  if (!stored.ok) {
+    return { ok: false, status: stored.reason === "bad-image" ? 422 : 503, message: stored.message };
+  }
   let imageRow: { id: string };
   try {
-    imageRow = await deps.recordImage(stored.image);
-  } catch {
+    imageRow = await deps.recordImage(stored.image, input.saveKey);
+  } catch (error: unknown) {
     await deps.removeStoredImage(stored.image.objectKey).catch(() => undefined);
+    if (error instanceof SaveKeyTakenError) {
+      return { ok: false, status: 409, message: SAMPLE_DUPLICATE_MESSAGE };
+    }
     return { ok: false, status: 503, message: "The sample could not be saved. Try again." };
   }
-  const imagePath = catalogImagePath(imageRow.id, stored.image.mimeType);
+  const imagePath = catalogImagePath({ id: imageRow.id, ...stored.image });
 
   const undo = async () => {
     await deps.discardImage(imageRow.id).catch(() => undefined);

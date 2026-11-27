@@ -1,5 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
+import { fillsLandscapeBox, storedCatalogImage } from "@/lib/catalog/catalogImages";
 import type { CatalogDesignSummary } from "@/lib/catalog/keepsakeCatalog";
 import { ConceptRenderBadge } from "./ConceptRenderBadge";
 
@@ -10,6 +11,11 @@ export function DesignCard({
   design: CatalogDesignSummary;
   priority?: boolean;
 }) {
+  // A stored image (a Studio sample) is film-shaped: square, portrait or landscape. The card
+  // stays one shape, and a picture that is not 3:2 is shown whole on the card's neutral ground
+  // rather than cropped. The shop's own 3:2 pictures look as they always did.
+  const stored = storedCatalogImage(design.imageUrl);
+  const whole = stored !== null && !fillsLandscapeBox(stored);
   return (
     <Link
       href={`/design/${design.slug}`}
@@ -21,8 +27,9 @@ export function DesignCard({
           alt={design.title}
           fill
           priority={priority}
+          unoptimized={stored !== null}
           sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 33vw"
-          className="object-cover transition-transform duration-700 group-hover:scale-105 motion-reduce:transition-none motion-reduce:transform-none"
+          className={`${whole ? "object-contain" : "object-cover"} transition-transform duration-700 group-hover:scale-105 motion-reduce:transition-none motion-reduce:transform-none`}
         />
         <ConceptRenderBadge imageKind={design.imageKind} />
       </div>

@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { CatalogThumb } from "@/components/catalog/CatalogThumb";
 import Link from "next/link";
 import { cookies } from "next/headers";
 import type { Metadata } from "next";
@@ -318,16 +319,20 @@ export default async function CartPage() {
                     catalogImageUrl ? "" : "p-2"
                   }`}
                 >
-                  <Image
-                    src={previewSvgUri}
-                    alt={itemTitle}
-                    width={catalogImageUrl ? 160 : 72}
-                    height={catalogImageUrl ? 160 : 72}
-                    unoptimized={!catalogImageUrl}
-                    className={`w-full h-full ${
-                      catalogImageUrl ? "object-cover" : "object-contain"
-                    }`}
-                  />
+                  {catalogImageUrl ? (
+                    <span className="relative block w-full h-full">
+                      <CatalogThumb src={catalogImageUrl} alt={itemTitle} sizes="80px" />
+                    </span>
+                  ) : (
+                    <Image
+                      src={previewSvgUri}
+                      alt={itemTitle}
+                      width={72}
+                      height={72}
+                      unoptimized
+                      className="w-full h-full object-contain"
+                    />
+                  )}
                 </div>
 
                 <div className="flex-1 min-w-0">

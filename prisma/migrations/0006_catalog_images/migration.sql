@@ -11,6 +11,7 @@ CREATE TABLE "CatalogImage" (
     "height" INTEGER NOT NULL,
     "sizeBytes" INTEGER NOT NULL,
     "designId" TEXT,
+    "saveKey" TEXT,
     "deletedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -22,3 +23,9 @@ CREATE UNIQUE INDEX "CatalogImage_objectKey_key" ON "CatalogImage"("objectKey");
 
 -- CreateIndex
 CREATE INDEX "CatalogImage_designId_idx" ON "CatalogImage"("designId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "CatalogImage_saveKey_key" ON "CatalogImage"("saveKey");
+
+-- CreateIndex
+CREATE INDEX "CatalogImage_deletedAt_createdAt_idx" ON "CatalogImage"("deletedAt", "createdAt");

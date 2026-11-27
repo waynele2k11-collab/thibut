@@ -1932,8 +1932,12 @@ model CatalogImage {
   /// The design this image was saved for. Not a foreign key: the design's own
   /// `catalogImageUrls` is what decides whether the image is public.
   designId  String?
+  /// One key per press of Save in the Studio dialog. Unique, so a double click or a repeated
+  /// request cannot record a second image (and so cannot make a second design).
+  saveKey   String?   @unique
   deletedAt DateTime?
   createdAt DateTime  @default(now())
 
   @@index([designId])
+  @@index([deletedAt, createdAt])
 }

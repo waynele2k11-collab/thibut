@@ -27,9 +27,10 @@ function fullFilmBlock(id: string, layer: ImageBlock["layer"], fileName: string,
 
 /**
  * A keepsake project for a Studio sample: images on Back, brush text on Front, and a marked
- * place on Middle for the customer's photo. `hasImages` is false when the stage held no image.
+ * place on Middle for the customer's photo. `hasImages` is false when the stage held no image;
+ * `hasBrush` is false when it held no brush text (an image-only sample).
  */
-export function buildHandoffScene(piece: PieceSize, name: string, hasImages: boolean): Scene {
+export function buildHandoffScene(piece: PieceSize, name: string, hasImages: boolean, hasBrush = true): Scene {
   const film = filmSizeMm(piece);
   const scene = emptyScene(piece.wMm, piece.hMm, piece.marginMm);
   const blocks: ImageBlock[] = [];
@@ -47,10 +48,10 @@ export function buildHandoffScene(piece: PieceSize, name: string, hasImages: boo
     rotationDeg: 0,
     crop: { x: 0, y: 0, w: 1, h: 1 },
   });
-  blocks.push(fullFilmBlock("studio-brush", "front", HANDOFF_BRUSH_FILE, film.wMm));
+  if (hasBrush) blocks.push(fullFilmBlock("studio-brush", "front", HANDOFF_BRUSH_FILE, film.wMm));
   return { ...scene, name: name.trim().slice(0, 80) || "Studio sample", blocks };
 }
 
-export function handoffProjectJson(piece: PieceSize, name: string, hasImages: boolean): string {
-  return serializeProject(buildHandoffScene(piece, name, hasImages));
+export function handoffProjectJson(piece: PieceSize, name: string, hasImages: boolean, hasBrush = true): string {
+  return serializeProject(buildHandoffScene(piece, name, hasImages, hasBrush));
 }

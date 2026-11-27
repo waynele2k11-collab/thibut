@@ -15,6 +15,10 @@ export const NEW_IMAGE_FIT = 0.8;
 export const MIN_OBJECT_SCALE_SIDE = 24;
 /** The longest side of an exported proof, in pixels. */
 export const MAX_PROOF_SIDE_PX = 4800;
+/** About 12 megapixels: a canvas this size works in every current browser, phones included. */
+export const MAX_PROOF_PIXELS = 12_000_000;
+/** A picture added to the stage may not decode to more than this many pixels. */
+export const MAX_LOCAL_IMAGE_PIXELS = 50_000_000;
 /** The longest side of the image saved to the shop. */
 export const SAMPLE_IMAGE_SIDE_PX = 2000;
 export const NUDGE_STEP = 5;
@@ -107,17 +111,36 @@ export function remapCentre(x: number, y: number, from: StageSize, to: StageSize
 
 export type ExportPixels = { width: number; height: number; dpi: number; reduced: boolean };
 
-/** Pixels for a print-resolution export of the film, reduced when the longer side would pass `maxSide`. */
-export function proofPixels(piece: PieceSize, maxSide = MAX_PROOF_SIDE_PX): ExportPixels {
+/**
+ * Pixels for an export of the film: the ONE size function for the proof and for every layer
+ * file, so they always agree. Print resolution (300 dpi), reduced to a whole dpi when the
+ * longer side would pass `maxSide` or the picture would pass `maxPixels` (about 12 megapixels).
+ * Width and height are exactly the film's millimetres at the returned dpi.
+ */
+export function proofPixels(
+  piece: PieceSize,
+  maxSide = MAX_PROOF_SIDE_PX,
+  maxPixels = MAX_PROOF_PIXELS
+): ExportPixels {
   const film = filmSizeMm(piece);
   const longerMm = Math.max(film.wMm, film.hMm);
   let dpi = PRINT_DPI;
-  let reduced = false;
   if (mmToPx(longerMm, dpi) > maxSide) {
-    dpi = Math.floor((maxSide * 25.4) / longerMm);
-    reduced = true;
+    dpi = Math.min(dpi, Math.floor((maxSide * 25.4) / longerMm));
   }
-  return { width: mmToPx(film.wMm, dpi), height: mmToPx(film.hMm, dpi), dpi, reduced };
+  const areaSquareInches = (film.wMm / 25.4) * (film.hMm / 25.4);
+  if (areaSquareInches > 0 && areaSquareInches * dpi * dpi > maxPixels) {
+    dpi = Math.min(dpi, Math.floor(Math.sqrt(maxPixels / areaSquareInches)));
+  }
+  dpi = Math.max(1, dpi);
+  // Rounding each side can still tip a picture just over the limit: step down until it fits.
+  while (dpi > 1 && mmToPx(film.wMm, dpi) * mmToPx(film.hMm, dpi) > maxPixels) dpi -= 1;
+  return {
+    width: Math.max(1, mmToPx(film.wMm, dpi)),
+    height: Math.max(1, mmToPx(film.hMm, dpi)),
+    dpi,
+    reduced: dpi < PRINT_DPI,
+  };
 }
 
 /** Pixels for the shop image: the stage's shape with the longer side at `side`. */
@@ -139,4 +162,43 @@ export function primaryFontFamilies(svg: string): string[] {
     if (name && !/^(serif|sans-serif|cursive|monospace|fantasy|inherit)$/i.test(name)) families.add(name);
   }
   return [...families];
+}
+
+/** The font the brush text itself is set in: the first family of the calligraphy text rule. */
+export function brushFontFamily(svg: string): string | null {
+  const plain = svg.replace(/&apos;|&#39;|&quot;/g, "'");
+  const match = /\.calligraphy-text-[\w-]+\s*\{\s*font-family:\s*([^;]+);/.exec(plain);
+  if (!match) return null;
+  const first = match[1].split(",")[0]?.trim().replace(/^['"]+|['"]+$/g, "").trim();
+  return first && !/^(serif|sans-serif|cursive|monospace|fantasy|inherit)$/i.test(first) ? first : null;
+}
+
+/**
+ * The fonts an export must have loaded. The seal's font counts only when the seal is switched
+ * on (the brush SVG names it either way), unless the brush text uses the same font.
+ */
+export function requiredFontFamilies(svg: string, seal: { on: boolean; fontFamily: string }): string[] {
+  const brush = brushFontFamily(svg)?.toLowerCase() ?? null;
+  const sealName = seal.fontFamily.trim().toLowerCase();
+  return primaryFontFamilies(svg).filter((family) => {
+    const name = family.toLowerCase();
+    if (seal.on || name !== sealName) return true;
+    return name === brush;
+  });
+}
+
+/** Characters of `text` a font cannot draw: unique, in first-appearance order, whitespace ignored. */
+export function missingGlyphs(text: string, hasGlyph: (ch: string) => boolean): string[] {
+  const missing: string[] = [];
+  for (const ch of Array.from(text.normalize("NFC"))) {
+    if (/\s/u.test(ch)) continue;
+    if (!hasGlyph(ch) && !missing.includes(ch)) missing.push(ch);
+  }
+  return missing;
+}
+
+export function missingGlyphsMessage(fontFamily: string, missing: readonly string[]): string {
+  const shown = missing.slice(0, 12).join(" ");
+  const more = missing.length > 12 ? ` and ${missing.length - 12} more` : "";
+  return `The font ${fontFamily} has no letter for: ${shown}${more}. These would be drawn in a different font, so nothing was exported. Change the text or choose another font.`;
 }
