@@ -9,6 +9,7 @@ import {
   Landmark,
   Layers,
   LayoutDashboard,
+  ClipboardList,
   LogOut,
   Palette,
   Store,
@@ -18,12 +19,13 @@ import { signOutAction, signOutEverywhereAction } from "@/app/adm/admin/(sign-in
 
 export function AdminSidebar() {
   const pathname = usePathname();
-  // The eight sections the keepsake business uses (docs/ADMIN_CLEANUP_PLAN.md, AC-02).
+  // The nine sections the keepsake business uses (docs/ADMIN_CLEANUP_PLAN.md, AC-02).
   // Sellers, Art, Gallery, Presets, Knowledge and Users are not listed: their pages still
   // exist behind the admin sign-in and open when their address is typed.
   const navItems = [
     { name: "Dashboard", href: adminPath(), icon: LayoutDashboard },
     { name: "Orders", href: adminPath("/orders"), icon: CreditCard },
+    { name: "Custom Orders", href: adminPath("/custom-orders"), icon: ClipboardList },
     { name: "Catalog", href: adminPath("/catalog"), icon: Store },
     { name: "Keepsake Editor", href: adminPath("/keepsake-editor"), icon: Layers },
     { name: "Fonts", href: adminPath("/fonts"), icon: Type },
@@ -48,7 +50,9 @@ export function AdminSidebar() {
           const Icon = item.icon;
           const isActive =
             pathname === item.href ||
-            (item.href === adminPath("/catalog") && pathname.startsWith(adminPath("/catalog/")));
+            (item.href === adminPath("/catalog") && pathname.startsWith(adminPath("/catalog/"))) ||
+            (item.href === adminPath("/custom-orders") &&
+              pathname.startsWith(adminPath("/custom-orders/")));
 
           return (
             <Link

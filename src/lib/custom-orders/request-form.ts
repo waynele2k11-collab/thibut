@@ -41,12 +41,12 @@ const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{
 const PHONE = /^\+?[0-9 ().-]{7,40}$/;
 
 /** One line of text: normalised, line breaks turned into spaces, trimmed. */
-function oneLine(raw: string): string {
+export function oneLine(raw: string): string {
   return normalizeText(raw).replace(/\n+/g, " ").replace(/ {2,}/g, " ").trim();
 }
 
 /** Several lines: normalised, each line trimmed at the end, blank lines at the edges removed. */
-function manyLines(raw: string): string {
+export function manyLines(raw: string): string {
   return normalizeText(raw)
     .split("\n")
     .map((line) => line.replace(/ +$/g, ""))

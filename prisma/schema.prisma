@@ -1854,6 +1854,9 @@ model DesignProof {
   sha256    String
   imageKind String        @default("CONCEPT_RENDER")
   sentAt    DateTime?
+  /// Set when the stored image is deleted for retention. The row stays: it is the record of
+  /// what the customer approved.
+  deletedAt DateTime?
   createdAt DateTime      @default(now())
 
   @@unique([requestId, version, side])

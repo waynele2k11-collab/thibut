@@ -5,10 +5,14 @@ import "server-only";
  */
 import crypto from "node:crypto";
 import { UploadService } from "@/lib/services/UploadService";
-import type { CustomOrderNotifier, PrivateImageStorage } from "./ports";
+import { customOrderEmailConfigured, customOrderNotifier } from "./emails";
+import type { PrivateImageStorage, StoreImageResult } from "./ports";
+import { privateFileStore } from "./private-files";
 import { prismaCustomRequestStore } from "./request-store";
 import type { SubmitRequestDeps } from "./submit-request";
 import type { UploadFileDeps } from "./upload-file";
+import type { WorkflowDeps } from "./workflow";
+import { prismaWorkflowStore } from "./workflow-store";
 import {
   deriveReceiptKey,
   deriveUploadTicketKey,
@@ -18,6 +22,7 @@ import {
 
 /** Folder names in private storage. Fixed here; never taken from a request. */
 const STORAGE_FOLDER = { PHOTO: "custom-request-photos", REFERENCE: "custom-request-references" } as const;
+const PROOF_FOLDER = "custom-request-proofs";
 
 let devFallbackSecret: string | null = null;
 
@@ -52,14 +57,8 @@ function blobConfigured(): boolean {
 }
 
 /** Private storage through the service the rest of the site uses (never a public address). */
-export const privateImageStorage: PrivateImageStorage = {
-  isConfigured() {
-    // Outside production the service keeps files in a private local folder, so uploads work
-    // on a developer's machine without a storage account.
-    return blobConfigured() || process.env.NODE_ENV !== "production";
-  },
-  async storeImage(bytes, purpose) {
-    const stored = await UploadService.uploadImage(bytes, "upload", STORAGE_FOLDER[purpose]);
+async function storeIn(folder: string, bytes: Uint8Array): Promise<StoreImageResult> {
+    const stored = await UploadService.uploadImage(bytes, "upload", folder);
     if (
       !stored.success ||
       !stored.objectKey ||
@@ -84,25 +83,46 @@ export const privateImageStorage: PrivateImageStorage = {
         sizeBytes: stored.sizeBytes,
       },
     };
+}
+
+export const privateImageStorage: PrivateImageStorage = {
+  isConfigured() {
+    // Outside production the service keeps files in a private local folder, so uploads work
+    // on a developer's machine without a storage account.
+    return blobConfigured() || process.env.NODE_ENV !== "production";
+  },
+  storeImage(bytes, purpose) {
+    return storeIn(STORAGE_FOLDER[purpose], bytes);
   },
 };
 
 /**
- * Emails arrive with task CO-06. Until then nothing is sent: the customer is shown the private
- * link once on the confirmation page, and this line records that the email was skipped, with
- * the request number only (no address, no name, no link).
+ * True when the payment provider's secret key is present (and is not the placeholder the code
+ * falls back to). Deposits apply only then; see `depositsActive` in settings.ts.
  */
-export const pendingEmailNotifier: CustomOrderNotifier = {
-  async requestReceived(notice) {
-    console.info(`[CustomOrders] Email skipped for request ${notice.requestNumber}: not built yet`);
-    return { emailedCustomer: false };
-  },
-};
+export function paymentsConfigured(): boolean {
+  const key = process.env.STRIPE_SECRET_KEY?.trim() ?? "";
+  return key.length > 0 && key !== "sk_test_placeholder" && !key.includes("placeholder");
+}
+
+/** Everything the admin pages, the customer link and the retention buttons need. */
+export function workflowDeps(): WorkflowDeps {
+  return {
+    store: prismaWorkflowStore,
+    notifier: customOrderNotifier,
+    files: privateFileStore,
+    now: () => new Date(),
+    paymentsConfigured: paymentsConfigured(),
+    emailConfigured: customOrderEmailConfigured(),
+    storeProof: (bytes) => storeIn(PROOF_FOLDER, bytes),
+    findSizeOption: (variantId) => prismaCustomRequestStore.findCustomSizeOption(variantId),
+  };
+}
 
 export function submitRequestDeps(): SubmitRequestDeps {
   return {
     store: prismaCustomRequestStore,
-    notifier: pendingEmailNotifier,
+    notifier: customOrderNotifier,
     now: () => new Date(),
     ticketKey: uploadTicketKey(),
   };

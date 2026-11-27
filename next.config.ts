@@ -71,6 +71,17 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      // A customer's private request page (the token is in the address): never cached, never
+      // indexed, and no referrer, so the address is not passed to any other site. Listed
+      // after the general rule so these values win.
+      {
+        source: "/r/:path*",
+        headers: [
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "private, no-store" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+        ],
+      },
     ];
   },
   images: {

@@ -5,7 +5,7 @@ import test from "node:test";
 
 /**
  * Admin tidy-up (docs/ADMIN_CLEANUP_PLAN.md, AC-02). Source-level checks: the sidebar lists the
- * eight sections the keepsake business uses, the pages that left the sidebar still exist and
+ * eight sections the keepsake business uses plus Custom Orders, the pages that left the sidebar still exist and
  * still check access themselves, and the screens no longer name a print-on-demand provider.
  */
 const ROOT = process.cwd();
@@ -15,6 +15,7 @@ const PANEL = "src/app/adm/admin/(panel)";
 const SIDEBAR_ITEMS: [name: string, href: string][] = [
   ["Dashboard", "adminPath()"],
   ["Orders", 'adminPath("/orders")'],
+  ["Custom Orders", 'adminPath("/custom-orders")'],
   ["Catalog", 'adminPath("/catalog")'],
   ["Keepsake Editor", 'adminPath("/keepsake-editor")'],
   ["Fonts", 'adminPath("/fonts")'],
@@ -33,7 +34,7 @@ const HIDDEN_PAGES = [
   "users/page.tsx",
 ];
 
-test("the admin sidebar lists exactly the eight keepsake sections, in order, built from adminPath", () => {
+test("the admin sidebar lists exactly the nine keepsake sections, in order, built from adminPath", () => {
   const sidebar = read("src/components/admin/AdminSidebar.tsx");
   const listed = [...sidebar.matchAll(/\{ name: "([^"]+)", href: (adminPath\([^)]*\)), icon: \w+ \}/g)].map(
     (match) => [match[1], match[2]]

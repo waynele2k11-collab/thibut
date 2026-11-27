@@ -1,0 +1,903 @@
+/**
+ * Use cases after the form: quotes, proofs, the customer's decisions, settings and retention
+ * (docs/CUSTOM_ORDER_PLAN.md, sections 3, 5, 6, 7 and 9). No database, storage or email code
+ * here: see workflow-ports.ts. Every status move is checked with `canTransition` and then
+ * repeated inside the write, so of two attempts only one wins.
+ *
+ * Nothing in this file logs what a customer typed, and no link token is ever logged.
+ */
+import { changeDepositDecision, depositAmountMinor, balanceDueMinor } from "./deposit";
+import { computeQuote, QUOTE_ERROR_TEXT, type QuoteLine } from "./quote";
+import { EVENT_DATE_MAX, NAMES_FIELD_MAX, NOTES_MAX, VERSE_MAX, manyLines, oneLine } from "./request-form";
+import {
+  RETENTION_DAYS_AFTER_CLOSED_WITHOUT_ORDER,
+  RETENTION_DAYS_AFTER_DELIVERED,
+  isPastRetention,
+  unpaidCloseDue,
+  unpaidReminderDue,
+} from "./retention";
+import {
+  SETTINGS_PROBLEM_TEXT,
+  depositsActive,
+  settingsProblems,
+  type CustomOrderSettingsValues,
+} from "./settings";
+import { SIZE_PROBLEM_TEXT, checkCustomSize, formatLimits, type SizeUnit } from "./size";
+import {
+  canTransition,
+  customerView,
+  isClosedStatus,
+  DESIGN_STATUS_LABEL,
+  ORDER_STATUS_LABEL,
+  type DesignRequestStatus,
+} from "./status";
+import {
+  hashLinkToken,
+  isLinkExpired,
+  isWellFormedLinkToken,
+  linkExpiryAfterClose,
+  rotateLinkToken,
+  verifyLinkToken,
+  type RotatedLink,
+} from "./token";
+import { ORPHAN_UPLOAD_HOURS, checkUploadCandidate } from "./upload-rules";
+import type { StoreImageResult } from "./ports";
+import type {
+  ClosedRequestFiles,
+  CustomOrderWorkflowStore,
+  PrivateFileStore,
+  ProofRow,
+  ProofSide,
+  QuoteRow,
+  RequestDetail,
+  WorkflowNotifier,
+} from "./workflow-ports";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+
+export const INTERNAL_NOTES_MAX = 2000;
+export const REASON_MAX = 300;
+export const CHANGE_COMMENT_MAX = NOTES_MAX;
+export const RETENTION_BATCH = 25;
+export const PAYMENT_PENDING_MESSAGE = "Payment is being set up; we will email you.";
+
+export interface WorkflowDeps {
+  store: CustomOrderWorkflowStore;
+  notifier: WorkflowNotifier;
+  files: PrivateFileStore;
+  now: () => Date;
+  /** True when the payment provider's keys are present on this deployment. */
+  paymentsConfigured: boolean;
+  /** True when the mail service is configured. */
+  emailConfigured: boolean;
+  /** Validates, re-encodes and stores a proof image privately. */
+  storeProof: (bytes: Uint8Array) => Promise<StoreImageResult>;
+  /** Looks up an offered catalog size by id. */
+  findSizeOption: (variantId: string) => Promise<{ variantId: string; label: string } | null>;
+  /** Replaceable in tests. */
+  newLink?: () => RotatedLink;
+}
+
+export type Refusal = { ok: false; message: string };
+const refuse = (message: string): Refusal => ({ ok: false, message });
+
+const NOT_FOUND = "That request was not found.";
+const MOVED = "The request changed while you were working. Reload the page and try again.";
+
+function newLink(deps: WorkflowDeps): RotatedLink {
+  return (deps.newLink ?? rotateLinkToken)();
+}
+
+// ── Reading the quotes and proofs of a request ───────────────────────────────
+
+export interface QuoteView {
+  /** The quote the customer agreed to, if any. */
+  accepted: QuoteRow | null;
+  /** A sent quote waiting for the customer's answer (the first quote, or a revised one). */
+  pending: QuoteRow | null;
+  /** The admin's working copy, not yet sent. */
+  draft: QuoteRow | null;
+}
+
+export function quoteView(detail: Pick<RequestDetail, "quotes" | "acceptedQuoteId">): QuoteView {
+  const byNewest = [...detail.quotes].sort((a, b) => b.version - a.version);
+  const accepted =
+    byNewest.find((q) => q.id === detail.acceptedQuoteId && q.status === "ACCEPTED") ?? null;
+  const pending =
+    byNewest.find((q) => q.status === "SENT" && q.version > (accepted?.version ?? 0)) ?? null;
+  const draft = byNewest.find((q) => q.status === "DRAFT") ?? null;
+  return { accepted, pending, draft };
+}
+
+export interface ProofView {
+  /** The newest version that was sent to the customer, front first. */
+  latestSent: ProofRow[];
+  /** A newer version uploaded by the admin and not sent yet. */
+  unsent: ProofRow[];
+  /** Earlier sent versions, newest first. */
+  earlier: ProofRow[];
+}
+
+const sideOrder = (a: ProofRow, b: ProofRow) => (a.side === b.side ? 0 : a.side === "front" ? -1 : 1);
+
+export function proofView(detail: Pick<RequestDetail, "proofs">): ProofView {
+  const live = detail.proofs.filter((p) => !p.deletedAt);
+  const sent = live.filter((p) => p.sentAt);
+  const lastSentVersion = sent.reduce((max, p) => Math.max(max, p.version), 0);
+  return {
+    latestSent: sent.filter((p) => p.version === lastSentVersion).sort(sideOrder),
+    unsent: live.filter((p) => !p.sentAt && p.version > lastSentVersion).sort(sideOrder),
+    earlier: sent
+      .filter((p) => p.version < lastSentVersion)
+      .sort((a, b) => b.version - a.version || sideOrder(a, b)),
+  };
+}
+
+const SAFE_IMAGE_TYPES = ["image/png", "image/webp", "image/jpeg"];
+/** Only an image type the upload service writes is ever sent as a Content-Type. */
+function safeImageType(mimeType: string): string {
+  return SAFE_IMAGE_TYPES.includes(mimeType) ? mimeType : "application/octet-stream";
+}
+
+// ── The customer's link ───────────────────────────────────────────
+
+/**
+ * The request a link token opens, or null. A malformed token, an unknown token and an
+ * expired link all give the same answer, so the page cannot be used to tell them apart.
+ */
+export async function resolveCustomerRequest(
+  deps: Pick<WorkflowDeps, "store" | "now">,
+  token: unknown
+): Promise<RequestDetail | null> {
+  if (!isWellFormedLinkToken(token)) return null;
+  const detail = await deps.store.findRequestByTokenHash(hashLinkToken(token));
+  if (!detail) return null;
+  if (!verifyLinkToken(token, detail.linkTokenHash)) return null;
+  if (isLinkExpired(detail.linkExpiresAt, deps.now())) return null;
+  return detail;
+}
+
+export interface CustomerPageModel {
+  requestNumber: string;
+  headline: string;
+  designStatus: string | null;
+  orderStatus: string | null;
+  closeReason: string | null;
+  /** The quote to show: the one waiting for an answer, else the accepted one. */
+  quote: QuoteRow | null;
+  quoteIsRevised: boolean;
+  /** Shown beside the quote when deposits are switched on. */
+  depositPercent: number | null;
+  depositMinor: bigint | null;
+  canAcceptQuote: boolean;
+  /** Deposits are active but paying is not available yet: the customer waits for an email. */
+  paymentPending: boolean;
+  canApprove: boolean;
+  canRequestChange: boolean;
+  /** What a change would cost once payments exist, when deposits are active. */
+  changeDeposit: { amountMinor: bigint; credited: boolean } | null;
+  /** After approval: the quote minus deposits paid. Shipping and tax come at checkout. */
+  balanceMinor: bigint | null;
+  proofs: ProofRow[];
+  earlierProofs: ProofRow[];
+}
+
+/** Everything the customer's page shows and which buttons it offers. Pure. */
+export function customerPageModel(
+  detail: RequestDetail,
+  settings: CustomOrderSettingsValues,
+  paymentsConfigured: boolean
+): CustomerPageModel {
+  const view = customerView(detail.status);
+  const quotes = quoteView(detail);
+  const proofs = proofView(detail);
+  const active = depositsActive(settings, paymentsConfigured);
+  const quote = quotes.pending ?? quotes.accepted;
+  const awaitingAnswer = quotes.pending !== null;
+  const revised = awaitingAnswer && quotes.accepted !== null;
+  const mayAnswerQuote =
+    awaitingAnswer &&
+    (detail.status === "AWAITING_DEPOSIT" ||
+      (revised &&
+        (detail.status === "IN_DESIGN" ||
+          detail.status === "DESIGN_READY" ||
+          detail.status === "CHANGE_AWAITING_DEPOSIT")));
+  const atReview = detail.status === "DESIGN_READY" && proofs.latestSent.length > 0;
+
+  return {
+    requestNumber: detail.requestNumber,
+    headline: view.headline,
+    designStatus: view.designStatus ? DESIGN_STATUS_LABEL[view.designStatus] : null,
+    orderStatus: view.orderStatus ? ORDER_STATUS_LABEL[view.orderStatus] : null,
+    closeReason: detail.status === "DECLINED" ? detail.closeReason : null,
+    quote,
+    quoteIsRevised: revised,
+    depositPercent: settings.depositsEnabled ? settings.depositPercent : null,
+    depositMinor:
+      settings.depositsEnabled && quote
+        ? depositAmountMinor(quote.totalMinor, settings.depositPercent)
+        : null,
+    // A first quote needs the deposit when deposits are active. A revised quote is only an
+    // agreement on the new price: no payment is taken for it.
+    canAcceptQuote: mayAnswerQuote && (revised || !active),
+    paymentPending:
+      active && ((mayAnswerQuote && !revised) || (atReview && !revised) || detail.status === "CHANGE_AWAITING_DEPOSIT"),
+    canApprove: atReview && !revised,
+    canRequestChange: atReview && !active,
+    changeDeposit:
+      atReview && active && quotes.accepted
+        ? changeDepositDecision({
+            quoteTotalMinor: quotes.accepted.totalMinor,
+            creditedPaidMinor: detail.paidDepositsMinor,
+            percent: settings.depositPercent,
+          })
+        : null,
+    balanceMinor:
+      detail.status === "APPROVED" && quotes.accepted
+        ? balanceDueMinor(quotes.accepted.totalMinor, detail.paidDepositsMinor)
+        : null,
+    proofs: proofs.latestSent,
+    earlierProofs: proofs.earlier,
+  };
+}
+
+export type CustomerActionResult = { ok: true } | Refusal;
+
+const LINK_GONE = "This link is no longer valid.";
+
+/** "Accept quote": the first quote while deposits are off, or a revised quote at any time. */
+export async function acceptQuote(deps: WorkflowDeps, token: unknown): Promise<CustomerActionResult> {
+  const detail = await resolveCustomerRequest(deps, token);
+  if (!detail) return refuse(LINK_GONE);
+  const settings = await deps.store.getSettings();
+  const active = depositsActive(settings, deps.paymentsConfigured);
+  const quotes = quoteView(detail);
+  if (!quotes.pending) return refuse("There is no quote waiting for your answer.");
+  const at = deps.now();
+  let done: boolean;
+
+  if (detail.status === "AWAITING_DEPOSIT") {
+    // Never start design without the deposit when deposits are active.
+    if (active) return refuse(PAYMENT_PENDING_MESSAGE);
+    if (!canTransition("AWAITING_DEPOSIT", "IN_DESIGN", "CUSTOMER", { depositsActive: active })) {
+      return refuse(PAYMENT_PENDING_MESSAGE);
+    }
+    done = await deps.store.moveStatus({
+      requestId: detail.id,
+      from: "AWAITING_DEPOSIT",
+      to: "IN_DESIGN",
+      at,
+      acceptQuoteId: quotes.pending.id,
+      event: { actor: "CUSTOMER", type: "QUOTE_ACCEPTED", detail: { version: quotes.pending.version } },
+    });
+  } else if (
+    quotes.accepted &&
+    (detail.status === "IN_DESIGN" ||
+      detail.status === "DESIGN_READY" ||
+      detail.status === "CHANGE_AWAITING_DEPOSIT")
+  ) {
+    done = await deps.store.touchRequest(
+      detail.id,
+      detail.status,
+      { acceptQuoteId: quotes.pending.id },
+      at,
+      { actor: "CUSTOMER", type: "REVISED_QUOTE_ACCEPTED", detail: { version: quotes.pending.version } }
+    );
+  } else {
+    return refuse("There is no quote waiting for your answer.");
+  }
+  if (!done) return refuse("This was already answered. Reload the page to see where things stand.");
+  if (settings.notifyFounder) await deps.notifier.founder("QUOTE_ACCEPTED", detail.requestNumber);
+  return { ok: true };
+}
+
+/** "Approve design" (APR-004): records the proof version, the time and the email. */
+export async function approveDesign(deps: WorkflowDeps, token: unknown): Promise<CustomerActionResult> {
+  const detail = await resolveCustomerRequest(deps, token);
+  if (!detail) return refuse(LINK_GONE);
+  if (detail.status !== "DESIGN_READY") return refuse("There is no design waiting for your approval.");
+  if (quoteView(detail).pending) {
+    return refuse("Please accept the revised quote first, then approve the design.");
+  }
+  const proof = proofView(detail).latestSent[0];
+  if (!proof) return refuse("There is no design waiting for your approval.");
+  if (!canTransition("DESIGN_READY", "APPROVED", "CUSTOMER")) return refuse(MOVED);
+  const done = await deps.store.moveStatus({
+    requestId: detail.id,
+    from: "DESIGN_READY",
+    to: "APPROVED",
+    at: deps.now(),
+    approval: { proofId: proof.id, byEmail: detail.email },
+    event: { actor: "CUSTOMER", type: "DESIGN_APPROVED", detail: { proofVersion: proof.version } },
+  });
+  if (!done) return refuse("This was already answered. Reload the page to see where things stand.");
+  if ((await deps.store.getSettings()).notifyFounder) {
+    await deps.notifier.founder("DESIGN_APPROVED", detail.requestNumber);
+  }
+  return { ok: true };
+}
+
+/** "Request a change". With deposits active it waits for the paid change deposit (Phase 1b). */
+export async function requestChange(
+  deps: WorkflowDeps,
+  token: unknown,
+  rawComment: unknown
+): Promise<CustomerActionResult> {
+  const detail = await resolveCustomerRequest(deps, token);
+  if (!detail) return refuse(LINK_GONE);
+  if (detail.status !== "DESIGN_READY") return refuse("There is no design to change right now.");
+  const proof = proofView(detail).latestSent[0];
+  if (!proof) return refuse("There is no design to change right now.");
+  if (typeof rawComment !== "string" || rawComment.length > CHANGE_COMMENT_MAX * 4) {
+    return refuse("Tell us what to change.");
+  }
+  const comment = manyLines(rawComment);
+  if (comment.length === 0) return refuse("Tell us what to change.");
+  if (comment.length > CHANGE_COMMENT_MAX) {
+    return refuse(`Your message can be at most ${CHANGE_COMMENT_MAX} characters.`);
+  }
+  const settings = await deps.store.getSettings();
+  const active = depositsActive(settings, deps.paymentsConfigured);
+  // A change needs its deposit paid first when deposits are active.
+  if (active) return refuse(PAYMENT_PENDING_MESSAGE);
+  const allowed = canTransition("DESIGN_READY", "IN_DESIGN", "CUSTOMER", {
+    hasChangeComment: true,
+    depositsActive: active,
+    tier: detail.tier,
+  });
+  if (!allowed) return refuse(PAYMENT_PENDING_MESSAGE);
+  const done = await deps.store.moveStatus({
+    requestId: detail.id,
+    from: "DESIGN_READY",
+    to: "IN_DESIGN",
+    at: deps.now(),
+    change: { proofId: proof.id, comment },
+    event: { actor: "CUSTOMER", type: "CHANGE_REQUESTED", detail: { proofVersion: proof.version } },
+  });
+  if (!done) return refuse("This was already answered. Reload the page to see where things stand.");
+  if (settings.notifyFounder) await deps.notifier.founder("CHANGE_REQUESTED", detail.requestNumber);
+  if (typeof token === "string") {
+    await deps.notifier.customer("CHANGE_RECEIVED", {
+      requestNumber: detail.requestNumber,
+      email: detail.email,
+      customerName: detail.customerName,
+      token,
+    });
+  }
+  return { ok: true };
+}
+
+/** A sent proof image for the customer's page. Null for anything not theirs to see. */
+export async function customerProofFile(
+  deps: Pick<WorkflowDeps, "store" | "files" | "now">,
+  token: unknown,
+  proofId: string
+): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
+  const detail = await resolveCustomerRequest(deps, token);
+  if (!detail) return null;
+  const proof = detail.proofs.find((p) => p.id === proofId && p.sentAt && !p.deletedAt);
+  if (!proof) return null;
+  const bytes = await deps.files.read(proof.objectKey);
+  return bytes ? { bytes, mimeType: safeImageType(proof.mimeType) } : null;
+}
+
+// ── Admin: quotes ───────────────────────────────────────────
+
+const QUOTE_EDITABLE: readonly DesignRequestStatus[] = [
+  "SUBMITTED",
+  "AWAITING_DEPOSIT",
+  "IN_DESIGN",
+  "DESIGN_READY",
+  "CHANGE_AWAITING_DEPOSIT",
+];
+
+export type SaveQuoteResult = { ok: true; version: number; totalMinor: bigint } | Refusal;
+
+/** Saves the working quote. The server adds the lines up; a sent quote is never rewritten. */
+export async function saveQuote(
+  deps: WorkflowDeps,
+  requestId: string,
+  lines: readonly QuoteLine[]
+): Promise<SaveQuoteResult> {
+  const detail = await deps.store.getRequest(requestId);
+  if (!detail) return refuse(NOT_FOUND);
+  if (!QUOTE_EDITABLE.includes(detail.status)) {
+    return refuse("The price cannot be changed at this stage. Reopen the request first.");
+  }
+  const computed = computeQuote(lines);
+  if (!computed.ok) return refuse(QUOTE_ERROR_TEXT[computed.error]);
+  const saved = await deps.store.saveDraftQuote(requestId, computed.lines, computed.totalMinor, {
+    actor: "ADMIN",
+    type: "QUOTE_SAVED",
+    detail: { lines: computed.lines.length },
+  });
+  return { ok: true, version: saved.version, totalMinor: computed.totalMinor };
+}
+
+export type SendResult = { ok: true; emailed: boolean; token: string } | Refusal;
+
+/** "Send quote": the first quote, or a revised one. Issues a fresh link and emails it. */
+export async function sendQuote(deps: WorkflowDeps, requestId: string): Promise<SendResult> {
+  const detail = await deps.store.getRequest(requestId);
+  if (!detail) return refuse(NOT_FOUND);
+  const { draft } = quoteView(detail);
+  if (!draft) return refuse("Save a quote first.");
+  const link = newLink(deps);
+  const at = deps.now();
+  let done: boolean;
+  if (detail.status === "SUBMITTED") {
+    if (!canTransition("SUBMITTED", "AWAITING_DEPOSIT", "ADMIN", { hasQuote: true })) return refuse(MOVED);
+    done = await deps.store.moveStatus({
+      requestId,
+      from: "SUBMITTED",
+      to: "AWAITING_DEPOSIT",
+      at,
+      sendQuoteId: draft.id,
+      newTokenHash: link.tokenHash,
+      event: { actor: "ADMIN", type: "QUOTE_SENT", detail: { version: draft.version } },
+    });
+  } else if (QUOTE_EDITABLE.includes(detail.status)) {
+    done = await deps.store.touchRequest(
+      requestId,
+      detail.status,
+      { sendQuoteId: draft.id, newTokenHash: link.tokenHash },
+      at,
+      { actor: "ADMIN", type: "REVISED_QUOTE_SENT", detail: { version: draft.version } }
+    );
+  } else {
+    return refuse("A quote cannot be sent at this stage.");
+  }
+  if (!done) return refuse(MOVED);
+  const sent = await deps.notifier.customer("QUOTE_READY", {
+    requestNumber: detail.requestNumber,
+    email: detail.email,
+    customerName: detail.customerName,
+    token: link.token,
+  });
+  return { ok: true, emailed: sent.sent, token: link.token };
+}
+
+export type AdminResult = { ok: true } | Refusal;
+
+/** Takes back a quote the customer has not answered. */
+export async function withdrawQuote(deps: WorkflowDeps, requestId: string): Promise<AdminResult> {
+  const detail = await deps.store.getRequest(requestId);
+  if (!detail) return refuse(NOT_FOUND);
+  if (!quoteView(detail).pending) return refuse("There is no sent quote to withdraw.");
+  const at = deps.now();
+  const event = { actor: "ADMIN" as const, type: "QUOTE_WITHDRAWN" };
+  let done: boolean;
+  if (detail.status === "AWAITING_DEPOSIT") {
+    const hasPayment = detail.paidDepositsMinor > 0n;
+    if (!canTransition("AWAITING_DEPOSIT", "SUBMITTED", "ADMIN", { hasPaymentForStep: hasPayment })) {
+      return refuse("A deposit was paid for this quote. It cannot be withdrawn.");
+    }
+    done = await deps.store.moveStatus({
+      requestId,
+      from: "AWAITING_DEPOSIT",
+      to: "SUBMITTED",
+      at,
+      supersedeSentQuotes: true,
+      event,
+    });
+  } else {
+    done = await deps.store.touchRequest(requestId, detail.status, { supersedeSentQuotes: true }, at, event);
+  }
+  return done ? { ok: true } : refuse(MOVED);
+}
+
+/** A fresh link for the admin to send by hand. The old link stops working. */
+export async function issueNewLink(deps: WorkflowDeps, requestId: string): Promise<SendResult> {
+  const detail = await deps.store.getRequest(requestId);
+  if (!detail) return refuse(NOT_FOUND);
+  const link = newLink(deps);
+  const done = await deps.store.touchRequest(
+    requestId,
+    detail.status,
+    { newTokenHash: link.tokenHash },
+    deps.now(),
+    { actor: "ADMIN", type: "LINK_REISSUED" }
+  );
+  return done ? { ok: true, emailed: false, token: link.token } : refuse(MOVED);
+}
+
+// ── Admin: proofs ───────────────────────────────────────────
+
+export type AddProofResult = { ok: true; version: number } | Refusal;
+
+/** Uploads one proof image (front or back) to the working version. */
+export async function addProofImage(
+  deps: WorkflowDeps,
+  requestId: string,
+  bytes: Uint8Array,
+  side: unknown
+): Promise<AddProofResult> {
+  if (side !== "front" && side !== "back") return refuse("Choose front or back.");
+  const detail = await deps.store.getRequest(requestId);
+  if (!detail) return refuse(NOT_FOUND);
+  if (detail.status !== "IN_DESIGN") {
+    return refuse("A design can be attached only while the request is in design.");
+  }
+  if (side === "back" && detail.sides !== "double") {
+    return refuse("This piece is single-sided: it has no back.");
+  }
+  const checked = checkUploadCandidate(bytes);
+  if (!checked.ok) return refuse(checked.message);
+  const stored = await deps.storeProof(bytes);
+  if (!stored.ok) {
+    return refuse(
+      stored.reason === "invalid" ? "That image could not be read." : "Private storage is not available right now."
+    );
+  }
+  const proof = await deps.store.addProof(
+    requestId,
+    {
+      side: side as ProofSide,
+      objectKey: stored.image.objectKey,
+      mimeType: stored.image.mimeType,
+      sha256: stored.image.sha256,
+    },
+    { actor: "ADMIN", type: "PROOF_ATTACHED", detail: { side } }
+  );
+  return { ok: true, version: proof.version };
+}
+
+/** Removes a proof image that was never sent, and its stored file. */
+export async function discardProof(deps: WorkflowDeps, requestId: string, proofId: string): Promise<AdminResult> {
+  const objectKey = await deps.store.removeUnsentProof(requestId, proofId, {
+    actor: "ADMIN",
+    type: "PROOF_DISCARDED",
+  });
+  if (!objectKey) return refuse("That design image was already sent, or no longer exists.");
+  await deps.files.remove(objectKey);
+  return { ok: true };
+}
+
+/** "Send design": the working proof version goes to the customer with a fresh link. */
+export async function sendDesign(deps: WorkflowDeps, requestId: string): Promise<SendResult> {
+  const detail = await deps.store.getRequest(requestId);
+  if (!detail) return refuse(NOT_FOUND);
+  if (detail.status !== "IN_DESIGN") return refuse("A design can be sent only while the request is in design.");
+  const { unsent } = proofView(detail);
+  const hasNewProof = unsent.some((p) => p.side === "front");
+  if (!hasNewProof) return refuse("Attach the design image (front) first.");
+  if (detail.sides === "double" && !unsent.some((p) => p.side === "back")) {
+    return refuse("This piece is double-sided: attach the back as well (APR-002).");
+  }
+  if (!canTransition("IN_DESIGN", "DESIGN_READY", "ADMIN", { hasNewProof })) return refuse(MOVED);
+  const link = newLink(deps);
+  const version = unsent[0].version;
+  const done = await deps.store.moveStatus({
+    requestId,
+    from: "IN_DESIGN",
+    to: "DESIGN_READY",
+    at: deps.now(),
+    sendProofVersion: version,
+    newTokenHash: link.tokenHash,
+    event: { actor: "ADMIN", type: "DESIGN_SENT", detail: { proofVersion: version } },
+  });
+  if (!done) return refuse(MOVED);
+  const sent = await deps.notifier.customer("DESIGN_READY", {
+    requestNumber: detail.requestNumber,
+    email: detail.email,
+    customerName: detail.customerName,
+    token: link.token,
+  });
+  return { ok: true, emailed: sent.sent, token: link.token };
+}
+
+// ── Admin: edit, notes, status ────────────────────────────────────────
+
+const BRIEF_EDITABLE: readonly DesignRequestStatus[] = ["SUBMITTED", "AWAITING_DEPOSIT", "IN_DESIGN"];
+
+export interface BriefInput {
+  /** A catalog size id, or "other". */
+  sizeChoice: string;
+  otherWidth: string;
+  otherHeight: string;
+  otherUnit: string;
+  sides: string;
+  names: string;
+  eventDate: string;
+  verseText: string;
+}
+
+/** "Edit": size, sides, names, date and wording. Not after the design was sent. */
+export async function updateBrief(deps: WorkflowDeps, requestId: string, input: BriefInput): Promise<AdminResult> {
+  if (input.sides !== "single" && input.sides !== "double") return refuse("Choose single-sided or double-sided.");
+  const names = oneLine(String(input.names ?? ""));
+  const eventDate = oneLine(String(input.eventDate ?? ""));
+  const verseText = manyLines(String(input.verseText ?? ""));
+  if (names.length > NAMES_FIELD_MAX) return refuse(`Names can be at most ${NAMES_FIELD_MAX} characters.`);
+  if (eventDate.length > EVENT_DATE_MAX) return refuse(`The date can be at most ${EVENT_DATE_MAX} characters.`);
+  if (verseText.length > VERSE_MAX) return refuse(`The wording can be at most ${VERSE_MAX} characters.`);
+
+  let catalogVariantId: string | null = null;
+  let customWidthMm: number | null = null;
+  let customHeightMm: number | null = null;
+  if (input.sizeChoice === "other") {
+    const unit: SizeUnit = input.otherUnit === "mm" ? "mm" : "in";
+    const settings = await deps.store.getSettings();
+    const checked = checkCustomSize(input.otherWidth, input.otherHeight, unit, settings);
+    if (!checked.ok) return refuse(`${SIZE_PROBLEM_TEXT[checked.problem]} The limits are ${formatLimits(settings)}.`);
+    customWidthMm = checked.size.widthMm;
+    customHeightMm = checked.size.heightMm;
+  } else {
+    const option = await deps.findSizeOption(String(input.sizeChoice ?? ""));
+    if (!option) return refuse("That size is not one of the offered sizes.");
+    catalogVariantId = option.variantId;
+  }
+  const done = await deps.store.updateBrief(
+    requestId,
+    BRIEF_EDITABLE,
+    {
+      catalogVariantId,
+      customWidthMm,
+      customHeightMm,
+      sides: input.sides,
+      names: names || null,
+      eventDate: eventDate || null,
+      verseText: verseText || null,
+    },
+    { actor: "ADMIN", type: "BRIEF_EDITED", detail: { customSize: catalogVariantId === null } }
+  );
+  return done
+    ? { ok: true }
+    : refuse("The brief can be edited only before the design is sent. Reopen the request first.");
+}
+
+export async function saveInternalNotes(deps: WorkflowDeps, requestId: string, raw: unknown): Promise<AdminResult> {
+  const notes = manyLines(typeof raw === "string" ? raw : "");
+  if (notes.length > INTERNAL_NOTES_MAX) return refuse(`Notes can be at most ${INTERNAL_NOTES_MAX} characters.`);
+  const done = await deps.store.saveInternalNotes(requestId, notes || null, {
+    actor: "ADMIN",
+    type: "NOTES_SAVED",
+  });
+  return done ? { ok: true } : refuse(NOT_FOUND);
+}
+
+function cleanReason(raw: unknown): string {
+  return oneLine(typeof raw === "string" ? raw : "").slice(0, REASON_MAX);
+}
+
+/** Decline (rights or feasibility), cancel, or reopen an approved design. */
+export async function adminMove(
+  deps: WorkflowDeps,
+  requestId: string,
+  move: "decline" | "cancel" | "reopen",
+  rawReason?: unknown
+): Promise<AdminResult> {
+  const detail = await deps.store.getRequest(requestId);
+  if (!detail) return refuse(NOT_FOUND);
+  const at = deps.now();
+  const reason = cleanReason(rawReason);
+  if (move === "reopen") {
+    if (!canTransition(detail.status, "IN_DESIGN", "ADMIN")) return refuse("Only an approved design can be reopened.");
+    const done = await deps.store.moveStatus({
+      requestId,
+      from: detail.status,
+      to: "IN_DESIGN",
+      at,
+      clearApproval: true,
+      event: { actor: "ADMIN", type: "REOPENED" },
+    });
+    return done ? { ok: true } : refuse(MOVED);
+  }
+  const to: DesignRequestStatus = move === "decline" ? "DECLINED" : "CANCELLED";
+  if (!reason) return refuse("Give a reason. The customer sees the reason for a declined request.");
+  if (!canTransition(detail.status, to, "ADMIN", { hasReason: true })) {
+    return refuse(
+      move === "decline"
+        ? "A request can be declined only before a quote is sent. Cancel it instead."
+        : "This request can no longer be cancelled here."
+    );
+  }
+  const done = await deps.store.moveStatus({
+    requestId,
+    from: detail.status,
+    to,
+    at,
+    closeReason: reason,
+    closing: { closedAt: at, linkExpiresAt: linkExpiryAfterClose(at) },
+    supersedeSentQuotes: true,
+    event: { actor: "ADMIN", type: move === "decline" ? "DECLINED" : "CANCELLED" },
+  });
+  return done ? { ok: true } : refuse(MOVED);
+}
+
+/** A stored photo, reference or proof of one request, for the signed-in admin. */
+export async function adminFile(
+  deps: Pick<WorkflowDeps, "store" | "files">,
+  requestId: string,
+  fileId: string
+): Promise<{ bytes: Uint8Array; mimeType: string; name: string } | null> {
+  const detail = await deps.store.getRequest(requestId);
+  if (!detail) return null;
+  const file = detail.files.find((f) => f.id === fileId && !f.deletedAt);
+  const proof = file ? null : detail.proofs.find((p) => p.id === fileId && !p.deletedAt);
+  const found = file
+    ? { objectKey: file.objectKey, mimeType: file.mimeType, label: file.purpose.toLowerCase() }
+    : proof
+      ? { objectKey: proof.objectKey, mimeType: proof.mimeType, label: `design-v${proof.version}-${proof.side}` }
+      : null;
+  if (!found) return null;
+  const bytes = await deps.files.read(found.objectKey);
+  if (!bytes) return null;
+  const extension = found.mimeType === "image/png" ? "png" : found.mimeType === "image/jpeg" ? "jpg" : "webp";
+  // Built from the request number and fixed words only: never from anything a customer typed.
+  return {
+    bytes,
+    mimeType: safeImageType(found.mimeType),
+    name: `${detail.requestNumber}-${found.label}-${fileId.slice(0, 8)}.${extension}`,
+  };
+}
+
+// ── Settings ─────────────────────────────────────────────
+
+export type SaveSettingsResult = { ok: true } | { ok: false; messages: string[] };
+
+export async function saveSettings(
+  deps: Pick<WorkflowDeps, "store">,
+  values: CustomOrderSettingsValues
+): Promise<SaveSettingsResult> {
+  const problems = settingsProblems(values);
+  if (problems.length > 0) return { ok: false, messages: problems.map((p) => SETTINGS_PROBLEM_TEXT[p]) };
+  await deps.store.saveSettings(values, {
+    actor: "ADMIN",
+    type: "SETTINGS_CHANGED",
+    detail: { ...values },
+  });
+  return { ok: true };
+}
+
+// ── Unpaid requests: reminder at day 7, close at day 14 (founder answer 6) ───────────
+
+export interface UnpaidSweepResult {
+  closed: number;
+  reminded: number;
+  /** Reminders that were due but could not be emailed (email is not configured). */
+  remindersSkipped: number;
+}
+
+export async function runUnpaidSweep(deps: WorkflowDeps): Promise<UnpaidSweepResult> {
+  const settings = await deps.store.getSettings();
+  const now = deps.now();
+  const result: UnpaidSweepResult = { closed: 0, reminded: 0, remindersSkipped: 0 };
+  for (const row of await deps.store.listAwaitingDeposit(200)) {
+    const facts = {
+      status: "AWAITING_DEPOSIT" as const,
+      waitingSince: row.waitingSince,
+      reminderSentAt: row.reminderSentAt,
+    };
+    if (unpaidCloseDue(facts, settings.unpaidCloseDays, now)) {
+      if (!canTransition("AWAITING_DEPOSIT", "EXPIRED", "ADMIN", { pastUnpaidLimit: true })) continue;
+      const done = await deps.store.moveStatus({
+        requestId: row.id,
+        from: "AWAITING_DEPOSIT",
+        to: "EXPIRED",
+        at: now,
+        closeReason: `No reply within ${settings.unpaidCloseDays} days`,
+        closing: { closedAt: now, linkExpiresAt: linkExpiryAfterClose(now) },
+        supersedeSentQuotes: true,
+        event: { actor: "ADMIN", type: "EXPIRED", detail: { days: settings.unpaidCloseDays } },
+      });
+      if (done) result.closed += 1;
+      continue;
+    }
+    if (unpaidReminderDue(facts, settings.unpaidReminderDays, now)) {
+      if (!deps.emailConfigured) {
+        result.remindersSkipped += 1;
+        continue;
+      }
+      // The reminder carries a fresh link; the old one ends when the new hash is stored.
+      const link = newLink(deps);
+      const marked = await deps.store.markReminderSent(row.id, link.tokenHash, now, {
+        actor: "SYSTEM",
+        type: "UNPAID_REMINDER_SENT",
+      });
+      if (!marked) continue;
+      const sent = await deps.notifier.customer("UNPAID_REMINDER", {
+        requestNumber: row.requestNumber,
+        email: row.email,
+        customerName: row.customerName,
+        token: link.token,
+      });
+      if (sent.sent) result.reminded += 1;
+      else result.remindersSkipped += 1;
+    }
+  }
+  return result;
+}
+
+// ── Retention: deleting stored files (section 9) ─────────────────────────────
+
+export interface FileDeletionResult {
+  requests: number;
+  files: number;
+  orphans: number;
+  /** Files the store refused to delete this time; they are tried again next time. */
+  failed: number;
+}
+
+async function deleteStoredFiles(
+  deps: Pick<WorkflowDeps, "store" | "files" | "now">,
+  row: ClosedRequestFiles,
+  result: FileDeletionResult
+): Promise<void> {
+  const fileIds: string[] = [];
+  const proofIds: string[] = [];
+  for (const file of row.files) {
+    if (await deps.files.remove(file.objectKey)) fileIds.push(file.id);
+    else result.failed += 1;
+  }
+  for (const proof of row.proofs) {
+    if (await deps.files.remove(proof.objectKey)) proofIds.push(proof.id);
+    else result.failed += 1;
+  }
+  if (fileIds.length + proofIds.length === 0) return;
+  await deps.store.markFilesDeleted(row.requestId, fileIds, proofIds, deps.now(), {
+    actor: "ADMIN",
+    type: "FILES_DELETED",
+    detail: { files: fileIds.length, proofs: proofIds.length },
+  });
+  result.requests += 1;
+  result.files += fileIds.length + proofIds.length;
+}
+
+/**
+ * "Delete expired files": one small batch per press. Files of requests past their retention
+ * date, and images uploaded with a form that was never sent. Rows for quotes, payments and
+ * events stay.
+ */
+export async function deleteExpiredFiles(
+  deps: Pick<WorkflowDeps, "store" | "files" | "now">,
+  batch = RETENTION_BATCH
+): Promise<FileDeletionResult> {
+  const now = deps.now();
+  const result: FileDeletionResult = { requests: 0, files: 0, orphans: 0, failed: 0 };
+  const rows = [
+    ...(await deps.store.listClosedRequestsWithFiles(
+      ["CANCELLED", "DECLINED", "EXPIRED"],
+      new Date(now.getTime() - RETENTION_DAYS_AFTER_CLOSED_WITHOUT_ORDER * DAY_MS),
+      batch
+    )),
+    ...(await deps.store.listClosedRequestsWithFiles(
+      ["DELIVERED"],
+      new Date(now.getTime() - RETENTION_DAYS_AFTER_DELIVERED * DAY_MS),
+      batch
+    )),
+  ];
+  for (const row of rows) {
+    // The rule decides, not the query: a row that is not past retention is left alone.
+    if (!isPastRetention(row.status, row.closedAt, now)) continue;
+    await deleteStoredFiles(deps, row, result);
+  }
+
+  const orphans = await deps.store.listUnclaimedUploads(
+    new Date(now.getTime() - ORPHAN_UPLOAD_HOURS * HOUR_MS),
+    batch
+  );
+  const gone: string[] = [];
+  for (const orphan of orphans) {
+    if (await deps.files.remove(orphan.objectKey)) gone.push(orphan.id);
+    else result.failed += 1;
+  }
+  result.orphans = await deps.store.markUploadsDeleted(gone, now);
+  return result;
+}
+
+/** "Delete this request's files now": only once the request is closed. */
+export async function deleteRequestFilesNow(
+  deps: Pick<WorkflowDeps, "store" | "files" | "now">,
+  requestId: string
+): Promise<{ ok: true; result: FileDeletionResult } | Refusal> {
+  const row = await deps.store.getRequestFiles(requestId);
+  if (!row) return refuse(NOT_FOUND);
+  if (!isClosedStatus(row.status)) {
+    return refuse("Files can be deleted once the request is closed. Cancel the request first.");
+  }
+  const result: FileDeletionResult = { requests: 0, files: 0, orphans: 0, failed: 0 };
+  await deleteStoredFiles(deps, row, result);
+  return { ok: true, result };
+}

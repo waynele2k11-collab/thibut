@@ -1,0 +1,288 @@
+/**
+ * Ports for the part of custom orders that comes after the form: the admin queue, quotes,
+ * proofs, the customer's private link, settings and retention (docs/CUSTOM_ORDER_PLAN.md,
+ * sections 5 to 7 and 9). The use cases in workflow.ts depend on these interfaces only, so
+ * tests run them against tests/helpers/custom-order-workflow-fakes.ts and the database code
+ * stays in workflow-store.ts.
+ */
+import type { QuoteLine } from "./quote";
+import type { CustomOrderSettingsValues } from "./settings";
+import type { DesignRequestStatus, RequestTier } from "./status";
+
+export type QuoteStatus = "DRAFT" | "SENT" | "ACCEPTED" | "SUPERSEDED";
+export type ProofSide = "front" | "back";
+
+export interface RequestSummary {
+  id: string;
+  requestNumber: string;
+  tier: RequestTier;
+  status: DesignRequestStatus;
+  customerName: string | null;
+  email: string;
+  /** The catalog size's name, or null for a custom size. */
+  sizeLabel: string | null;
+  customWidthMm: number | null;
+  customHeightMm: number | null;
+  createdAt: Date;
+}
+
+export interface RequestFileRow {
+  id: string;
+  purpose: "PHOTO" | "REFERENCE";
+  objectKey: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  deletedAt: Date | null;
+}
+
+export interface RequestReferenceRow {
+  kind: "CATALOG_DESIGN" | "UPLOAD";
+  position: number;
+  design: { slug: string; title: string } | null;
+  fileId: string | null;
+}
+
+export interface QuoteRow {
+  id: string;
+  version: number;
+  lines: QuoteLine[];
+  totalMinor: bigint;
+  status: QuoteStatus;
+  sentAt: Date | null;
+  acceptedAt: Date | null;
+}
+
+export interface ProofRow {
+  id: string;
+  version: number;
+  side: ProofSide;
+  objectKey: string;
+  mimeType: string;
+  sentAt: Date | null;
+  deletedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface ChangeRow {
+  id: string;
+  proofId: string;
+  comment: string;
+  status: string;
+  createdAt: Date;
+}
+
+export interface EventRow {
+  actor: string;
+  type: string;
+  detail: Record<string, unknown> | null;
+  createdAt: Date;
+}
+
+export interface RequestDetail extends RequestSummary {
+  phone: string | null;
+  division: string;
+  occasion: string | null;
+  catalogVariantId: string | null;
+  sides: "single" | "double";
+  names: string | null;
+  eventDate: string | null;
+  verseText: string | null;
+  language: string;
+  notes: string | null;
+  internalNotes: string | null;
+  closeReason: string | null;
+  linkTokenHash: string;
+  linkExpiresAt: Date | null;
+  acceptedQuoteId: string | null;
+  approvedProofId: string | null;
+  approvedAt: Date | null;
+  reminderSentAt: Date | null;
+  closedAt: Date | null;
+  /** The double-sided multiplier of the request's product, in basis points (16000 = 1.6x). */
+  doubleSidedMultiplierBps: number | null;
+  /** The catalog price of the chosen size, when a catalog size was chosen. */
+  catalogBaseMinor: bigint | null;
+  /** Deposits already paid. Always zero until payments exist (Phase 1b). */
+  paidDepositsMinor: bigint;
+  files: RequestFileRow[];
+  references: RequestReferenceRow[];
+  quotes: QuoteRow[];
+  proofs: ProofRow[];
+  changes: ChangeRow[];
+  events: EventRow[];
+}
+
+/** Written with every change. Counts, ids and choices only: no customer text, no token. */
+export interface NewEvent {
+  actor: "ADMIN" | "CUSTOMER" | "SYSTEM";
+  type: string;
+  detail?: Record<string, string | number | boolean | null>;
+}
+
+export interface BriefPatch {
+  catalogVariantId: string | null;
+  customWidthMm: number | null;
+  customHeightMm: number | null;
+  sides: "single" | "double";
+  names: string | null;
+  eventDate: string | null;
+  verseText: string | null;
+}
+
+/** A status move. `from` is repeated inside the write, so only one of two attempts wins. */
+export interface StatusMove {
+  requestId: string;
+  from: DesignRequestStatus;
+  to: DesignRequestStatus;
+  at: Date;
+  event: NewEvent;
+  /** Replaces the link hash, ending the old link. */
+  newTokenHash?: string;
+  closeReason?: string | null;
+  /** Set when the request closes: closedAt and the link's end. */
+  closing?: { closedAt: Date; linkExpiresAt: Date };
+  /** Quote to mark SENT (earlier SENT quotes become SUPERSEDED). */
+  sendQuoteId?: string;
+  /** Quote to mark ACCEPTED and record on the request (the earlier accepted one is superseded). */
+  acceptQuoteId?: string;
+  /** Marks SENT quotes of this request SUPERSEDED (withdraw). */
+  supersedeSentQuotes?: boolean;
+  /** Proof version to mark sent; open changes become DONE. */
+  sendProofVersion?: number;
+  /** Records the approval (APR-004). */
+  approval?: { proofId: string; byEmail: string };
+  /** Clears a recorded approval (APR-006). */
+  clearApproval?: boolean;
+  /** A change request written with the move. */
+  change?: { proofId: string; comment: string };
+}
+
+export interface ClosedRequestFiles {
+  requestId: string;
+  status: DesignRequestStatus;
+  closedAt: Date | null;
+  files: Array<{ id: string; objectKey: string }>;
+  proofs: Array<{ id: string; objectKey: string }>;
+}
+
+export interface AwaitingDepositRow {
+  id: string;
+  requestNumber: string;
+  email: string;
+  customerName: string | null;
+  /** When the current quote was sent. */
+  waitingSince: Date | null;
+  reminderSentAt: Date | null;
+}
+
+export interface CustomOrderWorkflowStore {
+  getSettings(): Promise<CustomOrderSettingsValues>;
+  /** Saves the single settings row and writes one event (no request attached). */
+  saveSettings(values: CustomOrderSettingsValues, event: NewEvent): Promise<void>;
+
+  listRequests(filter: {
+    status: DesignRequestStatus | null;
+    page: number;
+    pageSize: number;
+  }): Promise<{ rows: RequestSummary[]; total: number }>;
+  getRequest(id: string): Promise<RequestDetail | null>;
+  /** Looked up by the SHA-256 hash of the link token. */
+  findRequestByTokenHash(tokenHash: string): Promise<RequestDetail | null>;
+
+  /** Only while the request is in one of `allowed`. False when it was not (nothing written). */
+  updateBrief(
+    requestId: string,
+    allowed: readonly DesignRequestStatus[],
+    patch: BriefPatch,
+    event: NewEvent
+  ): Promise<boolean>;
+  saveInternalNotes(requestId: string, notes: string | null, event: NewEvent): Promise<boolean>;
+
+  /**
+   * Writes the working quote: updates the newest version while it is still a DRAFT, otherwise
+   * adds the next version. A sent quote is never rewritten.
+   */
+  saveDraftQuote(
+    requestId: string,
+    lines: QuoteLine[],
+    totalMinor: bigint,
+    event: NewEvent
+  ): Promise<{ id: string; version: number }>;
+
+  /** One atomic step. False when the request was no longer in `move.from`. */
+  moveStatus(move: StatusMove): Promise<boolean>;
+  /**
+   * The same extras as a move (send or accept a quote, new link) without a status change.
+   * Still checks the request is in `expected`. False when it was not.
+   */
+  touchRequest(
+    requestId: string,
+    expected: DesignRequestStatus,
+    extras: Pick<StatusMove, "newTokenHash" | "sendQuoteId" | "acceptQuoteId" | "supersedeSentQuotes">,
+    at: Date,
+    event: NewEvent
+  ): Promise<boolean>;
+
+  /**
+   * Adds a proof image. It joins the newest version when that version is unsent and has no
+   * image for this side yet; otherwise it starts the next version.
+   */
+  addProof(
+    requestId: string,
+    proof: { side: ProofSide; objectKey: string; mimeType: string; sha256: string },
+    event: NewEvent
+  ): Promise<{ id: string; version: number }>;
+  /** Removes a proof that was never sent. Returns its storage address, or null. */
+  removeUnsentProof(requestId: string, proofId: string, event: NewEvent): Promise<string | null>;
+
+  /** Requests in `statuses`, closed before `closedBefore`, that still hold stored files. */
+  listClosedRequestsWithFiles(
+    statuses: readonly DesignRequestStatus[],
+    closedBefore: Date,
+    limit: number
+  ): Promise<ClosedRequestFiles[]>;
+  /** The stored files of one request, whatever its age. */
+  getRequestFiles(requestId: string): Promise<ClosedRequestFiles | null>;
+  markFilesDeleted(
+    requestId: string,
+    fileIds: readonly string[],
+    proofIds: readonly string[],
+    at: Date,
+    event: NewEvent
+  ): Promise<void>;
+
+  listAwaitingDeposit(limit: number): Promise<AwaitingDepositRow[]>;
+  /** Marks the reminder as sent and replaces the link hash. False when no longer waiting. */
+  markReminderSent(requestId: string, newTokenHash: string, at: Date, event: NewEvent): Promise<boolean>;
+
+  /** From part 1: images uploaded with a form that was never sent. */
+  listUnclaimedUploads(before: Date, limit: number): Promise<Array<{ id: string; objectKey: string }>>;
+  markUploadsDeleted(ids: readonly string[], at: Date): Promise<number>;
+}
+
+/** Reading and deleting private stored files. Never returns a public address. */
+export interface PrivateFileStore {
+  read(objectKey: string): Promise<Uint8Array | null>;
+  /** True when the file is gone (deleted now, or already absent). */
+  remove(objectKey: string): Promise<boolean>;
+}
+
+export type CustomerEmailKind = "QUOTE_READY" | "DESIGN_READY" | "CHANGE_RECEIVED" | "UNPAID_REMINDER";
+export type FounderEmailKind = "CHANGE_REQUESTED" | "DESIGN_APPROVED" | "QUOTE_ACCEPTED";
+
+export interface CustomerNotice {
+  requestNumber: string;
+  email: string;
+  customerName: string | null;
+  /** The private link token: goes into the email and nowhere else. */
+  token: string;
+}
+
+export interface WorkflowNotifier {
+  /** Must never throw. `sent` is false when email is not configured or the send failed. */
+  customer(kind: CustomerEmailKind, notice: CustomerNotice): Promise<{ sent: boolean }>;
+  /** To the founder's address, when one is set. Carries the request number only. */
+  founder(kind: FounderEmailKind, requestNumber: string): Promise<{ sent: boolean }>;
+}

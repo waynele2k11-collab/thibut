@@ -156,6 +156,7 @@ CREATE TABLE "DesignProof" (
     "sha256" TEXT NOT NULL,
     "imageKind" TEXT NOT NULL DEFAULT 'CONCEPT_RENDER',
     "sentAt" TIMESTAMP(3),
+    "deletedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "DesignProof_pkey" PRIMARY KEY ("id")

@@ -646,3 +646,49 @@ If storage or the server secret is missing, the form still works without photos 
 - Run migration 0005 and the keepsake seed on the database (not run by the agent).
 
 Not part of this work, but found on the way: `src/lib/print-generator.tsx:690` stores with `access: "public"`, which a private store refuses. It needs its own decision.
+
+## As built: Phase 1a part 2 (CO-04, CO-05, CO-06)
+
+What exists after this part, and where it differs from the sections above.
+
+**Admin (`/adm/admin/custom-orders`)**: ninth sidebar item. Queue, newest first, with a status
+filter and pages of 25. Request page: brief, contact, photos, references (our designs link to
+the design; uploaded ones are labelled "Inspiration only"), Edit, quote versions, design
+images, changes asked for, private notes, status and link, activity. Settings page. Every page,
+action and route checks the admin session first.
+
+**Customer link (`/r/<token>`)**: summary, quote with lines, Accept quote, design status and
+order status, latest concept preview, Approve design, Request a change. Wrong, expired and
+malformed tokens, and a connection over the rate limit, all get the same not-found page.
+
+**Differences from the plan**
+
+1. `DesignProof.deletedAt` was added to the schema and to migration 0005 (edited in place; the
+   migration had never been applied). Retention deletes the stored image and marks the row,
+   so the record of what was approved stays.
+2. Deposits in this phase. "Active" means the switch is on and the payment key is present.
+   Active: the customer cannot accept a first quote or ask for a change; the page says
+   "Payment is being set up; we will email you." and shows the amounts. Not active (switch
+   off, or no payment key): the customer accepts and asks for changes without paying. A
+   revised quote is accepted without payment in both cases. Approving is always free.
+3. Design images are uploaded through a route handler, not a server action (server actions
+   are limited to 1 MB), with the same 4 MB limit and checks as customer uploads.
+4. The link token is replaced each time a quote or design is sent, on "Make a new private
+   link", and with the reminder. When no email goes out, the new link is shown once to the
+   admin on the request page (carried in a sealed five-minute cookie, never in an address).
+5. The day-7 reminder needs email: without it the reminder is counted as skipped and the
+   link is left alone. Closing at day 14 works either way.
+6. Edit windows: the brief until the design is sent; the quote until approval; decline only
+   before a quote is sent; cancel any time before payment; reopen only from approved.
+7. "Delete this request's files now" works only on a closed request.
+8. The confirmation page shows the private link only when no email carried it.
+9. Design and Prepare Films open the Admin Studio and the keepsake editor with
+   `?request=<id>`; neither tool reads it yet.
+
+**Not built in this part**: deposit and balance payment, refunds, the payments list, a tier
+filter and "needs attention" count on the queue, Personalized templates, any scheduled job
+(reminders, closing and file deletion run from the two buttons on the queue page).
+
+**Set-up**: apply migration 0005; run the keepsake seed (it holds the sizes the form offers); set
+`CUSTOM_ORDERS_NOTIFY_EMAIL` (optional) beside `RESEND_API_KEY`; open Custom Orders, Settings
+and save once.

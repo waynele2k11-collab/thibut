@@ -31,8 +31,9 @@ export default async function CustomRequestReceivedPage() {
   const receipt = key
     ? openReceipt(cookieStore.get(RECEIPT_COOKIE)?.value, key, new Date())
     : null;
+  // The link is shown on screen only when no email could carry it.
   const linkPath = receipt ? customerLinkPath(receipt.token) : null;
-  const origin = receipt ? await siteOrigin() : "";
+  const origin = receipt && !receipt.emailed ? await siteOrigin() : "";
 
   return (
     <main className="min-h-screen bg-background text-on-background">
@@ -58,24 +59,31 @@ export default async function CustomRequestReceivedPage() {
             <p className="font-headline-md text-headline-md text-primary mb-6">
               {receipt.requestNumber}
             </p>
-            <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">
-              Your private link
-            </p>
-            <p className="font-body-md text-body-md text-on-surface break-all mb-4">
-              <Link href={linkPath} className="underline underline-offset-4 hover:text-secondary">
-                {origin}
-                {linkPath}
-              </Link>
-            </p>
-            <p className="font-body-md text-body-md text-on-surface-variant mb-2">
-              Save this link now: it is shown here once. It opens your quote, your design
-              and the status of your order, so please do not share or forward it.
-            </p>
-            <p className="font-body-md text-body-md text-on-surface-variant">
-              {receipt.emailed
-                ? "We have also sent the link to your email address."
-                : "We will write to the email address you gave when your quote is ready."}
-            </p>
+            {receipt.emailed ? (
+              <p className="font-body-md text-body-md text-on-surface-variant">
+                We have sent a private link to your email address. It opens your quote, your
+                design and the status of your order, so please do not share or forward it.
+              </p>
+            ) : (
+              <>
+                <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">
+                  Your private link
+                </p>
+                <p className="font-body-md text-body-md text-on-surface break-all mb-4">
+                  <Link href={linkPath} className="underline underline-offset-4 hover:text-secondary">
+                    {origin}
+                    {linkPath}
+                  </Link>
+                </p>
+                <p className="font-body-md text-body-md text-on-surface-variant mb-2">
+                  Save this link now: it is shown here once. It opens your quote, your design
+                  and the status of your order, so please do not share or forward it.
+                </p>
+                <p className="font-body-md text-body-md text-on-surface-variant">
+                  We will write to the email address you gave when your quote is ready.
+                </p>
+              </>
+            )}
           </Card>
         ) : (
           <Card className="p-6 md:p-8 text-center">
