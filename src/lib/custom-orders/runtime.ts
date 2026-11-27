@@ -5,13 +5,21 @@ import "server-only";
  */
 import crypto from "node:crypto";
 import { UploadService } from "@/lib/services/UploadService";
-import { customOrderEmailConfigured, customOrderNotifier } from "./emails";
+import {
+  deriveAdminLinkKey,
+  deriveAdminNoticeKey,
+  openAdminNotice,
+  sealAdminNotice,
+} from "./admin-notice";
+import { looksLikeRealStripeKey, usableServerSecret } from "./config-checks";
+import { customOrderEmailConfigured, customOrderEmailProblem, customOrderNotifier } from "./emails";
 import type { PrivateImageStorage, StoreImageResult } from "./ports";
 import { privateFileStore } from "./private-files";
 import { prismaCustomRequestStore } from "./request-store";
 import type { SubmitRequestDeps } from "./submit-request";
 import type { UploadFileDeps } from "./upload-file";
-import type { WorkflowDeps } from "./workflow";
+import { MAX_STORED_IMAGE_BYTES, MAX_UPLOAD_DIMENSION } from "./upload-rules";
+import { sweepOrphanUploads, type WorkflowDeps } from "./workflow";
 import { prismaWorkflowStore } from "./workflow-store";
 import {
   deriveReceiptKey,
@@ -33,11 +41,29 @@ let devFallbackSecret: string | null = null;
  * missing secret means tickets cannot be sealed, and uploads are reported as unavailable.
  */
 function serverSecret(): string | null {
-  const configured = process.env.ANON_SESSION_SECRET?.trim() ?? "";
-  if (configured.length >= 32) return configured;
+  // A value copied from an example file is known to everyone: it counts as missing.
+  const configured = usableServerSecret(process.env.ANON_SESSION_SECRET);
+  if (configured) return configured;
   if (process.env.NODE_ENV === "production") return null;
   if (!devFallbackSecret) devFallbackSecret = crypto.randomBytes(32).toString("hex");
   return devFallbackSecret;
+}
+
+/**
+ * A keyed hash of a visitor's network address, for the per-address caps counted in the
+ * database. The address itself is never stored. Null when no server secret is available.
+ */
+export function clientHashFor(clientIp: string): string | null {
+  const secret = serverSecret();
+  if (!secret || !clientIp) return null;
+  const key = crypto.hkdfSync(
+    "sha256",
+    Buffer.from(secret, "utf8"),
+    Buffer.from("thibut-custom-orders", "utf8"),
+    Buffer.from("client-address", "utf8"),
+    32
+  );
+  return crypto.createHmac("sha256", Buffer.from(key)).update(clientIp).digest("hex").slice(0, 40);
 }
 
 export function uploadTicketKey(): Uint8Array | null {
@@ -50,6 +76,25 @@ export function receiptKey(): Uint8Array | null {
   return secret ? deriveReceiptKey(secret) : null;
 }
 
+/** Seals the customer link the admin is shown once. A key of its own, not the receipt's. */
+export function adminLinkKey(): Uint8Array | null {
+  const secret = serverSecret();
+  return secret ? deriveAdminLinkKey(secret) : null;
+}
+
+/** The value for `?notice=` or `?error=` on an admin page, or "" when it cannot be signed. */
+export function signAdminNotice(kind: "notice" | "error", path: string, message: string): string {
+  const secret = serverSecret();
+  return secret ? sealAdminNotice({ kind, path, message }, deriveAdminNoticeKey(secret), new Date()) : "";
+}
+
+/** The sentence to show, or null: only one this server signed for this page in the last minutes. */
+export function readAdminNotice(kind: "notice" | "error", path: string, value: unknown): string | null {
+  const secret = serverSecret();
+  if (!secret) return null;
+  return openAdminNotice(value, { kind, path }, deriveAdminNoticeKey(secret), new Date());
+}
+
 function blobConfigured(): boolean {
   return Boolean(
     process.env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.VERCEL_BLOB_READ_WRITE_TOKEN?.trim()
@@ -58,7 +103,11 @@ function blobConfigured(): boolean {
 
 /** Private storage through the service the rest of the site uses (never a public address). */
 async function storeIn(folder: string, bytes: Uint8Array): Promise<StoreImageResult> {
-    const stored = await UploadService.uploadImage(bytes, "upload", folder);
+    // Refused before decoding when over about 40 megapixels; the re-written image is capped too.
+    const stored = await UploadService.uploadImage(bytes, "upload", folder, {
+      maxBytes: MAX_STORED_IMAGE_BYTES,
+      maxDimension: MAX_UPLOAD_DIMENSION,
+    });
     if (
       !stored.success ||
       !stored.objectKey ||
@@ -101,8 +150,7 @@ export const privateImageStorage: PrivateImageStorage = {
  * falls back to). Deposits apply only then; see `depositsActive` in settings.ts.
  */
 export function paymentsConfigured(): boolean {
-  const key = process.env.STRIPE_SECRET_KEY?.trim() ?? "";
-  return key.length > 0 && key !== "sk_test_placeholder" && !key.includes("placeholder");
+  return looksLikeRealStripeKey(process.env.STRIPE_SECRET_KEY);
 }
 
 /** Everything the admin pages, the customer link and the retention buttons need. */
@@ -114,6 +162,7 @@ export function workflowDeps(): WorkflowDeps {
     now: () => new Date(),
     paymentsConfigured: paymentsConfigured(),
     emailConfigured: customOrderEmailConfigured(),
+    emailProblem: customOrderEmailProblem(),
     storeProof: (bytes) => storeIn(PROOF_FOLDER, bytes),
     findSizeOption: (variantId) => prismaCustomRequestStore.findCustomSizeOption(variantId),
   };
@@ -134,6 +183,8 @@ export function uploadFileDeps(): UploadFileDeps {
     storage: privateImageStorage,
     now: () => new Date(),
     ticketKey: uploadTicketKey(),
+    // A small, bounded clean-up of abandoned images rides along with each accepted upload.
+    afterAccepted: () => sweepOrphanUploads(workflowDeps()),
   };
 }
 

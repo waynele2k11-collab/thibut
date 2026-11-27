@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { sanitizeReportedUri } from "@/lib/security/csp-report-uri";
 import {
   enforceDistributedRateLimit,
   getClientIpFromHeaders,
@@ -14,17 +15,6 @@ const ALLOWED_CONTENT_TYPES = new Set([
   "application/csp-report",
   "application/reports+json",
   "application/json",
-]);
-
-const CSP_KEYWORDS = new Set([
-  "inline",
-  "eval",
-  "self",
-  "blob",
-  "data",
-  "wasm-eval",
-  "trusted-types-sink",
-  "none",
 ]);
 
 const LegacyCspReportInnerSchema = z.object({
@@ -78,24 +68,6 @@ interface SanitizedCspSummary {
   disposition: string;
   sourceFile?: string;
   lineNumber?: number;
-}
-
-function sanitizeReportedUri(rawUri: string | undefined): string {
-  if (!rawUri) return "";
-  const trimmed = rawUri.trim();
-  if (!trimmed) return "";
-
-  const lower = trimmed.toLowerCase();
-  if (CSP_KEYWORDS.has(lower)) {
-    return lower;
-  }
-
-  try {
-    const parsed = new URL(trimmed);
-    return `${parsed.origin}${parsed.pathname}`.slice(0, 512);
-  } catch {
-    return (trimmed.split(/[?#]/)[0] ?? "").slice(0, 512);
-  }
 }
 
 function summarizeReport(

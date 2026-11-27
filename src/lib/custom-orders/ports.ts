@@ -63,6 +63,10 @@ export interface NewRequestRecord {
   /** The time of the write, used to mark the upload records as claimed. */
   createdAt: Date;
   linkTokenHash: string;
+  /** A keyed hash of the sender's network address, or null when none could be made. */
+  clientHash: string | null;
+  /** Set when the request is held for review (site-wide volume was above the threshold). */
+  heldAt: Date | null;
   files: NewRequestFile[];
   references: NewRequestReference[];
   /** Written with the request. Holds counts and choices only: no customer text, no token. */
@@ -87,30 +91,79 @@ export interface CustomRequestStore {
   findPublicDesignsBySlugs(slugs: readonly string[]): Promise<PublicDesignRef[]>;
   /** Designs offered in the form's reference picker, newest first. */
   listReferenceDesigns(limit: number): Promise<PublicDesignRef[]>;
-  /** Requests for this email that are still open (before the balance is paid). */
-  countOpenRequestsForEmail(email: string): Promise<number>;
+  /** Requests created for this email since `since`. */
+  countRecentRequestsForEmail(email: string, since: Date): Promise<number>;
+  /** Requests created since `since`, by anyone. */
+  countRequestsSince(since: Date): Promise<number>;
+  /** Requests created since `since` from one network address (by its keyed hash). */
+  countRequestsForClientSince(clientHash: string, since: Date): Promise<number>;
   /**
    * One atomic write: the request, its files, its references and its first event; the files'
    * upload records are marked as claimed in the same transaction.
    */
   createRequest(record: NewRequestRecord): Promise<CreateRequestResult>;
-  /** How many images this upload session has stored so far. */
-  countSessionUploads(sessionId: string): Promise<number>;
-  /** Written as soon as an image is stored, so an abandoned form's images can be found later. */
-  recordPendingUpload(upload: PendingUpload): Promise<void>;
+  /**
+   * Step 1 of an upload: a record is written BEFORE anything is counted or stored, so that
+   * parallel uploads all see each other when the caps are checked (count after write).
+   * Returns the record's id.
+   */
+  reserveUpload(upload: PendingUpload): Promise<string>;
+  /** Step 2: what has been used, this reservation included. */
+  uploadUsage(query: UploadUsageQuery): Promise<UploadUsage>;
+  /** Step 3 when the image was stored: the record gets the real storage address and size. */
+  completeUpload(id: string, stored: { objectKey: string; sizeBytes: number }): Promise<boolean>;
+  /** Step 3 when the upload was refused or failed: the record is removed and counts for nothing. */
+  discardUpload(id: string): Promise<void>;
+  /**
+   * Records a stored object that no row points at (a write failed after the file was stored),
+   * so the clean-up finds and deletes it. Never counts toward a cap.
+   */
+  trackOrphan(objectKey: string): Promise<void>;
+  /** Images and megabytes accepted since `since`, for the admin's notice. */
+  uploadTotalsSince(since: Date): Promise<{ count: number; bytes: number }>;
   /** Uploads no request claimed, created before `before`, not yet deleted. Oldest first. */
   listUnclaimedUploads(before: Date, limit: number): Promise<UnclaimedUpload[]>;
+  /** How many such uploads there are (for the "remaining" count). */
+  countUnclaimedUploads(before: Date): Promise<number>;
   /** Marks upload records as deleted once their stored files are gone. */
   markUploadsDeleted(ids: readonly string[], at: Date): Promise<number>;
+  /** Counts a failed delete, so the same records do not block the head of the queue. */
+  noteUploadDeleteFailed(ids: readonly string[]): Promise<void>;
+}
+
+export interface UploadUsageQuery {
+  sessionId: string;
+  purpose: UploadPurpose;
+  clientHash: string | null;
+  /** Start of the 24-hour window for the site-wide caps. */
+  daySince: Date;
+  /** Start of the one-hour window for the per-address cap. */
+  hourSince: Date;
+}
+
+export interface UploadUsage {
+  /** Site-wide, in the day window. */
+  dayCount: number;
+  dayBytes: number;
+  /** This visit to the form, all purposes. */
+  sessionCount: number;
+  /** This visit to the form, this purpose. */
+  sessionPurposeCount: number;
+  /** Different form visits that uploaded from this address in the hour window. */
+  addressSessions: number;
 }
 
 export interface PendingUpload {
   sessionId: string;
-  objectKey: string;
   purpose: UploadPurpose;
+  /** The size of what was sent; replaced by the stored size when the upload completes. */
   sizeBytes: number;
+  clientHash: string | null;
   createdAt: Date;
 }
+
+/** A reserved upload that has no stored file yet carries this in place of a storage address. */
+export const PENDING_OBJECT_PREFIX = "pending:";
 
 export interface UnclaimedUpload {
   id: string;
@@ -143,8 +196,11 @@ export interface RequestReceivedNotice {
   requestNumber: string;
   email: string;
   customerName: string;
-  /** The private link token: goes into the customer's email and nowhere else. */
-  token: string;
+  /**
+   * The private link token: goes into the customer's email and nowhere else. Null for a
+   * request held for review: the customer is not emailed until the admin releases it.
+   */
+  token: string | null;
   notifyFounder: boolean;
 }
 

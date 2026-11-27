@@ -6,6 +6,7 @@ import "server-only";
  * exact tables and columns this file relies on are visible in one place and are pinned against
  * prisma/schema.prisma and the 0005 migration by tests/custom-orders-schema.test.ts.
  */
+import crypto from "node:crypto";
 import prisma from "@/lib/prisma";
 import { RESIN_KEEPSAKE_PRODUCT_SLUG } from "@/lib/catalog/divisions";
 import type {
@@ -15,10 +16,13 @@ import type {
   NewRequestRecord,
   PendingUpload,
   PublicDesignRef,
-  UnclaimedUpload,
+} from "./ports";
+import {
+  PENDING_OBJECT_PREFIX,
+  type UploadUsage,
+  type UploadUsageQuery,
 } from "./ports";
 import { DEFAULT_CUSTOM_ORDER_SETTINGS, type CustomOrderSettingsValues } from "./settings";
-import { OPEN_REQUEST_STATUSES } from "./status";
 
 const SETTINGS_ROW_ID = 1;
 
@@ -34,6 +38,12 @@ const SETTINGS_SELECT = {
   unpaidReminderDays: true,
   unpaidCloseDays: true,
   notifyFounder: true,
+  maxUploadsPerDay: true,
+  maxUploadMbPerDay: true,
+  maxUploadSessionsPerHour: true,
+  maxUploadsPerSession: true,
+  reviewHoldPerDay: true,
+  emergencyStopPerDay: true,
 } as const;
 
 const PUBLIC_DESIGN_WHERE = {
@@ -67,6 +77,15 @@ interface CountResult {
 }
 
 type RequestCreateArgs = Parameters<CustomOrdersDb["designRequest"]["create"]>[0];
+/** Filters this file uses on the upload records. */
+interface UploadWhere {
+  sessionId?: string;
+  purpose?: string;
+  clientHash?: string;
+  claimedAt?: null;
+  deletedAt?: null;
+  createdAt?: { gte?: Date; lt?: Date };
+}
 type UploadClaimArgs = {
   where: { objectKey: { in: string[] }; claimedAt: null };
   data: { claimedAt: Date };
@@ -76,26 +95,38 @@ interface CustomOrdersDb {
   /** The array form: every statement commits, or none does. */
   $transaction<A, B>(operations: [PromiseLike<A>, PromiseLike<B>]): Promise<[A, B]>;
   designRequestUpload: {
-    count(args: { where: { sessionId: string } }): Promise<number>;
+    count(args: { where: UploadWhere }): Promise<number>;
+    aggregate(args: {
+      where: UploadWhere;
+      _sum: { sizeBytes: true };
+    }): Promise<{ _sum: { sizeBytes: number | null } }>;
     create(args: {
       data: {
+        id?: string;
         sessionId: string;
         objectKey: string;
         purpose: string;
         sizeBytes: number;
+        clientHash?: string | null;
         createdAt: Date;
       };
       select: { id: true };
     }): Promise<{ id: string }>;
     findMany(args: {
-      where: { claimedAt: null; deletedAt: null; createdAt: { lt: Date } };
-      orderBy: { createdAt: "asc" };
-      take: number;
-      select: { id: true; objectKey: true; createdAt: true };
-    }): Promise<UnclaimedUpload[]>;
+      where: UploadWhere;
+      orderBy?: Array<{ deleteTries: "asc" } | { createdAt: "asc" }>;
+      take?: number;
+      distinct?: ["sessionId"];
+      select: { id: true; objectKey?: true; createdAt?: true; sessionId?: true };
+    }): Promise<Array<{ id: string; objectKey: string; createdAt: Date; sessionId: string }>>;
     updateMany(
-      args: UploadClaimArgs | { where: { id: { in: string[] }; deletedAt: null }; data: { deletedAt: Date } }
+      args:
+        | UploadClaimArgs
+        | { where: { id: { in: string[] }; deletedAt: null }; data: { deletedAt: Date } }
+        | { where: { id: { in: string[] } }; data: { deleteTries: { increment: number } } }
+        | { where: { id: string; claimedAt: null; deletedAt: null }; data: { objectKey: string; sizeBytes: number } }
     ): PromiseLike<CountResult> & Promise<CountResult>;
+    deleteMany(args: { where: { id: string; claimedAt: null } }): Promise<CountResult>;
   };
   customOrderSettings: {
     findUnique(args: {
@@ -124,7 +155,7 @@ interface CustomOrdersDb {
   };
   designRequest: {
     count(args: {
-      where: { email: string; status: { in: string[] } };
+      where: { email?: string; clientHash?: string; createdAt: { gte: Date } };
     }): Promise<number>;
     create(args: {
       data: {
@@ -150,6 +181,8 @@ interface CustomOrdersDb {
         consentPhotoAt: Date;
         consentTermsAt: Date;
         linkTokenHash: string;
+        clientHash: string | null;
+        heldAt: Date | null;
         files: {
           create: Array<{
             id: string;
@@ -251,10 +284,16 @@ export const prismaCustomRequestStore: CustomRequestStore = {
     return rows.map(toDesignRef);
   },
 
-  async countOpenRequestsForEmail(email) {
-    return db().designRequest.count({
-      where: { email, status: { in: [...OPEN_REQUEST_STATUSES] } },
-    });
+  async countRecentRequestsForEmail(email, since) {
+    return db().designRequest.count({ where: { email, createdAt: { gte: since } } });
+  },
+
+  async countRequestsSince(since) {
+    return db().designRequest.count({ where: { createdAt: { gte: since } } });
+  },
+
+  async countRequestsForClientSince(clientHash, since) {
+    return db().designRequest.count({ where: { clientHash, createdAt: { gte: since } } });
   },
 
   async createRequest(record: NewRequestRecord): Promise<CreateRequestResult> {
@@ -282,6 +321,8 @@ export const prismaCustomRequestStore: CustomRequestStore = {
           consentPhotoAt: record.consentAt,
           consentTermsAt: record.consentAt,
           linkTokenHash: record.linkTokenHash,
+          clientHash: record.clientHash,
+          heldAt: record.heldAt,
           files: {
             create: record.files.map((file) => ({
               id: file.id,
@@ -334,29 +375,105 @@ export const prismaCustomRequestStore: CustomRequestStore = {
     }
   },
 
-  async countSessionUploads(sessionId) {
-    return db().designRequestUpload.count({ where: { sessionId } });
-  },
-
-  async recordPendingUpload(upload: PendingUpload) {
+  async reserveUpload(upload: PendingUpload) {
+    const id = crypto.randomUUID();
     await db().designRequestUpload.create({
       data: {
+        id,
         sessionId: upload.sessionId,
-        objectKey: upload.objectKey,
+        // No file is stored yet. The placeholder is unique, as the column requires.
+        objectKey: `${PENDING_OBJECT_PREFIX}${id}`,
         purpose: upload.purpose,
         sizeBytes: upload.sizeBytes,
+        clientHash: upload.clientHash,
         createdAt: upload.createdAt,
+      },
+      select: { id: true },
+    });
+    return id;
+  },
+
+  async uploadUsage(query: UploadUsageQuery): Promise<UploadUsage> {
+    const day = { createdAt: { gte: query.daySince } };
+    const [dayCount, daySum, sessionCount, sessionPurposeCount, sessions] = await Promise.all([
+      db().designRequestUpload.count({ where: day }),
+      db().designRequestUpload.aggregate({ where: day, _sum: { sizeBytes: true } }),
+      db().designRequestUpload.count({ where: { sessionId: query.sessionId } }),
+      db().designRequestUpload.count({ where: { sessionId: query.sessionId, purpose: query.purpose } }),
+      query.clientHash
+        ? db().designRequestUpload.findMany({
+            where: { clientHash: query.clientHash, createdAt: { gte: query.hourSince } },
+            distinct: ["sessionId"],
+            select: { id: true, sessionId: true },
+            take: 200,
+          })
+        : Promise.resolve([]),
+    ]);
+    return {
+      dayCount,
+      dayBytes: daySum._sum.sizeBytes ?? 0,
+      sessionCount,
+      sessionPurposeCount,
+      addressSessions: sessions.length,
+    };
+  },
+
+  async completeUpload(id, stored) {
+    const updated = await db().designRequestUpload.updateMany({
+      where: { id, claimedAt: null, deletedAt: null },
+      data: { objectKey: stored.objectKey, sizeBytes: stored.sizeBytes },
+    });
+    return updated.count === 1;
+  },
+
+  async discardUpload(id) {
+    await db().designRequestUpload.deleteMany({ where: { id, claimedAt: null } });
+  },
+
+  async trackOrphan(objectKey) {
+    await db().designRequestUpload.create({
+      data: {
+        sessionId: "orphan",
+        objectKey,
+        purpose: "ORPHAN",
+        sizeBytes: 0,
+        // Dated at the epoch: due for clean-up at once, and outside every cap's window.
+        createdAt: new Date(0),
       },
       select: { id: true },
     });
   },
 
+  async uploadTotalsSince(since) {
+    const where = { createdAt: { gte: since } };
+    const [count, sum] = await Promise.all([
+      db().designRequestUpload.count({ where }),
+      db().designRequestUpload.aggregate({ where, _sum: { sizeBytes: true } }),
+    ]);
+    return { count, bytes: sum._sum.sizeBytes ?? 0 };
+  },
+
   async listUnclaimedUploads(before, limit) {
     return db().designRequestUpload.findMany({
       where: { claimedAt: null, deletedAt: null, createdAt: { lt: before } },
-      orderBy: { createdAt: "asc" },
+      // Fewest failed deletes first, so one stubborn file cannot hold up the rest.
+      orderBy: [{ deleteTries: "asc" }, { createdAt: "asc" }],
       take: limit,
       select: { id: true, objectKey: true, createdAt: true },
+    });
+  },
+
+  async countUnclaimedUploads(before) {
+    return db().designRequestUpload.count({
+      where: { claimedAt: null, deletedAt: null, createdAt: { lt: before } },
+    });
+  },
+
+  async noteUploadDeleteFailed(ids) {
+    if (ids.length === 0) return;
+    await db().designRequestUpload.updateMany({
+      where: { id: { in: [...ids] } },
+      data: { deleteTries: { increment: 1 } },
     });
   },
 

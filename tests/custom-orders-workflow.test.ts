@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { QuoteLine } from "../src/lib/custom-orders/quote";
+import { planProofUpload } from "../src/lib/custom-orders/proof-plan";
+import { DEPOSIT_PAYMENT_BUILT, blockedOnUnbuiltPayment } from "../src/lib/custom-orders/settings";
 import { hashLinkToken } from "../src/lib/custom-orders/token";
 import {
   PAYMENT_PENDING_MESSAGE,
@@ -15,6 +17,8 @@ import {
   deleteRequestFilesNow,
   discardProof,
   issueNewLink,
+  proofView,
+  releaseHeldRequest,
   requestChange,
   resolveCustomerRequest,
   runUnpaidSweep,
@@ -23,6 +27,7 @@ import {
   saveSettings,
   sendDesign,
   sendQuote,
+  sweepOrphanUploads,
   updateBrief,
   withdrawQuote,
 } from "../src/lib/custom-orders/workflow";
@@ -51,12 +56,22 @@ function refused(result: { ok: boolean; message?: string }): string {
   return result.message ?? "";
 }
 
+/**
+ * The link the customer now holds after a send: shown to the admin when no email can go out,
+ * otherwise the one the email carried (the newest link the harness handed out).
+ */
+function linkOf(h: Harness, result: { token: string | null }): string {
+  const token = result.token ?? h.tokens[h.tokens.length - 1];
+  assert.ok(token, "a link was issued");
+  return token;
+}
+
 /** A request with a quote sent: status AWAITING_DEPOSIT, the customer holds `token`. */
 async function quoted(h: Harness, overrides = {}) {
   const request = h.store.add(overrides);
   ok(await saveQuote(h.deps, request.id, LINES));
   const sent = ok(await sendQuote(h.deps, request.id));
-  return { id: request.id, token: sent.token };
+  return { id: request.id, token: linkOf(h, sent) };
 }
 
 /** ... and accepted, with a design sent: status DESIGN_READY. */
@@ -65,7 +80,7 @@ async function designSent(h: Harness, overrides = {}) {
   ok(await acceptQuote(h.deps, token));
   ok(await addProofImage(h.deps, id, jpegBytes(), "front"));
   const sent = ok(await sendDesign(h.deps, id));
-  return { id, token: sent.token };
+  return { id, token: linkOf(h, sent) };
 }
 
 const noDeposits = (h: Harness) => {
@@ -87,12 +102,12 @@ test("save quote: the server adds the lines; send quote moves to awaiting deposi
   const after = (await h.store.getRequest(request.id))!;
   assert.equal(after.status, "AWAITING_DEPOSIT");
   assert.equal(after.quotes[0].status, "SENT");
-  assert.equal(after.linkTokenHash, hashLinkToken(sent.token));
+  assert.equal(after.linkTokenHash, hashLinkToken(linkOf(h, sent)));
   assert.equal(sent.emailed, true);
   assert.deepEqual(h.notifier.customerMail.map((m) => m.kind), ["QUOTE_READY"]);
   // The old link no longer opens anything
   assert.equal(await resolveCustomerRequest(h.deps, TOKEN_A), null);
-  assert.ok(await resolveCustomerRequest(h.deps, sent.token));
+  assert.ok(await resolveCustomerRequest(h.deps, linkOf(h, sent)));
 });
 
 test("a sent quote is immutable: saving afterwards makes version 2 and leaves version 1 as sent", async () => {
@@ -200,7 +215,7 @@ test("send design: needs a front image, then moves to design sent with a new lin
   assert.equal(after.status, "DESIGN_READY");
   assert.ok(after.proofs[0].sentAt);
   assert.equal(await resolveCustomerRequest(h.deps, token), null, "the earlier link ended");
-  assert.ok(await resolveCustomerRequest(h.deps, sent.token));
+  assert.ok(await resolveCustomerRequest(h.deps, linkOf(h, sent)));
   assert.equal(h.notifier.customerMail.at(-1)!.kind, "DESIGN_READY");
 });
 
@@ -312,16 +327,16 @@ test("a revised quote: sent mid-design, must be accepted before approval, takes 
   assert.equal(model.quote!.totalMinor, 15000n);
   assert.equal(model.canAcceptQuote, true);
   assert.equal(model.canApprove, false);
-  assert.match(refused(await approveDesign(h.deps, sent.token)), /revised quote first/);
+  assert.match(refused(await approveDesign(h.deps, linkOf(h, sent))), /revised quote first/);
 
-  ok(await acceptQuote(h.deps, sent.token));
+  ok(await acceptQuote(h.deps, linkOf(h, sent)));
   detail = (await h.store.getRequest(id))!;
   assert.equal(detail.quotes.find((q) => q.version === 1)!.status, "SUPERSEDED");
   assert.equal(detail.quotes.find((q) => q.version === 2)!.status, "ACCEPTED");
   assert.equal(detail.acceptedQuoteId, detail.quotes.find((q) => q.version === 2)!.id);
   model = customerPageModel(detail, h.store.settings, true);
   assert.equal(model.canApprove, true);
-  ok(await approveDesign(h.deps, sent.token));
+  ok(await approveDesign(h.deps, linkOf(h, sent)));
   assert.equal(customerPageModel((await h.store.getRequest(id))!, h.store.settings, true).balanceMinor, 15000n);
 });
 
@@ -353,14 +368,14 @@ test("a new link ends the old one; closing a request sets the link's end date", 
   const fresh = ok(await issueNewLink(h.deps, id));
   assert.equal(fresh.emailed, false);
   assert.equal(await resolveCustomerRequest(h.deps, token), null);
-  assert.ok(await resolveCustomerRequest(h.deps, fresh.token));
+  assert.ok(await resolveCustomerRequest(h.deps, linkOf(h, fresh)));
   ok(await adminMove(h.deps, id, "cancel", "Customer asked to stop"));
   const after = (await h.store.getRequest(id))!;
   assert.equal(after.status, "CANCELLED");
   assert.equal(after.linkExpiresAt!.getTime(), h.clock.now.getTime() + 30 * DAY);
-  assert.ok(await resolveCustomerRequest(h.deps, fresh.token), "still readable for 30 days");
+  assert.ok(await resolveCustomerRequest(h.deps, linkOf(h, fresh)), "still readable for 30 days");
   h.clock.now = new Date(h.clock.now.getTime() + 31 * DAY);
-  assert.equal(await resolveCustomerRequest(h.deps, fresh.token), null);
+  assert.equal(await resolveCustomerRequest(h.deps, linkOf(h, fresh)), null);
 });
 
 // ── Files ────────────────────────────────────────────────
@@ -521,21 +536,21 @@ test("unpaid sweep: nothing before day 7, one reminder at day 7 with a fresh lin
   const sentAt = h.clock.now.getTime();
 
   h.clock.now = new Date(sentAt + 7 * DAY - 1);
-  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 0, reminded: 0, remindersSkipped: 0 });
+  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 0, reminded: 0, remindersSkipped: 0, waitingOnUs: 0 });
 
   h.clock.now = new Date(sentAt + 7 * DAY);
-  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 0, reminded: 1, remindersSkipped: 0 });
+  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 0, reminded: 1, remindersSkipped: 0, waitingOnUs: 0 });
   const reminder = h.notifier.customerMail.at(-1)!;
   assert.equal(reminder.kind, "UNPAID_REMINDER");
   assert.equal(await resolveCustomerRequest(h.deps, token), null, "the reminder carries a new link");
   assert.ok(await resolveCustomerRequest(h.deps, reminder.notice.token));
   // Pressed again: no second reminder
-  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 0, reminded: 0, remindersSkipped: 0 });
+  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 0, reminded: 0, remindersSkipped: 0, waitingOnUs: 0 });
 
   h.clock.now = new Date(sentAt + 14 * DAY - 1);
   assert.equal((await runUnpaidSweep(h.deps)).closed, 0);
   h.clock.now = new Date(sentAt + 14 * DAY);
-  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 1, reminded: 0, remindersSkipped: 0 });
+  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 1, reminded: 0, remindersSkipped: 0, waitingOnUs: 0 });
   const after = (await h.store.getRequest(id))!;
   assert.equal(after.status, "EXPIRED");
   assert.deepEqual(after.closedAt, h.clock.now);
@@ -548,7 +563,7 @@ test("unpaid sweep without email: the reminder is skipped and the link is left a
   const { id } = await quoted(h);
   const before = (await h.store.getRequest(id))!.linkTokenHash;
   h.clock.now = new Date(h.clock.now.getTime() + 8 * DAY);
-  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 0, reminded: 0, remindersSkipped: 1 });
+  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 0, reminded: 0, remindersSkipped: 1, waitingOnUs: 0 });
   const after = (await h.store.getRequest(id))!;
   assert.equal(after.linkTokenHash, before);
   assert.equal(after.reminderSentAt, null);
@@ -560,7 +575,7 @@ test("unpaid sweep leaves requests in any other status alone", async () => {
   const { id, token } = await quoted(h);
   ok(await acceptQuote(h.deps, token));
   h.clock.now = new Date(h.clock.now.getTime() + 100 * DAY);
-  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 0, reminded: 0, remindersSkipped: 0 });
+  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 0, reminded: 0, remindersSkipped: 0, waitingOnUs: 0 });
   assert.equal((await h.store.getRequest(id))!.status, "IN_DESIGN");
 });
 
@@ -600,7 +615,7 @@ test("delete expired files: 30 days after closing without an order, 365 after de
   );
 
   const result = await deleteExpiredFiles(h.deps);
-  assert.deepEqual(result, { requests: 2, files: 6, orphans: 1, failed: 0 });
+  assert.deepEqual(result, { requests: 2, files: 6, orphans: 1, failed: 0, kept: 0, remaining: 0 });
   assert.deepEqual([...h.files.removed].sort(), ["DELDUEAA/photo", "DELDUEAA/proof", "DELDUEAA/ref", "DUEAAAAA/photo", "DUEAAAAA/proof", "DUEAAAAA/ref", "orphans/old"].sort());
 
   for (const kept of [early, deliveredEarly, open]) {
@@ -615,7 +630,7 @@ test("delete expired files: 30 days after closing without an order, 365 after de
     assert.deepEqual(row.events.at(-1)!.detail, { files: 2, proofs: 1 });
   }
   // Nothing left to do
-  assert.deepEqual(await deleteExpiredFiles(h.deps), { requests: 0, files: 0, orphans: 0, failed: 0 });
+  assert.deepEqual(await deleteExpiredFiles(h.deps), { requests: 0, files: 0, orphans: 0, failed: 0, kept: 0, remaining: 0 });
 });
 
 test("delete expired files works in small batches and retries a file the store refused", async () => {
@@ -624,11 +639,11 @@ test("delete expired files works in small batches and retries a file the store r
   for (const tag of ["BATCHAAA", "BATCHBBB", "BATCHCCC"]) withFiles(h, "CANCELLED", new Date(now - 40 * DAY), tag);
   h.files.refuse.add("BATCHAAA/photo");
   const first = await deleteExpiredFiles(h.deps, 2);
-  assert.deepEqual(first, { requests: 2, files: 5, orphans: 0, failed: 1 });
+  assert.deepEqual(first, { requests: 2, files: 5, orphans: 0, failed: 1, kept: 0, remaining: 2 });
   h.files.refuse.clear();
   const second = await deleteExpiredFiles(h.deps, 2);
-  assert.deepEqual(second, { requests: 2, files: 4, orphans: 0, failed: 0 });
-  assert.deepEqual(await deleteExpiredFiles(h.deps, 2), { requests: 0, files: 0, orphans: 0, failed: 0 });
+  assert.deepEqual(second, { requests: 2, files: 4, orphans: 0, failed: 0, kept: 0, remaining: 0 });
+  assert.deepEqual(await deleteExpiredFiles(h.deps, 2), { requests: 0, files: 0, orphans: 0, failed: 0, kept: 0, remaining: 0 });
 });
 
 test("delete this request's files now: only for a closed request, whatever its age", async () => {
@@ -638,7 +653,283 @@ test("delete this request's files now: only for a closed request, whatever its a
   assert.equal(h.files.removed.length, 0);
   ok(await adminMove(h.deps, open.id, "cancel", "Customer asked to stop"));
   const done = ok(await deleteRequestFilesNow(h.deps, open.id));
-  assert.deepEqual(done.result, { requests: 1, files: 3, orphans: 0, failed: 0 });
+  assert.deepEqual(done.result, { requests: 1, files: 3, orphans: 0, failed: 0, kept: 0, remaining: 0 });
   assert.equal(refused(await deleteRequestFilesNow(h.deps, "missing")), "That request was not found.");
   assert.equal(await adminFile(h.deps, open.id, "OPENBBBB-photo"), null, "a deleted file is no longer served");
+});
+
+// ── Review 1A fixes ───────────────────────────────────────────
+
+test("CO-M3: send first, rotate after. A refused email leaves the customer's link working", async () => {
+  const h = harness();
+  const request = h.store.add();
+  ok(await saveQuote(h.deps, request.id, LINES));
+  h.notifier.refuseCustomer = true;
+  const sent = ok(await sendQuote(h.deps, request.id));
+  assert.deepEqual([sent.emailed, sent.emailFailed, sent.token], [false, true, null]);
+  const after = (await h.store.getRequest(request.id))!;
+  // The quote is sent, and the link the customer already holds still opens it
+  assert.equal(after.status, "AWAITING_DEPOSIT");
+  assert.equal(after.linkTokenHash, hashLinkToken(TOKEN_A));
+  const seen = await resolveCustomerRequest(h.deps, TOKEN_A);
+  assert.equal(seen?.quotes[0].status, "SENT");
+  // The link that was never delivered opens nothing
+  assert.equal(await resolveCustomerRequest(h.deps, h.tokens[0]), null);
+
+  // Design: the same rule
+  noDeposits(h);
+  ok(await acceptQuote(h.deps, TOKEN_A));
+  ok(await addProofImage(h.deps, request.id, jpegBytes(), "front"));
+  const design = ok(await sendDesign(h.deps, request.id));
+  assert.equal(design.emailFailed, true);
+  assert.equal((await resolveCustomerRequest(h.deps, TOKEN_A))?.status, "DESIGN_READY");
+
+  // Once email works again, a send delivers the new link and only then ends the old one
+  h.notifier.refuseCustomer = false;
+  const fresh = ok(await issueNewLink(h.deps, request.id));
+  assert.ok(fresh.token);
+  assert.equal(await resolveCustomerRequest(h.deps, TOKEN_A), null);
+});
+
+test("CO-M3: with email not set up the new link is stored and shown to the admin once", async () => {
+  const h = harness({ email: false });
+  const request = h.store.add();
+  ok(await saveQuote(h.deps, request.id, LINES));
+  const sent = ok(await sendQuote(h.deps, request.id));
+  assert.deepEqual([sent.emailed, sent.emailFailed], [false, false]);
+  assert.ok(sent.token);
+  assert.ok(await resolveCustomerRequest(h.deps, sent.token as string));
+  assert.equal(await resolveCustomerRequest(h.deps, TOKEN_A), null);
+});
+
+test("CO-M3: an emailed link whose hash could not be stored is reported as a failure, not as sent", async () => {
+  const h = harness();
+  const request = h.store.add();
+  ok(await saveQuote(h.deps, request.id, LINES));
+  h.store.failSetLinkToken = true;
+  const sent = ok(await sendQuote(h.deps, request.id));
+  assert.deepEqual([sent.emailed, sent.emailFailed], [false, true]);
+  assert.ok(await resolveCustomerRequest(h.deps, TOKEN_A), "the earlier link still works");
+});
+
+test("CO-M3: a reminder whose email is refused rotates nothing and is tried again", async () => {
+  const h = harness();
+  const { id, token } = await quoted(h);
+  h.clock.now = new Date(h.clock.now.getTime() + 8 * DAY);
+  h.notifier.refuseCustomer = true;
+  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 0, reminded: 0, remindersSkipped: 1, waitingOnUs: 0 });
+  assert.ok(await resolveCustomerRequest(h.deps, token), "the customer's link still works");
+  assert.equal((await h.store.getRequest(id))!.reminderSentAt, null);
+  h.notifier.refuseCustomer = false;
+  assert.equal((await runUnpaidSweep(h.deps)).reminded, 1);
+});
+
+test("CO-M4: the working version is one consistent set; a re-upload replaces the same side", async () => {
+  // The placement rule itself (shared by the database store and the fake)
+  assert.deepEqual(planProofUpload([], "front"), { version: 1, replace: null });
+  const v1 = { id: "a", version: 1, side: "front" as const, objectKey: "k/a", sentAt: null };
+  assert.deepEqual(planProofUpload([v1], "back"), { version: 1, replace: null });
+  assert.deepEqual(planProofUpload([v1], "front"), { version: 1, replace: { id: "a", objectKey: "k/a" } });
+  assert.deepEqual(planProofUpload([{ ...v1, sentAt: new Date() }], "front"), { version: 2, replace: null });
+
+  const h = harness();
+  noDeposits(h);
+  const { id, token } = await quoted(h, { sides: "double" });
+  ok(await acceptQuote(h.deps, token));
+  ok(await addProofImage(h.deps, id, jpegBytes(), "front"));
+  const firstFront = (await h.store.getRequest(id))!.proofs[0];
+  // A second front replaces the first: same version, the old file is deleted
+  assert.equal(ok(await addProofImage(h.deps, id, jpegBytes(), "front")).version, 1);
+  const afterReplace = (await h.store.getRequest(id))!;
+  assert.equal(afterReplace.proofs.length, 1);
+  assert.ok(h.files.removed.includes(firstFront.objectKey));
+  assert.match(refused(await sendDesign(h.deps, id)), /front and the back of this version/);
+  ok(await addProofImage(h.deps, id, jpegBytes(), "back"));
+  const firstSend = ok(await sendDesign(h.deps, id));
+  const customer = linkOf(h, firstSend);
+
+  // After a change request, a new front alone is version 2 and cannot go out without its back
+  ok(await requestChange(h.deps, customer, "Please make the names larger"));
+  assert.equal(ok(await addProofImage(h.deps, id, jpegBytes(), "front")).version, 2);
+  const mid = (await h.store.getRequest(id))!;
+  assert.deepEqual(proofView(mid).unsent.map((p) => [p.version, p.side]), [[2, "front"]]);
+  assert.match(refused(await sendDesign(h.deps, id)), /front and the back of this version/);
+  assert.equal((await h.store.getRequest(id))!.status, "IN_DESIGN");
+  assert.equal(ok(await addProofImage(h.deps, id, jpegBytes(), "back")).version, 2);
+  ok(await sendDesign(h.deps, id));
+  const done = (await h.store.getRequest(id))!;
+  assert.deepEqual(
+    proofView(done).latestSent.map((p) => [p.version, p.side]),
+    [[2, "front"], [2, "back"]]
+  );
+});
+
+test("CO-M4: a design image cannot be attached once the request has left design", async () => {
+  const h = harness();
+  noDeposits(h);
+  const { id } = await designSent(h);
+  refused(await addProofImage(h.deps, id, jpegBytes(), "front"));
+  // The store itself refuses too, and a stored image that was not recorded is taken back
+  assert.equal(await h.store.addProof(id, ["IN_DESIGN"], { side: "front", objectKey: "x", mimeType: "image/webp", sha256: "s" }, { actor: "ADMIN", type: "PROOF_ATTACHED" }), null);
+});
+
+test("CO-M5: while paying a deposit is not built, the unpaid sweep closes and reminds nobody", async () => {
+  assert.equal(DEPOSIT_PAYMENT_BUILT, false);
+  const h = harness({ payments: true });
+  assert.equal(blockedOnUnbuiltPayment(h.store.settings, true), h.store.settings.depositsEnabled);
+  h.store.settings.depositsEnabled = true;
+  const { id, token } = await quoted(h);
+  assert.equal(refused(await acceptQuote(h.deps, token)), PAYMENT_PENDING_MESSAGE);
+  h.clock.now = new Date(h.clock.now.getTime() + 100 * DAY);
+  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 0, reminded: 0, remindersSkipped: 0, waitingOnUs: 1 });
+  const after = (await h.store.getRequest(id))!;
+  assert.equal(after.status, "AWAITING_DEPOSIT");
+  assert.ok(await resolveCustomerRequest(h.deps, token), "the customer's link is untouched");
+  // With deposits off the same request is swept as before
+  h.store.settings.depositsEnabled = false;
+  assert.equal((await runUnpaidSweep(h.deps)).closed, 1);
+});
+
+test("CO-M6: the customer's page promises only what will happen", async () => {
+  const h = harness();
+  h.store.settings.depositsEnabled = true;
+  const { id } = await quoted(h);
+  const detail = (await h.store.getRequest(id))!;
+  // Switched on, payments not set up: nothing about a deposit, and a plain no-payment line
+  const inactive = customerPageModel(detail, h.store.settings, false);
+  assert.deepEqual([inactive.depositPercent, inactive.depositMinor], [null, null]);
+  assert.equal(inactive.noPaymentNow, true);
+  assert.equal(inactive.canAcceptQuote, true);
+  assert.doesNotMatch(inactive.headline, /deposit|pay the/i);
+  assert.match(inactive.headline, /No payment is taken at this step/);
+  // Active: the deposit is shown and the customer is told payment is being set up
+  const active = customerPageModel(detail, h.store.settings, true);
+  assert.equal(active.depositPercent, h.store.settings.depositPercent);
+  assert.equal(active.noPaymentNow, false);
+  assert.equal(active.paymentPending, true);
+  // Approved: no instruction to pay a balance that cannot be paid yet
+  const approved = customerPageModel({ ...detail, status: "APPROVED" }, h.store.settings, false);
+  assert.doesNotMatch(approved.headline, /Pay the balance/);
+});
+
+test("CO-L2: a decision made with a link that was replaced meanwhile is not recorded", async () => {
+  const h = harness();
+  noDeposits(h);
+  const { id, token } = await designSent(h);
+  const detail = (await h.store.getRequest(id))!;
+  const proof = detail.proofs[0];
+  const move = {
+    requestId: id,
+    from: "DESIGN_READY" as const,
+    to: "APPROVED" as const,
+    at: h.clock.now,
+    approval: { proofId: proof.id, byEmail: detail.email },
+    event: { actor: "CUSTOMER" as const, type: "DESIGN_APPROVED" },
+  };
+  // Another link hash, a design version that is not the newest sent, an open quote: all lose
+  assert.equal(await h.store.moveStatus({ ...move, expectTokenHash: hashLinkToken("Z".repeat(43)) }), false);
+  assert.equal(await h.store.moveStatus({ ...move, expectLatestSentProof: { id: proof.id, version: proof.version + 1 } }), false);
+  assert.equal(await h.store.moveStatus({ ...move, expectLatestSentProof: { id: "other", version: proof.version } }), false);
+  ok(await saveQuote(h.deps, id, LINES.slice(0, 1)));
+  ok(await sendQuote(h.deps, id));
+  assert.equal(await h.store.moveStatus({ ...move, expectNoSentQuote: true }), false);
+  assert.equal((await h.store.getRequest(id))!.status, "DESIGN_READY");
+  assert.equal(h.store.approvals.length, 0);
+  // The link from before the revised quote was replaced by the send
+  assert.equal(await resolveCustomerRequest(h.deps, token), null);
+});
+
+test("CO-L5: an approved design is kept until the retention date, even when files are deleted by hand", async () => {
+  const h = harness();
+  const now = h.clock.now.getTime();
+  const recent = withFiles(h, "CANCELLED", new Date(now - 5 * DAY), "KEEPAAAA");
+  h.store.requests.find((r) => r.id === recent.id)!.approvedProofId = "KEEPAAAA-proof";
+  const done = ok(await deleteRequestFilesNow(h.deps, recent.id));
+  assert.deepEqual(done.result, { requests: 1, files: 2, orphans: 0, failed: 0, kept: 1, remaining: 0 });
+  assert.equal(h.files.removed.includes("KEEPAAAA/proof"), false);
+  assert.ok(await adminFile(h.deps, recent.id, "KEEPAAAA-proof"), "the approved design is still served to the admin");
+  // Past the retention date it goes with the rest
+  h.clock.now = new Date(now + 26 * DAY);
+  const later = await deleteExpiredFiles(h.deps);
+  assert.equal(later.files, 1);
+  assert.ok(h.files.removed.includes("KEEPAAAA/proof"));
+});
+
+test("CO-L5: a file that will not delete moves behind the others instead of blocking them", async () => {
+  const h = harness();
+  const now = h.clock.now.getTime();
+  for (const tag of ["STUCKAAA", "FINEBBBB", "FINECCCC"]) withFiles(h, "CANCELLED", new Date(now - 40 * DAY), tag);
+  for (const key of ["STUCKAAA/photo", "STUCKAAA/ref", "STUCKAAA/proof"]) h.files.refuse.add(key);
+  const first = await deleteExpiredFiles(h.deps, 1);
+  assert.deepEqual([first.requests, first.failed, first.remaining], [0, 3, 3]);
+  // The stuck request no longer heads the queue: the next presses clear the others
+  const second = await deleteExpiredFiles(h.deps, 1);
+  const third = await deleteExpiredFiles(h.deps, 1);
+  assert.deepEqual([second.requests, third.requests, third.remaining], [1, 1, 1]);
+
+  // The same for abandoned uploads, and a reservation with no file is simply cleared
+  h.store.uploads.push(
+    { id: "stuck", objectKey: "orphans/stuck", createdAt: new Date(now - DAY), claimed: false, deletedAt: null },
+    { id: "fine", objectKey: "orphans/fine", createdAt: new Date(now - DAY + 1), claimed: false, deletedAt: null },
+    { id: "reserved", objectKey: "pending:reserved", createdAt: new Date(now - DAY + 2), claimed: false, deletedAt: null }
+  );
+  h.files.refuse.add("orphans/stuck");
+  assert.deepEqual(await sweepOrphanUploads(h.deps, 1), { deleted: 0, failed: 1 });
+  assert.deepEqual(await sweepOrphanUploads(h.deps, 1), { deleted: 1, failed: 0 });
+  assert.deepEqual(await sweepOrphanUploads(h.deps, 1), { deleted: 1, failed: 0 });
+  assert.equal(h.files.removed.includes("pending:reserved"), false, "nothing is asked of storage for a reservation");
+});
+
+test("CO-L5: a stored design image that could not be recorded or deleted is tracked for the clean-up", async () => {
+  const h = harness();
+  noDeposits(h);
+  const { id, token } = await quoted(h);
+  ok(await acceptQuote(h.deps, token));
+  ok(await addProofImage(h.deps, id, jpegBytes(), "front"));
+  const proof = (await h.store.getRequest(id))!.proofs[0];
+  h.files.refuse.add(proof.objectKey);
+  ok(await discardProof(h.deps, id, proof.id));
+  assert.deepEqual(h.store.uploads.map((u) => u.objectKey), [proof.objectKey]);
+  h.files.refuse.clear();
+  assert.deepEqual(await sweepOrphanUploads(h.deps), { deleted: 1, failed: 0 });
+  assert.ok(h.files.removed.includes(proof.objectKey));
+});
+
+test("CO-L9: editing the brief after a quote was sent marks the quote for review until a quote is sent again", async () => {
+  const h = harness();
+  const request = h.store.add();
+  const brief = { sizeChoice: "11111111-1111-4111-8111-111111111111", otherWidth: "", otherHeight: "", otherUnit: "in", sides: "double", names: "", eventDate: "", verseText: "" };
+  ok(await updateBrief(h.deps, request.id, brief));
+  assert.equal((await h.store.getRequest(request.id))!.quoteNeedsReview, false, "no quote has been seen yet");
+  ok(await saveQuote(h.deps, request.id, LINES));
+  ok(await sendQuote(h.deps, request.id));
+  ok(await updateBrief(h.deps, request.id, { ...brief, sides: "single" }));
+  assert.equal((await h.store.getRequest(request.id))!.quoteNeedsReview, true);
+  ok(await saveQuote(h.deps, request.id, LINES.slice(0, 1)));
+  assert.equal((await h.store.getRequest(request.id))!.quoteNeedsReview, true, "saving a draft is not enough");
+  ok(await sendQuote(h.deps, request.id));
+  assert.equal((await h.store.getRequest(request.id))!.quoteNeedsReview, false);
+});
+
+test("CO-H2: a held request sends nothing until released; release emails the link or keeps the hold", async () => {
+  const h = harness();
+  const request = h.store.add({ heldAt: new Date("2026-11-09T12:00:00Z") });
+  ok(await saveQuote(h.deps, request.id, LINES));
+  assert.match(refused(await sendQuote(h.deps, request.id)), /held for review/);
+  assert.match(refused(await issueNewLink(h.deps, request.id)), /held for review/);
+  assert.equal(await h.store.countHeld(), 1);
+
+  h.notifier.refuseCustomer = true;
+  assert.match(refused(await releaseHeldRequest(h.deps, request.id)), /still held/);
+  assert.ok((await h.store.getRequest(request.id))!.heldAt);
+
+  h.notifier.refuseCustomer = false;
+  const released = ok(await releaseHeldRequest(h.deps, request.id));
+  assert.equal(released.emailed, true);
+  assert.equal(h.notifier.customerMail.at(-1)!.kind, "REQUEST_RECEIVED");
+  assert.ok(await resolveCustomerRequest(h.deps, h.notifier.customerMail.at(-1)!.notice.token));
+  assert.equal((await h.store.getRequest(request.id))!.heldAt, null);
+  assert.equal(await h.store.countHeld(), 0);
+  refused(await releaseHeldRequest(h.deps, request.id));
+  ok(await sendQuote(h.deps, request.id));
 });

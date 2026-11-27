@@ -16,12 +16,38 @@ import type { CustomerEmailKind, FounderEmailKind, WorkflowNotifier } from "./wo
 const FROM = "Thi Bút <hello@thibut.com>";
 const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
 
-export function customOrderEmailConfigured(): boolean {
-  return Boolean(process.env.RESEND_API_KEY?.trim());
+/**
+ * The site's own address for links in emails, or null. In production it must be configured
+ * and must be https: an email is never sent carrying a link to "localhost".
+ */
+export function emailLinkBase(
+  appUrl: string | undefined = process.env.NEXT_PUBLIC_APP_URL,
+  production: boolean = process.env.NODE_ENV === "production"
+): string | null {
+  const raw = appUrl?.trim() ?? "";
+  if (!raw) return production ? null : "http://localhost:3000";
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (production && (parsed.protocol !== "https:" || parsed.hostname === "localhost")) return null;
+  return parsed.origin;
 }
 
-function baseUrl(): string {
-  return (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/+$/, "");
+/** True when a customer email with a private link can be sent: the mail key AND the site address. */
+export function customOrderEmailConfigured(): boolean {
+  return Boolean(process.env.RESEND_API_KEY?.trim()) && emailLinkBase() !== null;
+}
+
+/** Why no email can go out, for the admin's notice. Null when email is ready. */
+export function customOrderEmailProblem(): string | null {
+  if (!process.env.RESEND_API_KEY?.trim()) return "Email is not set up (no mail key).";
+  if (emailLinkBase() === null) {
+    return "Email is switched off because the site address (NEXT_PUBLIC_APP_URL) is not set to an https address.";
+  }
+  return null;
 }
 
 /** The founder's address for custom order notices, when one is set and looks like an address. */
@@ -31,7 +57,7 @@ function founderAddress(): string | null {
 }
 
 export const CUSTOMER_EMAIL_TEXT: Record<
-  CustomerEmailKind | "REQUEST_RECEIVED",
+  CustomerEmailKind,
   { subject: string; heading: string; body: string; button: string }
 > = {
   REQUEST_RECEIVED: {
@@ -75,7 +101,7 @@ export const FOUNDER_EMAIL_TEXT: Record<FounderEmailKind | "NEW_REQUEST", string
 
 /** The customer's email as HTML. Every value is escaped; the link is built here, not passed in. */
 export function customerEmailHtml(
-  kind: CustomerEmailKind | "REQUEST_RECEIVED",
+  kind: CustomerEmailKind,
   requestNumber: string,
   customerName: string | null,
   link: string
@@ -96,7 +122,7 @@ export function customerEmailHtml(
 }
 
 async function sendCustomer(
-  kind: CustomerEmailKind | "REQUEST_RECEIVED",
+  kind: CustomerEmailKind,
   notice: { requestNumber: string; email: string; customerName: string | null; token: string }
 ): Promise<boolean> {
   // Only a well-formed request number is ever written to the log.
@@ -104,6 +130,11 @@ async function sendCustomer(
   const apiKey = process.env.RESEND_API_KEY?.trim();
   if (!apiKey) {
     console.info(`[CustomOrders] Email not configured; customer email skipped for request ${reference}`);
+    return false;
+  }
+  const base = emailLinkBase();
+  if (!base) {
+    console.info(`[CustomOrders] Site address not configured; customer email skipped for request ${reference}`);
     return false;
   }
   if (!isWellFormedLinkToken(notice.token) || !EMAIL.test(notice.email)) return false;
@@ -117,7 +148,7 @@ async function sendCustomer(
         kind,
         notice.requestNumber,
         notice.customerName,
-        `${baseUrl()}${customerLinkPath(notice.token)}`
+        `${base}${customerLinkPath(notice.token)}`
       ),
     });
     if (result.error) {
@@ -169,7 +200,9 @@ async function sendFounder(kind: FounderEmailKind | "NEW_REQUEST", requestNumber
 /** One notifier for the form (part 1's port) and for everything after it. Never throws. */
 export const customOrderNotifier: CustomOrderNotifier & WorkflowNotifier = {
   async requestReceived(notice) {
-    const emailedCustomer = await sendCustomer("REQUEST_RECEIVED", notice);
+    // A request held for review carries no token: the customer is written to on release.
+    const emailedCustomer =
+      notice.token === null ? false : await sendCustomer("REQUEST_RECEIVED", { ...notice, token: notice.token });
     if (notice.notifyFounder) await sendFounder("NEW_REQUEST", notice.requestNumber);
     return { emailedCustomer };
   },

@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
-import { uploadFileDeps } from "@/lib/custom-orders/runtime";
+import { readFormDataCapped } from "@/lib/custom-orders/read-body";
+import { clientHashFor, uploadFileDeps } from "@/lib/custom-orders/runtime";
 import { uploadRequestFile } from "@/lib/custom-orders/upload-file";
-import { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILE_LABEL } from "@/lib/custom-orders/upload-rules";
+import {
+  MAX_UPLOAD_BODY_BYTES,
+  MAX_UPLOAD_FILE_BYTES,
+  MAX_UPLOAD_FILE_LABEL,
+} from "@/lib/custom-orders/upload-rules";
 import {
   RateLimitError,
   enforceDistributedRateLimit,
@@ -49,11 +54,19 @@ export async function POST(request: Request) {
     });
 
     const declared = Number(request.headers.get("content-length") ?? "0");
-    if (Number.isFinite(declared) && declared > MAX_UPLOAD_FILE_BYTES + 64 * 1024) {
+    if (Number.isFinite(declared) && declared > MAX_UPLOAD_BODY_BYTES) {
       return answer(413, { error: TOO_LARGE });
     }
 
-    const formData = await request.formData();
+    // The declared length is only a claim. The body is counted while it is read, and reading
+    // stops at the cap.
+    const read = await readFormDataCapped(request, MAX_UPLOAD_BODY_BYTES);
+    if (!read.ok) {
+      return read.reason === "too-large"
+        ? answer(413, { error: TOO_LARGE })
+        : answer(400, { error: "Choose an image to upload." });
+    }
+    const formData = read.form;
     const file = formData.get("file");
     if (!(file instanceof Blob)) {
       return answer(400, { error: "Choose an image to upload." });
@@ -66,6 +79,7 @@ export async function POST(request: Request) {
       bytes,
       purpose: formData.get("purpose"),
       session: formData.get("session"),
+      clientHash: clientHashFor(clientIp),
     });
     if (!result.ok) {
       return answer(result.status, { error: result.message });

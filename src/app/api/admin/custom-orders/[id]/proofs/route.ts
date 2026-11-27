@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { adminPath } from "@/lib/admin-path";
-import { workflowDeps } from "@/lib/custom-orders/runtime";
-import { MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILE_LABEL } from "@/lib/custom-orders/upload-rules";
+import { signAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
+import { readFormDataCapped } from "@/lib/custom-orders/read-body";
+import {
+  MAX_UPLOAD_BODY_BYTES,
+  MAX_UPLOAD_FILE_BYTES,
+  MAX_UPLOAD_FILE_LABEL,
+} from "@/lib/custom-orders/upload-rules";
 import { addProofImage } from "@/lib/custom-orders/workflow";
 import { AdminAuthError, assertAdminApi } from "@/utils/admin/auth";
 
@@ -26,8 +31,10 @@ function sameOrigin(request: Request): boolean {
 }
 
 function back(request: Request, id: string, kind: "notice" | "error", message: string): NextResponse {
-  const url = new URL(adminPath(`/custom-orders/${id}`), request.url);
-  url.searchParams.set(kind, message);
+  const path = adminPath(`/custom-orders/${id}`);
+  const url = new URL(path, request.url);
+  // Signed for this page, so only a sentence this server wrote is ever shown there.
+  url.searchParams.set(kind, signAdminNotice(kind, path, message));
   // 303: the browser follows with a GET, so a reload does not upload the file again.
   return NextResponse.redirect(url, 303);
 }
@@ -49,15 +56,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!UUID.test(id) || !sameOrigin(request)) return new NextResponse("Not found", { status: 404 });
 
   const declared = Number.parseInt(request.headers.get("content-length") ?? "", 10);
-  if (Number.isFinite(declared) && declared > MAX_UPLOAD_FILE_BYTES + 64 * 1024) {
+  if (Number.isFinite(declared) && declared > MAX_UPLOAD_BODY_BYTES) {
     return back(request, id, "error", `That image is larger than ${MAX_UPLOAD_FILE_LABEL}. Export a smaller one.`);
   }
-  let form: FormData;
-  try {
-    form = await request.formData();
-  } catch {
-    return back(request, id, "error", "The upload could not be read. Try again.");
+  // The body is counted while it is read; reading stops at the cap whatever was declared.
+  const read = await readFormDataCapped(request, MAX_UPLOAD_BODY_BYTES);
+  if (!read.ok) {
+    return back(
+      request,
+      id,
+      "error",
+      read.reason === "too-large" ? `That image is larger than ${MAX_UPLOAD_FILE_LABEL}. Export a smaller one.` : "The upload could not be read. Try again."
+    );
   }
+  const form = read.form;
   const file = form.get("file");
   if (!(file instanceof Blob) || file.size === 0) {
     return back(request, id, "error", "Choose an image to attach.");

@@ -42,6 +42,10 @@ CREATE TABLE "DesignRequest" (
     "internalNotes" TEXT,
     "closeReason" TEXT,
     "reminderSentAt" TIMESTAMP(3),
+    "clientHash" TEXT,
+    "heldAt" TIMESTAMP(3),
+    "quoteNeedsReview" BOOLEAN NOT NULL DEFAULT false,
+    "fileDeleteTries" INTEGER NOT NULL DEFAULT 0,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
     "closedAt" TIMESTAMP(3),
@@ -74,6 +78,8 @@ CREATE TABLE "DesignRequestUpload" (
     "objectKey" TEXT NOT NULL,
     "purpose" TEXT NOT NULL,
     "sizeBytes" INTEGER NOT NULL,
+    "clientHash" TEXT,
+    "deleteTries" INTEGER NOT NULL DEFAULT 0,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "claimedAt" TIMESTAMP(3),
     "deletedAt" TIMESTAMP(3),
@@ -188,6 +194,12 @@ CREATE TABLE "CustomOrderSettings" (
     "unpaidReminderDays" INTEGER NOT NULL DEFAULT 7,
     "unpaidCloseDays" INTEGER NOT NULL DEFAULT 14,
     "notifyFounder" BOOLEAN NOT NULL DEFAULT true,
+    "maxUploadsPerDay" INTEGER NOT NULL DEFAULT 400,
+    "maxUploadMbPerDay" INTEGER NOT NULL DEFAULT 1000,
+    "maxUploadSessionsPerHour" INTEGER NOT NULL DEFAULT 4,
+    "maxUploadsPerSession" INTEGER NOT NULL DEFAULT 8,
+    "reviewHoldPerDay" INTEGER NOT NULL DEFAULT 20,
+    "emergencyStopPerDay" INTEGER NOT NULL DEFAULT 200,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "CustomOrderSettings_pkey" PRIMARY KEY ("id")
@@ -218,6 +230,12 @@ CREATE INDEX "DesignRequest_tier_status_idx" ON "DesignRequest"("tier", "status"
 CREATE INDEX "DesignRequest_email_idx" ON "DesignRequest"("email");
 
 -- CreateIndex
+CREATE INDEX "DesignRequest_createdAt_idx" ON "DesignRequest"("createdAt");
+
+-- CreateIndex
+CREATE INDEX "DesignRequest_clientHash_createdAt_idx" ON "DesignRequest"("clientHash", "createdAt");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "DesignRequestFile_objectKey_key" ON "DesignRequestFile"("objectKey");
 
 -- CreateIndex
@@ -231,6 +249,12 @@ CREATE INDEX "DesignRequestUpload_sessionId_idx" ON "DesignRequestUpload"("sessi
 
 -- CreateIndex
 CREATE INDEX "DesignRequestUpload_claimedAt_createdAt_idx" ON "DesignRequestUpload"("claimedAt", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "DesignRequestUpload_createdAt_idx" ON "DesignRequestUpload"("createdAt");
+
+-- CreateIndex
+CREATE INDEX "DesignRequestUpload_clientHash_createdAt_idx" ON "DesignRequestUpload"("clientHash", "createdAt");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "DesignRequestReference_fileId_key" ON "DesignRequestReference"("fileId");

@@ -24,6 +24,8 @@ export interface RequestSummary {
   customWidthMm: number | null;
   customHeightMm: number | null;
   createdAt: Date;
+  /** Set while the request is held for review: the customer has not been sent a link yet. */
+  heldAt: Date | null;
 }
 
 export interface RequestFileRow {
@@ -100,6 +102,8 @@ export interface RequestDetail extends RequestSummary {
   approvedAt: Date | null;
   reminderSentAt: Date | null;
   closedAt: Date | null;
+  /** The brief was edited after a quote was sent or accepted: the price may no longer fit. */
+  quoteNeedsReview: boolean;
   /** The double-sided multiplier of the request's product, in basis points (16000 = 1.6x). */
   doubleSidedMultiplierBps: number | null;
   /** The catalog price of the chosen size, when a catalog size was chosen. */
@@ -151,6 +155,17 @@ export interface StatusMove {
   supersedeSentQuotes?: boolean;
   /** Proof version to mark sent; open changes become DONE. */
   sendProofVersion?: number;
+  /** With `sendProofVersion`: exactly this many unsent images must be in that version. */
+  sendProofCount?: number;
+  /**
+   * A customer's write: the request must still carry this link hash, so a decision made with
+   * a link that was replaced meanwhile is not recorded.
+   */
+  expectTokenHash?: string;
+  /** A customer's write: this proof must still be the newest one sent. */
+  expectLatestSentProof?: { id: string; version: number };
+  /** A customer's approval: no quote may be waiting for an answer. */
+  expectNoSentQuote?: boolean;
   /** Records the approval (APR-004). */
   approval?: { proofId: string; byEmail: string };
   /** Clears a recorded approval (APR-006). */
@@ -163,6 +178,8 @@ export interface ClosedRequestFiles {
   requestId: string;
   status: DesignRequestStatus;
   closedAt: Date | null;
+  /** The proof the customer approved, if any: kept until the retention date. */
+  approvedProofId: string | null;
   files: Array<{ id: string; objectKey: string }>;
   proofs: Array<{ id: string; objectKey: string }>;
 }
@@ -206,10 +223,11 @@ export interface CustomOrderWorkflowStore {
    */
   saveDraftQuote(
     requestId: string,
+    allowed: readonly DesignRequestStatus[],
     lines: QuoteLine[],
     totalMinor: bigint,
     event: NewEvent
-  ): Promise<{ id: string; version: number }>;
+  ): Promise<{ id: string; version: number } | null>;
 
   /** One atomic step. False when the request was no longer in `move.from`. */
   moveStatus(move: StatusMove): Promise<boolean>;
@@ -220,20 +238,33 @@ export interface CustomOrderWorkflowStore {
   touchRequest(
     requestId: string,
     expected: DesignRequestStatus,
-    extras: Pick<StatusMove, "newTokenHash" | "sendQuoteId" | "acceptQuoteId" | "supersedeSentQuotes">,
+    extras: Pick<
+      StatusMove,
+      "newTokenHash" | "sendQuoteId" | "acceptQuoteId" | "supersedeSentQuotes" | "expectTokenHash"
+    >,
     at: Date,
     event: NewEvent
   ): Promise<boolean>;
+  /**
+   * Replaces the link hash, but only while the request still carries `expectHash`. Used after
+   * an email carrying the new link was accepted for delivery. False when it did not match.
+   */
+  setLinkToken(requestId: string, expectHash: string, newHash: string, at: Date, event: NewEvent): Promise<boolean>;
+  /** Ends the hold on a request held for review. False when it was not held. */
+  releaseHeld(requestId: string, at: Date, event: NewEvent): Promise<boolean>;
+  countHeld(): Promise<number>;
 
   /**
-   * Adds a proof image. It joins the newest version when that version is unsent and has no
-   * image for this side yet; otherwise it starts the next version.
+   * Adds a proof image, placed by `planProofUpload` (proof-plan.ts): it joins the working
+   * version, replacing an unsent image of the same side, or starts the next version. Only
+   * while the request is in `allowed`: null when it was not (nothing written).
    */
   addProof(
     requestId: string,
+    allowed: readonly DesignRequestStatus[],
     proof: { side: ProofSide; objectKey: string; mimeType: string; sha256: string },
     event: NewEvent
-  ): Promise<{ id: string; version: number }>;
+  ): Promise<{ id: string; version: number; replacedObjectKey: string | null } | null>;
   /** Removes a proof that was never sent. Returns its storage address, or null. */
   removeUnsentProof(requestId: string, proofId: string, event: NewEvent): Promise<string | null>;
 
@@ -243,6 +274,9 @@ export interface CustomOrderWorkflowStore {
     closedBefore: Date,
     limit: number
   ): Promise<ClosedRequestFiles[]>;
+  countClosedRequestsWithFiles(statuses: readonly DesignRequestStatus[], closedBefore: Date): Promise<number>;
+  /** Counts a failed delete, so this request moves behind the others next time. */
+  noteRequestDeleteFailed(requestId: string): Promise<void>;
   /** The stored files of one request, whatever its age. */
   getRequestFiles(requestId: string): Promise<ClosedRequestFiles | null>;
   markFilesDeleted(
@@ -257,9 +291,13 @@ export interface CustomOrderWorkflowStore {
   /** Marks the reminder as sent and replaces the link hash. False when no longer waiting. */
   markReminderSent(requestId: string, newTokenHash: string, at: Date, event: NewEvent): Promise<boolean>;
 
-  /** From part 1: images uploaded with a form that was never sent. */
+  /** From part 1: images uploaded with a form that was never sent. Fewest failed deletes first. */
   listUnclaimedUploads(before: Date, limit: number): Promise<Array<{ id: string; objectKey: string }>>;
+  countUnclaimedUploads(before: Date): Promise<number>;
   markUploadsDeleted(ids: readonly string[], at: Date): Promise<number>;
+  noteUploadDeleteFailed(ids: readonly string[]): Promise<void>;
+  /** Records a stored object that no row points at, so the clean-up deletes it. */
+  trackOrphan(objectKey: string): Promise<void>;
 }
 
 /** Reading and deleting private stored files. Never returns a public address. */
@@ -269,7 +307,12 @@ export interface PrivateFileStore {
   remove(objectKey: string): Promise<boolean>;
 }
 
-export type CustomerEmailKind = "QUOTE_READY" | "DESIGN_READY" | "CHANGE_RECEIVED" | "UNPAID_REMINDER";
+export type CustomerEmailKind =
+  | "REQUEST_RECEIVED"
+  | "QUOTE_READY"
+  | "DESIGN_READY"
+  | "CHANGE_RECEIVED"
+  | "UNPAID_REMINDER";
 export type FounderEmailKind = "CHANGE_REQUESTED" | "DESIGN_APPROVED" | "QUOTE_ACCEPTED";
 
 export interface CustomerNotice {

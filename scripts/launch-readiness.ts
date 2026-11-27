@@ -119,6 +119,19 @@ export function runStaticLaunchReadinessAudit(
         : `${REQUIRED_PROD_SECRETS.length - missingOrPlaceholderEnv.length}/${REQUIRED_PROD_SECRETS.length} populated (populate before production deploy: ${missingOrPlaceholderEnv.join(", ")})`,
   });
 
+  // The fine-grained per-minute limiter keeps its counts in the shared store. Without it each
+  // server instance counts on its own, so the limit is looser than it reads. (The custom order
+  // caps do not depend on it: they are counted in the database and fail closed.)
+  const sharedLimiter =
+    Boolean((env.UPSTASH_REDIS_REST_URL ?? "").trim()) && Boolean((env.UPSTASH_REDIS_REST_TOKEN ?? "").trim());
+  results.push({
+    name: "Shared Rate Limiter (Upstash)",
+    status: sharedLimiter ? "PASS" : "WARN",
+    detail: sharedLimiter
+      ? "UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are set"
+      : "Not configured: per-minute limits are counted per server instance only. Set UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN before launch",
+  });
+
   return results;
 }
 

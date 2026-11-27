@@ -11,6 +11,7 @@ import {
   type CustomOrderSettingsValues,
 } from "../../src/lib/custom-orders/settings";
 import type { DesignRequestStatus } from "../../src/lib/custom-orders/status";
+import { planProofUpload } from "../../src/lib/custom-orders/proof-plan";
 import { hashLinkToken } from "../../src/lib/custom-orders/token";
 import type { WorkflowDeps } from "../../src/lib/custom-orders/workflow";
 import type {
@@ -39,6 +40,8 @@ export function requestDetail(overrides: Partial<RequestDetail> = {}): RequestDe
     customWidthMm: null,
     customHeightMm: null,
     createdAt: new Date("2026-11-01T12:00:00Z"),
+    heldAt: null,
+    quoteNeedsReview: false,
     phone: null,
     division: "wedding",
     occasion: null,
@@ -76,7 +79,18 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
   requests: RequestDetail[] = [];
   settingsEvents: NewEvent[] = [];
   approvals: Array<{ requestId: string; proofId: string; byEmail: string }> = [];
-  uploads: Array<{ id: string; objectKey: string; createdAt: Date; claimed: boolean; deletedAt: Date | null }> = [];
+  uploads: Array<{
+    id: string;
+    objectKey: string;
+    createdAt: Date;
+    claimed: boolean;
+    deletedAt: Date | null;
+    deleteTries?: number;
+  }> = [];
+  /** Failed delete counts per request, as the database keeps them. */
+  deleteTries = new Map<string, number>();
+  /** Makes the next link write fail, as when another send won meanwhile. */
+  failSetLinkToken = false;
 
   add(overrides: Partial<RequestDetail> = {}): RequestDetail {
     const detail = requestDetail(overrides);
@@ -127,6 +141,7 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
     const row = this.row(requestId);
     if (!row || !allowed.includes(row.status)) return false;
     Object.assign(row, patch);
+    if (row.quotes.some((q) => q.status === "SENT" || q.status === "ACCEPTED")) row.quoteNeedsReview = true;
     this.log(row, event, new Date());
     return true;
   }
@@ -137,9 +152,15 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
     this.log(row, event, new Date());
     return true;
   }
-  async saveDraftQuote(requestId: string, lines: QuoteLine[], totalMinor: bigint, event: NewEvent) {
+  async saveDraftQuote(
+    requestId: string,
+    allowed: readonly DesignRequestStatus[],
+    lines: QuoteLine[],
+    totalMinor: bigint,
+    event: NewEvent
+  ) {
     const row = this.row(requestId);
-    if (!row) throw new Error("no request");
+    if (!row || !allowed.includes(row.status)) return null;
     const newest = [...row.quotes].sort((a, b) => b.version - a.version)[0];
     this.log(row, event, new Date());
     if (newest && newest.status === "DRAFT") {
@@ -177,6 +198,7 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
       for (const q of row.quotes) if (q.status === "SENT") q.status = "SUPERSEDED";
       toSend.status = "SENT";
       toSend.sentAt = at;
+      row.quoteNeedsReview = false;
     }
     if (toAccept) {
       for (const q of row.quotes) if (q.status === "ACCEPTED") q.status = "SUPERSEDED";
@@ -191,6 +213,19 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
   async moveStatus(move: StatusMove) {
     const row = this.row(move.requestId);
     if (!row || row.status !== move.from) return false;
+    if (move.expectTokenHash && row.linkTokenHash !== move.expectTokenHash) return false;
+    if (move.expectNoSentQuote && row.quotes.some((q) => q.status === "SENT")) return false;
+    if (move.expectLatestSentProof) {
+      const expected = move.expectLatestSentProof;
+      const live = row.proofs.filter((p) => p.sentAt && !p.deletedAt);
+      const shown = live.some((p) => p.id === expected.id && p.version === expected.version);
+      if (!shown || live.some((p) => p.version > expected.version)) return false;
+    }
+    if (move.sendProofVersion !== undefined) {
+      const ready = row.proofs.filter((p) => p.version === move.sendProofVersion && !p.sentAt && !p.deletedAt);
+      if (ready.length < 1) return false;
+      if (move.sendProofCount !== undefined && ready.length !== move.sendProofCount) return false;
+    }
     if (!this.extras(row, move, move.at)) return false;
     row.status = move.to;
     if (move.closeReason !== undefined) row.closeReason = move.closeReason;
@@ -226,29 +261,51 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
   async touchRequest(
     requestId: string,
     expected: DesignRequestStatus,
-    extras: Pick<StatusMove, "newTokenHash" | "sendQuoteId" | "acceptQuoteId" | "supersedeSentQuotes">,
+    extras: Pick<
+      StatusMove,
+      "newTokenHash" | "sendQuoteId" | "acceptQuoteId" | "supersedeSentQuotes" | "expectTokenHash"
+    >,
     at: Date,
     event: NewEvent
   ) {
     const row = this.row(requestId);
     if (!row || row.status !== expected) return false;
+    if (extras.expectTokenHash && row.linkTokenHash !== extras.expectTokenHash) return false;
     if (!this.extras(row, extras, at)) return false;
     this.log(row, event, at);
     return true;
   }
+  async setLinkToken(requestId: string, expectHash: string, newHash: string, at: Date, event: NewEvent) {
+    const row = this.row(requestId);
+    if (!row || row.linkTokenHash !== expectHash || this.failSetLinkToken) return false;
+    row.linkTokenHash = newHash;
+    this.log(row, event, at);
+    return true;
+  }
+  async releaseHeld(requestId: string, at: Date, event: NewEvent) {
+    const row = this.row(requestId);
+    if (!row || !row.heldAt) return false;
+    row.heldAt = null;
+    this.log(row, event, at);
+    return true;
+  }
+  async countHeld() {
+    return this.requests.filter((r) => r.heldAt).length;
+  }
   async addProof(
     requestId: string,
+    allowed: readonly DesignRequestStatus[],
     proof: { side: "front" | "back"; objectKey: string; mimeType: string; sha256: string },
     event: NewEvent
   ) {
     const row = this.row(requestId);
-    if (!row) throw new Error("no request");
-    const newest = row.proofs.reduce((max, p) => Math.max(max, p.version), 0);
-    const inNewest = row.proofs.filter((p) => p.version === newest);
-    const joins = newest > 0 && inNewest.every((p) => !p.sentAt) && !inNewest.some((p) => p.side === proof.side);
+    if (!row || !allowed.includes(row.status)) return null;
+    // The same rule the database store uses (proof-plan.ts).
+    const plan = planProofUpload(row.proofs.filter((p) => !p.deletedAt), proof.side);
+    if (plan.replace) row.proofs = row.proofs.filter((p) => p.id !== plan.replace?.id);
     const created = {
       id: randomUUID(),
-      version: joins ? newest : newest + 1,
+      version: plan.version,
       side: proof.side,
       objectKey: proof.objectKey,
       mimeType: proof.mimeType,
@@ -258,7 +315,7 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
     };
     row.proofs.push(created);
     this.log(row, event, created.createdAt);
-    return { id: created.id, version: created.version };
+    return { id: created.id, version: created.version, replacedObjectKey: plan.replace?.objectKey ?? null };
   }
   async removeUnsentProof(requestId: string, proofId: string, event: NewEvent) {
     const row = this.row(requestId);
@@ -273,6 +330,7 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
       requestId: row.id,
       status: row.status,
       closedAt: row.closedAt,
+      approvedProofId: row.approvedProofId,
       files: row.files.filter((f) => !f.deletedAt).map((f) => ({ id: f.id, objectKey: f.objectKey })),
       proofs: row.proofs.filter((p) => !p.deletedAt).map((p) => ({ id: p.id, objectKey: p.objectKey })),
     };
@@ -282,7 +340,14 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
       .filter((r) => statuses.includes(r.status) && r.closedAt && r.closedAt.getTime() <= closedBefore.getTime())
       .map((r) => this.filesOf(r))
       .filter((r) => r.files.length + r.proofs.length > 0)
+      .sort((a, b) => (this.deleteTries.get(a.requestId) ?? 0) - (this.deleteTries.get(b.requestId) ?? 0))
       .slice(0, limit);
+  }
+  async countClosedRequestsWithFiles(statuses: readonly DesignRequestStatus[], closedBefore: Date) {
+    return (await this.listClosedRequestsWithFiles(statuses, closedBefore, Number.MAX_SAFE_INTEGER)).length;
+  }
+  async noteRequestDeleteFailed(requestId: string) {
+    this.deleteTries.set(requestId, (this.deleteTries.get(requestId) ?? 0) + 1);
   }
   async getRequestFiles(requestId: string) {
     const row = this.row(requestId);
@@ -319,8 +384,18 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
   async listUnclaimedUploads(before: Date, limit: number) {
     return this.uploads
       .filter((u) => !u.claimed && !u.deletedAt && u.createdAt.getTime() < before.getTime())
+      .sort((a, b) => (a.deleteTries ?? 0) - (b.deleteTries ?? 0))
       .slice(0, limit)
       .map((u) => ({ id: u.id, objectKey: u.objectKey }));
+  }
+  async countUnclaimedUploads(before: Date) {
+    return this.uploads.filter((u) => !u.claimed && !u.deletedAt && u.createdAt.getTime() < before.getTime()).length;
+  }
+  async noteUploadDeleteFailed(ids: readonly string[]) {
+    for (const u of this.uploads) if (ids.includes(u.id)) u.deleteTries = (u.deleteTries ?? 0) + 1;
+  }
+  async trackOrphan(objectKey: string) {
+    this.uploads.push({ id: randomUUID(), objectKey, createdAt: new Date(0), claimed: false, deletedAt: null });
   }
   async markUploadsDeleted(ids: readonly string[], at: Date) {
     let count = 0;
@@ -351,10 +426,12 @@ export class FakeFiles implements PrivateFileStore {
 
 export class FakeWorkflowNotifier implements WorkflowNotifier {
   configured = true;
+  /** Makes the mail service refuse customer emails, as when an address bounces at once. */
+  refuseCustomer = false;
   customerMail: Array<{ kind: CustomerEmailKind; notice: CustomerNotice }> = [];
   founderMail: Array<{ kind: FounderEmailKind; requestNumber: string }> = [];
   async customer(kind: CustomerEmailKind, notice: CustomerNotice) {
-    if (!this.configured) return { sent: false };
+    if (!this.configured || this.refuseCustomer) return { sent: false };
     this.customerMail.push({ kind, notice });
     return { sent: true };
   }

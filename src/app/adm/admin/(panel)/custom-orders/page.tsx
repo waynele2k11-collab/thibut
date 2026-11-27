@@ -3,7 +3,9 @@ import { ADMIN_BUTTON, ADMIN_TAB, AdminNotice } from "@/components/admin/AdminNo
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { adminPath } from "@/lib/admin-path";
-import { workflowDeps } from "@/lib/custom-orders/runtime";
+import { customRequestStore, readAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
+import { depositStateText } from "@/lib/custom-orders/settings";
+import { sweepOrphanUploads } from "@/lib/custom-orders/workflow";
 import { formatSizeMm } from "@/lib/custom-orders/size";
 import {
   ADMIN_STATUS_LABEL,
@@ -36,7 +38,21 @@ export default async function AdminCustomOrdersPage({
   const status = isDesignRequestStatus(rawStatus) ? rawStatus : null;
   const page = /^\d{1,4}$/.test(rawPage ?? "") ? Math.max(1, Number.parseInt(rawPage as string, 10)) : 1;
 
-  const { rows, total } = await workflowDeps().store.listRequests({ status, page, pageSize: PAGE_SIZE });
+  const deps = workflowDeps();
+  const queuePath = adminPath("/custom-orders");
+  // A small, bounded clean-up of abandoned images each time the queue is opened. Never throws.
+  await sweepOrphanUploads(deps);
+  const now = new Date();
+  const [{ rows, total }, settings, held, uploads, requestsToday] = await Promise.all([
+    deps.store.listRequests({ status, page, pageSize: PAGE_SIZE }),
+    deps.store.getSettings(),
+    deps.store.countHeld(),
+    customRequestStore.uploadTotalsSince(new Date(now.getTime() - 24 * 60 * 60 * 1000)),
+    customRequestStore.countRequestsSince(new Date(now.getTime() - 24 * 60 * 60 * 1000)),
+  ]);
+  const uploadMb = Math.round(uploads.bytes / (1024 * 1024));
+  const uploadsCapped = uploads.count >= settings.maxUploadsPerDay || uploadMb >= settings.maxUploadMbPerDay;
+  const formStopped = requestsToday >= settings.emergencyStopPerDay;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "America/Chicago" });
 
@@ -54,7 +70,44 @@ export default async function AdminCustomOrdersPage({
           Settings
         </Link>
       </div>
-      <AdminNotice notice={notice} error={error} />
+      <AdminNotice
+        notice={readAdminNotice("notice", queuePath, notice) ?? undefined}
+        error={readAdminNotice("error", queuePath, error) ?? undefined}
+      />
+
+      <Card className="p-6 space-y-2">
+        <p className="font-body-md text-body-md text-on-surface">
+          {depositStateText(settings, deps.paymentsConfigured)}.
+        </p>
+        <p className="font-body-md text-body-md text-on-surface-variant">
+          Last 24 hours: {requestsToday} requests (held for review from {settings.reviewHoldPerDay}, form
+          stops at {settings.emergencyStopPerDay}); {uploads.count} of {settings.maxUploadsPerDay} images and{" "}
+          {uploadMb} of {settings.maxUploadMbPerDay} MB uploaded.
+        </p>
+        {held > 0 && (
+          <p role="status" className="font-body-md text-body-md text-on-surface">
+            {held} {held === 1 ? "request is" : "requests are"} held for review. The customer has no link yet:
+            open each one and release it, or decline it.
+          </p>
+        )}
+        {uploadsCapped && (
+          <p role="alert" className="font-body-md text-body-md text-error">
+            The daily upload limit is reached, so the form is refusing new images until older uploads fall
+            out of the 24-hour window. Raise the limit in Settings if these are real customers.
+          </p>
+        )}
+        {formStopped && (
+          <p role="alert" className="font-body-md text-body-md text-error">
+            The emergency limit is reached: the form is asking customers to email instead. Raise it in
+            Settings if these are real customers.
+          </p>
+        )}
+        {deps.emailProblem && (
+          <p role="alert" className="font-body-md text-body-md text-error">
+            {deps.emailProblem} Customer links are shown to you to pass on by hand.
+          </p>
+        )}
+      </Card>
 
       <nav aria-label="Filter by status" className="flex flex-wrap gap-2">
         <Link href={queueHref(null, 1)} aria-current={status === null ? "page" : undefined} className={ADMIN_TAB}>
@@ -117,6 +170,11 @@ export default async function AdminCustomOrdersPage({
                 <td className="px-4 py-3 font-body-md text-body-md">{dateFormat.format(row.createdAt)}</td>
                 <td className="px-4 py-3">
                   <Badge variant="outline">{ADMIN_STATUS_LABEL[row.status]}</Badge>
+                  {row.heldAt && (
+                    <Badge variant="seal" className="ml-2">
+                      Held for review
+                    </Badge>
+                  )}
                 </td>
               </tr>
             ))}
@@ -148,8 +206,10 @@ export default async function AdminCustomOrdersPage({
           These run only when you press them. The first sends one reminder to customers whose
           quote has waited past the reminder day, and closes requests past the closing day. The
           second deletes stored photos and designs of closed requests past their retention
-          date, and images from forms that were never sent, a small batch at a time. Quotes,
-          payments and the activity log are kept.
+          date, and images from forms that were never sent, up to 200 at a time, and tells you
+          how many remain. Abandoned images are also cleared a few at a time by themselves,
+          whenever an image is uploaded or this page is opened. A design the customer approved
+          is kept until the retention date. Quotes, payments and the activity log are kept.
         </p>
         <div className="flex flex-wrap gap-3">
           <form action={closeExpiredAction}>

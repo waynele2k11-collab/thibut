@@ -4,10 +4,22 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_OPEN_REQUESTS_PER_EMAIL, submitCustomRequest, type SubmitRequestDeps } from "@/lib/custom-orders/submit-request";
+import { FORM_BUSY, FORM_REFUSED_FOR_NOW, FORM_TOO_MANY_TRIES } from "@/lib/custom-orders/customer-text";
+import {
+  MAX_REQUESTS_PER_ADDRESS_PER_HOUR,
+  MAX_REQUESTS_PER_EMAIL_PER_DAY,
+  submitCustomRequest,
+  type SubmitRequestDeps,
+} from "@/lib/custom-orders/submit-request";
 import { hashLinkToken, verifyLinkToken } from "@/lib/custom-orders/token";
 import { uploadRequestFile, uploadsAvailable, type UploadFileDeps } from "@/lib/custom-orders/upload-file";
-import { MAX_UPLOADS_PER_SESSION, MAX_UPLOAD_FILE_BYTES, UPLOAD_UNAVAILABLE_MESSAGE } from "@/lib/custom-orders/upload-rules";
+import {
+  MAX_PHOTOS,
+  MAX_REFERENCE_UPLOADS,
+  MAX_UPLOAD_FILE_BYTES,
+  UPLOAD_REFUSED_MESSAGE,
+  UPLOAD_UNAVAILABLE_MESSAGE,
+} from "@/lib/custom-orders/upload-rules";
 import {
   UPLOAD_TICKET_TTL_MS,
   deriveUploadTicketKey,
@@ -104,16 +116,96 @@ test("upload: no storage or no server secret gives the plain message, never a cr
   assert.equal(w.store.uploads.length, 0);
 });
 
-test("upload: one page can upload only so many images", async () => {
+test("upload: one visit to the form can upload five photos and three references, no more", async () => {
   const w = world();
   const sealedSession = w.session();
-  for (let i = 0; i < MAX_UPLOADS_PER_SESSION; i++) await w.upload(sealedSession);
+  for (let i = 0; i < MAX_PHOTOS; i++) await w.upload(sealedSession);
   const over = await uploadRequestFile(w.uploadDeps, { bytes: jpegBytes(), purpose: "PHOTO", session: sealedSession });
-  assert.equal(over.ok, false);
-  assert.equal(!over.ok && over.status, 429);
-  assert.equal(w.storage.stored.length, MAX_UPLOADS_PER_SESSION);
-  // Another page (another session) is counted separately
+  assert.deepEqual(over, { ok: false, status: 429, message: UPLOAD_REFUSED_MESSAGE });
+  for (let i = 0; i < MAX_REFERENCE_UPLOADS; i++) await w.upload(sealedSession, "REFERENCE");
+  const overReference = await uploadRequestFile(w.uploadDeps, { bytes: jpegBytes(), purpose: "REFERENCE", session: sealedSession });
+  assert.equal(overReference.ok, false);
+  // A refused upload stores nothing and leaves no record behind to be counted
+  assert.equal(w.storage.stored.length, MAX_PHOTOS + MAX_REFERENCE_UPLOADS);
+  assert.equal(w.store.uploads.length, MAX_PHOTOS + MAX_REFERENCE_UPLOADS);
+  // Another visit (another session) is counted separately
   await w.upload(w.session());
+  // The admin's per-visit setting is the lower of the two limits
+  w.store.settings = { ...w.store.settings, maxUploadsPerSession: 2 };
+  const small = w.session();
+  await w.upload(small);
+  await w.upload(small, "REFERENCE");
+  const third = await uploadRequestFile(w.uploadDeps, { bytes: jpegBytes(), purpose: "PHOTO", session: small });
+  assert.equal(third.ok, false);
+});
+
+test("upload (CO-H1): the site-wide daily caps on count and on bytes, counted in the store", async () => {
+  const w = world();
+  w.store.settings = { ...w.store.settings, maxUploadsPerDay: 3 };
+  for (let i = 0; i < 3; i++) await w.upload(w.session());
+  const over = await uploadRequestFile(w.uploadDeps, { bytes: jpegBytes(), purpose: "PHOTO", session: w.session() });
+  assert.deepEqual(over, { ok: false, status: 429, message: UPLOAD_REFUSED_MESSAGE });
+  assert.equal(w.storage.stored.length, 3);
+  assert.equal(w.store.uploads.length, 3);
+  // A day later the window has moved on
+  w.clock.now = new Date(START.getTime() + 24 * 60 * 60 * 1000 + 1);
+  await w.upload(w.session());
+
+  const bytes = world();
+  bytes.store.settings = { ...bytes.store.settings, maxUploadMbPerDay: 1 };
+  const half = jpegBytes(600 * 1024);
+  const first = await uploadRequestFile(bytes.uploadDeps, { bytes: half, purpose: "PHOTO", session: bytes.session() });
+  assert.equal(first.ok, true);
+  const second = await uploadRequestFile(bytes.uploadDeps, { bytes: half, purpose: "PHOTO", session: bytes.session() });
+  assert.deepEqual(second, { ok: false, status: 429, message: UPLOAD_REFUSED_MESSAGE });
+  assert.equal(bytes.storage.stored.length, 1);
+});
+
+test("upload (CO-H1): uploads sent side by side all see each other (count after write)", async () => {
+  const w = world();
+  w.store.settings = { ...w.store.settings, maxUploadsPerDay: 2 };
+  const results = await Promise.all(
+    [1, 2, 3, 4, 5].map(() =>
+      uploadRequestFile(w.uploadDeps, { bytes: jpegBytes(), purpose: "PHOTO", session: w.session() })
+    )
+  );
+  // Never more than the cap, however the five interleave
+  assert.ok(results.filter((r) => r.ok).length <= 2);
+  assert.ok(w.storage.stored.length <= 2);
+});
+
+test("upload (CO-H1): one address can open only so many form visits an hour", async () => {
+  const w = world();
+  const from = (clientHash: string) =>
+    uploadRequestFile(w.uploadDeps, { bytes: jpegBytes(), purpose: "PHOTO", session: w.session(), clientHash });
+  for (let i = 0; i < w.store.settings.maxUploadSessionsPerHour; i++) assert.equal((await from("address-a")).ok, true);
+  const over = await from("address-a");
+  assert.deepEqual(over, { ok: false, status: 429, message: UPLOAD_REFUSED_MESSAGE });
+  // Another address is unaffected, and an hour later the first one may come back
+  assert.equal((await from("address-b")).ok, true);
+  w.clock.now = new Date(START.getTime() + 60 * 60 * 1000 + 1);
+  assert.equal((await from("address-a")).ok, true);
+});
+
+test("upload (CO-M1): when the counts cannot be read, nothing is stored (fails closed)", async () => {
+  const w = world();
+  w.store.failCounts = true;
+  await assert.rejects(
+    uploadRequestFile(w.uploadDeps, { bytes: jpegBytes(), purpose: "PHOTO", session: w.session() })
+  );
+  assert.equal(w.storage.stored.length, 0);
+  assert.equal(w.store.uploads.length, 0);
+});
+
+test("upload (CO-L5): an image stored but not recorded is written down for the clean-up, and no ticket is given", async () => {
+  const w = world();
+  w.store.failComplete = true;
+  await assert.rejects(
+    uploadRequestFile(w.uploadDeps, { bytes: jpegBytes(), purpose: "PHOTO", session: w.session() })
+  );
+  assert.equal(w.storage.stored.length, 1);
+  const orphans = await w.store.listUnclaimedUploads(START, 10);
+  assert.deepEqual(orphans.map((o) => o.objectKey), [w.storage.stored[0].objectKey]);
 });
 
 test("submit: a catalog-size request with photos, a catalog reference and an uploaded reference", async () => {
@@ -153,6 +245,9 @@ test("submit: a catalog-size request with photos, a catalog reference and an upl
   assert.equal(saved.customWidthMm, null);
   assert.equal(saved.consentAt, START);
   // Only the hash of the private link is stored
+  assert.equal(result.held, false);
+  assert.ok(result.token);
+  if (!result.token) return;
   assert.equal(saved.linkTokenHash, hashLinkToken(result.token));
   assert.equal(verifyLinkToken(result.token, saved.linkTokenHash), true);
   assert.equal(JSON.stringify(saved, (_k, v) => (typeof v === "bigint" ? v.toString() : v)).includes(result.token), false);
@@ -168,7 +263,7 @@ test("submit: a catalog-size request with photos, a catalog reference and an upl
     [["CATALOG_DESIGN", "design-1", null, 0], ["UPLOAD", null, saved.files[2].id, 1]]
   );
   // The event records counts only, never what was typed
-  assert.deepEqual(saved.event.detail, { photos: 2, catalogReferences: 1, uploadedReferences: 1, customSize: false, hiddenCharsRemoved: 0 });
+  assert.deepEqual(saved.event.detail, { photos: 2, catalogReferences: 1, uploadedReferences: 1, customSize: false, hiddenCharsRemoved: 0, held: false });
   // Used uploads are claimed; the abandoned one stays findable for clean-up
   assert.deepEqual(w.store.uploads.map((u) => u.claimedAt !== null), [true, true, true, false]);
   const later = new Date(START.getTime() + 25 * 60 * 60 * 1000);
@@ -304,23 +399,89 @@ test("submit: the 30 MB total applies across all images", async () => {
   if (!result.ok) assert.match(result.fieldErrors.photoTickets ?? "", /30 MB in total/);
 });
 
-test("submit: at most three open requests per email address", async () => {
+test("submit (CO-L3): at most three requests per email address in 24 hours, refused without naming the address", async () => {
   const w = world();
-  for (let i = 0; i < MAX_OPEN_REQUESTS_PER_EMAIL; i++) {
+  for (let i = 0; i < MAX_REQUESTS_PER_EMAIL_PER_DAY; i++) {
     assert.equal((await submitCustomRequest(w.submitDeps, validForm())).ok, true);
   }
   const fourth = await submitCustomRequest(w.submitDeps, validForm({ email: " LAN@example.com " }));
   assert.equal(fourth.ok, false);
   if (!fourth.ok) {
-    assert.match(fourth.formError ?? "", /already have requests in progress/);
+    assert.equal(fourth.formError, FORM_REFUSED_FOR_NOW);
+    assert.doesNotMatch(fourth.formError ?? "", /email|address|already/i);
     assert.deepEqual(fourth.fieldErrors, {});
   }
   assert.equal(w.store.requests.length, 3);
   assert.equal(w.notifier.sent.length, 3);
-  // Another address is unaffected, and a closed request frees a place
+  // Another address is unaffected
   assert.equal((await submitCustomRequest(w.submitDeps, validForm({ email: "minh@example.com" }))).ok, true);
-  w.store.requests[0].status = "CANCELLED";
+  // The cap cannot hold an address beyond the window: a day later it is free again
+  w.clock.now = new Date(START.getTime() + 24 * 60 * 60 * 1000 + 1);
   assert.equal((await submitCustomRequest(w.submitDeps, validForm())).ok, true);
+});
+
+test("submit (CO-H2): a form refused for a field uses up nobody's allowance", async () => {
+  const w = world();
+  const context = { clientHash: "address-a" };
+  for (let i = 0; i < 10; i++) {
+    const bad = await submitCustomRequest(w.submitDeps, validForm({ consentTerms: "" }), context);
+    assert.equal(bad.ok, false);
+  }
+  assert.equal(w.store.requests.length, 0);
+  // The same address and email can still send real requests afterwards
+  assert.equal((await submitCustomRequest(w.submitDeps, validForm(), context)).ok, true);
+});
+
+test("submit (CO-H2): the per-address cap counts created requests only", async () => {
+  const w = world();
+  const context = { clientHash: "address-a" };
+  for (let i = 0; i < MAX_REQUESTS_PER_ADDRESS_PER_HOUR; i++) {
+    assert.equal((await submitCustomRequest(w.submitDeps, validForm({ email: `p${i}@example.com` }), context)).ok, true);
+  }
+  const over = await submitCustomRequest(w.submitDeps, validForm({ email: "p9@example.com" }), context);
+  assert.equal(!over.ok && over.formError, FORM_TOO_MANY_TRIES);
+  // Another address is unaffected; an hour later the first may send again
+  assert.equal((await submitCustomRequest(w.submitDeps, validForm({ email: "q@example.com" }), { clientHash: "address-b" })).ok, true);
+  w.clock.now = new Date(START.getTime() + 60 * 60 * 1000 + 1);
+  assert.equal((await submitCustomRequest(w.submitDeps, validForm({ email: "p9@example.com" }), context)).ok, true);
+});
+
+test("submit (CO-H2): above the review threshold a request is saved but held, and no link goes out", async () => {
+  const w = world();
+  w.store.settings = { ...w.store.settings, reviewHoldPerDay: 2, emergencyStopPerDay: 4 };
+  w.notifier.emailed = true;
+  const send = (n: number) => submitCustomRequest(w.submitDeps, validForm({ email: `c${n}@example.com` }));
+  const first = await send(1);
+  const second = await send(2);
+  assert.equal(first.ok && first.held, false);
+  assert.equal(second.ok && second.held, false);
+
+  const third = await send(3);
+  assert.equal(third.ok, true);
+  if (!third.ok) return;
+  assert.equal(third.held, true);
+  assert.equal(third.token, null);
+  assert.equal(third.emailedCustomer, false);
+  assert.equal(w.store.requests[2].heldAt, START);
+  assert.deepEqual(w.store.requests[2].event.detail?.held, true);
+  // The founder is still told; the customer's notice carries no link
+  assert.equal(w.notifier.sent[2].token, null);
+  assert.ok(w.notifier.sent[0].token);
+
+  // Above the emergency ceiling nothing is saved and the form points to email
+  assert.equal((await send(4)).ok, true);
+  const fifth = await send(5);
+  assert.equal(!fifth.ok && fifth.formError, FORM_BUSY);
+  assert.equal(w.store.requests.length, 4);
+  assert.equal(w.notifier.sent.length, 4);
+});
+
+test("submit (CO-M1): when the counts cannot be read, nothing is saved (fails closed)", async () => {
+  const w = world();
+  w.store.failCounts = true;
+  await assert.rejects(submitCustomRequest(w.submitDeps, validForm()));
+  assert.equal(w.store.requests.length, 0);
+  assert.equal(w.notifier.sent.length, 0);
 });
 
 test("submit: a number or link that already exists is retried, then given up cleanly", async () => {

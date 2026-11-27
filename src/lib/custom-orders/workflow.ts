@@ -18,10 +18,14 @@ import {
 } from "./retention";
 import {
   SETTINGS_PROBLEM_TEXT,
+  blockedOnUnbuiltPayment,
   depositsActive,
   settingsProblems,
   type CustomOrderSettingsValues,
 } from "./settings";
+import { PAYMENT_PENDING_MESSAGE, customerHeadline } from "./customer-text";
+import { PENDING_OBJECT_PREFIX } from "./ports";
+import { requiredSides } from "./proof-plan";
 import { SIZE_PROBLEM_TEXT, checkCustomSize, formatLimits, type SizeUnit } from "./size";
 import {
   canTransition,
@@ -45,6 +49,7 @@ import type { StoreImageResult } from "./ports";
 import type {
   ClosedRequestFiles,
   CustomOrderWorkflowStore,
+  CustomerEmailKind,
   PrivateFileStore,
   ProofRow,
   ProofSide,
@@ -59,8 +64,11 @@ const HOUR_MS = 60 * 60 * 1000;
 export const INTERNAL_NOTES_MAX = 2000;
 export const REASON_MAX = 300;
 export const CHANGE_COMMENT_MAX = NOTES_MAX;
-export const RETENTION_BATCH = 25;
-export const PAYMENT_PENDING_MESSAGE = "Payment is being set up; we will email you.";
+/** One press of "Delete expired files". */
+export const RETENTION_BATCH = 200;
+/** The small clean-up that runs by itself after an upload and when the admin opens the queue. */
+export const OPPORTUNISTIC_BATCH = 10;
+export { PAYMENT_PENDING_MESSAGE };
 
 export interface WorkflowDeps {
   store: CustomOrderWorkflowStore;
@@ -69,8 +77,10 @@ export interface WorkflowDeps {
   now: () => Date;
   /** True when the payment provider's keys are present on this deployment. */
   paymentsConfigured: boolean;
-  /** True when the mail service is configured. */
+  /** True when a customer email with a private link can be sent (mail key AND site address). */
   emailConfigured: boolean;
+  /** Why no email can go out, in one sentence for the admin; null when email is ready. */
+  emailProblem?: string | null;
   /** Validates, re-encodes and stores a proof image privately. */
   storeProof: (bytes: Uint8Array) => Promise<StoreImageResult>;
   /** Looks up an offered catalog size by id. */
@@ -125,9 +135,11 @@ export function proofView(detail: Pick<RequestDetail, "proofs">): ProofView {
   const live = detail.proofs.filter((p) => !p.deletedAt);
   const sent = live.filter((p) => p.sentAt);
   const lastSentVersion = sent.reduce((max, p) => Math.max(max, p.version), 0);
+  const newestVersion = live.reduce((max, p) => Math.max(max, p.version), 0);
   return {
     latestSent: sent.filter((p) => p.version === lastSentVersion).sort(sideOrder),
-    unsent: live.filter((p) => !p.sentAt && p.version > lastSentVersion).sort(sideOrder),
+    // The working version only: the newest one, while nothing in it has been sent.
+    unsent: live.filter((p) => !p.sentAt && p.version === newestVersion && newestVersion > lastSentVersion).sort(sideOrder),
     earlier: sent
       .filter((p) => p.version < lastSentVersion)
       .sort((a, b) => b.version - a.version || sideOrder(a, b)),
@@ -167,12 +179,14 @@ export interface CustomerPageModel {
   /** The quote to show: the one waiting for an answer, else the accepted one. */
   quote: QuoteRow | null;
   quoteIsRevised: boolean;
-  /** Shown beside the quote when deposits are switched on. */
+  /** Shown beside the quote when deposits are ACTIVE (switched on and payments set up). */
   depositPercent: number | null;
   depositMinor: bigint | null;
   canAcceptQuote: boolean;
   /** Deposits are active but paying is not available yet: the customer waits for an email. */
   paymentPending: boolean;
+  /** Deposits are not active and the customer is asked to agree to a price: nothing is charged. */
+  noPaymentNow: boolean;
   canApprove: boolean;
   canRequestChange: boolean;
   /** What a change would cost once payments exist, when deposits are active. */
@@ -207,15 +221,15 @@ export function customerPageModel(
 
   return {
     requestNumber: detail.requestNumber,
-    headline: view.headline,
+    headline: customerHeadline(detail.status, active),
     designStatus: view.designStatus ? DESIGN_STATUS_LABEL[view.designStatus] : null,
     orderStatus: view.orderStatus ? ORDER_STATUS_LABEL[view.orderStatus] : null,
     closeReason: detail.status === "DECLINED" ? detail.closeReason : null,
     quote,
     quoteIsRevised: revised,
-    depositPercent: settings.depositsEnabled ? settings.depositPercent : null,
+    depositPercent: active ? settings.depositPercent : null,
     depositMinor:
-      settings.depositsEnabled && quote
+      active && quote
         ? depositAmountMinor(quote.totalMinor, settings.depositPercent)
         : null,
     // A first quote needs the deposit when deposits are active. A revised quote is only an
@@ -223,6 +237,7 @@ export function customerPageModel(
     canAcceptQuote: mayAnswerQuote && (revised || !active),
     paymentPending:
       active && ((mayAnswerQuote && !revised) || (atReview && !revised) || detail.status === "CHANGE_AWAITING_DEPOSIT"),
+    noPaymentNow: !active && mayAnswerQuote,
     canApprove: atReview && !revised,
     canRequestChange: atReview && !active,
     changeDeposit:
@@ -269,6 +284,7 @@ export async function acceptQuote(deps: WorkflowDeps, token: unknown): Promise<C
       to: "IN_DESIGN",
       at,
       acceptQuoteId: quotes.pending.id,
+      expectTokenHash: detail.linkTokenHash,
       event: { actor: "CUSTOMER", type: "QUOTE_ACCEPTED", detail: { version: quotes.pending.version } },
     });
   } else if (
@@ -280,7 +296,7 @@ export async function acceptQuote(deps: WorkflowDeps, token: unknown): Promise<C
     done = await deps.store.touchRequest(
       detail.id,
       detail.status,
-      { acceptQuoteId: quotes.pending.id },
+      { acceptQuoteId: quotes.pending.id, expectTokenHash: detail.linkTokenHash },
       at,
       { actor: "CUSTOMER", type: "REVISED_QUOTE_ACCEPTED", detail: { version: quotes.pending.version } }
     );
@@ -309,6 +325,10 @@ export async function approveDesign(deps: WorkflowDeps, token: unknown): Promise
     to: "APPROVED",
     at: deps.now(),
     approval: { proofId: proof.id, byEmail: detail.email },
+    // Repeated inside the write: the same link, the same design version, no open quote.
+    expectTokenHash: detail.linkTokenHash,
+    expectLatestSentProof: { id: proof.id, version: proof.version },
+    expectNoSentQuote: true,
     event: { actor: "CUSTOMER", type: "DESIGN_APPROVED", detail: { proofVersion: proof.version } },
   });
   if (!done) return refuse("This was already answered. Reload the page to see where things stand.");
@@ -353,6 +373,8 @@ export async function requestChange(
     to: "IN_DESIGN",
     at: deps.now(),
     change: { proofId: proof.id, comment },
+    expectTokenHash: detail.linkTokenHash,
+    expectLatestSentProof: { id: proof.id, version: proof.version },
     event: { actor: "CUSTOMER", type: "CHANGE_REQUESTED", detail: { proofVersion: proof.version } },
   });
   if (!done) return refuse("This was already answered. Reload the page to see where things stand.");
@@ -407,23 +429,68 @@ export async function saveQuote(
   }
   const computed = computeQuote(lines);
   if (!computed.ok) return refuse(QUOTE_ERROR_TEXT[computed.error]);
-  const saved = await deps.store.saveDraftQuote(requestId, computed.lines, computed.totalMinor, {
+  const saved = await deps.store.saveDraftQuote(requestId, QUOTE_EDITABLE, computed.lines, computed.totalMinor, {
     actor: "ADMIN",
     type: "QUOTE_SAVED",
     detail: { lines: computed.lines.length },
   });
+  if (!saved) return refuse(MOVED);
   return { ok: true, version: saved.version, totalMinor: computed.totalMinor };
 }
 
-export type SendResult = { ok: true; emailed: boolean; token: string } | Refusal;
+/**
+ * What happened to the customer's link after a send (review finding CO-M3).
+ * - `emailed`: the email carrying a NEW link was accepted, and only then the old link ended.
+ * - `emailFailed`: the email was refused. Nothing was rotated: the customer's earlier link
+ *   still works and shows the new quote or design. The admin is told.
+ * - `token`: set only when no email can be sent at all (email is not set up). The new link is
+ *   then shown to the admin once, to pass on by hand.
+ */
+export type SendResult =
+  | { ok: true; emailed: boolean; emailFailed: boolean; token: string | null }
+  | Refusal;
 
-/** "Send quote": the first quote, or a revised one. Issues a fresh link and emails it. */
+type LinkOutcome = { emailed: boolean; emailFailed: boolean; token: string | null };
+
+/**
+ * Sends first, rotates after. The new link's hash is stored only once the email carrying it
+ * was accepted, and only while the request still carries the hash we read (so two sends at
+ * once cannot both win).
+ */
+async function deliverNewLink(
+  deps: WorkflowDeps,
+  detail: Pick<RequestDetail, "id" | "requestNumber" | "email" | "customerName" | "linkTokenHash">,
+  kind: CustomerEmailKind,
+  at: Date
+): Promise<LinkOutcome> {
+  const link = newLink(deps);
+  const event = { actor: "ADMIN" as const, type: "LINK_ROTATED", detail: { emailed: deps.emailConfigured } };
+  if (!deps.emailConfigured) {
+    // No email exists to carry the link: the admin passes it on by hand.
+    const set = await deps.store.setLinkToken(detail.id, detail.linkTokenHash, link.tokenHash, at, event);
+    return { emailed: false, emailFailed: false, token: set ? link.token : null };
+  }
+  const sent = await deps.notifier.customer(kind, {
+    requestNumber: detail.requestNumber,
+    email: detail.email,
+    customerName: detail.customerName,
+    token: link.token,
+  });
+  if (!sent.sent) return { emailed: false, emailFailed: true, token: null };
+  const set = await deps.store.setLinkToken(detail.id, detail.linkTokenHash, link.tokenHash, at, event);
+  // Not stored (another send won meanwhile): the emailed link does not open, the earlier one does.
+  return set ? { emailed: true, emailFailed: false, token: null } : { emailed: false, emailFailed: true, token: null };
+}
+
+const HELD = "This request is held for review. Release it first.";
+
+/** "Send quote": the first quote, or a revised one. Emails a fresh link, then ends the old one. */
 export async function sendQuote(deps: WorkflowDeps, requestId: string): Promise<SendResult> {
   const detail = await deps.store.getRequest(requestId);
   if (!detail) return refuse(NOT_FOUND);
+  if (detail.heldAt) return refuse(HELD);
   const { draft } = quoteView(detail);
   if (!draft) return refuse("Save a quote first.");
-  const link = newLink(deps);
   const at = deps.now();
   let done: boolean;
   if (detail.status === "SUBMITTED") {
@@ -434,14 +501,13 @@ export async function sendQuote(deps: WorkflowDeps, requestId: string): Promise<
       to: "AWAITING_DEPOSIT",
       at,
       sendQuoteId: draft.id,
-      newTokenHash: link.tokenHash,
       event: { actor: "ADMIN", type: "QUOTE_SENT", detail: { version: draft.version } },
     });
   } else if (QUOTE_EDITABLE.includes(detail.status)) {
     done = await deps.store.touchRequest(
       requestId,
       detail.status,
-      { sendQuoteId: draft.id, newTokenHash: link.tokenHash },
+      { sendQuoteId: draft.id },
       at,
       { actor: "ADMIN", type: "REVISED_QUOTE_SENT", detail: { version: draft.version } }
     );
@@ -449,13 +515,7 @@ export async function sendQuote(deps: WorkflowDeps, requestId: string): Promise<
     return refuse("A quote cannot be sent at this stage.");
   }
   if (!done) return refuse(MOVED);
-  const sent = await deps.notifier.customer("QUOTE_READY", {
-    requestNumber: detail.requestNumber,
-    email: detail.email,
-    customerName: detail.customerName,
-    token: link.token,
-  });
-  return { ok: true, emailed: sent.sent, token: link.token };
+  return { ok: true, ...(await deliverNewLink(deps, detail, "QUOTE_READY", at)) };
 }
 
 export type AdminResult = { ok: true } | Refusal;
@@ -487,19 +547,34 @@ export async function withdrawQuote(deps: WorkflowDeps, requestId: string): Prom
   return done ? { ok: true } : refuse(MOVED);
 }
 
-/** A fresh link for the admin to send by hand. The old link stops working. */
+/** A fresh link for the admin to send by hand. No email is involved: the old link stops working. */
 export async function issueNewLink(deps: WorkflowDeps, requestId: string): Promise<SendResult> {
   const detail = await deps.store.getRequest(requestId);
   if (!detail) return refuse(NOT_FOUND);
+  if (detail.heldAt) return refuse(HELD);
   const link = newLink(deps);
-  const done = await deps.store.touchRequest(
-    requestId,
-    detail.status,
-    { newTokenHash: link.tokenHash },
-    deps.now(),
-    { actor: "ADMIN", type: "LINK_REISSUED" }
-  );
-  return done ? { ok: true, emailed: false, token: link.token } : refuse(MOVED);
+  const done = await deps.store.setLinkToken(requestId, detail.linkTokenHash, link.tokenHash, deps.now(), {
+    actor: "ADMIN",
+    type: "LINK_REISSUED",
+  });
+  return done ? { ok: true, emailed: false, emailFailed: false, token: link.token } : refuse(MOVED);
+}
+
+/**
+ * Releases a request that was held for review: the customer is now written to with their
+ * private link. If that email is refused the request stays held, so nothing is lost.
+ */
+export async function releaseHeldRequest(deps: WorkflowDeps, requestId: string): Promise<SendResult> {
+  const detail = await deps.store.getRequest(requestId);
+  if (!detail) return refuse(NOT_FOUND);
+  if (!detail.heldAt) return refuse("This request is not held.");
+  const at = deps.now();
+  const outcome = await deliverNewLink(deps, detail, "REQUEST_RECEIVED", at);
+  if (outcome.emailFailed || (!outcome.emailed && !outcome.token)) {
+    return refuse("The email to the customer was refused, so the request is still held. Try again.");
+  }
+  const released = await deps.store.releaseHeld(requestId, at, { actor: "ADMIN", type: "HOLD_RELEASED" });
+  return released ? { ok: true, ...outcome } : refuse(MOVED);
 }
 
 // ── Admin: proofs ───────────────────────────────────────────
@@ -530,17 +605,38 @@ export async function addProofImage(
       stored.reason === "invalid" ? "That image could not be read." : "Private storage is not available right now."
     );
   }
-  const proof = await deps.store.addProof(
-    requestId,
-    {
-      side: side as ProofSide,
-      objectKey: stored.image.objectKey,
-      mimeType: stored.image.mimeType,
-      sha256: stored.image.sha256,
-    },
-    { actor: "ADMIN", type: "PROOF_ATTACHED", detail: { side } }
-  );
+  let proof: Awaited<ReturnType<CustomOrderWorkflowStore["addProof"]>> = null;
+  try {
+    proof = await deps.store.addProof(
+      requestId,
+      ["IN_DESIGN"],
+      {
+        side: side as ProofSide,
+        objectKey: stored.image.objectKey,
+        mimeType: stored.image.mimeType,
+        sha256: stored.image.sha256,
+      },
+      { actor: "ADMIN", type: "PROOF_ATTACHED", detail: { side } }
+    );
+  } finally {
+    // Stored but not recorded: take the file back, or write it down for the clean-up.
+    if (!proof) await removeOrTrack(deps, stored.image.objectKey);
+  }
+  if (!proof) return refuse(MOVED);
+  // An earlier unsent image of the same side was replaced: its file goes too.
+  if (proof.replacedObjectKey) await removeOrTrack(deps, proof.replacedObjectKey);
   return { ok: true, version: proof.version };
+}
+
+/** Deletes a stored file; when that fails, records it so the clean-up tries again. */
+async function removeOrTrack(deps: Pick<WorkflowDeps, "files" | "store">, objectKey: string): Promise<void> {
+  let gone = false;
+  try {
+    gone = await deps.files.remove(objectKey);
+  } catch {
+    gone = false;
+  }
+  if (!gone) await deps.store.trackOrphan(objectKey).catch(() => undefined);
 }
 
 /** Removes a proof image that was never sent, and its stored file. */
@@ -550,7 +646,7 @@ export async function discardProof(deps: WorkflowDeps, requestId: string, proofI
     type: "PROOF_DISCARDED",
   });
   if (!objectKey) return refuse("That design image was already sent, or no longer exists.");
-  await deps.files.remove(objectKey);
+  await removeOrTrack(deps, objectKey);
   return { ok: true };
 }
 
@@ -559,32 +655,31 @@ export async function sendDesign(deps: WorkflowDeps, requestId: string): Promise
   const detail = await deps.store.getRequest(requestId);
   if (!detail) return refuse(NOT_FOUND);
   if (detail.status !== "IN_DESIGN") return refuse("A design can be sent only while the request is in design.");
+  // One complete, consistent version: every side the piece has, all in the SAME version.
   const { unsent } = proofView(detail);
   const hasNewProof = unsent.some((p) => p.side === "front");
   if (!hasNewProof) return refuse("Attach the design image (front) first.");
-  if (detail.sides === "double" && !unsent.some((p) => p.side === "back")) {
-    return refuse("This piece is double-sided: attach the back as well (APR-002).");
+  const needed = requiredSides(detail.sides);
+  if (needed.some((side) => !unsent.some((p) => p.side === side))) {
+    return refuse(
+      "This piece is double-sided: attach the front and the back of this version before sending (APR-002)."
+    );
   }
+  if (unsent.length !== needed.length) return refuse(MOVED);
   if (!canTransition("IN_DESIGN", "DESIGN_READY", "ADMIN", { hasNewProof })) return refuse(MOVED);
-  const link = newLink(deps);
   const version = unsent[0].version;
+  const at = deps.now();
   const done = await deps.store.moveStatus({
     requestId,
     from: "IN_DESIGN",
     to: "DESIGN_READY",
-    at: deps.now(),
+    at,
     sendProofVersion: version,
-    newTokenHash: link.tokenHash,
+    sendProofCount: needed.length,
     event: { actor: "ADMIN", type: "DESIGN_SENT", detail: { proofVersion: version } },
   });
   if (!done) return refuse(MOVED);
-  const sent = await deps.notifier.customer("DESIGN_READY", {
-    requestNumber: detail.requestNumber,
-    email: detail.email,
-    customerName: detail.customerName,
-    token: link.token,
-  });
-  return { ok: true, emailed: sent.sent, token: link.token };
+  return { ok: true, ...(await deliverNewLink(deps, detail, "DESIGN_READY", at)) };
 }
 
 // ── Admin: edit, notes, status ────────────────────────────────────────
@@ -756,15 +851,25 @@ export async function saveSettings(
 export interface UnpaidSweepResult {
   closed: number;
   reminded: number;
-  /** Reminders that were due but could not be emailed (email is not configured). */
+  /** Reminders that were due but could not be emailed (email is not configured, or refused). */
   remindersSkipped: number;
+  /**
+   * Requests left alone because the customer cannot pay yet: deposits are active and paying is
+   * not built. They wait on us, so they are neither reminded nor closed.
+   */
+  waitingOnUs: number;
 }
 
 export async function runUnpaidSweep(deps: WorkflowDeps): Promise<UnpaidSweepResult> {
   const settings = await deps.store.getSettings();
   const now = deps.now();
-  const result: UnpaidSweepResult = { closed: 0, reminded: 0, remindersSkipped: 0 };
-  for (const row of await deps.store.listAwaitingDeposit(200)) {
+  const result: UnpaidSweepResult = { closed: 0, reminded: 0, remindersSkipped: 0, waitingOnUs: 0 };
+  const rows = await deps.store.listAwaitingDeposit(200);
+  if (blockedOnUnbuiltPayment(settings, deps.paymentsConfigured)) {
+    result.waitingOnUs = rows.length;
+    return result;
+  }
+  for (const row of rows) {
     const facts = {
       status: "AWAITING_DEPOSIT" as const,
       waitingSince: row.waitingSince,
@@ -790,21 +895,24 @@ export async function runUnpaidSweep(deps: WorkflowDeps): Promise<UnpaidSweepRes
         result.remindersSkipped += 1;
         continue;
       }
-      // The reminder carries a fresh link; the old one ends when the new hash is stored.
+      // Send first: the reminder carries a fresh link, and the old one ends only once the
+      // email was accepted. A refused email changes nothing and is tried again next time.
       const link = newLink(deps);
-      const marked = await deps.store.markReminderSent(row.id, link.tokenHash, now, {
-        actor: "SYSTEM",
-        type: "UNPAID_REMINDER_SENT",
-      });
-      if (!marked) continue;
       const sent = await deps.notifier.customer("UNPAID_REMINDER", {
         requestNumber: row.requestNumber,
         email: row.email,
         customerName: row.customerName,
         token: link.token,
       });
-      if (sent.sent) result.reminded += 1;
-      else result.remindersSkipped += 1;
+      if (!sent.sent) {
+        result.remindersSkipped += 1;
+        continue;
+      }
+      const marked = await deps.store.markReminderSent(row.id, link.tokenHash, now, {
+        actor: "SYSTEM",
+        type: "UNPAID_REMINDER_SENT",
+      });
+      if (marked) result.reminded += 1;
     }
   }
   return result;
@@ -816,8 +924,22 @@ export interface FileDeletionResult {
   requests: number;
   files: number;
   orphans: number;
-  /** Files the store refused to delete this time; they are tried again next time. */
+  /** Files the store refused to delete this time; they are tried again, after the others. */
   failed: number;
+  /** Approved designs kept because the request is still inside its retention period. */
+  kept: number;
+  /** Requests and abandoned images still waiting after this batch. */
+  remaining: number;
+}
+
+const emptyDeletion = (): FileDeletionResult => ({ requests: 0, files: 0, orphans: 0, failed: 0, kept: 0, remaining: 0 });
+
+async function removeQuietly(deps: Pick<WorkflowDeps, "files">, objectKey: string): Promise<boolean> {
+  try {
+    return await deps.files.remove(objectKey);
+  } catch {
+    return false;
+  }
 }
 
 async function deleteStoredFiles(
@@ -825,16 +947,27 @@ async function deleteStoredFiles(
   row: ClosedRequestFiles,
   result: FileDeletionResult
 ): Promise<void> {
+  // The design the customer approved is the record of what was agreed. It is kept until the
+  // retention date has passed, even when the admin deletes this request's files by hand.
+  const keepApproved = !isPastRetention(row.status, row.closedAt, deps.now());
   const fileIds: string[] = [];
   const proofIds: string[] = [];
+  let failed = 0;
   for (const file of row.files) {
-    if (await deps.files.remove(file.objectKey)) fileIds.push(file.id);
-    else result.failed += 1;
+    if (await removeQuietly(deps, file.objectKey)) fileIds.push(file.id);
+    else failed += 1;
   }
   for (const proof of row.proofs) {
-    if (await deps.files.remove(proof.objectKey)) proofIds.push(proof.id);
-    else result.failed += 1;
+    if (keepApproved && row.approvedProofId !== null && proof.id === row.approvedProofId) {
+      result.kept += 1;
+      continue;
+    }
+    if (await removeQuietly(deps, proof.objectKey)) proofIds.push(proof.id);
+    else failed += 1;
   }
+  result.failed += failed;
+  // A request whose files would not go moves behind the others, so it cannot block the queue.
+  if (failed > 0) await deps.store.noteRequestDeleteFailed(row.requestId);
   if (fileIds.length + proofIds.length === 0) return;
   await deps.store.markFilesDeleted(row.requestId, fileIds, proofIds, deps.now(), {
     actor: "ADMIN",
@@ -846,44 +979,68 @@ async function deleteStoredFiles(
 }
 
 /**
- * "Delete expired files": one small batch per press. Files of requests past their retention
- * date, and images uploaded with a form that was never sent. Rows for quotes, payments and
- * events stay.
+ * Deletes images uploaded with a form that was never sent, and stored objects recorded as
+ * having no row. Small and bounded, so it can run by itself after an upload and when the
+ * admin opens the queue. Never throws.
+ */
+export async function sweepOrphanUploads(
+  deps: Pick<WorkflowDeps, "store" | "files" | "now">,
+  batch = OPPORTUNISTIC_BATCH
+): Promise<{ deleted: number; failed: number }> {
+  try {
+    const now = deps.now();
+    const orphans = await deps.store.listUnclaimedUploads(
+      new Date(now.getTime() - ORPHAN_UPLOAD_HOURS * HOUR_MS),
+      batch
+    );
+    const gone: string[] = [];
+    const stuck: string[] = [];
+    for (const orphan of orphans) {
+      // A reservation that never got a file has nothing in storage to delete.
+      if (orphan.objectKey.startsWith(PENDING_OBJECT_PREFIX) || (await removeQuietly(deps, orphan.objectKey))) {
+        gone.push(orphan.id);
+      } else {
+        stuck.push(orphan.id);
+      }
+    }
+    if (stuck.length > 0) await deps.store.noteUploadDeleteFailed(stuck);
+    return { deleted: await deps.store.markUploadsDeleted(gone, now), failed: stuck.length };
+  } catch {
+    return { deleted: 0, failed: 0 };
+  }
+}
+
+/**
+ * "Delete expired files": one batch per press, and how much is still waiting. Files of
+ * requests past their retention date, and images uploaded with a form that was never sent.
+ * Rows for quotes, payments and events stay.
  */
 export async function deleteExpiredFiles(
   deps: Pick<WorkflowDeps, "store" | "files" | "now">,
   batch = RETENTION_BATCH
 ): Promise<FileDeletionResult> {
   const now = deps.now();
-  const result: FileDeletionResult = { requests: 0, files: 0, orphans: 0, failed: 0 };
+  const result = emptyDeletion();
+  const withoutOrder: DesignRequestStatus[] = ["CANCELLED", "DECLINED", "EXPIRED"];
+  const withoutOrderBefore = new Date(now.getTime() - RETENTION_DAYS_AFTER_CLOSED_WITHOUT_ORDER * DAY_MS);
+  const deliveredBefore = new Date(now.getTime() - RETENTION_DAYS_AFTER_DELIVERED * DAY_MS);
+  const orphansBefore = new Date(now.getTime() - ORPHAN_UPLOAD_HOURS * HOUR_MS);
   const rows = [
-    ...(await deps.store.listClosedRequestsWithFiles(
-      ["CANCELLED", "DECLINED", "EXPIRED"],
-      new Date(now.getTime() - RETENTION_DAYS_AFTER_CLOSED_WITHOUT_ORDER * DAY_MS),
-      batch
-    )),
-    ...(await deps.store.listClosedRequestsWithFiles(
-      ["DELIVERED"],
-      new Date(now.getTime() - RETENTION_DAYS_AFTER_DELIVERED * DAY_MS),
-      batch
-    )),
+    ...(await deps.store.listClosedRequestsWithFiles(withoutOrder, withoutOrderBefore, batch)),
+    ...(await deps.store.listClosedRequestsWithFiles(["DELIVERED"], deliveredBefore, batch)),
   ];
   for (const row of rows) {
     // The rule decides, not the query: a row that is not past retention is left alone.
     if (!isPastRetention(row.status, row.closedAt, now)) continue;
     await deleteStoredFiles(deps, row, result);
   }
-
-  const orphans = await deps.store.listUnclaimedUploads(
-    new Date(now.getTime() - ORPHAN_UPLOAD_HOURS * HOUR_MS),
-    batch
-  );
-  const gone: string[] = [];
-  for (const orphan of orphans) {
-    if (await deps.files.remove(orphan.objectKey)) gone.push(orphan.id);
-    else result.failed += 1;
-  }
-  result.orphans = await deps.store.markUploadsDeleted(gone, now);
+  const swept = await sweepOrphanUploads(deps, batch);
+  result.orphans = swept.deleted;
+  result.failed += swept.failed;
+  result.remaining =
+    (await deps.store.countClosedRequestsWithFiles(withoutOrder, withoutOrderBefore)) +
+    (await deps.store.countClosedRequestsWithFiles(["DELIVERED"], deliveredBefore)) +
+    (await deps.store.countUnclaimedUploads(orphansBefore));
   return result;
 }
 
@@ -897,7 +1054,7 @@ export async function deleteRequestFilesNow(
   if (!isClosedStatus(row.status)) {
     return refuse("Files can be deleted once the request is closed. Cancel the request first.");
   }
-  const result: FileDeletionResult = { requests: 0, files: 0, orphans: 0, failed: 0 };
+  const result = emptyDeletion();
   await deleteStoredFiles(deps, row, result);
   return { ok: true, result };
 }

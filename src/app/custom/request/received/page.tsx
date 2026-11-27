@@ -3,6 +3,7 @@ import { cookies, headers } from "next/headers";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { HELD_REQUEST_NOTE } from "@/lib/custom-orders/customer-text";
 import { RECEIPT_COOKIE } from "@/lib/custom-orders/form-state";
 import { receiptKey } from "@/lib/custom-orders/runtime";
 import { customerLinkPath } from "@/lib/custom-orders/token";
@@ -32,8 +33,8 @@ export default async function CustomRequestReceivedPage() {
     ? openReceipt(cookieStore.get(RECEIPT_COOKIE)?.value, key, new Date())
     : null;
   // The link is shown on screen only when no email could carry it.
-  const linkPath = receipt ? customerLinkPath(receipt.token) : null;
-  const origin = receipt && !receipt.emailed ? await siteOrigin() : "";
+  const linkPath = receipt?.token ? customerLinkPath(receipt.token) : null;
+  const origin = receipt && linkPath && !receipt.emailed ? await siteOrigin() : "";
 
   return (
     <main className="min-h-screen bg-background text-on-background">
@@ -84,6 +85,16 @@ export default async function CustomRequestReceivedPage() {
                 </p>
               </>
             )}
+          </Card>
+        ) : receipt?.held ? (
+          <Card className="p-6 md:p-8">
+            <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">
+              Your reference number
+            </p>
+            <p className="font-headline-md text-headline-md text-primary mb-6">
+              {receipt.requestNumber}
+            </p>
+            <p className="font-body-md text-body-md text-on-surface-variant">{HELD_REQUEST_NOTE}</p>
           </Card>
         ) : (
           <Card className="p-6 md:p-8 text-center">

@@ -168,9 +168,11 @@ export const RECEIPT_TTL_MS = 15 * 60 * 1000;
 
 export interface RequestReceipt {
   requestNumber: string;
-  /** The private link token, shown once. */
-  token: string;
+  /** The private link token, shown once. Null for a request held for review. */
+  token: string | null;
   emailed: boolean;
+  /** The request is held for review: no link is shown or sent yet. */
+  held?: boolean;
   expiresAt: number;
 }
 
@@ -194,13 +196,17 @@ export function openReceipt(sealed: unknown, key: Uint8Array, now: Date): Reques
   if (typeof record.requestNumber !== "string" || !/^TBR-[0-9A-Z]{8}$/.test(record.requestNumber)) {
     return null;
   }
-  if (typeof record.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(record.token)) return null;
+  const held = record.held === true;
+  if (held ? record.token !== null : typeof record.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(record.token)) {
+    return null;
+  }
   if (typeof record.emailed !== "boolean") return null;
   if (typeof record.expiresAt !== "number" || now.getTime() >= record.expiresAt) return null;
   return {
     requestNumber: record.requestNumber,
-    token: record.token,
+    token: held ? null : (record.token as string),
     emailed: record.emailed,
+    ...(held ? { held: true } : {}),
     expiresAt: record.expiresAt,
   };
 }

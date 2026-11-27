@@ -692,3 +692,150 @@ filter and "needs attention" count on the queue, Personalized templates, any sch
 **Set-up**: apply migration 0005; run the keepsake seed (it holds the sizes the form offers); set
 `CUSTOM_ORDERS_NOTIFY_EMAIL` (optional) beside `RESEND_API_KEY`; open Custom Orders, Settings
 and save once.
+
+## As built: fixes after review 1A (`docs/CUSTOM_ORDER_REVIEW_1A.md`)
+
+What changed after the adversarial review of Phase 1a. Where this section and an earlier one
+disagree, this one is right. Migration 0005 was edited in place again (it has still never been
+applied); every change is an added column or index.
+
+### Schema additions (migration 0005, in place)
+
+| Table | Added | Why |
+|---|---|---|
+| `DesignRequest` | `clientHash`, `heldAt`, `quoteNeedsReview` (default false), `fileDeleteTries` (default 0); indexes on `createdAt` and on `clientHash, createdAt` | per-address cap, hold for review, brief-changed warning, retention order |
+| `DesignRequestUpload` | `clientHash`, `deleteTries` (default 0); indexes on `createdAt` and on `clientHash, createdAt` | upload caps counted in the database, clean-up order |
+| `CustomOrderSettings` | the six limits below | caps are settings |
+
+`clientHash` is a keyed hash (HMAC with a key derived from `ANON_SESSION_SECRET`) of the
+visitor's network address. The address itself is never stored.
+
+### New settings (Custom Orders, Settings)
+
+| Setting | Default | Allowed | What it does |
+|---|---|---|---|
+| Images accepted per day, whole site | 400 | 10 to 5000 | past it, uploads are refused |
+| Megabytes accepted per day, whole site | 1000 | 50 to 20000 | past it, uploads are refused |
+| Form visits with uploads per hour, per address | 4 | 1 to 50 | past it, uploads from that address are refused |
+| Images per form visit | 8 | 1 to 16 | five photos and three references; also never more than 5 photos or 3 references |
+| Hold requests for review after (per day) | 20 | 1 to 1000 | further requests are saved but held |
+| Stop taking requests after (per day) | 200 | must be above the hold number, up to 5000 | the form says "We are receiving a lot of requests; please email us." |
+
+Fixed in code, not settings: 3 requests an hour per address, 3 requests per email address in
+24 hours, 30 form tries an hour per address (the loose limiter), 4 MB per image, about 40
+megapixels per image, 8 MB for the re-written image.
+
+### What changed, finding by finding
+
+- **CO-H1 (storage flooding).** An upload first writes a record, then the database is asked
+  what has been used (count after write), then the image is stored, then the record gets the
+  storage address. Refusals use one sentence ("We cannot take more images right now…") and
+  leave no record. The queue page shows the last 24 hours against the limits and a warning
+  when a limit is reached. Abandoned images are deleted after 3 hours (a form visit lasts 2),
+  ten at a time after each accepted upload and each time the queue page is opened. "Delete
+  expired files" takes up to 200 per press and reports how many remain. Because a replaced
+  photo still counts, a customer who swaps photos several times may be asked to reload the form.
+- **CO-H2 (request flooding).** The whole form is validated first. The caps then count
+  requests that were really created. A held request is saved, shows a "Held for review" badge
+  in the queue and on its page, sends the customer no link (the confirmation page says we will
+  write once we have looked at it), and still notifies the founder. "Release and email the
+  customer" sends the link; if that email is refused the request stays held. A held request
+  cannot be quoted until released.
+- **CO-M1 (limits fail closed).** Every cap above is a database count. If the database cannot
+  be asked, nothing is stored or saved. Only the loose per-try and per-view limiters use the
+  shared store (Upstash) and fall back to per-instance memory without it; the launch-readiness
+  script now warns when Upstash is not configured.
+- **CO-M2 (tokens in logs).** The CSP report endpoint logs any address under `/r/` as
+  `/r/[token]` and never keeps a query string (`src/lib/security/csp-report-uri.ts`). No other
+  logger in `src/` records a request address.
+- **CO-M3 (send first, rotate after).** Send quote, Send design, Release and the day-7 reminder
+  email the new link first and replace the stored link only when the email was accepted. If
+  the email is refused, the customer's earlier link keeps working and shows the new quote or
+  design, and the admin sees an error notice. If email is not set up at all, the link is
+  replaced and shown once to the admin. One remaining gap: if the email is accepted and the
+  database write of the new link then fails, the emailed link does not open; the earlier link
+  still does, and the admin is told the send failed.
+- **CO-M4 (one consistent design version).** One rule, `planProofUpload` in
+  `src/lib/custom-orders/proof-plan.ts`, is used by the database store and by the test fake.
+  The working version is the newest version while nothing in it is sent; a second upload of
+  the same side replaces the first (the old file is deleted). Send design needs every side of
+  the piece in that same version: a double-sided piece needs its front and back again after a
+  change. The store also refuses unless exactly that many images are marked sent.
+- **CO-M5 (deposit state).** A payment key counts only if it has the provider's shape
+  (`sk_live_…`, `sk_test_…` or a restricted key, a long random tail, no placeholder words). The
+  queue, each request page and Settings show one line: "Deposits: off", "Deposits: on, but
+  payments are not set up, so customers accept quotes without paying", or "Deposits: active"
+  (with a sentence explaining that paying is not built yet). `DEPOSIT_PAYMENT_BUILT` in
+  `settings.ts` is the single switch Phase 1b flips: while it is false and deposits are
+  active, the customer page says payment is being set up and "Send reminders and close
+  expired" neither reminds nor closes those requests.
+- **CO-M6 (true sentences).** All customer-facing payment sentences are in
+  `src/lib/custom-orders/customer-text.ts`. Deposit sentences appear only when deposits are
+  active; otherwise the form and the quote say "No payment is taken at this step." The
+  approved page no longer says "Pay the balance". Change-deposit wording follows founder
+  answer 7 (credited until the amount left would fall under the floor, then charged on top).
+  The comment limit shown is the limit enforced (1,000 characters). **"If we cannot deliver a
+  design, your deposit is refunded" is a policy the founder carries out by hand in the
+  payment provider: there is no refund code in Phase 1a.** The public "how it works" page was
+  reworded so it is true with deposits on or off.
+- **CO-M7 (byte cap).** Both upload routes read the body in chunks and stop at 4 MB plus form
+  overhead, whatever `Content-Length` says (`src/lib/custom-orders/read-body.ts`).
+- **CO-L1.** Images over 6400 pixels on a side (about 40 megapixels) are refused before
+  decoding; the re-written image may be at most 8 MB.
+- **CO-L2.** A customer's accept, approve or change is written only if the request still
+  carries the same link, the quote is still the sent one, the design is still the newest one
+  sent, and (for approval) no quote is waiting.
+- **CO-L3.** The per-email refusal is "We could not take this request just now…" and looks
+  back 24 hours only. Someone can still use up another person's three requests for a day by
+  typing their address; that costs them their own per-address allowance and ends after 24
+  hours.
+- **CO-L4.** In production, no customer email is sent unless `NEXT_PUBLIC_APP_URL` is an
+  https address. Until then links are shown to the admin, and the queue page says why.
+- **CO-L5.** The design a customer approved is kept until the retention date, even under
+  "Delete this request's files now". A request or image whose file will not delete moves
+  behind the others. A stored image that could not be recorded, or a discarded one that could
+  not be deleted, is written down and removed by the clean-up.
+- **CO-L6.** The "shown once" link is forgotten by the server as soon as the page has shown
+  it, and its cookie is sealed with a key of its own. **Difference from the review's
+  proposal:** `?notice=` and `?error=` do not use a list of codes, because the sentences carry
+  counts; instead each is signed by the server for one page and ten minutes
+  (`admin-notice.ts`), so text placed in an address by anyone else is not shown.
+- **CO-L7.** Customer actions check the token's shape, then the limiter, then the database.
+- **CO-L8.** A placeholder `ANON_SESSION_SECRET` counts as missing.
+- **CO-L9.** Editing the brief after a quote was sent or accepted shows a warning on the
+  request page until a quote is sent again. Saving a quote and attaching a design image now
+  check the request's status inside the same database transaction.
+
+### What the founder must set (in addition to the earlier lists)
+
+1. `NEXT_PUBLIC_APP_URL` to the site's https address in production, or no customer email goes out.
+2. A real `ANON_SESSION_SECRET` (32 or more random characters). With a placeholder, uploads
+   are off and the form is closed in production.
+3. `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (recommended; the readiness script warns without them).
+4. Apply migration 0005, then open Custom Orders, Settings, check the six limits and save.
+
+### Hand-test script (replaces the earlier one for these points)
+
+1. Queue page: the deposit line reads as expected for your set-up; the 24-hour numbers show.
+2. Send the form with three photos: it is accepted. On a fresh form add five photos, remove
+   one and add another: that sixth upload in one visit is refused with the fixed sentence,
+   and reloading the form lets you continue.
+3. Settings: set "Hold requests for review after" to 1. Send two requests. The second shows
+   "Held for review", its confirmation page shows no link, and no email arrives. Release it:
+   the email arrives and the link opens. Set the number back.
+4. Settings: set "Stop taking requests after" to 2 (hold at 1). The third request is refused
+   with "We are receiving a lot of requests; please email us." Set both back.
+5. Quote a request and send it with email working: the old link stops, the emailed one opens.
+6. With deposits off (or no payment key): the customer page shows "No payment is taken at
+   this step." and no deposit sentence. With deposits on and a real test key: it shows the
+   deposit and "Payment is being set up; we will email you."; pressing "Send reminders and
+   close expired" reports that nothing was closed.
+7. Double-sided request: attach a front only, Send design is refused; attach the back, it
+   sends. Ask for a change as the customer, attach a new front only: refused until the back
+   is attached again.
+8. Attach a front twice before sending: only the second remains.
+9. With email not set up, send a quote: the new link appears once; reload the page and it is gone.
+10. Edit the brief after sending a quote: the red warning appears and clears when a revised quote is sent.
+11. Paste `?notice=Hello` onto the queue address: nothing is shown.
+12. Cancel a request with an approved design and press "Delete this request's files now":
+    photos go, the approved design stays.

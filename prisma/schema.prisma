@@ -1711,6 +1711,15 @@ model DesignRequest {
   closeReason      String?
   /// When the "your deposit is still open" reminder went out (founder answer 6).
   reminderSentAt   DateTime?
+  /// A keyed hash of the sender's network address, for the per-address request cap. Never the address itself.
+  clientHash       String?
+  /// Set when the request arrived above the daily review threshold: saved, but no link is
+  /// emailed until the admin releases it.
+  heldAt           DateTime?
+  /// True when the brief was edited after a quote was sent: the admin should look at the price again.
+  quoteNeedsReview Boolean             @default(false)
+  /// How many times deleting this request's stored files failed (retention tries the fewest first).
+  fileDeleteTries  Int                 @default(0)
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @updatedAt
   closedAt         DateTime?
@@ -1726,6 +1735,8 @@ model DesignRequest {
   @@index([status, createdAt])
   @@index([tier, status])
   @@index([email])
+  @@index([createdAt])
+  @@index([clientHash, createdAt])
 }
 
 /// A customer photo or an uploaded reference image, stored privately.
@@ -1760,12 +1771,18 @@ model DesignRequestUpload {
   /// "PHOTO" | "REFERENCE"
   purpose   String
   sizeBytes Int
+  /// A keyed hash of the uploader's network address, for the per-address cap. Never the address itself.
+  clientHash  String?
+  /// How many times deleting the stored file failed (clean-up tries the fewest first).
+  deleteTries Int       @default(0)
   createdAt DateTime  @default(now())
   claimedAt DateTime?
   deletedAt DateTime?
 
   @@index([sessionId])
   @@index([claimedAt, createdAt])
+  @@index([createdAt])
+  @@index([clientHash, createdAt])
 }
 
 model DesignRequestReference {
@@ -1890,5 +1907,12 @@ model CustomOrderSettings {
   unpaidReminderDays Int      @default(7)
   unpaidCloseDays    Int      @default(14)
   notifyFounder      Boolean  @default(true)
+  /// Flood limits for the public upload route and form (review findings CO-H1, CO-H2).
+  maxUploadsPerDay        Int @default(400)
+  maxUploadMbPerDay       Int @default(1000)
+  maxUploadSessionsPerHour Int @default(4)
+  maxUploadsPerSession    Int @default(8)
+  reviewHoldPerDay        Int @default(20)
+  emergencyStopPerDay     Int @default(200)
   updatedAt          DateTime @updatedAt
 }

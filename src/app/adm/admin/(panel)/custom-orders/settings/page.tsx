@@ -9,8 +9,8 @@ import {
   FREE_PHOTO_SWAPS_MIN,
 } from "@/lib/custom-orders/deposit";
 import { customOrderEmailConfigured } from "@/lib/custom-orders/emails";
-import { paymentsConfigured, workflowDeps } from "@/lib/custom-orders/runtime";
-import { MAX_REFERENCES_LIMIT } from "@/lib/custom-orders/settings";
+import { paymentsConfigured, readAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
+import { FLOOD_SETTING_RANGE, MAX_REFERENCES_LIMIT, depositStateText } from "@/lib/custom-orders/settings";
 import { formatLimits } from "@/lib/custom-orders/size";
 import { requireAdmin } from "@/utils/admin/auth";
 import { saveSettingsAction } from "../actions";
@@ -30,6 +30,8 @@ export default async function AdminCustomOrderSettingsPage({
   const settings = await workflowDeps().store.getSettings();
   const payments = paymentsConfigured();
   const email = customOrderEmailConfigured();
+  const settingsPath = adminPath("/custom-orders/settings");
+  const range = FLOOD_SETTING_RANGE;
 
   const number = (name: string, label: string, value: number, min: number, max: number) => (
     <div>
@@ -58,18 +60,17 @@ export default async function AdminCustomOrderSettingsPage({
         </Link>
       </p>
       <h1 className="font-headline-md text-headline-md text-on-background">Custom Order Settings</h1>
-      <AdminNotice notice={notice} error={error} />
+      <AdminNotice
+        notice={readAdminNotice("notice", settingsPath, notice) ?? undefined}
+        error={readAdminNotice("error", settingsPath, error) ?? undefined}
+      />
 
       <Card className="p-6 space-y-2">
         <p className={MUTED}>
           Payments: {payments ? "set up on this site." : "not set up on this site yet."} Email:{" "}
           {email ? "set up." : "not set up; private links are shown on screen for you to pass on."}
         </p>
-        <p className={MUTED}>
-          {payments
-            ? "While deposits are on, customers cannot accept a quote or ask for a change until deposit payment is built (the next phase). Switch deposits off to let them continue without paying."
-            : "Deposits apply only once payments are set up. Until then customers accept a quote without paying."}
-        </p>
+        <p className={MUTED}>{depositStateText(settings, payments)}.</p>
       </Card>
 
       <Card className="p-6">
@@ -103,6 +104,18 @@ export default async function AdminCustomOrderSettingsPage({
           {number("maxReferences", `Reference images per request (up to ${MAX_REFERENCES_LIMIT})`, settings.maxReferences, 0, MAX_REFERENCES_LIMIT)}
           {number("unpaidReminderDays", "Remind an unanswered quote after (days)", settings.unpaidReminderDays, 1, 365)}
           {number("unpaidCloseDays", "Close an unanswered quote after (days)", settings.unpaidCloseDays, 1, 365)}
+          <p className={`${MUTED} md:col-span-2`}>
+            Limits that protect the form from being flooded. All are counted over the last 24
+            hours (or hour) in the database. When a request limit is passed, requests are first
+            saved and held for you to review; past the higher limit the form asks customers to
+            email instead.
+          </p>
+          {number("maxUploadsPerDay", "Images accepted per day, whole site", settings.maxUploadsPerDay, range.maxUploadsPerDay[0], range.maxUploadsPerDay[1])}
+          {number("maxUploadMbPerDay", "Megabytes accepted per day, whole site", settings.maxUploadMbPerDay, range.maxUploadMbPerDay[0], range.maxUploadMbPerDay[1])}
+          {number("maxUploadSessionsPerHour", "Form visits with uploads per hour, per address", settings.maxUploadSessionsPerHour, range.maxUploadSessionsPerHour[0], range.maxUploadSessionsPerHour[1])}
+          {number("maxUploadsPerSession", "Images per form visit (5 photos and 3 references need 8)", settings.maxUploadsPerSession, range.maxUploadsPerSession[0], range.maxUploadsPerSession[1])}
+          {number("reviewHoldPerDay", "Hold requests for review after this many a day", settings.reviewHoldPerDay, range.reviewHoldPerDay[0], range.reviewHoldPerDay[1])}
+          {number("emergencyStopPerDay", "Stop taking requests after this many a day", settings.emergencyStopPerDay, range.emergencyStopPerDay[0], range.emergencyStopPerDay[1])}
           <label className={`${CHECK} md:col-span-2`}>
             <input type="checkbox" name="notifyFounder" defaultChecked={settings.notifyFounder} className="h-5 w-5" />
             Email me about new requests, change requests and approvals

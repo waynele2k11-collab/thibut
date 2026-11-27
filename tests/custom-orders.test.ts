@@ -2,6 +2,34 @@
  * Custom orders, pure rules (docs/CUSTOM_ORDER_PLAN.md): statuses, quotes, deposits, sizes,
  * the private link, retention, settings, the form schema, upload checks and sealed tickets.
  */
+import {
+  ADMIN_NOTICE_TTL_MS,
+  deriveAdminLinkKey,
+  deriveAdminNoticeKey,
+  openAdminNotice,
+  sealAdminNotice,
+} from "@/lib/custom-orders/admin-notice";
+import { looksLikeRealStripeKey, usableServerSecret } from "@/lib/custom-orders/config-checks";
+import {
+  CHANGE_COMMENT_LIMIT,
+  CUSTOMER_PROBLEM_TEXT,
+  FORM_NO_DEPOSIT_NOTE,
+  NO_PAYMENT_NOW,
+  changeDepositSentence,
+  customerHeadline,
+  depositRuleSentences,
+  formPaymentSentences,
+  formTermsEnding,
+} from "@/lib/custom-orders/customer-text";
+import { emailLinkBase } from "@/lib/custom-orders/emails";
+import { readBodyCapped, readFormDataCapped } from "@/lib/custom-orders/read-body";
+import {
+  DEFAULT_CUSTOM_ORDER_SETTINGS as REVIEW_DEFAULTS,
+  depositStateText,
+  settingsProblems as reviewSettingsProblems,
+} from "@/lib/custom-orders/settings";
+import { RECEIPT_TTL_MS } from "@/lib/custom-orders/upload-ticket";
+import { sanitizeReportedUri } from "@/lib/security/csp-report-uri";
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -11,7 +39,6 @@ import {
   balanceFloorMinor,
   changeDepositDecision,
   depositAmountMinor,
-  depositRuleSentences,
   isValidDepositPercent,
   percentOfMinor,
   photoSwapIsFree,
@@ -258,7 +285,10 @@ test("deposits: free photo swaps are counted per order, and the rule is stated i
   assert.match(text, /10% deposit/);
   assert.match(text, /counts toward your final price/);
   assert.match(text, /deposit is kept/);
-  assert.match(text, /cannot deliver.*returned/);
+  assert.match(text, /If we cannot deliver a design, your deposit is refunded\./);
+  // Founder answer 7: change deposits are credited down to the floor, then charged on top
+  assert.match(text, /further 10% of the quote, paid before we redo it/);
+  assert.match(text, /charged on top of the price/);
 });
 
 test("quotes: the server adds the lines up; one base line; discounts subtract", () => {
@@ -394,6 +424,12 @@ test("settings: the founder's defaults, and the limits on each value", () => {
     unpaidReminderDays: 7,
     unpaidCloseDays: 14,
     notifyFounder: true,
+    maxUploadsPerDay: 400,
+    maxUploadMbPerDay: 1000,
+    maxUploadSessionsPerHour: 4,
+    maxUploadsPerSession: 8,
+    reviewHoldPerDay: 20,
+    emergencyStopPerDay: 200,
   });
   assert.deepEqual(settingsProblems(DEFAULT_CUSTOM_ORDER_SETTINGS), []);
   const bad = (change: object) => settingsProblems({ ...DEFAULT_CUSTOM_ORDER_SETTINGS, ...change });
@@ -580,8 +616,9 @@ test("uploads, first gate: the bytes decide, never the name or the claimed type"
   assert.equal(sanitizeDisplayName(null), "image");
   assert.equal(sanitizeDisplayName("x".repeat(500)).length, 60);
 
-  assert.equal(orphanUploadExpired(NOW, null, new Date(NOW.getTime() + DAY - 1)), false);
-  assert.equal(orphanUploadExpired(NOW, null, new Date(NOW.getTime() + DAY)), true);
+  const HOURS_3 = 3 * 60 * 60 * 1000;
+  assert.equal(orphanUploadExpired(NOW, null, new Date(NOW.getTime() + HOURS_3 - 1)), false);
+  assert.equal(orphanUploadExpired(NOW, null, new Date(NOW.getTime() + HOURS_3)), true);
   assert.equal(orphanUploadExpired(NOW, NOW, new Date(NOW.getTime() + 99 * DAY)), false);
 });
 
@@ -641,4 +678,164 @@ test("upload sessions and tickets: sealed, bound to purpose and session, expirin
   assert.equal(openReceipt(sealedReceipt, receiptKey, new Date(receipt.expiresAt)), null);
   assert.equal(openReceipt(undefined, receiptKey, NOW), null);
   assert.equal(crypto.timingSafeEqual(key, key), true);
+});
+
+// ── Review 1A fixes (docs/CUSTOM_ORDER_REVIEW_1A.md) ─────────────────────────────
+
+test("CO-M2: a CSP report never puts a customer's link token, or any query string, in the log", () => {
+  const token = "A".repeat(43);
+  for (const raw of [
+    `https://thibut.com/r/${token}`,
+    `https://thibut.com/r/${token}?done=accepted`,
+    `https://thibut.com/r/${token}/files/11111111-1111-4111-8111-111111111111`,
+    `https://thibut.com/R/${token}`,
+    `https://thibut.com//r/${token}`,
+    `https://thibut.com/%72/${token}`,
+    `/r/${token}?x=1`,
+    `r/${token}`,
+  ]) {
+    const safe = sanitizeReportedUri(raw);
+    assert.equal(safe.includes(token), false, raw);
+    assert.match(safe, /\/r\/\[token\]$/, raw);
+  }
+  assert.equal(sanitizeReportedUri("https://thibut.com/custom/request?ref=secret#frag"), "https://thibut.com/custom/request");
+  assert.equal(sanitizeReportedUri("https://thibut.com/reviews/abc"), "https://thibut.com/reviews/abc");
+  assert.equal(sanitizeReportedUri("inline"), "inline");
+  assert.equal(sanitizeReportedUri(undefined), "");
+});
+
+test("CO-M5 and CO-L8: placeholder keys and secrets count as not configured", () => {
+  for (const key of ["", "sk_test_placeholder", "sk_test_replace_me", "sk_live_" + "x".repeat(28), "sk_test_short", "pk_live_" + "a1B2".repeat(8), "your_stripe_secret_key"]) {
+    assert.equal(looksLikeRealStripeKey(key), false, key);
+  }
+  assert.equal(looksLikeRealStripeKey("sk_test_" + "a1B2c3D4".repeat(4)), true);
+  assert.equal(looksLikeRealStripeKey(" sk_live_" + "Zx9Kq2Lm".repeat(4) + " "), true);
+
+  for (const secret of ["", "short", "replace-with-a-long-random-string-of-at-least-32-chars", "REPLACE_ME_REPLACE_ME_REPLACE_ME_REPLACE_ME", "changeme".repeat(5), "a".repeat(40), "your_anon_session_secret_goes_here_please"]) {
+    assert.equal(usableServerSecret(secret), null, secret);
+  }
+  assert.equal(usableServerSecret("  7f3a9c1e5b2d8f4a6c0e9b7d1a3f5c8e2b4d6f0a  "), "7f3a9c1e5b2d8f4a6c0e9b7d1a3f5c8e2b4d6f0a");
+
+  const on = { ...REVIEW_DEFAULTS, depositsEnabled: true };
+  assert.equal(depositStateText({ ...on, depositsEnabled: false }, true), "Deposits: off");
+  assert.equal(
+    depositStateText(on, false),
+    "Deposits: on, but payments are not set up, so customers accept quotes without paying"
+  );
+  assert.match(depositStateText(on, true), /^Deposits: active/);
+});
+
+test("CO-M6: every deposit sentence depends on deposits being active, not merely switched on", () => {
+  assert.deepEqual(formPaymentSentences(false, 10), []);
+  assert.deepEqual(formPaymentSentences(true, 10), depositRuleSentences(10));
+  assert.equal(formTermsEnding(false), ".");
+  assert.match(formTermsEnding(true), /deposit rule/);
+  assert.match(FORM_NO_DEPOSIT_NOTE, /No payment is taken at this step\./);
+  assert.equal(NO_PAYMENT_NOW, "No payment is taken at this step.");
+
+  assert.match(customerHeadline("AWAITING_DEPOSIT", false), /No payment is taken at this step/);
+  assert.doesNotMatch(customerHeadline("AWAITING_DEPOSIT", false), /deposit/i);
+  assert.match(customerHeadline("AWAITING_DEPOSIT", true), /deposit/i);
+  assert.doesNotMatch(customerHeadline("CHANGE_AWAITING_DEPOSIT", false), /deposit/i);
+  assert.doesNotMatch(customerHeadline("APPROVED", true), /Pay the balance/);
+  assert.doesNotMatch(customerHeadline("APPROVED", false), /Pay the balance/);
+
+  assert.match(changeDepositSentence(10, "$11.00", true), /counts toward your final price/);
+  assert.match(changeDepositSentence(10, "$11.00", false), /charged on top of your final price/);
+  // The limit the customer is told is the limit the server enforces
+  assert.equal(CHANGE_COMMENT_LIMIT, 1000);
+  assert.match(CUSTOMER_PROBLEM_TEXT.comment, /1,000 characters/);
+});
+
+test("CO-M7: a body is counted while it is read and reading stops at the cap", async () => {
+  let pulled = 0;
+  const endless = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulled += 1;
+      controller.enqueue(new Uint8Array(1024));
+    },
+  });
+  // No Content-Length is involved at all: only the bytes that actually arrive count
+  assert.deepEqual(await readBodyCapped(endless, 10 * 1024), { ok: false, reason: "too-large" });
+  assert.ok(pulled <= 13, `stopped early (pulled ${pulled} chunks)`);
+  assert.deepEqual(await readBodyCapped(null, 10), { ok: false, reason: "unreadable" });
+
+  const small = await readBodyCapped(new Response(new Uint8Array([1, 2, 3])).body, 3);
+  assert.deepEqual(small, { ok: true, bytes: new Uint8Array([1, 2, 3]) });
+  assert.deepEqual(await readBodyCapped(new Response(new Uint8Array(4)).body, 3), { ok: false, reason: "too-large" });
+
+  const form = new FormData();
+  form.set("purpose", "PHOTO");
+  form.set("file", new Blob([new Uint8Array(2000)]), "image");
+  const make = (headers: Record<string, string> = {}) => {
+    const request = new Request("https://thibut.com/api/custom-requests/uploads", { method: "POST", body: form });
+    for (const [name, value] of Object.entries(headers)) request.headers.set(name, value);
+    return request;
+  };
+  const read = await readFormDataCapped(make(), 64 * 1024);
+  assert.equal(read.ok, true);
+  if (read.ok) {
+    assert.equal(read.form.get("purpose"), "PHOTO");
+    assert.equal((read.form.get("file") as Blob).size, 2000);
+  }
+  // A lying Content-Length changes nothing: the real body is over the cap and is refused
+  assert.deepEqual(await readFormDataCapped(make({ "content-length": "10" }), 1000), { ok: false, reason: "too-large" });
+  const notForm = new Request("https://thibut.com/x", { method: "POST", body: "{}", headers: { "content-type": "application/json" } });
+  assert.deepEqual(await readFormDataCapped(notForm, 1000), { ok: false, reason: "unreadable" });
+});
+
+test("CO-L4: no emailed link without a real site address in production", () => {
+  assert.equal(emailLinkBase(undefined, true), null);
+  assert.equal(emailLinkBase("", true), null);
+  assert.equal(emailLinkBase("http://thibut.com", true), null);
+  assert.equal(emailLinkBase("https://localhost:3000", true), null);
+  assert.equal(emailLinkBase("not a url", true), null);
+  assert.equal(emailLinkBase("https://thibut.com/", true), "https://thibut.com");
+  assert.equal(emailLinkBase(undefined, false), "http://localhost:3000");
+});
+
+test("CO-L6: an admin notice is shown only when this server signed it for this page, recently", () => {
+  const key = deriveAdminNoticeKey("n".repeat(40));
+  const now = new Date("2026-12-01T12:00:00Z");
+  const path = "/adm/admin/custom-orders";
+  const sealed = sealAdminNotice({ kind: "notice", path, message: "3 files deleted. Remaining: 0." }, key, now);
+  assert.equal(openAdminNotice(sealed, { kind: "notice", path }, key, now), "3 files deleted. Remaining: 0.");
+  // Free text, another page, another kind, another key, an altered value, an old value: nothing
+  assert.equal(openAdminNotice("Your session expired. Sign in at evil.example", { kind: "notice", path }, key, now), null);
+  assert.equal(openAdminNotice(sealed, { kind: "notice", path: `${path}/settings` }, key, now), null);
+  assert.equal(openAdminNotice(sealed, { kind: "error", path }, key, now), null);
+  assert.equal(openAdminNotice(sealed, { kind: "notice", path }, deriveAdminNoticeKey("m".repeat(40)), now), null);
+  assert.equal(openAdminNotice(`${sealed.slice(0, -2)}xx`, { kind: "notice", path }, key, now), null);
+  assert.equal(openAdminNotice(sealed, { kind: "notice", path }, key, new Date(now.getTime() + ADMIN_NOTICE_TTL_MS)), null);
+  assert.equal(openAdminNotice(undefined, { kind: "notice", path }, key, now), null);
+
+  // The link the admin is shown once is sealed with a key of its own, not the receipt's
+  const secret = "s".repeat(40);
+  const linkKey = deriveAdminLinkKey(secret);
+  const token = "T".repeat(43);
+  const cookie = sealReceipt({ requestNumber: "TBR-7K2M9QXD", token, emailed: false, expiresAt: now.getTime() + 1000 }, linkKey);
+  assert.equal(openReceipt(cookie, linkKey, now)?.token, token);
+  assert.equal(openReceipt(cookie, deriveReceiptKey(secret), now), null);
+});
+
+test("CO-H2: the receipt of a held request carries no link", () => {
+  const key = deriveReceiptKey("r".repeat(40));
+  const now = new Date("2026-12-01T12:00:00Z");
+  const held = sealReceipt({ requestNumber: "TBR-7K2M9QXD", token: null, emailed: false, held: true, expiresAt: now.getTime() + RECEIPT_TTL_MS }, key);
+  assert.deepEqual(openReceipt(held, key, now), { requestNumber: "TBR-7K2M9QXD", token: null, emailed: false, held: true, expiresAt: now.getTime() + RECEIPT_TTL_MS });
+  // A receipt that is not held must carry a well-formed link
+  const broken = sealReceipt({ requestNumber: "TBR-7K2M9QXD", token: null, emailed: false, expiresAt: now.getTime() + RECEIPT_TTL_MS }, key);
+  assert.equal(openReceipt(broken, key, now), null);
+});
+
+test("CO-H1 and CO-H2: the flood limits are settings with defaults and are validated", () => {
+  assert.deepEqual(
+    [REVIEW_DEFAULTS.maxUploadsPerDay, REVIEW_DEFAULTS.maxUploadMbPerDay, REVIEW_DEFAULTS.maxUploadSessionsPerHour, REVIEW_DEFAULTS.maxUploadsPerSession, REVIEW_DEFAULTS.reviewHoldPerDay, REVIEW_DEFAULTS.emergencyStopPerDay],
+    [400, 1000, 4, 8, 20, 200]
+  );
+  assert.deepEqual(reviewSettingsProblems(REVIEW_DEFAULTS), []);
+  assert.ok(reviewSettingsProblems({ ...REVIEW_DEFAULTS, maxUploadsPerDay: 0 }).includes("upload-limits"));
+  assert.ok(reviewSettingsProblems({ ...REVIEW_DEFAULTS, maxUploadsPerSession: 17 }).includes("upload-limits"));
+  assert.ok(reviewSettingsProblems({ ...REVIEW_DEFAULTS, reviewHoldPerDay: 50, emergencyStopPerDay: 50 }).includes("request-limits"));
+  assert.ok(reviewSettingsProblems({ ...REVIEW_DEFAULTS, emergencyStopPerDay: Number.NaN }).includes("request-limits"));
 });

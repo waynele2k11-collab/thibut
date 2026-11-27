@@ -5,7 +5,10 @@
  */
 import type { CustomRequestStore, PrivateImageStorage } from "./ports";
 import {
+  MAX_PHOTOS,
+  MAX_REFERENCE_UPLOADS,
   MAX_UPLOADS_PER_SESSION,
+  UPLOAD_REFUSED_MESSAGE,
   UPLOAD_UNAVAILABLE_MESSAGE,
   checkUploadCandidate,
   isUploadPurpose,
@@ -14,12 +17,21 @@ import {
 import { UPLOAD_TICKET_TTL_MS, openUploadSession, sealUploadTicket } from "./upload-ticket";
 
 export interface UploadFileDeps {
-  store: Pick<CustomRequestStore, "countSessionUploads" | "recordPendingUpload">;
+  store: Pick<
+    CustomRequestStore,
+    "getSettings" | "reserveUpload" | "uploadUsage" | "completeUpload" | "discardUpload" | "trackOrphan"
+  >;
   storage: PrivateImageStorage;
   now: () => Date;
   /** Null when tickets cannot be sealed on this deployment (no server secret). */
   ticketKey: Uint8Array | null;
+  /** Runs after an accepted upload: a small, bounded clean-up of abandoned images. */
+  afterAccepted?: () => Promise<unknown>;
 }
+
+const MB = 1024 * 1024;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 export type UploadFileResult =
   | { ok: true; ticket: string; width: number; height: number; sizeBytes: number; purpose: UploadPurpose }
@@ -31,7 +43,7 @@ export function uploadsAvailable(deps: Pick<UploadFileDeps, "storage" | "ticketK
 
 export async function uploadRequestFile(
   deps: UploadFileDeps,
-  input: { bytes: Uint8Array; purpose: unknown; session: unknown }
+  input: { bytes: Uint8Array; purpose: unknown; session: unknown; clientHash?: string | null }
 ): Promise<UploadFileResult> {
   if (!isUploadPurpose(input.purpose)) {
     return { ok: false, status: 400, message: "That upload is not valid." };
@@ -50,25 +62,70 @@ export async function uploadRequestFile(
   }
   const checked = checkUploadCandidate(input.bytes);
   if (!checked.ok) return { ok: false, status: 400, message: checked.message };
-  if ((await deps.store.countSessionUploads(session.sessionId)) >= MAX_UPLOADS_PER_SESSION) {
-    return { ok: false, status: 429, message: "Too many images were uploaded from this page." };
-  }
 
-  const stored = await deps.storage.storeImage(input.bytes, input.purpose);
+  // The caps are counted in the database, after this upload's own record is written, so
+  // uploads sent side by side all see each other. If the database cannot be reached the
+  // error is thrown and nothing is stored: the caps fail closed.
+  const settings = await deps.store.getSettings();
+  const clientHash = input.clientHash ?? null;
+  const reservationId = await deps.store.reserveUpload({
+    sessionId: session.sessionId,
+    purpose: input.purpose,
+    sizeBytes: input.bytes.length,
+    clientHash,
+    createdAt: now,
+  });
+  let allowed = false;
+  try {
+    const usage = await deps.store.uploadUsage({
+      sessionId: session.sessionId,
+      purpose: input.purpose,
+      clientHash,
+      daySince: new Date(now.getTime() - DAY_MS),
+      hourSince: new Date(now.getTime() - HOUR_MS),
+    });
+    const perPurpose = input.purpose === "PHOTO" ? MAX_PHOTOS : MAX_REFERENCE_UPLOADS;
+    allowed =
+      usage.dayCount <= settings.maxUploadsPerDay &&
+      usage.dayBytes <= settings.maxUploadMbPerDay * MB &&
+      usage.sessionCount <= Math.min(settings.maxUploadsPerSession, MAX_UPLOADS_PER_SESSION) &&
+      usage.sessionPurposeCount <= perPurpose &&
+      usage.addressSessions <= settings.maxUploadSessionsPerHour;
+  } finally {
+    if (!allowed) await deps.store.discardUpload(reservationId);
+  }
+  if (!allowed) return { ok: false, status: 429, message: UPLOAD_REFUSED_MESSAGE };
+
+  let stored: Awaited<ReturnType<PrivateImageStorage["storeImage"]>>;
+  try {
+    stored = await deps.storage.storeImage(input.bytes, input.purpose);
+  } catch (error: unknown) {
+    await deps.store.discardUpload(reservationId);
+    throw error;
+  }
   if (!stored.ok) {
+    await deps.store.discardUpload(reservationId);
     return stored.reason === "unavailable"
       ? { ok: false, status: 503, message: UPLOAD_UNAVAILABLE_MESSAGE }
       : { ok: false, status: 400, message: "That image could not be read. Try saving it again as a JPEG." };
   }
-  // Recorded before the ticket is handed out: if the form is never sent, this row is how the
-  // stored image is found and deleted later.
-  await deps.store.recordPendingUpload({
-    sessionId: session.sessionId,
-    objectKey: stored.image.objectKey,
-    purpose: input.purpose,
-    sizeBytes: stored.image.sizeBytes,
-    createdAt: now,
-  });
+  // The record now points at the stored image: if the form is never sent, this is how the
+  // image is found and deleted later. If the record cannot be updated, the stored image is
+  // written down on its own so the clean-up still finds it, and no ticket is handed out.
+  let completed = false;
+  try {
+    completed = await deps.store.completeUpload(reservationId, {
+      objectKey: stored.image.objectKey,
+      sizeBytes: stored.image.sizeBytes,
+    });
+  } finally {
+    if (!completed) {
+      await deps.store.trackOrphan(stored.image.objectKey).catch(() => undefined);
+      await deps.store.discardUpload(reservationId).catch(() => undefined);
+    }
+  }
+  if (!completed) return { ok: false, status: 503, message: UPLOAD_UNAVAILABLE_MESSAGE };
+  await deps.afterAccepted?.().catch(() => undefined);
   const ticket = sealUploadTicket(
     {
       sessionId: session.sessionId,

@@ -1,3 +1,4 @@
+import { HOW_IT_WORKS_QUOTE_STEP, HOW_IT_WORKS_REVIEW_STEP } from "@/lib/custom-orders/customer-text";
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
@@ -75,10 +76,9 @@ const STEPS = [
   },
   {
     num: "03",
-    title: "Quote and deposit",
+    title: HOW_IT_WORKS_QUOTE_STEP.title,
     icon: CreditCard,
-    description:
-      "We send a quote. A deposit on the quote starts the design work and counts toward your final price.",
+    description: HOW_IT_WORKS_QUOTE_STEP.description,
   },
   {
     num: "04",
@@ -91,8 +91,7 @@ const STEPS = [
     num: "05",
     title: "Review and approve",
     icon: ScanEye,
-    description:
-      "You receive a digital proof to approve. Each change after the first design needs a further deposit, which also counts toward the price. You pay the balance only after you approve.",
+    description: HOW_IT_WORKS_REVIEW_STEP,
   },
   {
     num: "06",

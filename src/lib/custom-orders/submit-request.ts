@@ -6,6 +6,7 @@
  * Nothing in this file logs what the customer typed.
  */
 import crypto from "node:crypto";
+import { FORM_BUSY, FORM_REFUSED_FOR_NOW, FORM_TOO_MANY_TRIES } from "./customer-text";
 import type { CustomOrderNotifier, CustomRequestStore, NewRequestFile, NewRequestReference } from "./ports";
 import { parseCustomRequestForm, type FieldErrors } from "./request-form";
 import { SIZE_PROBLEM_TEXT, checkCustomSize, formatLimits } from "./size";
@@ -14,8 +15,19 @@ import { MAX_UPLOAD_TOTAL_BYTES } from "./upload-rules";
 import { openUploadSession, openUploadTicket, type UploadTicketPayload } from "./upload-ticket";
 import { findLibraryVerse, libraryVerseText } from "./verses";
 
-/** At most this many open requests per email address (plan, section 4). */
-export const MAX_OPEN_REQUESTS_PER_EMAIL = 3;
+/**
+ * Caps on requests actually created, counted in the database (review findings CO-H2, CO-M1,
+ * CO-L3). They are checked only after the whole form has passed validation, so a form that is
+ * refused for a field never uses up anyone's allowance. If the database cannot be asked, the
+ * count throws and nothing is saved: the caps fail closed.
+ *
+ * The per-email cap looks back 24 hours only, so nobody can keep an address blocked for
+ * longer than that, and the refusal says nothing about the address.
+ */
+export const MAX_REQUESTS_PER_ADDRESS_PER_HOUR = 3;
+export const MAX_REQUESTS_PER_EMAIL_PER_DAY = 3;
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 export interface SubmitRequestDeps {
   store: CustomRequestStore;
@@ -34,9 +46,14 @@ export type SubmitRequestResult =
       ok: true;
       requestId: string;
       requestNumber: string;
-      /** The private link token. Shown once to the customer; never stored or logged. */
-      token: string;
+      /**
+       * The private link token. Shown once to the customer; never stored or logged. Null when
+       * the request is held for review: the link is sent when the admin releases it.
+       */
+      token: string | null;
       emailedCustomer: boolean;
+      /** Saved, but held for the admin to look at before the customer is sent a link. */
+      held: boolean;
     }
   | { ok: false; fieldErrors: FieldErrors; formError?: string };
 
@@ -48,7 +65,8 @@ function fail(fieldErrors: FieldErrors, formError?: string): SubmitRequestResult
 
 export async function submitCustomRequest(
   deps: SubmitRequestDeps,
-  rawForm: unknown
+  rawForm: unknown,
+  context: { clientHash: string | null } = { clientHash: null }
 ): Promise<SubmitRequestResult> {
   const parsed = parseCustomRequestForm(rawForm);
   if (!parsed.ok) return fail(parsed.fieldErrors, "Please check the marked fields.");
@@ -123,13 +141,22 @@ export async function submitCustomRequest(
     return fail(fieldErrors, "Please check the marked fields.");
   }
 
-  const open = await deps.store.countOpenRequestsForEmail(input.email);
-  if (open >= MAX_OPEN_REQUESTS_PER_EMAIL) {
-    return fail(
-      {},
-      "You already have requests in progress with this email address. Please use the link we sent you, or write to us."
-    );
+  // The form is complete and valid. Only now do the caps apply, and they count requests that
+  // were really created.
+  const hourAgo = new Date(now.getTime() - HOUR_MS);
+  const dayAgo = new Date(now.getTime() - DAY_MS);
+  if (context.clientHash) {
+    const fromAddress = await deps.store.countRequestsForClientSince(context.clientHash, hourAgo);
+    if (fromAddress >= MAX_REQUESTS_PER_ADDRESS_PER_HOUR) return fail({}, FORM_TOO_MANY_TRIES);
   }
+  const forEmail = await deps.store.countRecentRequestsForEmail(input.email, dayAgo);
+  if (forEmail >= MAX_REQUESTS_PER_EMAIL_PER_DAY) return fail({}, FORM_REFUSED_FOR_NOW);
+  const today = await deps.store.countRequestsSince(dayAgo);
+  // Above the emergency ceiling nothing more is taken; the form points to email instead.
+  if (today >= settings.emergencyStopPerDay) return fail({}, FORM_BUSY);
+  // Above the review threshold the request is saved but held: no link goes out until the
+  // admin has looked at it.
+  const held = today >= settings.reviewHoldPerDay;
 
   // The verse is stored as text either way, so a later change to the library cannot alter it.
   let verseText = input.verseText;
@@ -182,6 +209,8 @@ export async function submitCustomRequest(
       consentAt: now,
       createdAt: now,
       linkTokenHash: hashLinkToken(token),
+      clientHash: context.clientHash,
+      heldAt: held ? now : null,
       files,
       references,
       event: {
@@ -193,6 +222,7 @@ export async function submitCustomRequest(
           uploadedReferences: files.filter((f) => f.purpose === "REFERENCE").length,
           customSize: catalogVariantId === null,
           hiddenCharsRemoved: input.hiddenCharsRemoved,
+          held,
         },
       },
     });
@@ -208,15 +238,16 @@ export async function submitCustomRequest(
       requestNumber,
       email: input.email,
       customerName: input.customerName,
-      token,
+      token: held ? null : token,
       notifyFounder: settings.notifyFounder,
     });
     return {
       ok: true,
       requestId: created.id,
       requestNumber,
-      token,
-      emailedCustomer: sent.emailedCustomer,
+      token: held ? null : token,
+      emailedCustomer: held ? false : sent.emailedCustomer,
+      held,
     };
   }
   return fail({}, "We could not save your request just now. Please try again.");

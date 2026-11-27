@@ -4,13 +4,17 @@ import Image from "next/image";
 import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { depositRuleSentences } from "@/lib/custom-orders/deposit";
+import {
+  NO_PAYMENT_NOW,
+  PAYMENT_PENDING_MESSAGE,
+  changeDepositSentence,
+  depositRuleSentences,
+} from "@/lib/custom-orders/customer-text";
 import { paymentsConfigured, workflowDeps } from "@/lib/custom-orders/runtime";
 import { depositsActive } from "@/lib/custom-orders/settings";
 import { formatSizeMm } from "@/lib/custom-orders/size";
 import {
   CHANGE_COMMENT_MAX,
-  PAYMENT_PENDING_MESSAGE,
   customerPageModel,
   resolveCustomerRequest,
 } from "@/lib/custom-orders/workflow";
@@ -163,6 +167,7 @@ export default async function CustomerRequestPage({
                 ))}
               </div>
             )}
+            {model.noPaymentNow && <p className={BODY}>{NO_PAYMENT_NOW}</p>}
             {model.balanceMinor !== null && (
               <p className={BODY}>Balance before shipping and tax: {formatMinor(model.balanceMinor)}</p>
             )}
@@ -237,11 +242,11 @@ export default async function CustomerRequestPage({
             {model.changeDeposit && model.depositPercent !== null && (
               <div className="space-y-1">
                 <p className={BODY}>
-                  A change costs a further {model.depositPercent}% of your quote:{" "}
-                  {formatMinor(model.changeDeposit.amountMinor)}, paid before we redo the design.{" "}
-                  {model.changeDeposit.credited
-                    ? "It counts toward your final price."
-                    : "It is charged on top of your final price."}
+                  {changeDepositSentence(
+                    model.depositPercent,
+                    formatMinor(model.changeDeposit.amountMinor),
+                    model.changeDeposit.credited
+                  )}
                 </p>
                 <p className={BODY}>{PAYMENT_PENDING_MESSAGE}</p>
               </div>

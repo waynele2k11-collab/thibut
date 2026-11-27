@@ -304,7 +304,11 @@ test("the public pages: the form replaces the email link, states the real limits
   assert.match(form, /^"use client";/);
   assert.match(form, /useActionState/);
   assert.match(form, /MAX_UPLOAD_FILE_LABEL/);
-  assert.match(page, /depositsEnabled \? depositRuleSentences\(settings\.depositPercent\) : \[\]/);
+  // The deposit rule is shown only when deposits are ACTIVE (switched on and payments set up)
+  assert.match(page, /const active = depositsActive\(settings, paymentsConfigured\(\)\);/);
+  assert.match(page, /depositSentences=\{formPaymentSentences\(active, settings\.depositPercent\)\}/);
+  assert.equal(/settings\.depositsEnabled/.test(page), false, "the switch alone never decides what the customer reads");
+  assert.equal(/charged|Nothing is|counts toward|refund/i.test(form), false, "payment sentences come from customer-text.ts");
   assert.match(form, /depositSentences\.map\(/);
   assert.match(form, /HONEYPOT_FIELD/);
   for (const name of ["division", "occasion", "sizeChoice", "otherWidth", "otherHeight", "otherUnit", "sides", "names", "eventDate", "verseChoice", "verseText", "language", "notes", "customerName", "email", "phone", "uploadSession", "consentRights", "consentPhoto", "consentTerms"]) {

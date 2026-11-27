@@ -233,13 +233,14 @@ export class UploadService {
   static async uploadImage(
     file: File | Blob | Buffer | Uint8Array,
     filename = "upload",
-    folder = "uploads"
+    folder = "uploads",
+    limits?: { maxBytes?: number; maxDimension?: number }
   ): Promise<StoredUploadResult> {
     void filename;
     let sanitized: SanitizedImageResult;
     try {
       const inputBuffer = await toRawBuffer(file);
-      sanitized = await validateAndSanitizeImage(inputBuffer);
+      sanitized = await validateAndSanitizeImage(inputBuffer, limits);
     } catch (err: unknown) {
       if (err instanceof UploadValidationError) {
         return {

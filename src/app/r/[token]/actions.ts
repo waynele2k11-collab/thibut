@@ -29,10 +29,15 @@ import type { CustomerDoneCode, CustomerProblemCode } from "./result-codes";
 
 const HOUR_MS = 60 * 60_000;
 
-/** The token from the form, re-validated. Any failure is the same not-found page. */
+/**
+ * The token from the form, re-validated. Any failure is the same not-found page. The shape is
+ * checked first (no database), then the limiter runs, and only then is the database asked:
+ * a script guessing tokens is slowed before it costs a query.
+ */
 async function validToken(formData: FormData): Promise<string> {
   const token = formData.get("token");
   if (!isWellFormedLinkToken(token)) notFound();
+  await limited(token);
   const detail = await resolveCustomerRequest(workflowDeps(), token);
   if (!detail) notFound();
   return token;
@@ -51,6 +56,8 @@ async function limited(token: string): Promise<void> {
       windowMs: HOUR_MS,
     });
   } catch (error: unknown) {
+    // Back to the page with a fixed sentence. This action asks the database nothing for a
+    // limited connection (the page has its own limiter in front of its own lookup).
     if (error instanceof RateLimitError) back(token, "problem", "busy");
     throw error;
   }
@@ -68,7 +75,6 @@ function problemCode(result: Extract<CustomerActionResult, { ok: false }>): Cust
 
 export async function acceptQuoteAction(formData: FormData) {
   const token = await validToken(formData);
-  await limited(token);
   const deps = workflowDeps();
   const before = await resolveCustomerRequest(deps, token);
   if (!before) notFound();
@@ -80,7 +86,6 @@ export async function acceptQuoteAction(formData: FormData) {
 
 export async function approveDesignAction(formData: FormData) {
   const token = await validToken(formData);
-  await limited(token);
   const result = await approveDesign(workflowDeps(), token);
   if (!result.ok) back(token, "problem", problemCode(result));
   back(token, "done", "approved");
@@ -88,7 +93,6 @@ export async function approveDesignAction(formData: FormData) {
 
 export async function requestChangeAction(formData: FormData) {
   const token = await validToken(formData);
-  await limited(token);
   const result = await requestChange(workflowDeps(), token, formData.get("comment"));
   if (!result.ok) back(token, "problem", problemCode(result));
   back(token, "done", "change");

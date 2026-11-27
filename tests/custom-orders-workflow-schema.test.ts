@@ -19,6 +19,7 @@ const ADMIN_PAGES = [`${PANEL}/page.tsx`, `${PANEL}/[id]/page.tsx`, `${PANEL}/se
 const ADMIN_ROUTES = [
   "src/app/api/admin/custom-orders/[id]/proofs/route.ts",
   "src/app/api/admin/custom-orders/[id]/files/[fileId]/route.ts",
+  "src/app/api/admin/custom-orders/[id]/shown-link/route.ts",
 ];
 const LINK = "src/app/r/[token]";
 
@@ -168,10 +169,16 @@ test("every customer action re-validates the token and is rate limited; none is 
   assert.equal(/console\./.test(actions), false, "customer actions log nothing");
   assert.match(actions, /if \(!isWellFormedLinkToken\(token\)\) notFound\(\);/);
   assert.match(actions, /const detail = await resolveCustomerRequest\(workflowDeps\(\), token\);\n\s*if \(!detail\) notFound\(\);/);
+  // CO-L7: the shape check, then the limiter, and only then the database
+  const shapeAt = actions.indexOf("if (!isWellFormedLinkToken(token)) notFound();");
+  const limiterAt = actions.indexOf("await limited(token);");
+  const lookupAt = actions.indexOf("await resolveCustomerRequest(workflowDeps(), token)");
+  assert.ok(shapeAt > 0 && shapeAt < limiterAt && limiterAt < lookupAt, "the limiter runs before the token is looked up");
+  assert.equal(actions.split("await limited(token);").length, 2, "the limiter is called in one place: validToken");
   const exported = [...actions.matchAll(/export async function (\w+)\(formData: FormData\) \{\n([\s\S]*?)\n\}/g)];
   assert.deepEqual(exported.map((m) => m[1]).sort(), ["acceptQuoteAction", "approveDesignAction", "requestChangeAction"]);
   for (const [, name, body] of exported) {
-    assert.match(body.trimStart(), /^const token = await validToken\(formData\);\n\s*await limited\(token\);/, name);
+    assert.match(body.trimStart(), /^const token = await validToken\(formData\);/, name);
   }
   // Nothing about money or status is read from the form
   assert.deepEqual([...actions.matchAll(/formData\.get\("(\w+)"\)/g)].map((m) => m[1]).sort(), ["comment", "token"]);
@@ -264,4 +271,81 @@ test("emails degrade without a mail key: nothing is sent, nothing throws, and th
   const emails = read("src/lib/custom-orders/emails.ts");
   assert.match(emails, /CUSTOM_ORDERS_NOTIFY_EMAIL/);
   assert.match(read(".env.example"), /^CUSTOM_ORDERS_NOTIFY_EMAIL=""$/m);
+});
+
+// ── Review 1A fixes (docs/CUSTOM_ORDER_REVIEW_1A.md) ─────────────────────────────
+
+test("CO-M7: both upload routes read the body with a byte cap, never with request.formData()", () => {
+  for (const file of ["src/app/api/custom-requests/uploads/route.ts", ADMIN_ROUTES[0]]) {
+    const code = withoutComments(read(file));
+    assert.match(code, /await readFormDataCapped\(request, MAX_UPLOAD_BODY_BYTES\)/, file);
+    assert.equal(/request\.formData\(\)|request\.arrayBuffer\(\)|request\.blob\(\)|request\.text\(\)/.test(code), false, `${file} must not read the body uncapped`);
+  }
+  const customer = withoutComments(read("src/app/api/custom-requests/uploads/route.ts"));
+  assert.match(customer, /read\.reason === "too-large"\s*\?\s*answer\(413/);
+});
+
+test("CO-L6: admin notices are signed; pages show only what this server signed; the shown-once link is forgotten", () => {
+  const actions = withoutComments(read(`${PANEL}/actions.ts`));
+  assert.match(actions, /redirect\(`\$\{path\}\?\$\{kind\}=\$\{encodeURIComponent\(signAdminNotice\(kind, path, message\)\)\}`\);/);
+  assert.equal(/redirect\(/.test(actions.replace(/function finish[\s\S]*?\n\}/, "")), false, "every redirect goes through finish()");
+  assert.match(actions, /adminLinkKey\(\)/);
+  assert.equal(actions.includes("receiptKey"), false, "the admin's link cookie does not share the receipt's key");
+  for (const file of ADMIN_PAGES) {
+    const page = withoutComments(read(file));
+    assert.match(page, /notice=\{readAdminNotice\("notice", \w+, notice\) \?\? undefined\}/, file);
+    assert.match(page, /error=\{readAdminNotice\("error", \w+, error\) \?\? undefined\}/, file);
+    assert.equal(/<AdminNotice notice=\{notice\}/.test(page), false, `${file} must not show the address's text as it came`);
+  }
+  const proofs = withoutComments(read(ADMIN_ROUTES[0]));
+  assert.match(proofs, /url\.searchParams\.set\(kind, signAdminNotice\(kind, path, message\)\)/);
+
+  const detail = read(`${PANEL}/[id]/page.tsx`);
+  assert.match(detail, /<ShownOnceLink link=\{freshLink\} forgetUrl=/);
+  const shown = read("src/components/admin/ShownOnceLink.tsx");
+  assert.match(shown, /^"use client";/);
+  assert.match(shown, /fetch\(forgetUrl, \{ method: "POST"/);
+  const forget = withoutComments(read(ADMIN_ROUTES[2]));
+  assert.match(forget, /response\.cookies\.set\(ADMIN_LINK_COOKIE, "", \{[\s\S]*?maxAge: 0/);
+  assert.match(forget, /sameOrigin\(request\)/);
+});
+
+test("CO-M5: the admin sees the deposit state on the queue and on each request; one constant gates payment", () => {
+  for (const file of ADMIN_PAGES) {
+    assert.match(read(file), /depositStateText\(settings, (deps\.paymentsConfigured|payments)\)/, file);
+  }
+  const settings = read("src/lib/custom-orders/settings.ts");
+  assert.match(settings, /export const DEPOSIT_PAYMENT_BUILT = false;/);
+  const workflow = withoutComments(read("src/lib/custom-orders/workflow.ts"));
+  assert.match(workflow, /if \(blockedOnUnbuiltPayment\(settings, deps\.paymentsConfigured\)\) \{/);
+  const runtime = withoutComments(read("src/lib/custom-orders/runtime.ts"));
+  assert.match(runtime, /return looksLikeRealStripeKey\(process\.env\.STRIPE_SECRET_KEY\);/);
+  assert.match(runtime, /usableServerSecret\(process\.env\.ANON_SESSION_SECRET\)/);
+});
+
+test("CO-H2 and CO-M1: the request caps live in the use case and the database, not in the in-memory limiter", () => {
+  const action = withoutComments(read("src/app/custom/request/actions.ts"));
+  // Only the loose per-try limiter remains here; it may fall back to memory
+  assert.deepEqual([...action.matchAll(/bucket: "([^"]+)"/g)].map((m) => m[1]), ["custom-request-try-ip"]);
+  assert.match(action, /submitCustomRequest\(submitRequestDeps\(\), raw, \{ clientHash \}\)/);
+  const useCase = withoutComments(read("src/lib/custom-orders/submit-request.ts"));
+  const validated = useCase.indexOf("if (Object.keys(fieldErrors).length > 0)");
+  for (const count of ["countRequestsForClientSince(", "countRecentRequestsForEmail(", "countRequestsSince("]) {
+    assert.ok(useCase.indexOf(count) > validated, `${count} runs only after the form is valid`);
+  }
+  const readiness = read("scripts/launch-readiness.ts");
+  assert.match(readiness, /Shared Rate Limiter \(Upstash\)/);
+  assert.match(readiness, /status: sharedLimiter \? "PASS" : "WARN"/);
+});
+
+test("CO-M6: customer-facing payment sentences live in one module", () => {
+  for (const file of [`${LINK}/page.tsx`, "src/app/custom/request/page.tsx", "src/app/custom/page.tsx", "src/app/custom/request/received/page.tsx"]) {
+    assert.match(read(file), /@\/lib\/custom-orders\/customer-text"/, file);
+  }
+  const page = read(`${LINK}/page.tsx`);
+  assert.match(page, /model\.noPaymentNow && <p className=\{BODY\}>\{NO_PAYMENT_NOW\}<\/p>/);
+  assert.match(page, /changeDepositSentence\(/);
+  assert.equal(/Pay the balance|It is charged on top of your final price\./.test(page), false);
+  const how = read("src/app/custom/page.tsx");
+  assert.equal(/A deposit on the quote starts|needs a further deposit|pay the balance only after/i.test(how), false);
 });

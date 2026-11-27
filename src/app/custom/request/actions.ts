@@ -14,7 +14,8 @@ import {
   parseCustomRequestForm,
   readCustomRequestFormData,
 } from "@/lib/custom-orders/request-form";
-import { receiptKey, submitRequestDeps } from "@/lib/custom-orders/runtime";
+import { FORM_REFUSED_FOR_NOW, FORM_TOO_MANY_TRIES } from "@/lib/custom-orders/customer-text";
+import { clientHashFor, receiptKey, submitRequestDeps } from "@/lib/custom-orders/runtime";
 import { submitCustomRequest } from "@/lib/custom-orders/submit-request";
 import { RECEIPT_TTL_MS, sealReceipt } from "@/lib/custom-orders/upload-ticket";
 import {
@@ -24,7 +25,7 @@ import {
 } from "@/lib/security/rate-limit";
 
 const HOUR_MS = 60 * 60_000;
-const TOO_MANY = "Too many requests from this connection. Please try again in a little while.";
+const TOO_MANY = FORM_TOO_MANY_TRIES;
 
 /**
  * The public custom request form. Anyone may call this, so everything is checked here on the
@@ -70,28 +71,16 @@ export async function submitCustomRequestAction(
     return refuse("Please check the marked fields.", parsed.fieldErrors);
   }
 
-  try {
-    // The strict limits count only complete forms: 3 an hour per connection, 20 a day in all.
-    await enforceDistributedRateLimit({
-      bucket: "custom-request-submit-ip",
-      key: clientIp,
-      limit: 3,
-      windowMs: HOUR_MS,
-    });
-    await enforceDistributedRateLimit({
-      bucket: "custom-request-submit-all",
-      key: "all",
-      limit: 20,
-      windowMs: 24 * HOUR_MS,
-    });
-  } catch (error: unknown) {
-    if (error instanceof RateLimitError) return refuse(TOO_MANY);
-    throw error;
-  }
+  // The strict caps (per address, per email, site-wide hold and emergency stop) are counted
+  // in the database by the use case, after the whole form has passed validation, and count
+  // only requests that were really created. Without a server secret no address can be told
+  // apart, so in production the form is closed instead of running without that cap.
+  const clientHash = clientHashFor(clientIp);
+  if (!clientHash && process.env.NODE_ENV === "production") return refuse(FORM_REFUSED_FOR_NOW);
 
   let result: Awaited<ReturnType<typeof submitCustomRequest>>;
   try {
-    result = await submitCustomRequest(submitRequestDeps(), raw);
+    result = await submitCustomRequest(submitRequestDeps(), raw, { clientHash });
   } catch (error: unknown) {
     console.error(
       "[CustomRequest] Submission failed:",
@@ -115,6 +104,7 @@ export async function submitCustomRequestAction(
           requestNumber: result.requestNumber,
           token: result.token,
           emailed: result.emailedCustomer,
+          held: result.held,
           expiresAt: Date.now() + RECEIPT_TTL_MS,
         },
         key

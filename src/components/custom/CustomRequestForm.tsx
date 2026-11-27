@@ -142,6 +142,8 @@ export default function CustomRequestForm({
   uploadsAvailable,
   uploadSession,
   depositSentences,
+  noPaymentNote,
+  termsEnding,
 }: {
   /** The server action, passed in by the page. */
   action: FormAction;
@@ -155,8 +157,10 @@ export default function CustomRequestForm({
   uploadsAvailable: boolean;
   /** Sealed by the server for this showing of the form; sent with each upload and the form. */
   uploadSession: string;
-  /** Empty when deposits are switched off. */
+  /** The deposit rule, only when deposits are active; all wording comes from customer-text.ts. */
   depositSentences: string[];
+  noPaymentNote: string;
+  termsEnding: string;
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_CUSTOM_REQUEST_FORM_STATE);
   const uid = useId();
@@ -727,10 +731,10 @@ export default function CustomRequestForm({
                 <li key={sentence}>{sentence}</li>
               ))}
             </ul>
-            <p className={HINT}>Nothing is charged now. We send your quote first.</p>
+            <p className={HINT}>{noPaymentNote}</p>
           </div>
         ) : (
-          <p className={HINT}>Nothing is charged now. We send your quote first.</p>
+          <p className={HINT}>{noPaymentNote}</p>
         )}
 
         <label className={CHOICE}>
@@ -761,7 +765,7 @@ export default function CustomRequestForm({
             >
               terms (opens in a new tab)
             </Link>
-            {depositSentences.length > 0 ? ", including the deposit rule above." : "."}
+            {termsEnding}
           </span>
         </label>
         <FieldError id={id("consent-terms-error")} message={errors.consentTerms} />

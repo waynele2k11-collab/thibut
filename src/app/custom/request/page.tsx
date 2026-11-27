@@ -3,12 +3,14 @@ import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import CustomRequestForm from "@/components/custom/CustomRequestForm";
 import { DIVISIONS } from "@/lib/catalog/divisions";
-import { depositRuleSentences } from "@/lib/custom-orders/deposit";
+import { FORM_NO_DEPOSIT_NOTE, formPaymentSentences, formTermsEnding } from "@/lib/custom-orders/customer-text";
 import {
   customRequestStore,
   issueUploadSession,
+  paymentsConfigured,
   uploadFileDeps,
 } from "@/lib/custom-orders/runtime";
+import { depositsActive } from "@/lib/custom-orders/settings";
 import { formatLimits } from "@/lib/custom-orders/size";
 import { uploadsAvailable } from "@/lib/custom-orders/upload-file";
 import { LIBRARY_VERSES } from "@/lib/custom-orders/verses";
@@ -43,6 +45,7 @@ export default async function CustomRequestPage({
     // The reference in the address is only a slug: it is looked up here among public designs.
     wantedSlug ? customRequestStore.findPublicDesignsBySlugs([wantedSlug]) : Promise.resolve([]),
   ]);
+  const active = depositsActive(settings, paymentsConfigured());
   const preselectedDesign = settings.maxReferences > 0 ? (preselected[0] ?? null) : null;
   const referenceDesigns =
     preselectedDesign && !pickerDesigns.some((d) => d.id === preselectedDesign.id)
@@ -95,9 +98,10 @@ export default async function CustomRequestPage({
           maxReferences={settings.maxReferences}
           uploadsAvailable={uploadsAvailable(uploadFileDeps())}
           uploadSession={issueUploadSession()}
-          depositSentences={
-            settings.depositsEnabled ? depositRuleSentences(settings.depositPercent) : []
-          }
+          // Chosen from what will really happen: deposits must be switched on AND payments set up.
+          depositSentences={formPaymentSentences(active, settings.depositPercent)}
+          noPaymentNote={FORM_NO_DEPOSIT_NOTE}
+          termsEnding={formTermsEnding(active)}
         />
       </div>
     </main>

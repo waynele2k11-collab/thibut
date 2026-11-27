@@ -99,14 +99,3 @@ export function photoSwapIsFree(freeSwapsUsed: number, freeSwapsAllowed: number)
   if (!Number.isInteger(freeSwapsAllowed) || freeSwapsAllowed < 0) return false;
   return freeSwapsUsed < freeSwapsAllowed;
 }
-
-/** The plain-words rule shown before a customer submits or pays. One place, so it cannot drift. */
-export function depositRuleSentences(percent: number): string[] {
-  return [
-    `Design starts after a ${percent}% deposit on your quote.`,
-    "The deposit counts toward your final price.",
-    "If you decide not to go ahead after work has started, the deposit is kept.",
-    "If Thi Bút cannot deliver your design, the deposit is returned.",
-    `Each change after the first design costs a further ${percent}% of the quote, paid before we redo it, and also counts toward the final price.`,
-  ];
-}

@@ -14,15 +14,18 @@ import type {
   PublicDesignRef,
   RequestReceivedNotice,
   UnclaimedUpload,
+  UploadUsage,
+  UploadUsageQuery,
 } from "../../src/lib/custom-orders/ports";
 import {
   DEFAULT_CUSTOM_ORDER_SETTINGS,
   type CustomOrderSettingsValues,
 } from "../../src/lib/custom-orders/settings";
-import { isOpenStatus } from "../../src/lib/custom-orders/status";
 
 export interface FakeUploadRow extends PendingUpload {
   id: string;
+  objectKey: string;
+  deleteTries: number;
   claimedAt: Date | null;
   deletedAt: Date | null;
 }
@@ -61,8 +64,25 @@ export class FakeCustomRequestStore implements CustomRequestStore {
   async listReferenceDesigns(limit: number) {
     return this.designs.slice(0, limit);
   }
-  async countOpenRequestsForEmail(email: string) {
-    return this.requests.filter((r) => r.email === email && isOpenStatus(r.status)).length;
+  /** Makes every count fail, as when the database cannot be reached. */
+  failCounts = false;
+  /** Makes `completeUpload` fail after the image was stored. */
+  failComplete = false;
+  private counting() {
+    if (this.failCounts) throw new Error("database unavailable");
+  }
+  async countRecentRequestsForEmail(email: string, since: Date) {
+    this.counting();
+    return this.requests.filter((r) => r.email === email && r.createdAt.getTime() >= since.getTime()).length;
+  }
+  async countRequestsSince(since: Date) {
+    this.counting();
+    return this.requests.filter((r) => r.createdAt.getTime() >= since.getTime()).length;
+  }
+  async countRequestsForClientSince(clientHash: string, since: Date) {
+    this.counting();
+    return this.requests.filter((r) => r.clientHash === clientHash && r.createdAt.getTime() >= since.getTime())
+      .length;
   }
   async createRequest(record: NewRequestRecord): Promise<CreateRequestResult> {
     const taken = this.requests.some(
@@ -83,18 +103,82 @@ export class FakeCustomRequestStore implements CustomRequestStore {
     }
     return { ok: true, id };
   }
-  async countSessionUploads(sessionId: string) {
-    return this.uploads.filter((u) => u.sessionId === sessionId).length;
+  async reserveUpload(upload: PendingUpload) {
+    const id = `upload-${this.nextId++}`;
+    this.uploads.push({
+      ...upload,
+      id,
+      objectKey: `pending:${id}`,
+      deleteTries: 0,
+      claimedAt: null,
+      deletedAt: null,
+    });
+    return id;
   }
-  async recordPendingUpload(upload: PendingUpload) {
-    this.uploads.push({ ...upload, id: `upload-${this.nextId++}`, claimedAt: null, deletedAt: null });
+  async uploadUsage(query: UploadUsageQuery): Promise<UploadUsage> {
+    this.counting();
+    const day = this.uploads.filter((u) => u.createdAt.getTime() >= query.daySince.getTime());
+    const session = this.uploads.filter((u) => u.sessionId === query.sessionId);
+    const sessions = new Set(
+      this.uploads
+        .filter(
+          (u) =>
+            query.clientHash !== null &&
+            u.clientHash === query.clientHash &&
+            u.createdAt.getTime() >= query.hourSince.getTime()
+        )
+        .map((u) => u.sessionId)
+    );
+    return {
+      dayCount: day.length,
+      dayBytes: day.reduce((sum, u) => sum + u.sizeBytes, 0),
+      sessionCount: session.length,
+      sessionPurposeCount: session.filter((u) => u.purpose === query.purpose).length,
+      addressSessions: sessions.size,
+    };
+  }
+  async completeUpload(id: string, stored: { objectKey: string; sizeBytes: number }) {
+    if (this.failComplete) throw new Error("database unavailable");
+    const row = this.uploads.find((u) => u.id === id && !u.claimedAt && !u.deletedAt);
+    if (!row) return false;
+    row.objectKey = stored.objectKey;
+    row.sizeBytes = stored.sizeBytes;
+    return true;
+  }
+  async discardUpload(id: string) {
+    this.uploads = this.uploads.filter((u) => u.id !== id || u.claimedAt !== null);
+  }
+  async trackOrphan(objectKey: string) {
+    this.uploads.push({
+      id: `upload-${this.nextId++}`,
+      sessionId: "orphan",
+      purpose: "PHOTO",
+      objectKey,
+      sizeBytes: 0,
+      clientHash: null,
+      createdAt: new Date(0),
+      deleteTries: 0,
+      claimedAt: null,
+      deletedAt: null,
+    });
+  }
+  async uploadTotalsSince(since: Date) {
+    const rows = this.uploads.filter((u) => u.createdAt.getTime() >= since.getTime());
+    return { count: rows.length, bytes: rows.reduce((sum, u) => sum + u.sizeBytes, 0) };
   }
   async listUnclaimedUploads(before: Date, limit: number): Promise<UnclaimedUpload[]> {
     return this.uploads
       .filter((u) => !u.claimedAt && !u.deletedAt && u.createdAt.getTime() < before.getTime())
-      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .sort((a, b) => a.deleteTries - b.deleteTries || a.createdAt.getTime() - b.createdAt.getTime())
       .slice(0, limit)
       .map((u) => ({ id: u.id, objectKey: u.objectKey, createdAt: u.createdAt }));
+  }
+  async countUnclaimedUploads(before: Date) {
+    return this.uploads.filter((u) => !u.claimedAt && !u.deletedAt && u.createdAt.getTime() < before.getTime())
+      .length;
+  }
+  async noteUploadDeleteFailed(ids: readonly string[]) {
+    for (const upload of this.uploads) if (ids.includes(upload.id)) upload.deleteTries += 1;
   }
   async markUploadsDeleted(ids: readonly string[], at: Date) {
     let count = 0;

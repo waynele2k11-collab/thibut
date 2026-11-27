@@ -10,6 +10,7 @@ import "server-only";
 import prisma from "@/lib/prisma";
 import { CUSTOM_KEEPSAKE_PRODUCT_SLUG } from "@/lib/catalog/divisions";
 import { parseStoredQuoteLines, serializeQuoteLines, type StoredQuoteLine } from "./quote";
+import { planProofUpload } from "./proof-plan";
 import { DEFAULT_CUSTOM_ORDER_SETTINGS, type CustomOrderSettingsValues } from "./settings";
 import type { DesignRequestStatus, RequestTier } from "./status";
 import type {
@@ -59,6 +60,9 @@ interface DesignRequestCols {
   reminderSentAt: Date | null;
   createdAt: Date;
   closedAt: Date | null;
+  heldAt: Date | null;
+  quoteNeedsReview: boolean;
+  fileDeleteTries: number;
 }
 
 interface DesignRequestFileCols {
@@ -132,11 +136,18 @@ interface DesignRequestEventCols {
 
 interface DesignRequestUploadCols {
   id: string;
+  sessionId: string;
   objectKey: string;
+  purpose: string;
+  sizeBytes: number;
   createdAt: Date;
   claimedAt: Date | null;
   deletedAt: Date | null;
+  deleteTries: number;
 }
+
+/** A counter column raised by one, without reading it first. */
+type Raise<C, K extends keyof C> = { [P in K]?: { increment: number } };
 
 interface CustomOrderSettingsCols extends CustomOrderSettingsValues {
   id: number;
@@ -179,7 +190,10 @@ interface Table<C> {
   }): Promise<Pick<C, Extract<keyof S, keyof C>> | null>;
   count(args: { where?: Where }): Promise<number>;
   create(args: { data: Partial<C>; select: { id: true } }): Promise<{ id: string }>;
-  updateMany(args: { where: Where; data: Partial<C> }): Promise<{ count: number }>;
+  updateMany(args: {
+    where: Where;
+    data: Partial<C> | Raise<C, Extract<keyof C, "fileDeleteTries" | "deleteTries">>;
+  }): Promise<{ count: number }>;
   deleteMany(args: { where: Where }): Promise<{ count: number }>;
   upsert(args: { where: Where; update: Partial<C>; create: Partial<C> }): Promise<unknown>;
 }
@@ -239,6 +253,12 @@ const SETTINGS_SELECT = {
   unpaidReminderDays: true,
   unpaidCloseDays: true,
   notifyFounder: true,
+  maxUploadsPerDay: true,
+  maxUploadMbPerDay: true,
+  maxUploadSessionsPerHour: true,
+  maxUploadsPerSession: true,
+  reviewHoldPerDay: true,
+  emergencyStopPerDay: true,
 } as const;
 
 const SUMMARY_SELECT = {
@@ -252,6 +272,7 @@ const SUMMARY_SELECT = {
   customWidthMm: true,
   customHeightMm: true,
   createdAt: true,
+  heldAt: true,
 } as const;
 
 const DETAIL_SELECT = {
@@ -274,6 +295,7 @@ const DETAIL_SELECT = {
   approvedAt: true,
   reminderSentAt: true,
   closedAt: true,
+  quoteNeedsReview: true,
 } as const;
 
 function eventData(requestId: string | null, event: NewEvent, at?: Date): Partial<DesignRequestEventCols> {
@@ -394,6 +416,8 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
     customWidthMm: row.customWidthMm,
     customHeightMm: row.customHeightMm,
     createdAt: row.createdAt,
+    heldAt: row.heldAt,
+    quoteNeedsReview: row.quoteNeedsReview,
     phone: row.phone,
     division: row.division,
     occasion: row.occasion,
@@ -466,6 +490,8 @@ async function applyExtras(
       data: { status: "SENT", sentAt: at },
     });
     if (sent.count !== 1) throw new Lost();
+    // A freshly sent quote answers any "the brief changed" warning.
+    await tx.designRequest.updateMany({ where: { id: requestId }, data: { quoteNeedsReview: false } });
   }
   if (extras.acceptQuoteId) {
     // Only a quote that is still SENT can be accepted: a withdrawn or replaced one cannot.
@@ -529,6 +555,7 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
           customWidthMm: row.customWidthMm,
           customHeightMm: row.customHeightMm,
           createdAt: row.createdAt,
+          heldAt: row.heldAt,
         };
       }),
     };
@@ -557,6 +584,13 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
         },
       });
       if (updated.count !== 1) throw new Lost();
+      // The brief changed under a quote the customer has seen: flag the price for review.
+      const seen = await tx.designRequestQuote.count({
+        where: { requestId, status: { in: ["SENT", "ACCEPTED"] } },
+      });
+      if (seen > 0) {
+        await tx.designRequest.updateMany({ where: { id: requestId }, data: { quoteNeedsReview: true } });
+      }
       await tx.designRequestEvent.create({ data: eventData(requestId, event), select: { id: true } });
     });
   },
@@ -572,38 +606,49 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
     });
   },
 
-  async saveDraftQuote(requestId, lines, totalMinor, event) {
+  async saveDraftQuote(requestId, allowed, lines, totalMinor, event) {
     const linesJson = serializeQuoteLines(lines);
     for (let tries = 0; tries < 3; tries++) {
-      const newest = await db().designRequestQuote.findFirst({
-        where: { requestId },
-        select: { id: true, version: true, status: true },
-        orderBy: { version: "desc" },
-      });
-      if (newest && newest.status === "DRAFT") {
-        // Still a draft: rewrite it, but only while it is one (it may be sent meanwhile).
-        const updated = await db().designRequestQuote.updateMany({
-          where: { id: newest.id, status: "DRAFT" },
-          data: { linesJson, totalMinor },
-        });
-        if (updated.count === 1) {
-          await db().designRequestEvent.create({ data: eventData(requestId, event), select: { id: true } });
-          return { id: newest.id, version: newest.version };
-        }
-        continue;
-      }
-      const version = (newest?.version ?? 0) + 1;
+      let saved: { id: string; version: number } | null = null;
+      let retry = false;
       try {
-        const created = await db().designRequestQuote.create({
-          data: { requestId, version, linesJson, totalMinor, status: "DRAFT" },
-          select: { id: true },
+        const inTime = await attempt(async (tx) => {
+          // Writing the row (to itself) checks the status and holds the row until we are done.
+          const held = await tx.designRequest.updateMany({
+            where: { id: requestId, status: { in: [...allowed] } },
+            data: { id: requestId },
+          });
+          if (held.count !== 1) throw new Lost();
+          const newest = await tx.designRequestQuote.findFirst({
+            where: { requestId },
+            select: { id: true, version: true, status: true },
+            orderBy: { version: "desc" },
+          });
+          if (newest && newest.status === "DRAFT") {
+            // Still a draft: rewrite it. A sent quote is never rewritten.
+            const updated = await tx.designRequestQuote.updateMany({
+              where: { id: newest.id, status: "DRAFT" },
+              data: { linesJson, totalMinor },
+            });
+            if (updated.count !== 1) throw new Lost();
+            saved = { id: newest.id, version: newest.version };
+          } else {
+            const version = (newest?.version ?? 0) + 1;
+            const created = await tx.designRequestQuote.create({
+              data: { requestId, version, linesJson, totalMinor, status: "DRAFT" },
+              select: { id: true },
+            });
+            saved = { id: created.id, version };
+          }
+          await tx.designRequestEvent.create({ data: eventData(requestId, event), select: { id: true } });
         });
-        await db().designRequestEvent.create({ data: eventData(requestId, event), select: { id: true } });
-        return { id: created.id, version };
+        if (!inTime) return null;
       } catch (error: unknown) {
         // Two saves at once chose the same version number: read again and retry.
         if (!isUniqueViolation(error)) throw error;
+        retry = true;
       }
+      if (!retry) return saved;
     }
     throw new Error("Could not save the quote");
   },
@@ -630,10 +675,38 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
       }
       // The expected status is part of the write: of two attempts only one matches.
       const moved = await tx.designRequest.updateMany({
-        where: { id: move.requestId, status: move.from },
+        where: {
+          id: move.requestId,
+          status: move.from,
+          ...(move.expectTokenHash ? { linkTokenHash: move.expectTokenHash } : {}),
+        },
         data,
       });
       if (moved.count !== 1) throw new Lost();
+      if (move.expectNoSentQuote) {
+        const waiting = await tx.designRequestQuote.count({ where: { requestId: move.requestId, status: "SENT" } });
+        if (waiting > 0) throw new Lost();
+      }
+      if (move.expectLatestSentProof) {
+        const shown = await tx.designProof.count({
+          where: {
+            id: move.expectLatestSentProof.id,
+            requestId: move.requestId,
+            version: move.expectLatestSentProof.version,
+            sentAt: { not: null },
+            deletedAt: null,
+          },
+        });
+        const newer = await tx.designProof.count({
+          where: {
+            requestId: move.requestId,
+            version: { gt: move.expectLatestSentProof.version },
+            sentAt: { not: null },
+            deletedAt: null,
+          },
+        });
+        if (shown !== 1 || newer > 0) throw new Lost();
+      }
       await applyExtras(tx, move.requestId, move, move.at);
       if (move.sendProofVersion !== undefined) {
         const sent = await tx.designProof.updateMany({
@@ -641,6 +714,7 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
           data: { sentAt: move.at },
         });
         if (sent.count < 1) throw new Lost();
+        if (move.sendProofCount !== undefined && sent.count !== move.sendProofCount) throw new Lost();
         await tx.designRequestChange.updateMany({
           where: { requestId: move.requestId, status: "OPEN" },
           data: { status: "DONE" },
@@ -670,7 +744,11 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
       if (extras.newTokenHash) data.linkTokenHash = extras.newTokenHash;
       if (extras.acceptQuoteId) data.acceptedQuoteId = extras.acceptQuoteId;
       const touched = await tx.designRequest.updateMany({
-        where: { id: requestId, status: expected },
+        where: {
+          id: requestId,
+          status: expected,
+          ...(extras.expectTokenHash ? { linkTokenHash: extras.expectTokenHash } : {}),
+        },
         // An update with nothing to set still checks the status and locks the row.
         data: Object.keys(data).length > 0 ? data : { status: expected },
       });
@@ -680,37 +758,80 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
     });
   },
 
-  async addProof(requestId, proof, event) {
-    for (let tries = 0; tries < 3; tries++) {
-      const existing = await db().designProof.findMany({
-        where: { requestId, deletedAt: null },
-        select: { version: true, side: true, sentAt: true },
-        orderBy: { version: "desc" },
+  setLinkToken(requestId, expectHash, newHash, at, event) {
+    return attempt(async (tx) => {
+      const set = await tx.designRequest.updateMany({
+        where: { id: requestId, linkTokenHash: expectHash },
+        data: { linkTokenHash: newHash },
       });
-      const newest = existing.reduce((max, p) => Math.max(max, p.version), 0);
-      const newestRows = existing.filter((p) => p.version === newest);
-      const joinsNewest =
-        newest > 0 &&
-        newestRows.every((p) => p.sentAt === null) &&
-        !newestRows.some((p) => p.side === proof.side);
-      const version = joinsNewest ? newest : newest + 1;
+      if (set.count !== 1) throw new Lost();
+      await tx.designRequestEvent.create({ data: eventData(requestId, event, at), select: { id: true } });
+    });
+  },
+
+  releaseHeld(requestId, at, event) {
+    return attempt(async (tx) => {
+      const released = await tx.designRequest.updateMany({
+        where: { id: requestId, heldAt: { not: null } },
+        data: { heldAt: null },
+      });
+      if (released.count !== 1) throw new Lost();
+      await tx.designRequestEvent.create({ data: eventData(requestId, event, at), select: { id: true } });
+    });
+  },
+
+  countHeld() {
+    return db().designRequest.count({ where: { heldAt: { not: null } } });
+  },
+
+  async addProof(requestId, allowed, proof, event) {
+    for (let tries = 0; tries < 3; tries++) {
+      let saved: { id: string; version: number; replacedObjectKey: string | null } | null = null;
+      let retry = false;
       try {
-        const created = await db().designProof.create({
-          data: {
-            requestId,
-            version,
-            side: proof.side satisfies ProofSide,
-            objectKey: proof.objectKey,
-            mimeType: proof.mimeType,
-            sha256: proof.sha256,
-          },
-          select: { id: true },
+        const inTime = await attempt(async (tx) => {
+          // Writing the row (to itself) checks the status and holds the row until we are done.
+          const held = await tx.designRequest.updateMany({
+            where: { id: requestId, status: { in: [...allowed] } },
+            data: { id: requestId },
+          });
+          if (held.count !== 1) throw new Lost();
+          const existing = await tx.designProof.findMany({
+            where: { requestId, deletedAt: null },
+            select: { id: true, version: true, side: true, objectKey: true, sentAt: true },
+            orderBy: { version: "desc" },
+          });
+          // The same rule the test fake uses (proof-plan.ts).
+          const plan = planProofUpload(
+            existing.map((p) => ({ ...p, side: p.side === "back" ? "back" : "front" })),
+            proof.side
+          );
+          if (plan.replace) {
+            const removed = await tx.designProof.deleteMany({
+              where: { id: plan.replace.id, requestId, sentAt: null },
+            });
+            if (removed.count !== 1) throw new Lost();
+          }
+          const created = await tx.designProof.create({
+            data: {
+              requestId,
+              version: plan.version,
+              side: proof.side satisfies ProofSide,
+              objectKey: proof.objectKey,
+              mimeType: proof.mimeType,
+              sha256: proof.sha256,
+            },
+            select: { id: true },
+          });
+          await tx.designRequestEvent.create({ data: eventData(requestId, event), select: { id: true } });
+          saved = { id: created.id, version: plan.version, replacedObjectKey: plan.replace?.objectKey ?? null };
         });
-        await db().designRequestEvent.create({ data: eventData(requestId, event), select: { id: true } });
-        return { id: created.id, version };
+        if (!inTime) return null;
       } catch (error: unknown) {
         if (!isUniqueViolation(error)) throw error;
+        retry = true;
       }
+      if (!retry) return saved;
     }
     throw new Error("Could not save the design image");
   },
@@ -735,7 +856,8 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
         OR: [{ files: { some: { deletedAt: null } } }, { proofs: { some: { deletedAt: null } } }],
       },
       select: { id: true, status: true, closedAt: true },
-      orderBy: { closedAt: "asc" },
+      // Fewest failed deletes first, so one stubborn request cannot hold up the rest.
+      orderBy: [{ fileDeleteTries: "asc" }, { closedAt: "asc" }],
       take: limit,
     });
     const result: ClosedRequestFiles[] = [];
@@ -746,10 +868,27 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
     return result;
   },
 
+  countClosedRequestsWithFiles(statuses, closedBefore) {
+    return db().designRequest.count({
+      where: {
+        status: { in: [...statuses] },
+        closedAt: { lt: closedBefore },
+        OR: [{ files: { some: { deletedAt: null } } }, { proofs: { some: { deletedAt: null } } }],
+      },
+    });
+  },
+
+  async noteRequestDeleteFailed(requestId) {
+    await db().designRequest.updateMany({
+      where: { id: requestId },
+      data: { fileDeleteTries: { increment: 1 } },
+    });
+  },
+
   async getRequestFiles(requestId) {
     const row = await db().designRequest.findFirst({
       where: { id: requestId },
-      select: { id: true, status: true, closedAt: true },
+      select: { id: true, status: true, closedAt: true, approvedProofId: true },
     });
     if (!row) return null;
     const [files, proofs] = await Promise.all([
@@ -766,6 +905,7 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
       requestId: row.id,
       status: row.status as DesignRequestStatus,
       closedAt: row.closedAt,
+      approvedProofId: row.approvedProofId,
       files,
       proofs,
     };
@@ -823,8 +963,37 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
     return db().designRequestUpload.findMany({
       where: { claimedAt: null, deletedAt: null, createdAt: { lt: before } },
       select: { id: true, objectKey: true },
-      orderBy: { createdAt: "asc" },
+      // Fewest failed deletes first, so one stubborn file cannot hold up the rest.
+      orderBy: [{ deleteTries: "asc" }, { createdAt: "asc" }],
       take: limit,
+    });
+  },
+
+  countUnclaimedUploads(before) {
+    return db().designRequestUpload.count({
+      where: { claimedAt: null, deletedAt: null, createdAt: { lt: before } },
+    });
+  },
+
+  async noteUploadDeleteFailed(ids) {
+    if (ids.length === 0) return;
+    await db().designRequestUpload.updateMany({
+      where: { id: { in: [...ids] } },
+      data: { deleteTries: { increment: 1 } },
+    });
+  },
+
+  async trackOrphan(objectKey) {
+    await db().designRequestUpload.create({
+      data: {
+        sessionId: "orphan",
+        objectKey,
+        purpose: "ORPHAN",
+        sizeBytes: 0,
+        // Dated at the epoch: due for clean-up at once, and outside every cap's window.
+        createdAt: new Date(0),
+      },
+      select: { id: true },
     });
   },
 

@@ -12,7 +12,10 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { adminPath } from "@/lib/admin-path";
-import { customRequestStore, receiptKey, workflowDeps } from "@/lib/custom-orders/runtime";
+import { ShownOnceLink } from "@/components/admin/ShownOnceLink";
+import { ADMIN_LINK_COOKIE } from "@/lib/custom-orders/admin-notice";
+import { adminLinkKey, customRequestStore, readAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
+import { depositStateText } from "@/lib/custom-orders/settings";
 import { formatSizeMm } from "@/lib/custom-orders/size";
 import { ADMIN_STATUS_LABEL, isClosedStatus } from "@/lib/custom-orders/status";
 import { customerLinkPath } from "@/lib/custom-orders/token";
@@ -27,6 +30,7 @@ import {
   discardProofAction,
   moveRequestAction,
   newLinkAction,
+  releaseHeldAction,
   saveNotesAction,
   saveQuoteAction,
   sendDesignAction,
@@ -39,7 +43,6 @@ import { QUOTE_EXTRA_ROWS } from "../quote-input";
 export const dynamic = "force-dynamic";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const LINK_COOKIE = "tb_admin_request_link";
 const HEADING = "font-headline-sm text-headline-sm text-on-background";
 const BODY = "font-body-md text-body-md text-on-surface";
 const MUTED = "font-body-md text-body-md text-on-surface-variant";
@@ -89,12 +92,14 @@ export default async function AdminCustomOrderPage({
 
   // A fresh customer link, shown once when no email could carry it.
   const cookieStore = await cookies();
-  const key = receiptKey();
-  const flash = key ? openReceipt(cookieStore.get(LINK_COOKIE)?.value, key, new Date()) : null;
+  const key = adminLinkKey();
+  const flash = key ? openReceipt(cookieStore.get(ADMIN_LINK_COOKIE)?.value, key, new Date()) : null;
   const freshLink =
-    flash && flash.requestNumber === detail.requestNumber
+    flash && flash.token && flash.requestNumber === detail.requestNumber
       ? `${await siteOrigin()}${customerLinkPath(flash.token)}`
       : null;
+  const settings = await deps.store.getSettings();
+  const pagePath = adminPath(`/custom-orders/${detail.id}`);
 
   const quotes = quoteView(detail);
   const proofs = proofView(detail);
@@ -164,16 +169,47 @@ export default async function AdminCustomOrderPage({
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="font-headline-md text-headline-md text-on-background">{detail.requestNumber}</h1>
         <Badge variant="outline">{ADMIN_STATUS_LABEL[detail.status]}</Badge>
+        {detail.heldAt && <Badge variant="seal">Held for review</Badge>}
       </div>
-      <AdminNotice notice={notice} error={error} />
+      <AdminNotice
+        notice={readAdminNotice("notice", pagePath, notice) ?? undefined}
+        error={readAdminNotice("error", pagePath, error) ?? undefined}
+      />
+      <p className={MUTED}>{depositStateText(settings, deps.paymentsConfigured)}.</p>
+
+      {detail.heldAt && (
+        <Card className="p-6 space-y-3">
+          <h2 className={HEADING}>Held for review</h2>
+          <p className={BODY}>
+            This request arrived while the site was receiving more requests than usual, so it was
+            saved without sending the customer a link. If it is a real request, release it: the
+            customer is then emailed their private link. If it is not, decline it below.
+          </p>
+          <form action={releaseHeldAction}>
+            <input type="hidden" name="requestId" value={detail.id} />
+            <button type="submit" className={ADMIN_BUTTON}>
+              Release and email the customer
+            </button>
+          </form>
+        </Card>
+      )}
+
+      {detail.quoteNeedsReview && (
+        <p role="alert" className="rounded border border-error bg-error-container text-on-error-container px-4 py-3 font-body-md text-body-md">
+          The brief was edited after a quote was sent. The quote the customer has may no longer fit
+          the size or sides. Check the price, save it and send a revised quote. This warning clears
+          when a quote is sent.
+        </p>
+      )}
 
       {freshLink && (
         <Card className="p-6 space-y-2">
           <h2 className={HEADING}>The customer&apos;s new private link</h2>
-          <p className={`${BODY} break-all`}>{freshLink}</p>
+          <ShownOnceLink link={freshLink} forgetUrl={`/api/admin/custom-orders/${detail.id}/shown-link`} />
           <p className={MUTED}>
-            Shown once, for five minutes. No email went out, so send this link to the customer
-            yourself. Earlier links no longer work.
+            Shown once: copy it now, because it is gone when you reload or leave this page. No
+            email went out, so send this link to the customer yourself. Earlier links no longer
+            work.
           </p>
         </Card>
       )}

@@ -21,12 +21,30 @@ export function isUploadPurpose(value: unknown): value is UploadPurpose {
  */
 export const MAX_UPLOAD_FILE_BYTES = 4 * 1024 * 1024;
 export const MAX_UPLOAD_FILE_LABEL = "4 MB";
-/** Images one visit to the form may upload: every photo and reference slot, plus retries. */
+/** The whole upload request (the file plus the form wrapping) may be at most this large. */
+export const MAX_UPLOAD_BODY_BYTES = MAX_UPLOAD_FILE_BYTES + 64 * 1024;
+/**
+ * The most the admin can set for images per visit to the form. The working number is the
+ * setting `maxUploadsPerSession` (default 8: five photos and three references).
+ */
 export const MAX_UPLOADS_PER_SESSION = 16;
-/** An uploaded image that no request claimed may be deleted after this long. */
-export const ORPHAN_UPLOAD_HOURS = 24;
-export const MAX_UPLOAD_TOTAL_BYTES = 30 * 1024 * 1024;
 export const MAX_PHOTOS = 5;
+export const MAX_REFERENCE_UPLOADS = 3;
+/**
+ * An uploaded image that no request claimed may be deleted after this long. A visit to the
+ * form is good for two hours, so three hours is safely past the last moment it could be sent.
+ */
+export const ORPHAN_UPLOAD_HOURS = 3;
+export const MAX_UPLOAD_TOTAL_BYTES = 30 * 1024 * 1024;
+/**
+ * The second gate decodes the pixels. An image over about 40 megapixels (6400 x 6400) is
+ * refused before it is decoded, and the re-written image may be at most 8 MB.
+ */
+export const MAX_UPLOAD_DIMENSION = 6400;
+export const MAX_STORED_IMAGE_BYTES = 8 * 1024 * 1024;
+/** One fixed sentence for every cap, so nothing about the site's load is given away. */
+export const UPLOAD_REFUSED_MESSAGE =
+  "We cannot take more images right now. Please try again later, or email your photos to us.";
 
 export type SniffedUpload = "jpeg" | "png" | "webp" | "heic" | "gif" | "svg" | "pdf" | "unknown";
 
