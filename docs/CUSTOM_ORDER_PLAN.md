@@ -583,3 +583,20 @@ Cannot be verified here: a browser, real Blob uploads, real emails, Stripe, `nex
 | Deposit rules | **Superseded 2026-11-26** (the base is now the quote, or the template price; see section 5). Was: Percentage of the chosen size's price including the side or tier uplift; whole percent from 1 to 50; credited toward the order; not refundable once a design has been sent, fully refundable if no design is delivered. The rate and the amount are copied onto the request when it is submitted, so a later change to the setting never alters an existing request. Deposit and balance are computed on the server. The form shows the deposit and the rule before the customer submits | CTO, from the founder's "10%" |
 | Where the setting lives | **Partly superseded 2026-11-26** (built in Phase 1a; see section 11). A single-row settings table edited on an admin page, with every change written to the activity log. Was: built with the checkout phase (Phase 2), because a deposit needs Stripe. While Stripe is not configured the switch cannot be turned on | CTO |
 | Customer view | Private link by email, no account. The founder was asked and did not answer | CTO (assumption, founder told) |
+
+## Founder answers to the open questions (2026-11-26)
+
+The founder was shown the eight open questions with a recommendation each and replied "go with your suggestions". Each recommendation is therefore the decision:
+
+| # | Decision |
+| --- | --- |
+| 1 | The deposit on/off switch stays, default on |
+| 2 | Up to three references per request |
+| 3 | Email the founder on a new request, a change request and an approval |
+| 4 | No shipping or tax on deposits; both are charged on the balance. Tax stays off until an accountant has been asked |
+| 5 | Template pages do not show Buy Now |
+| 6 | A request with no deposit paid gets a reminder at day 7 and is closed at day 14 |
+| 7 | Change deposits stop being credited once the remaining balance would fall under 10% of the quote; further changes are charged on top |
+| 8 | Personalized: one free photo swap per order |
+
+Phase 1a starts on branch `feat/custom-orders-1a`.
