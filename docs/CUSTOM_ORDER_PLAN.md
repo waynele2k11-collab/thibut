@@ -1,334 +1,585 @@
-# Custom Order Plan: Request Form, Admin Panel, Proof Link, Checkout
+# Custom Order Plan: Buy Now, Personalized and Custom
 
-Dated 2026-11-24. Status: PROPOSAL. Depends on `AUTH_MOVE_PLAN.md` (the admin must be able to sign in).
+Revised 2026-11-26 from `CUSTOM_ORDER_DECISIONS_2026-11-26.md` (the founder's decisions; it wins where this plan and the 2026-11-24 proposal disagree). Status: PLAN, nothing built. Admin sign-in is done (`AUTH_MOVE_PLAN.md`, "As built"): admin lives at `/adm/admin`, links use `adminPath()`, every page and action calls `requireAdmin()`.
 
-The founder's request: "UI form > select size, upload image, select verse or add input > the request go to backend admin studio, I create the request design via editor or upload. Request panel page, view, edit pricing, status in progress or done (customer can see status) > set to done > send customer a link to view and checkout."
+## What changed from the previous plan
 
-Decisions on record: the request is free and the customer pays after approving the design (founder). The customer uses a private emailed link, no account (CTO assumption). Nothing physical is made before payment.
+| Topic | Before (2026-11-24) | Now |
+| --- | --- | --- |
+| Tiers | Custom and Premium Custom | Buy Now, **Personalized** (template plus the customer's photo, fixed price), **Custom** (quoted) |
+| Payment order | Free request; pay after approving the design | Custom: quote, then **10% deposit**, then design. Personalized: photo, then 10% of the template price, then preview. Balance after approval |
+| Changes | One round included | Each change request costs another 10% of the current quote, paid first. Personalized: one free photo swap, then 10% per swap |
+| Deposit setting | Default off, built with checkout | Default **on**, settings page built in Phase 1a |
+| Stripe | Phase 2 | Needed for the first slice that takes real requests (Phase 1b) |
+| Size | Catalog sizes only | Catalog sizes plus **Other size** (3 x 3 in to 8 x 10 in, admin limits) |
+| References | None | Up to 3: catalog designs or templates, or uploads used as inspiration only |
+| Statuses | One list | Internal status, plus the two the customer sees: **Design status** and **Order status** (with Delivered) |
+| Admin | "Requests" page | Sidebar item **Custom Orders**; Edit, **Design** (opens Admin Studio), **Prepare Films** (opens the keepsake editor) |
+| Admin Studio | Not in scope | Image step, export, save a sample into a division (Phase 3) |
 
 ## 0. Before writing code
 
-Read under `node_modules/next/dist/docs/01-app/`: `02-guides/forms.md`, `02-guides/server-actions.md`, `02-guides/data-security.md`, `01-getting-started/15-route-handlers.md` (the photo and proof routes), `01-getting-started/07-mutating-data.md`, `02-guides/content-security-policy.md`, `01-getting-started/16-proxy.md`.
+Read under `node_modules/next/dist/docs/01-app/`: `02-guides/forms.md`, `02-guides/server-actions.md`, `02-guides/data-security.md`, `01-getting-started/15-route-handlers.md`, `01-getting-started/07-mutating-data.md`, `02-guides/content-security-policy.md`, `01-getting-started/16-proxy.md`. This Next.js version differs from common knowledge (`AGENTS.md`).
 
-## 1. The flow
+## 1. What the code says today (questions A to D)
 
-1. The customer opens `/custom/request`, fills in the form, attaches photos and submits.
-2. The site saves the request, stores the photos privately, emails the customer a private link and emails the founder.
-3. The founder opens `/adm/admin/requests`, reads the brief, downloads the photos and marks the request **In progress**.
-4. The founder composes the proof in `/adm/admin/keepsake-editor` (or elsewhere), downloads the preview and uploads it to the request as proof version 1. He sets the price.
-5. He clicks **Send to customer**. The status becomes **Proof ready** and the customer is emailed.
-6. The customer opens the private link, sees the proof and the price, and either **approves** or **asks for changes** with a comment.
-7. Changes: status **Changes requested**; the founder uploads version 2 and sends again. One round is included (BRD section 09); later rounds are the founder's call.
-8. Approved: the page shows the checkout button. The customer pays.
-9. Paid: the order enters the existing in-house fulfilment path. The founder prints and makes the piece from the approved version only.
-10. Shipped: tracking is entered on the existing orders page; the request shows **Shipped**.
+### A. Admin Studio and images
 
-### Statuses
-
-| Status | BRD section 10 stage | Customer sees |
+| Question | Answer | Where |
 | --- | --- | --- |
-| `SUBMITTED` | Order submitted (unpaid, by decision) | "Received" |
-| `IN_PROGRESS` | Designing, Internal review | "In progress" |
-| `PROOF_READY` | Proof ready | "Ready for your review" with the proof |
-| `CHANGES_REQUESTED` | Revision requested | "Changes received, in progress" |
-| `APPROVED` | Approved (awaiting payment) | "Approved. Pay to start production" |
-| `PAID` | Approved and paid | "Paid" |
-| `IN_PRODUCTION` | In production, Quality control | "Being made" |
-| `SHIPPED` | Shipped | "Shipped" with tracking |
-| `CANCELLED` | (none) | "Cancelled" |
+| Can it place an image today? | Yes, one background image. The control sits at the bottom of step 2 (Brush), which is why it is easy to miss | `BackgroundLayerControls.tsx`, rendered from `StepBrushPanel.tsx:497` |
+| Where does the image come from? | A file input that posts to `/api/uploads/background` (JPEG, PNG or WebP, stored privately), or an AI preset that calls `/api/backgrounds/generate` and needs an outside AI key | `src/app/api/uploads/background/route.ts`, `BackgroundUploadRouteService.ts` |
+| What can be done with it? | Fill mode only (cover or contain). It cannot be moved, scaled or layered: the canvas marks it as the background and makes it unselectable | `MainStageCanvas.tsx` (role `background`), `studioStore.ts` (`backgroundAssetId`, `backgroundFillMode`) |
+| Stage | An 800 x 800 square. It has no notion of the piece's real size or shape | `MainStageCanvas.tsx:24` |
+| What does it export? | Nothing the admin can download. "Save" stores a composition in a `PersonalizationSession`. The 4500 x 5400 print master is made on the server for the old print-on-demand path | `useStudioActions.ts`, `src/lib/print-generator.tsx` |
+| Saving a sample into a division | The action exists: `saveCatalogDesignFormAction` creates or updates a `Design` with `imageKind` (`CONCEPT_RENDER` or `PRODUCT_PHOTO`), a category inside a division, and `DesignProduct` links. But it takes image **paths** typed by hand (files under `public/keepsakes/`), not an upload | `src/app/actions/keepsake-admin.ts:174` |
+
+To add (Phase 3): (1) an **Image** step of its own in the Studio, with up to three images that can be moved and scaled; (2) a stage that takes the piece's width and height; (3) **Export**: a PNG of the whole composition for the proof, plus a transparent PNG of the brush text and seal and a PNG of each image, at 300 DPI for the piece size; (4) **Save as sample**: upload the exported PNG to storage, then call the existing design action with the stored address, the chosen division and subcategory, and `imageKind = CONCEPT_RENDER` (the "Concept render" badge then shows as it does today). Item 4 needs catalog images to be allowed from storage, not only from `public/`: the developer checks `parseCatalogImagePaths` and the image settings in `next.config.ts`.
+
+### B. Admin Studio to keepsake editor
+
+| | Admin Studio | Keepsake editor |
+| --- | --- | --- |
+| Units | Fractions of an 800 px square | Millimetres on the real piece |
+| Text | One text, one font, a stroke preset, a seal; drawn as SVG paths | Up to 8 text blocks set from font files |
+| Images | One background, stored on the server | Up to 3, never stored: the admin attaches the files each time (`ImageBlock.fileName`) |
+| Layers | None | Back, Middle, Front |
+| Saved as | `PersonalizationSession` composition | A project file (`scene.ts`, version 1) |
+
+The two shapes do not convert into each other. **The honest hand-off is images, not data.** The Studio's Export (A, item 3) downloads the layer PNGs and a generated keepsake project file. In that file the background is an image block on Back, the brush text is an image block on Front, and Middle holds an empty block marked `isCustomerPhoto` for the portrait. The founder opens the project in the editor and attaches the downloaded files by name, which the editor already supports. Lost: the brush text is a picture in the editor, so wording or stroke changes go back to the Studio and are exported again. No customer image is stored by the editor, as today.
+
+### C. Templates (Personalized)
+
+| Question | Decision |
+| --- | --- |
+| How is a template stored? | A new `DesignTemplate` row linked to one `Design`. It holds a keepsake project file (the scene JSON) with **exactly one** image block marked `isCustomerPhoto`: that is the photo slot. The fixed layer images (background, text) are stored privately and listed on the row, so the founder does not hunt for files on each order |
+| What is fixed, what is swapped? | Everything in the scene is fixed. Only the photo slot's image changes per order. This matches the film layers: Back and Front films are the same for every order of that template |
+| Where does the price come from? | The template names its `CatalogVariant` (size). The price is `baseRetailMinor` with the existing side rule (`resolveSideSurchargeMinor`). No new price field |
+| How does a design page know which buttons to show? | A design with an **active** `DesignTemplate` shows **Personalized** and **Custom**. A design without one shows **Buy Now** and a "Customize this design" link to the custom form. No change to `Design` itself |
+| How is the preview made? | The founder opens the template in the keepsake editor from the order, attaches the customer's photo, exports the preview and attaches it as the proof (v1: download and upload) |
+
+### D. Deposits on the existing payment path
+
+The Stripe webhook accepts a payment only when the session names an `orderId` and `amount_total` equals the order's total exactly (`StripeWebhookService.ts`, "Order total mismatch"). A 10% payment against a full-price order would be rejected, and should be. So:
+
+**Decision: option 2.** A deposit is its own small payment record, `DesignRequestPayment`, not an `Order`. The order is created only for the balance.
+
+| Topic | Design |
+| --- | --- |
+| Deposit session | A Stripe Checkout session per deposit, created with the existing `createStripeCheckoutSessionWithIdempotency`. Metadata: `kind = "design_request_deposit"` and `designRequestPaymentId`. No `orderId` |
+| Webhook | A new branch in `processVerifiedStripeWebhook`, chosen by `metadata.kind`, **before** the order branch and sharing its event lease (idempotent). It checks `payment_status = paid`, the currency, and `amount_total` = the stored `amountMinor`; then marks the payment `PAID` and moves the request on. The order branch is not touched |
+| Amount | Integer minor units: `(base x percent + 50) / 100` in BigInt, where base is the accepted quote total (Custom) or the template price (Personalized), item price only. The rate and the amount are stored on the payment row when it is created. Nothing is recalculated later |
+| Change deposit | Another payment of the same kind (`CHANGE`), 10% of the **current accepted** quote. A change is not worked on until it is paid |
+| Quote revision | Quotes are versioned (`DesignRequestQuote`). A new version must be **accepted by the customer on the link** before any deposit can be created against it. Earlier deposits keep their amounts |
+| Balance | `executeDesignRequestCheckout` (new, modelled on `executeDirectCheckout`) creates one `Order`: item revenue = the accepted quote total; `discountMinor` = the sum of paid deposits; the webhook's existing total check then expects quote minus deposits plus shipping and tax. Ledger and earnings code run unchanged on the order |
+| Deposits reach the total | A change deposit is refused when paid deposits would exceed the quote total minus a floor (proposal: the balance must stay at least 10% of the quote). Past that point the founder issues a new quote or declines further changes. See open question 7 |
+| Shipping and tax | Proposal: none on a deposit; both on the balance order, as for other orders. With `STRIPE_TAX_ENABLED` on, tax must be charged on the full price, not on the price after the deposit credit: **the founder asks an accountant before turning tax on**. Flagged in open question 4 |
+| Ledger | Deposits are money received before an order exists. The developer reads `LedgerService.ts` and proposes either a deposit entry type or keeping deposits out of the ledger until the balance order, shown on the Finance page as "deposits held". Flagged for the review |
+| Refund (Thi Bút cannot deliver) | Admin action on the payment row: refund through Stripe, mark `REFUNDED`, write an event. The `charge.refunded` webhook confirms it |
+| Customer walks away | Deposits stay `PAID` and the request closes as `EXPIRED` or `CANCELLED`. Nothing is credited |
+| Chargeback | `charge.dispute.created` marks the payment `DISPUTED`, pauses the request and puts it in the "needs attention" list |
+| Before each payment | The link page shows the amount, what it pays for, that it counts toward the final price, and the non-refundable wording from section 12, with a required tick box. The same sentence is in the Stripe session description |
+| Stripe not configured, or deposits off | No deposit step: the request goes from an accepted quote straight to design. This is what makes Phase 1a testable |
+
+## 2. Three ways to buy
+
+| Tier | Customer does | Price | Deposit |
+| --- | --- | --- | --- |
+| Buy Now | Buys a fixed design as shown (unchanged path) | Catalog | None |
+| Personalized | Picks a template, uploads a photo | The template's catalog price | 10% before the preview; one free photo swap, then 10% each |
+| Custom | Fills in the custom form; the founder designs it | Quoted by the founder | 10% of the quote before design; 10% per change |
+
+**Design page** (`src/app/design/[slug]/page.tsx`, `DesignPurchasePanel.tsx`): with an active template, two buttons, **Personalized** (`/personalize/[slug]`) and **Custom** (`/custom/request?ref=[slug]`); otherwise **Buy Now** and "Customize this design" (same custom link). The reference is a slug of a public design, looked up on the server; nothing else travels in the address.
+
+**Custom page** (`src/app/custom/page.tsx`): the "Start a custom order" button, today an email link that does nothing without a mail app, becomes a link to `/custom/request`.
+
+## 3. Flows and statuses
+
+### Custom
+
+1. The customer opens `/custom/request` (optionally with a reference), fills in the form and submits.
+2. The site stores the request and files privately, shows the private link once and emails it.
+3. The founder opens **Custom Orders**, reads the brief, uses **Edit** to correct details, builds the quote and clicks **Send quote**.
+4. The customer opens the link, sees the quote, ticks the deposit terms and pays 10%. (Deposits off: clicks **Accept quote**.)
+5. The request shows **Design status: In progress**. The founder clicks **Design** to open the Admin Studio with the brief loaded, makes the design and attaches the proof. He clicks **Send design**.
+6. The customer sees **Design status: Done** and the proof with the concept label. They **approve** or **request a change**.
+7. Change: the customer writes what to change. If the founder revises the quote, the customer accepts the new price first. The customer pays the change deposit; the request returns to In progress.
+8. Approved: the page shows the balance (quote minus deposits, plus shipping and tax) and the checkout button.
+9. Paid: **Order status: Paid**. The founder clicks **Prepare Films** to open the keepsake editor, then makes the piece.
+10. The founder sets In production, Shipped (with tracking) and Delivered on the existing orders page. The link shows each.
+
+### Personalized
+
+1. The customer clicks **Personalized** on a template page, uploads one photo (and names or a date if the template has such fields) and submits.
+2. The link shows the fixed price and the deposit. The customer pays 10% of the template price.
+3. **Design status: In progress.** The founder opens the template in the keepsake editor from the order, places the photo, attaches the preview and sends it.
+4. **Design status: Done.** The customer approves, or swaps the photo: the first swap is free, later swaps cost 10% each, paid first.
+5. Approval, balance, production and delivery as for Custom.
+
+### Internal status and what the customer sees
+
+| Internal status | Meaning | Customer sees |
+| --- | --- | --- |
+| `SUBMITTED` | Received; no quote yet (Custom only) | "Request received. We are preparing your quote" |
+| `AWAITING_DEPOSIT` | Quote sent, or template price shown; deposit not paid | Quote and the deposit button |
+| `IN_DESIGN` | Deposit paid (or quote accepted, deposits off) | **Design status: In progress** |
+| `DESIGN_READY` | Proof sent | **Design status: Done**, with the proof |
+| `CHANGE_AWAITING_DEPOSIT` | Change or paid photo swap requested; payment or new-quote acceptance pending | **Design status: Done** (change requested) and the payment button |
+| `APPROVED` | Proof approved; balance not paid | **Design status: Done**, approved; the checkout button |
+| `PAID` | Balance paid | **Order status: Paid** |
+| `IN_PRODUCTION` | Being made | **Order status: In production** |
+| `SHIPPED` | Sent, with tracking | **Order status: Shipped** |
+| `DELIVERED` | Received | **Order status: Delivered** |
+| `DECLINED` | Thi Bút declined the request (rights, feasibility) | "We cannot make this request", with the reason |
+| `CANCELLED` | Closed by the admin or the customer | "Cancelled" |
+| `EXPIRED` | No deposit or reply within the limit | "This request has closed" |
+
+Order status after `PAID` is read from the linked order (`Order.fulfillmentStatus` already has `IN_PRODUCTION`, `SHIPPED`, `DELIVERED`; the orders page already lets the admin set them, `ADMIN_FULFILLMENT_STATUSES`). **Delivered is set by hand in v1**; no carrier tracking feed.
 
 ### Transitions
 
-| From | To | By |
-| --- | --- | --- |
-| `SUBMITTED` | `IN_PROGRESS`, `CANCELLED` | Admin |
-| `IN_PROGRESS` | `PROOF_READY` (needs a proof and a price), `CANCELLED` | Admin |
-| `PROOF_READY` | `APPROVED`, `CHANGES_REQUESTED` | Customer |
-| `PROOF_READY` | `IN_PROGRESS` (withdraw), `CANCELLED` | Admin |
-| `CHANGES_REQUESTED` | `PROOF_READY` (needs a NEW proof version), `CANCELLED` | Admin |
-| `APPROVED` | `PAID` | Payment webhook only |
-| `APPROVED` | `IN_PROGRESS` (reopen; clears the approval), `CANCELLED` | Admin |
-| `PAID` | `IN_PRODUCTION` | Fulfilment job |
-| `IN_PRODUCTION` | `SHIPPED` | Admin (existing order controls) |
+| From | To | By | Condition |
+| --- | --- | --- | --- |
+| `SUBMITTED` | `AWAITING_DEPOSIT` | Admin (Send quote) | A quote version exists |
+| `SUBMITTED` | `DECLINED`, `CANCELLED` | Admin | Reason required for declined |
+| `AWAITING_DEPOSIT` | `IN_DESIGN` | Deposit webhook | Payment `PAID` for the accepted quote |
+| `AWAITING_DEPOSIT` | `IN_DESIGN` | Customer (Accept quote) | Only when deposits are off or Stripe is not configured |
+| `AWAITING_DEPOSIT` | `SUBMITTED` | Admin (withdraw quote) | No payment exists |
+| `AWAITING_DEPOSIT` | `EXPIRED` | Admin button "Close expired" | Past the limit in settings |
+| `IN_DESIGN` | `DESIGN_READY` | Admin (Send design) | A new proof version is attached |
+| `DESIGN_READY` | `APPROVED` | Customer | Records proof version, time, email |
+| `DESIGN_READY` | `CHANGE_AWAITING_DEPOSIT` | Customer | Comment required; for Personalized, a new photo |
+| `DESIGN_READY` | `IN_DESIGN` | Customer | Personalized free photo swap still available |
+| `CHANGE_AWAITING_DEPOSIT` | `IN_DESIGN` | Deposit webhook | Change payment `PAID`; a revised quote, if any, accepted first |
+| `CHANGE_AWAITING_DEPOSIT` | `DESIGN_READY` | Customer (withdraw the change) | No payment made |
+| `APPROVED` | `PAID` | Order webhook only | |
+| `APPROVED` | `IN_DESIGN` | Admin (reopen; clears the approval) | |
+| `PAID` → `IN_PRODUCTION` → `SHIPPED` → `DELIVERED` | | Fulfilment job, then admin on the orders page | Mirrored onto the request |
+| Any before `PAID` | `CANCELLED` | Admin | Deposits follow the refund rule |
 
-A pure function `canTransition(from, to, actor)` enforces the table in the service, not only in the screens. Every write re-checks the status inside the write (`updateMany` with the expected status).
+One pure function, `canTransition(from, to, actor, facts)`, enforces this in the service. Every write re-checks the status inside the write (`updateMany` with the expected status).
 
-## 2. Request form (`/custom/request`)
+## 4. Forms
+
+### Custom form (`/custom/request`)
 
 | Field | Rule |
 | --- | --- |
 | Division and occasion | From `src/lib/catalog/divisions.ts`; required |
-| Tier | Custom (acrylic) or Premium Custom (resin); Premium shows "limited" until the founder turns it on |
-| Size | Active `CatalogVariant` rows of the chosen product; required |
+| Size | Active `CatalogVariant` sizes as quick picks, or **Other size**: width and height. The customer picks inches or millimetres; the server stores millimetres. Limits from settings (default 76 x 76 mm to 203 x 254 mm, that is 3 x 3 in to 8 x 10 in), either way round. The form says custom sizes cost more and take longer |
 | Sides | Single or double |
-| Names, date | Text, 120 characters each; optional |
-| Verse | Pick from the verse list, or type your own (600 characters, line breaks kept, NFC), or none. The list moves from `src/app/verse-library/page.tsx` to `src/lib/catalog/verses.ts` so both pages share it |
+| References | Up to 3 in total. A catalog design or template (chosen from a picker, or passed as `?ref=slug`), or an uploaded image. Under uploads: "We create an original design inspired by your reference. It will not be an exact copy." |
+| Photos | 0 to 5 photos to appear in the piece |
+| Names, date | 120 characters each; optional |
+| Verse | From the shared verse list, typed (600 characters, line breaks kept, NFC), or none |
 | Language | English, Vietnamese, or both |
-| Notes | 1,000 characters |
-| Photos | 1 to 5; see section 3 |
-| Email | Required; phone optional |
-| Consent | Two required boxes: photo use only for this order; terms and the pay-after-approval rule. Text from section 9 |
+| Notes | 1,000 characters: what they want, what to change in the reference |
+| Email, phone | Email required; phone optional |
+| Required tick boxes | (1) I have the right to use the photos, logos, words and reference images I send; Thi Bút may decline a request. (2) Photo use for this order only. (3) Terms, including the deposit rule shown in plain words |
 
-Validation runs on the server with zod; the client mirrors it. The estimated price (base by size, with the side multiplier) is shown as "from", marked not final.
+### Personalized form (`/personalize/[slug]`)
 
-Spam: the repo has no captcha. v1 uses a hidden honeypot field, the existing `enforceDistributedRateLimit` (3 requests per address per hour, 20 per day overall), and a cap on open requests per email (3). If spam appears, add Turnstile (a founder decision; it needs a CSP entry).
+The template's image, size and price are shown, not chosen. Fields: one photo (required), the template's text fields if it has any (names, date), email, phone, and the same three tick boxes. The deposit amount and rule are shown before submit.
 
-After submitting: a page that says the request was received, shows the private link once, and says an email is on its way.
+Both forms: server-side zod validation mirrored on the client; honeypot; `enforceDistributedRateLimit` (3 per address per hour, 20 per day overall); at most 3 open requests per email; total upload cap 30 MB.
 
-## 3. Photo upload
+## 5. Settings (`/adm/admin/custom-orders/settings`)
+
+A single-row table, edited on one page. Every change writes an event.
+
+| Setting | Default | Rule |
+| --- | --- | --- |
+| Deposits on | **On** | Cannot be on while Stripe is not configured; the page says so. The founder asked for 10% up front and did not say to remove the switch (open question 1) |
+| Deposit percent | 10 | Whole number, 1 to 50 |
+| Free photo swaps (Personalized) | 1 | 0 to 5 |
+| Custom size minimum | 76 x 76 mm | |
+| Custom size maximum | 203 x 254 mm | Starting numbers until the first test piece |
+| References allowed | 3 | 0 to 5 |
+| Days before an unpaid request can be closed | 14 | Proposal; open question 6 |
+| Email the founder on a new request | On | Proposed, not confirmed; open question 3 |
+
+The rate and the amount are copied onto each payment row when it is created. Changing a setting never alters an existing request.
+
+## 6. Admin: Custom Orders (`/adm/admin/custom-orders`)
+
+A ninth sidebar item, **Custom Orders**, after Orders (`AdminSidebar.tsx`; `tests/admin-sidebar.test.ts` pins the list and is updated).
+
+| Screen or button | Content |
+| --- | --- |
+| Queue | Newest first. Columns: customer name or email, tier (Custom, Personalized), size, date, status. Filters by status and tier; a "needs attention" count (disputes, expired, past retention) |
+| Detail | The brief, verse, photos and references (thumbnails served through a guarded route, with download), quotes by version, payments, proofs by version, change requests, private notes, activity log |
+| **Edit** | Quote lines, size (catalog or custom), sides, verse text, names and date, private notes, and status moves the table in section 3 allows for the admin. Editing the price creates a new quote version; it never rewrites one that was sent |
+| Quote | Lines in integer minor units: base (catalog price, or a typed base for a custom size), side surcharge from `resolveSideSurchargeMinor`, extras, discount. The server computes the total and stores `linesJson` and `totalMinor` |
+| **Design** | A link to `adminPath("/studio") + "?request=" + id`. The page reads the request on the server behind `requireAdmin()` and passes the piece size, verse, and guarded addresses for the photos and references to the Studio. **Only the request id is in the address.** Phase 1a: the button opens the Studio as it is today and the founder copies details by hand; the loaded context arrives with Phase 3 |
+| Proof | Upload an image (v1), stored privately in a `proofs` folder. Later: the Studio's Export attaches it directly |
+| **Send quote**, **Send design** | Each needs its input, issues a fresh link token, emails the customer and writes an event |
+| **Prepare Films** | Shown from `PAID`. A link to `adminPath("/keepsake-editor") + "?request=" + id`: the editor opens with the piece size, and for Personalized with the template scene. Phase 1a: opens the editor as it is |
+| Refund deposit, Decline, Cancel | Each asks for a reason and a confirmation |
+| Log | `DesignRequestEvent`: who, what, when. No file data, no token |
+
+Every page calls `requireAdmin()` first; every action calls it and checks the origin; file routes use `assertAdminApi`.
+
+## 7. Private customer link (`/r/[token]`)
 
 | Topic | Design |
 | --- | --- |
-| Path | Browser → server action → `UploadService.uploadImage` → Vercel Blob with `access: "private"` (the pattern already in `src/lib/services/UploadService.ts`) |
-| Types | JPEG, PNG, WebP, sniffed by magic bytes (`sniffImageMagicBytes`), never trusted from the file name. TIFF (BRD section 08) is left out of v1 |
-| Size | 10 MB each (existing limit), 8,192 px longest side, 5 files, 30 MB per request |
-| Re-encoding | `validateAndSanitizeImage` decodes and re-encodes, which drops EXIF, GPS and any embedded payload. **Decision: keep it.** Cost: one generation of quality loss; the service keeps PNG for alpha and uses high-quality WebP otherwise. The developer confirms the output is good enough to print at the largest size, or raises the quality setting |
-| Public URLs | None. The Blob URL is stored as an opaque key and never sent to a browser |
-| Admin download | `GET /api/admin/requests/[id]/photos/[photoId]`: `assertAdminApi` first, then streams from Blob with `Cache-Control: private, no-store` and `Content-Disposition: attachment` |
-| Customer view | The customer link does not show the uploaded photos again; it shows the proof only |
-| Storage not configured | The form shows "Photo upload is not available right now" and refuses to submit with files. On a preview without `BLOB_READ_WRITE_TOKEN` the form still loads. `UploadService` already answers 503 in production without storage |
-| Retention (proposal) | Photos and proofs: deleted 30 days after `CANCELLED` or after 90 days with no activity in `SUBMITTED`/`PROOF_READY`; 12 months after `SHIPPED`. A "Delete now" button per request. An admin "Delete expired" button; no scheduled job in v1 |
-| Deletion | Blob object removed first, then the row; a failed Blob delete leaves the row flagged for retry |
+| Token | 32 random bytes, base64url; only the SHA-256 hash is stored. A fresh token (the old one ends) each time a quote or design is sent |
+| Life | Until 30 days after the request closes |
+| Guessing and leaks | Rate-limited lookups; one 404 for unknown and expired; `Referrer-Policy: no-referrer`; `noindex`; `Cache-Control: private, no-store`; no third-party scripts except Stripe's redirect; the token is never logged |
+| Shows | The brief; the current quote with its lines; payments made; **Design status**; the latest proof labelled "Concept preview, not a photograph of the finished piece" (APR-009), front and back for double-sided; earlier proof versions; after payment, **Order status** and tracking |
+| Buttons by status | Pay deposit or Accept quote; Approve; Request a change (comment, and for Personalized a new photo); Accept revised quote; Pay change deposit; Pay balance |
+| Approve | Records proof version, time and email (APR-004). Any admin change afterwards clears it (APR-006) |
+| Every payment button | Shows the amount and the terms tick box; the amount comes from the stored row, never from the page |
 
-## 4. Private customer link (`/r/[token]`)
+The link is the key: anyone holding it can pay and approve. The email says not to forward it.
 
-| Topic | Design |
-| --- | --- |
-| Token | 32 random bytes, base64url. Only the SHA-256 hash is stored. Looked up by hash |
-| Life | Valid until 30 days after the request closes; a new token is issued (and the old one ends) each time a proof is sent |
-| Guessing | 256 bits; lookups rate-limited per address; unknown and expired tokens give the same 404 |
-| Leaks | `Referrer-Policy: no-referrer`, `noindex`, `Cache-Control: private, no-store`, no third-party scripts or analytics on the page, the token never logged |
-| Page content | Status, the brief the customer wrote, the latest proof, the price, the buttons for the current status |
-| Proof image | Served by `GET /r/[token]/proof/[version]` after the token check; private storage; labelled **"Concept preview, not a photograph of the finished piece"** until a product photo exists (APR-009). Double-sided orders show front and back (APR-002) |
-| Approve | Records proof version, time and the approver's email (APR-004); the artwork is locked (APR-005) |
-| Request changes | Comment, 1,000 characters (APR-003) |
-| After approval | Any change by the admin reopens the request and clears the approval (APR-006) |
-| History | Earlier versions stay listed on the page (APR-008) |
+## 8. Data model
 
-The link is the customer's key. Anyone holding it can approve and reach checkout, so checkout shows the order summary again, and the email warns not to forward the link.
-
-## 5. Admin panel (`/adm/admin/requests`)
-
-| Screen | Content |
-| --- | --- |
-| List | Newest first; filter by status; search by email or request number; a count past retention |
-| Detail | Brief, verse, photos (download), proofs by version, price, internal notes, activity log, status actions |
-| Price | Lines in integer minor units: base (`CatalogVariant.baseRetailMinor`), side surcharge from the existing `resolveSideSurchargeMinor`, extras (label and amount), discount. The total is computed on the server and saved as a snapshot (`quoteJson`, `quotedTotalMinor`). Editing the price after `PROOF_READY` reopens the request |
-| Proof | Upload an image through `UploadService` into a `proofs` folder. v1: the founder downloads the preview from the keepsake editor and uploads it here. A direct hand-off would need the editor to post its preview to a guarded route and to open with a request id; left for Phase 3 because the editor is browser-only by design |
-| Send | Requires a proof and a price; issues a new link token; emails the customer; writes an event |
-| Log | `DesignRequestEvent` rows: who, what, when; no photo data, no token |
-
-Every page calls `requireAdmin()` first; every action calls it too and checks the origin.
-
-## 6. Checkout hand-off (Phase 2)
-
-The existing path prices from the catalog at checkout time (`calculateItemQuote`). A custom order has a fixed, agreed price, so it needs its own entry that reuses everything after pricing.
-
-| Step | Detail |
-| --- | --- |
-| Entry | A server action on `/r/[token]`: checks the token, status `APPROVED`, and an approved proof version |
-| New function | `executeDesignRequestCheckout` in `src/lib/services/CheckoutService.ts`, modelled on `executeDirectCheckout`. It reads `quotedTotalMinor` and `quoteJson` from the database. **No amount comes from the browser** |
-| Design rows | `ensurePlatformCreator` and `ensureDesignAndVersion` (both exist) create a `PRIVATE` design for the request so `OrderItem` keeps its required links. No `PersonalizationSession` is created |
-| Order | One `Order` (`PENDING_PAYMENT`) and one `OrderItem` with `productRevenueMinor` = quoted total, artwork, personalization and royalty 0, `catalogVariantId` from the request, and an `OrderItemSnapshot` holding the quote and the approved proof version |
-| Shipping, tax | `calculateFlatShippingMinor` and the existing `STRIPE_TAX_ENABLED` switch, as for other orders |
-| Stripe | `createStripeCheckoutSessionWithIdempotency` (exists) with metadata `designRequestId` |
-| Idempotency | `DesignRequest.orderId` is unique. A second click returns the open session for the same order (the pattern in `tryFindReusableDirectOrder`) |
-| Stripe not set | `assertStripeConfigured` already answers "Payment service is not configured"; the page then says "Payment is not open yet. We will email you" |
-| On payment | In the paid-effects step (`executeDeliverOrderPaidEffects` in `src/lib/inngest.ts`; the developer confirms the exact place against the webhook route): if the order has a design request, set it to `PAID` and write an event. `executeOrderFulfillmentJob` already moves `IN_HOUSE` items to `IN_PRODUCTION`; mirror that on the request |
-| Price integrity test | A test changes the variant price after approval and asserts the charge equals the snapshot |
-
-Deposit switch (not built): a nullable `depositMinor` and `depositOrderId` on the request are enough to add a deposit later without a second migration.
-
-## 7. Data model
-
-Migration `0005_design_requests` (after `0004_admin_sign_in`). Additive only.
+Migration `0005_custom_orders` (after `0004_admin_sign_in`). Additive only: new tables, and back-relations on `Order`, `Design` and `CatalogVariant`. No column is changed or dropped.
 
 ```prisma
 enum DesignRequestStatus {
   SUBMITTED
-  IN_PROGRESS
-  PROOF_READY
-  CHANGES_REQUESTED
+  AWAITING_DEPOSIT
+  IN_DESIGN
+  DESIGN_READY
+  CHANGE_AWAITING_DEPOSIT
   APPROVED
   PAID
   IN_PRODUCTION
   SHIPPED
+  DELIVERED
+  DECLINED
   CANCELLED
+  EXPIRED
 }
 
 model DesignRequest {
   id               String              @id @default(uuid())
   requestNumber    String              @unique            // "TBR-…"
+  tier             String                                 // "CUSTOM" | "PERSONALIZED"
   status           DesignRequestStatus @default(SUBMITTED)
+  customerName     String?
   email            String
   phone            String?
   division         String
-  occasion         String
-  tier             String                                 // "CUSTOM" | "PREMIUM_CUSTOM"
-  catalogVariantId String
-  catalogVariant   CatalogVariant      @relation(fields: [catalogVariantId], references: [id])
+  occasion         String?
+  catalogVariantId String?                                // null for a custom size
+  catalogVariant   CatalogVariant?     @relation(fields: [catalogVariantId], references: [id])
+  customWidthMm    Int?
+  customHeightMm   Int?
   sides            String                                 // "single" | "double"
+  templateId       String?                                // Personalized only
+  template         DesignTemplate?     @relation(fields: [templateId], references: [id])
   names            String?
   eventDate        String?
   verseId          String?
   verseText        String?
   language         String
   notes            String?
-  consentPhotoUse  Boolean
+  consentRightsAt  DateTime
+  consentPhotoAt   DateTime
   consentTermsAt   DateTime
   linkTokenHash    String              @unique
   linkExpiresAt    DateTime?
-  quoteJson        Json?
-  quotedTotalMinor BigInt?
-  currency         String              @default("USD")
+  acceptedQuoteId  String?             @unique
   approvedProofId  String?             @unique
   approvedAt       DateTime?
   approvedByEmail  String?
-  depositMinor     BigInt?
+  freeSwapsUsed    Int                 @default(0)
   orderId          String?             @unique
   order            Order?              @relation(fields: [orderId], references: [id])
   internalNotes    String?
-  photos           DesignRequestPhoto[]
-  proofs           DesignProof[]
-  events           DesignRequestEvent[]
+  closeReason      String?
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @updatedAt
   closedAt         DateTime?
 
+  references DesignRequestReference[]
+  files      DesignRequestFile[]
+  quotes     DesignRequestQuote[]
+  payments   DesignRequestPayment[]
+  changes    DesignRequestChange[]
+  proofs     DesignProof[]
+  events     DesignRequestEvent[]
+
   @@index([status, createdAt])
+  @@index([tier, status])
   @@index([email])
 }
 
-model DesignRequestPhoto {
+model DesignRequestFile {                                  // photos and uploaded references
   id        String        @id @default(uuid())
   requestId String
   request   DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  purpose   String                                         // "PHOTO" | "REFERENCE"
   objectKey String
   mimeType  String
   sha256    String
   width     Int
   height    Int
   sizeBytes Int
+  replacedAt DateTime?                                     // a swapped Personalized photo
   deletedAt DateTime?
   createdAt DateTime      @default(now())
 
-  @@index([requestId])
+  @@index([requestId, purpose])
+}
+
+model DesignRequestReference {
+  id        String             @id @default(uuid())
+  requestId String
+  request   DesignRequest      @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  kind      String                                         // "CATALOG_DESIGN" | "UPLOAD"
+  designId  String?
+  design    Design?            @relation(fields: [designId], references: [id])
+  fileId    String?            @unique
+  position  Int
+
+  @@unique([requestId, position])
+}
+
+model DesignRequestQuote {
+  id          String        @id @default(uuid())
+  requestId   String
+  request     DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  version     Int
+  linesJson   Json
+  totalMinor  BigInt
+  currency    String        @default("USD")
+  status      String        @default("DRAFT")              // "DRAFT" | "SENT" | "ACCEPTED" | "SUPERSEDED"
+  sentAt      DateTime?
+  acceptedAt  DateTime?
+  createdAt   DateTime      @default(now())
+
+  @@unique([requestId, version])
+}
+
+model DesignRequestPayment {
+  id                      String        @id @default(uuid())
+  requestId               String
+  request                 DesignRequest @relation(fields: [requestId], references: [id])
+  kind                    String                           // "DEPOSIT" | "CHANGE" | "PHOTO_SWAP"
+  quoteId                 String?                          // the quote the amount was taken from
+  changeId                String?       @unique
+  baseMinor               BigInt
+  ratePercent             Int
+  amountMinor             BigInt
+  currency                String        @default("USD")
+  status                  String        @default("PENDING") // "PENDING" | "PAID" | "REFUNDED" | "DISPUTED" | "VOID"
+  stripeCheckoutSessionId String?       @unique
+  providerChargeId        String?       @unique
+  termsAcceptedAt         DateTime
+  paidAt                  DateTime?
+  refundedAt              DateTime?
+  createdAt               DateTime      @default(now())
+
+  @@index([requestId, status])
+}
+
+model DesignRequestChange {
+  id          String        @id @default(uuid())
+  requestId   String
+  request     DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  proofId     String                                       // the proof the change is about
+  comment     String
+  newPhotoId  String?                                      // Personalized swap
+  free        Boolean       @default(false)
+  status      String        @default("OPEN")               // "OPEN" | "PAID" | "WITHDRAWN" | "DONE"
+  createdAt   DateTime      @default(now())
+
+  @@index([requestId, createdAt])
 }
 
 model DesignProof {
-  id         String        @id @default(uuid())
-  requestId  String
-  request    DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  version    Int
-  side       String        @default("front")              // "front" | "back"
-  objectKey  String
-  mimeType   String
-  sha256     String
-  imageKind  String        @default("CONCEPT_RENDER")     // or "PRODUCT_PHOTO"
-  sentAt     DateTime?
-  createdAt  DateTime      @default(now())
+  id        String        @id @default(uuid())
+  requestId String
+  request   DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  version   Int
+  side      String        @default("front")
+  objectKey String
+  mimeType  String
+  sha256    String
+  imageKind String        @default("CONCEPT_RENDER")
+  sentAt    DateTime?
+  createdAt DateTime      @default(now())
 
   @@unique([requestId, version, side])
 }
 
 model DesignRequestEvent {
   id        String        @id @default(uuid())
-  requestId String
-  request   DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
-  actor     String                                        // "ADMIN" | "CUSTOMER" | "SYSTEM"
+  requestId String?
+  request   DesignRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  actor     String                                         // "ADMIN" | "CUSTOMER" | "SYSTEM"
   type      String
   detail    Json?
   createdAt DateTime      @default(now())
 
   @@index([requestId, createdAt])
 }
+
+model CustomOrderSettings {
+  id                  Int      @id @default(1)             // single row
+  depositsEnabled     Boolean  @default(true)
+  depositPercent      Int      @default(10)
+  freePhotoSwaps      Int      @default(1)
+  minWidthMm          Int      @default(76)
+  minHeightMm         Int      @default(76)
+  maxWidthMm          Int      @default(203)
+  maxHeightMm         Int      @default(254)
+  maxReferences       Int      @default(3)
+  unpaidCloseDays     Int      @default(14)
+  notifyFounder       Boolean  @default(true)
+  updatedAt           DateTime @updatedAt
+}
+
+model DesignTemplate {                                     // Phase 2; its own migration 0006
+  id               String         @id @default(uuid())
+  designId         String         @unique
+  design           Design         @relation(fields: [designId], references: [id])
+  catalogVariantId String
+  catalogVariant   CatalogVariant @relation(fields: [catalogVariantId], references: [id])
+  sides            String         @default("single")
+  sceneJson        Json                                    // keepsake project file; one photo slot
+  assetKeys        Json                                    // private keys of the fixed layer images
+  textFields       Json?                                   // optional names/date fields
+  active           Boolean        @default(false)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  requests         DesignRequest[]
+}
 ```
 
-`Order` and `CatalogVariant` gain back-relations only. No column is changed or dropped.
+Payments keep their rows when a request's files are deleted for retention: financial records are never hard-deleted (architecture rule), which is why `DesignRequestPayment` has no cascade.
 
-## 8. Emails
+## 9. Storage, privacy, spam, emails
 
-Added to `src/lib/email.ts` in its existing style (zod-checked input, from "Thi Bút <hello@thibut.com>"; without `RESEND_API_KEY` the email is logged as skipped with the request number only, never the link).
+Carried over from the earlier plan, with these changes.
 
-| Email | To | When |
-| --- | --- | --- |
-| Request received, with the private link | Customer | On submit |
-| New request | Founder (`ADMIN_EMAIL`) | On submit |
-| Proof ready, with a fresh link | Customer | On "Send to customer" |
-| Changes received | Founder | Customer asks for changes |
-| Approved | Founder | Customer approves |
-| Payment received | Customer and founder | Phase 2, existing confirmation email |
-
-Without Resend the customer never gets the link by email. The confirmation page shows it once, and the admin panel can copy a fresh link to send by hand.
-
-## 9. Text the founder or counsel must supply
-
-| Text | Used |
+| Topic | Design |
 | --- | --- |
-| Photo consent: used only for this order, not for marketing, deleted after the stated period | Form checkbox |
-| Retention periods (section 3 proposes them) | Privacy page |
-| Pay-after-approval, what approval means, no change after approval without a new approval | Form checkbox and the approve button |
-| Revision rounds (BRD proposes one included) and what extra rounds cost | Form and proof page |
-| Refund, cancellation and remake rules | Terms; checkout page |
-| "Concept preview" wording | Proof page (APR-009) |
-| Rights: the customer confirms they may use the photos, logos and words they send | Form checkbox |
+| Upload path | Browser → server action → `UploadService.uploadImage` → Vercel Blob, private. JPEG, PNG, WebP by magic bytes; 10 MB each; decoded and re-encoded (drops EXIF and GPS); no public addresses |
+| Reference uploads | Same pipeline, `purpose = REFERENCE`. Shown to the admin with an "Inspiration only" label. Never shown on the customer page again, never used in the catalog |
+| Admin view | `GET /api/admin/custom-orders/[id]/files/[fileId]`: `assertAdminApi`, private stream, `no-store`, attachment for download and an inline thumbnail variant |
+| Storage not configured | The forms load and say "Photo upload is not available right now"; they refuse to submit with files |
+| Retention (proposal) | Files and proofs deleted 30 days after `CANCELLED`, `DECLINED` or `EXPIRED`; 12 months after `DELIVERED`. "Delete now" per request and "Delete expired" in the queue. Rows for quotes, payments and events stay |
+| Emails (`src/lib/email.ts` style) | Customer: request received with the link; quote ready; deposit received; design ready; change deposit received; balance received (existing order email). Founder (proposed): new request; change requested; approved; dispute. Without `RESEND_API_KEY` each is logged as skipped with the request number only; the admin can copy a fresh link to send by hand |
 
-## 10. Phases and tasks
+## 10. Checkout for the balance
 
-**Phase 1: request to approved proof.** Needs: the sign-in move, Vercel Blob, Resend.
+As in section 1 D. `executeDesignRequestCheckout` reads the accepted quote and the paid deposits from the database; **no amount comes from the browser**. It reuses `ensurePlatformCreator`, `ensureDesignAndVersion` (a `PRIVATE` design for the request), `calculateFlatShippingMinor`, `assertPhysicalItemsMadeInHouse` (a custom size has no variant: the developer adds an in-house "Custom keepsake" product and variant in the seed so the order item keeps its required links) and `createStripeCheckoutSessionWithIdempotency`. `DesignRequest.orderId` is unique, so a second click returns the open session. In the paid-effects step the request moves to `PAID`; fulfilment status changes on the order are mirrored onto the request.
+
+## 11. Phases and tasks
+
+Deposits gate design, so real customers need Stripe from the start. Phase 1a is built so the founder can test the whole flow on a preview before Stripe exists: with deposits off, "Accept quote" replaces the payment.
+
+**Phase 1a: Custom, without payments.** Testable with: nothing new (text-only requests). Photo and reference upload needs the Blob store. Emails need Resend; without it the link is shown and copied by hand.
 
 | ID | Task | Depends on |
 | --- | --- | --- |
-| CO-01 | Pure modules and tests: transitions, quote lines, token, retention, form schema, verse list | — |
-| CO-02 | Migration `0005_design_requests` | AM-02 |
-| CO-03 | Request form, server action, photo upload, confirmation page | CO-01, CO-02, Blob |
-| CO-04 | Customer link page: status, proof, approve, request changes | CO-02 |
-| CO-05 | Admin list and detail, price, proof upload, send, notes, log, photo download route | AM-03, CO-02 |
-| CO-06 | Emails; retention and delete | Resend |
+| CO-01 | Pure modules and tests: transitions, quote lines, deposit arithmetic, size limits and units, token, retention, form schemas, shared verse list | — |
+| CO-02 | Migration `0005_custom_orders`; seed row for settings; in-house "Custom keepsake" product | — |
+| CO-03 | Custom form, references picker and upload, Other size, confirmation page; `/custom` button | CO-01, CO-02 |
+| CO-04 | Custom Orders queue, detail, Edit, quote versions, proof upload, Send quote, Send design, files route, sidebar | CO-02 |
+| CO-05 | Customer link: quote, Accept quote (deposits off), design status, proof, approve, request change | CO-02 |
+| CO-06 | Settings page; emails; retention and delete; "Close expired" | CO-04 |
 | CO-R1 | Security-first review | CO-01 to CO-06 |
 
-**Phase 2: checkout.** Needs: Stripe test keys, then live keys.
+**Phase 1b: payments.** Needs Stripe test keys and the webhook secret.
 
 | ID | Task |
 | --- | --- |
-| CO-07 | `executeDesignRequestCheckout`, paid hook, status mirror, price-integrity tests |
-| CO-08 | Checkout button and states on the link page |
-| CO-R2 | Review, with a full test-mode order by the founder |
+| CO-07 | Deposit sessions and the deposit webhook branch; terms tick box; refund, dispute |
+| CO-08 | Change deposits; quote revision and acceptance; the deposit ceiling |
+| CO-09 | Balance checkout with the deposit credit; paid hook; order status mirrored, with Delivered |
+| CO-R2 | Review, and a full test-mode order by the founder: quote, deposit, change, balance |
 
-**Phase 3: later.** Editor hand-off, deposit switch, customer accounts (option A in the sign-in plan), TIFF, Turnstile if needed.
+**Phase 2: Personalized.** Needs at least one real template with its layer images and size.
 
-### Founder steps
+| ID | Task |
+| --- | --- |
+| CO-10 | `DesignTemplate` (migration `0006`), admin template page, private layer assets |
+| CO-11 | Design page buttons; Personalized form; deposit on the template price |
+| CO-12 | Photo swap rule (free count, then paid); open-in-editor with the template scene |
+| CO-R3 | Review |
 
-| Phase | Outside set-up | Decisions |
-| --- | --- | --- |
-| 1 | Vercel Blob store on the project; Resend domain for thibut.com | Retention periods; consent and terms text; rounds included; Premium tier on or off |
-| 2 | Stripe account for Thi Bút; test keys, webhook secret; later live keys | Refund and cancellation rules; shipping prices; tax on or off |
+**Phase 3: Admin Studio.** Needs real mold and sheet sizes.
 
-### Threats
+| ID | Task |
+| --- | --- |
+| CO-13 | Image step with movable images; piece-shaped stage |
+| CO-14 | Export (proof PNG, layer PNGs, generated editor project); attach proof from the Studio |
+| CO-15 | Save as sample into a division (stored image, existing design action, concept label) |
+| CO-16 | Design and Prepare Films buttons carry the request context |
+| CO-R4 | Review |
+
+### What each phase needs from the founder
+
+| Phase | Outside set-up | Decisions and text | Cannot be tested until then |
+| --- | --- | --- | --- |
+| 1a | Vercel Blob store; Resend domain for thibut.com (optional) | Open questions 1, 2, 3, 6; retention periods; consent and rights wording | Uploads without Blob; emails without Resend |
+| 1b | Stripe account for Thi Bút: test keys, webhook secret | Deposit and refund wording; open questions 4, 7; shipping prices | Any payment, the deposit gate, the balance credit |
+| 2 | — | One template's size, layers and price; open question 5 | The Personalized path |
+| 3 | — | Real mold and sheet sizes | Studio export sizes, the film hand-off |
+
+## 12. Text the founder or counsel must supply
+
+These need the founder's wording and counsel's review. This plan states the rules he chose; it does not say what the law allows.
+
+| Text | Used |
+| --- | --- |
+| Deposit: what it pays for; it counts toward the final price; it is kept if the customer does not go ahead once work has started; it is returned if Thi Bút cannot deliver | Forms, every payment screen, terms, refund policy |
+| Change deposits and the Personalized photo-swap rule | Link page, terms |
+| Revised quotes: a change can change the price; the customer agrees before paying | Link page |
+| Photo consent: this order only, not marketing, deleted after the stated period | Forms, privacy page |
+| Reference rights: the customer confirms they may use what they send; inspiration only, not an exact copy; Thi Bút may decline | Forms |
+| Approval: what it means; no change after approval without a new approval | Approve button |
+| Cancellation, refund and remake rules; custom sizes cost more and take longer | Terms, forms |
+| "Concept preview" wording | Proof page (APR-009) |
+
+## 13. Threats and tests
 
 | Threat | Control |
 | --- | --- |
-| Hostile file upload | Magic-byte sniff, decode and re-encode, size and count caps, private storage, download as attachment |
-| Photo exposure | No public URLs; admin-guarded stream; no photos on the customer page; retention and delete |
-| Link theft or guessing | 256-bit token, hash stored, rotation on send, no referrer, no cache, rate limit |
-| Price tampering | Total from the server snapshot only; price-integrity test |
-| Approval forgery or replay | Token check, status re-checked in the write, version recorded |
-| Spam and storage abuse | Honeypot, rate limits, per-email cap, total-size cap |
-| Stored text in admin screens | Rendered as text only; no HTML from requests |
-| Production before approval | Print files are made only from the approved version; a changed proof clears the approval |
+| Price tampering | Quote, deposit and balance all come from stored rows; deposit amount fixed at creation; webhook compares `amount_total` to the stored amount |
+| Paying against an old quote | A deposit can be created only for the accepted, current quote version; a new version voids pending payments |
+| Double payment | One open payment per purpose; session ids unique; a second click reuses the session |
+| Webhook replay or forgery | Signature check and event lease as today; the deposit branch is idempotent on the payment row |
+| Deposit taken for the wrong kind of session | Branch chosen by `metadata.kind`; an order session never reaches the deposit branch and the reverse |
+| Deposits exceeding the price | Ceiling in section 1 D; balance never negative |
+| Hostile upload; someone else's artwork as reference | Magic-byte sniff, re-encode, caps, private storage; rights tick box; decline action; references never published |
+| Photo or reference exposure | No public addresses; admin-guarded streams; not shown on the customer page; retention |
+| Link theft or guessing | 256-bit token, hash only, rotation, no referrer, no cache, rate limit |
+| Customer data in admin addresses | Design and Prepare Films carry a request id only, read on the server behind the guard |
+| Approval forgery or replay | Token, status re-checked in the write, version recorded |
+| Spam | Honeypot, rate limits, per-email cap, size cap; Turnstile later if needed |
+| Stored text in admin screens | Rendered as text only |
 
-### Tests
+Tests: every transition for every actor; deposit arithmetic and rounding at the 1 and 50 percent edges and odd cents; the ceiling; quote versioning (pay against a superseded quote is refused); the deposit webhook (paid, wrong amount, wrong currency, replay, wrong kind); balance = quote minus deposits and the existing total check still passes; price integrity when the catalog price changes after a quote; size limits in both units and both orientations; reference count; form limits and NFC; upload refusals; token hash, expiry, rotation; free swap count; guards on every admin page, action and route (source test); the sidebar list.
 
-Transitions for every pair and actor; quote arithmetic including the 1.6× side rule; token hash, expiry and rotation; form limits and NFC; upload refusals (wrong type, too large, too many, storage missing); guards on every admin page, action and route (source test); customer actions refused with a wrong, expired or rotated token; approval records version, time and email; price-integrity; idempotent checkout.
+Cannot be verified here: a browser, real Blob uploads, real emails, Stripe, `next build`, and migrations against Postgres.
 
-Cannot be verified here: anything in a browser, real Blob uploads and downloads, real emails, Stripe, `next build`, and the migration against Postgres.
+## 14. Open questions for the founder
+
+| # | Question | Recommendation |
+| --- | --- | --- |
+| 1 | Keep the deposit on/off switch, now that deposits are wanted up front? | Keep it, default on. It lets the form be tested before Stripe, and gives a way to run a promotion |
+| 2 | Three references per request? (Assumed on the call) | Yes |
+| 3 | Email you when a request arrives, a change is asked for, or a design is approved? | Yes, to an `ADMIN_EMAIL` setting |
+| 4 | Tax and shipping: none on deposits, both on the balance? | Yes for shipping. Ask an accountant about tax before turning it on |
+| 5 | Should template pages also offer Buy Now? | No: a template needs the customer's photo. Keep Buy Now for designs without faces |
+| 6 | What happens to a request with no deposit after N days? | Close it after 14 days with one reminder email at day 7; files deleted 30 days later |
+| 7 | When deposits approach the full price after many changes? | Stop credited changes once the balance would fall under 10% of the quote; you then requote or decline |
+| 8 | Is the first photo swap free only once per order, or once per preview? | Once per order (the setting counts per order) |
+
 
 ## Founder decisions after the proposal (2026-11-24)
 
 | Decision | Detail | By |
 | --- | --- | --- |
-| Payment order | The customer pays after approving the design. Nothing physical is made before payment | Founder |
-| Design deposit | An admin setting, not a code constant: on or off, and the percentage. Default: off, 10%. The founder asked for "a setting to turn on/off and change the %" | Founder |
-| Deposit rules | Percentage of the chosen size's price including the side or tier uplift; whole percent from 1 to 50; credited toward the order; not refundable once a design has been sent, fully refundable if no design is delivered. The rate and the amount are copied onto the request when it is submitted, so a later change to the setting never alters an existing request. Deposit and balance are computed on the server. The form shows the deposit and the rule before the customer submits | CTO, from the founder's "10%" |
-| Where the setting lives | A single-row settings table edited on an admin page, with every change written to the activity log. It is built with the checkout phase (Phase 2), because a deposit needs Stripe. While Stripe is not configured the switch cannot be turned on | CTO |
+| Payment order | **Superseded 2026-11-26** (a 10% deposit now comes before design). Was: the customer pays after approving the design. Still true: nothing physical is made before the balance is paid | Founder |
+| Design deposit | **Partly superseded 2026-11-26** (default is now ON; see section 5). An admin setting, not a code constant: on or off, and the percentage. Was default: off, 10%. The founder asked for "a setting to turn on/off and change the %" | Founder |
+| Deposit rules | **Superseded 2026-11-26** (the base is now the quote, or the template price; see section 5). Was: Percentage of the chosen size's price including the side or tier uplift; whole percent from 1 to 50; credited toward the order; not refundable once a design has been sent, fully refundable if no design is delivered. The rate and the amount are copied onto the request when it is submitted, so a later change to the setting never alters an existing request. Deposit and balance are computed on the server. The form shows the deposit and the rule before the customer submits | CTO, from the founder's "10%" |
+| Where the setting lives | **Partly superseded 2026-11-26** (built in Phase 1a; see section 11). A single-row settings table edited on an admin page, with every change written to the activity log. Was: built with the checkout phase (Phase 2), because a deposit needs Stripe. While Stripe is not configured the switch cannot be turned on | CTO |
 | Customer view | Private link by email, no account. The founder was asked and did not answer | CTO (assumption, founder told) |
