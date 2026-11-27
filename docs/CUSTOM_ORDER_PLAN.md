@@ -839,3 +839,14 @@ megapixels per image, 8 MB for the re-written image.
 11. Paste `?notice=Hello` onto the queue address: nothing is shown.
 12. Cancel a request with an approved design and press "Delete this request's files now":
     photos go, the approved design stays.
+
+## Founder decisions of 27 November 2026 (by voice)
+
+| Decision | Detail |
+| --- | --- |
+| Order of work | Admin Studio and samples next (Phase 3 tasks CO-13 to CO-15), then Personalized templates (Phase 2), payments last (Phase 1b), once the founder has tested everything. "Accept quote" keeps standing in for the deposit until then |
+| Why | The shop needs many sample designs to fill its categories before launch |
+| New subcategory | "Faith & Blessings" under Living, for faith pieces (for example Buddhist or Christian subjects with verses). The founder chose this name over "Religious". Note: Personal already has "Religious & spiritual" from the requirements document; both stay unless the founder says otherwise |
+| Samples | A finished Studio sample is saved into a division and subcategory the founder selects and keeps the "Concept render" label |
+
+Branch: `feat/studio-samples`. CO-16 (loading a customer request into the Studio and the editor) follows these three tasks.
