@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { LIBRARY_VERSES } from "@/lib/custom-orders/verses";
 
 export const metadata: Metadata = {
   title: "Verse Library — Blessings and Messages in Vietnamese and English",
@@ -11,41 +12,8 @@ export const metadata: Metadata = {
   alternates: { canonical: "/verse-library" },
 };
 
-// Example selections from Business Requirements v1.0 §07. Each language has its own
-// culturally appropriate wording; the English line is not a literal translation.
-// The managed, searchable library (review status, attribution, versions) is Milestone 2.
-const VERSES = [
-  {
-    occasion: "Wedding & Love",
-    vi: ["Trăm năm tình nghĩa vẹn toàn,", "Trọn đời chung bước, muôn vàn yêu thương."],
-    en: "Two hearts, one journey, a lifetime of love.",
-  },
-  {
-    occasion: "Parents & Gratitude",
-    vi: ["Công cha như núi Thái Sơn,", "Nghĩa mẹ như nước trong nguồn chảy ra."],
-    en: "Your love is our greatest inheritance.",
-  },
-  {
-    occasion: "Grand Opening",
-    vi: ["Khai trương hồng phát, vạn sự hanh thông,", "tài lộc dồi dào, thành công rực rỡ."],
-    en: "May this new beginning bring lasting success and prosperity.",
-  },
-  {
-    occasion: "New Home",
-    vi: ["An cư lạc nghiệp, gia đạo bình an,", "phúc lộc đầy nhà."],
-    en: "New keys. New dreams. A lifetime of beautiful memories.",
-  },
-  {
-    occasion: "Memorial",
-    vi: ["Dẫu xa khuất bóng hình hài,", "tình thương còn mãi, chẳng phai tháng ngày."],
-    en: "Forever loved, forever missed, forever in our hearts.",
-  },
-  {
-    occasion: "Recognition",
-    vi: ["Tôn vinh cống hiến,", "ghi dấu thành công."],
-    en: "In recognition of your dedication, excellence, and outstanding achievement.",
-  },
-] as const;
+// The verses live in one shared list so the custom order form offers the same ones.
+const VERSES = LIBRARY_VERSES;
 
 export default function VerseLibraryPage() {
   return (

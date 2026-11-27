@@ -79,6 +79,13 @@ export const PLATFORM_CREATOR_SLUG = "thibut-studio";
 
 export const RESIN_KEEPSAKE_PRODUCT_SLUG = "resin-keepsake-rectangle";
 export const RESIN_TABLETOP_PRODUCT_SLUG = "resin-tabletop";
+/**
+ * The product a custom-size order item points at (docs/CUSTOM_ORDER_PLAN.md, section 10).
+ * It has no catalog designs, so it never appears in the storefront and cannot be added to a
+ * cart; its price comes from the customer's accepted quote, never from this row.
+ */
+export const CUSTOM_KEEPSAKE_PRODUCT_SLUG = "custom-keepsake";
+export const CUSTOM_KEEPSAKE_VARIANT_SKU = "custom-keepsake-custom-size";
 
 /** 16000 basis points = double-sided is 1.6x the single-sided price (BRD §09). */
 export const DEFAULT_DOUBLE_SIDED_MULTIPLIER_BPS = 16000;

@@ -9,6 +9,8 @@
  */
 import { PrismaClient } from "@prisma/client";
 import {
+  CUSTOM_KEEPSAKE_PRODUCT_SLUG,
+  CUSTOM_KEEPSAKE_VARIANT_SKU,
   DEFAULT_DOUBLE_SIDED_MULTIPLIER_BPS,
   DIVISIONS,
   PLATFORM_CREATOR_SLUG,
@@ -131,7 +133,57 @@ async function seedProducts() {
     },
   });
 
+  // Custom orders (docs/CUSTOM_ORDER_PLAN.md, section 10): the product a custom-size order
+  // item points at. It has no catalog designs, so it is never listed and cannot be added to a
+  // cart. Its price is zero here because the amount charged comes from the accepted quote.
+  const customKeepsake = await prisma.catalogProduct.upsert({
+    where: { slug: CUSTOM_KEEPSAKE_PRODUCT_SLUG },
+    update: {},
+    create: {
+      slug: CUSTOM_KEEPSAKE_PRODUCT_SLUG,
+      name: "Custom Keepsake",
+      category: "keepsake",
+      description: "Made to a customer's own size and design. Priced by quotation.",
+      status: INITIAL_PRODUCT_STATUS,
+      fulfillmentMode: "IN_HOUSE",
+      sidePricing: "MULTIPLIER",
+      doubleSidedMultiplierBps: DEFAULT_DOUBLE_SIDED_MULTIPLIER_BPS,
+    },
+  });
+  await prisma.catalogVariant.upsert({
+    where: { sku: CUSTOM_KEEPSAKE_VARIANT_SKU },
+    update: {},
+    create: {
+      productId: customKeepsake.id,
+      sku: CUSTOM_KEEPSAKE_VARIANT_SKU,
+      size: "Custom size",
+      baseRetailMinor: 0n,
+      active: true,
+    },
+  });
+
   return keepsake;
+}
+
+/**
+ * Custom order settings: one row (id 1). Created with the defaults the migration declares
+ * (deposits on at 10%, one free photo swap, 3 x 3 in to 8 x 10 in, three references, a
+ * reminder at day 7 and closing at day 14). An existing row is left exactly as the admin set it.
+ */
+async function seedCustomOrderSettings() {
+  // Typed by hand so this script does not depend on a freshly generated database client.
+  const settings = (
+    prisma as unknown as {
+      customOrderSettings: {
+        upsert(args: {
+          where: { id: number };
+          update: Record<string, never>;
+          create: { id: number };
+        }): Promise<unknown>;
+      };
+    }
+  ).customOrderSettings;
+  await settings.upsert({ where: { id: 1 }, update: {}, create: { id: 1 } });
 }
 
 async function ensurePlatformCreator() {
@@ -246,6 +298,7 @@ async function main() {
   const keepsake = await seedProducts();
   const creator = await ensurePlatformCreator();
   await seedDesigns(keepsake.id, creator.id);
+  await seedCustomOrderSettings();
   console.log(
     `Keepsake catalog seeded: ${DIVISIONS.length} divisions, ${SIZE_VARIANTS.length} size variants, ${DESIGNS.length} designs (product status on first create: ${INITIAL_PRODUCT_STATUS}).`
   );

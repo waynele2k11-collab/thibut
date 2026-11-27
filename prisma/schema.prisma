@@ -518,6 +518,7 @@ model Design {
   sessions       PersonalizationSession[]
   policyVersions DesignPolicyVersion[]
   cartItems      CartItem[]
+  requestReferences DesignRequestReference[]
 
   publishedAt DateTime?
   createdAt   DateTime  @default(now())
@@ -937,6 +938,7 @@ model CatalogVariant {
   cartItems        CartItem[]
   orderItems       OrderItem[]
   mockups          ProductMockup[]
+  designRequests   DesignRequest[]
 
   createdAt DateTime @default(now())
 
@@ -1142,6 +1144,7 @@ model Order {
 
   items    OrderItem[]
   payments Payment[]
+  designRequest DesignRequest?
 
   placedAt    DateTime?
   cancelledAt DateTime?
@@ -1639,4 +1642,250 @@ model AdminLoginAttempt {
 
   @@index([createdAt])
   @@index([addressHash, createdAt])
+}
+
+// ════════════════════════════════════════════════════════════════════
+// CUSTOM ORDERS (docs/CUSTOM_ORDER_PLAN.md, section 8; migration 0005_custom_orders)
+// A customer's request for a designed piece: brief, private files, quotes, deposits, proofs.
+// Additive only. Payments are financial records: they are never deleted with a request.
+// ════════════════════════════════════════════════════════════════════
+
+enum DesignRequestStatus {
+  SUBMITTED
+  AWAITING_DEPOSIT
+  IN_DESIGN
+  DESIGN_READY
+  CHANGE_AWAITING_DEPOSIT
+  APPROVED
+  PAID
+  IN_PRODUCTION
+  SHIPPED
+  DELIVERED
+  DECLINED
+  CANCELLED
+  EXPIRED
+}
+
+model DesignRequest {
+  id               String              @id @default(uuid())
+  /// Shown to the customer and the admin, e.g. "TBR-7K2M9QXD". Not a secret.
+  requestNumber    String              @unique
+  /// "CUSTOM" | "PERSONALIZED"
+  tier             String
+  status           DesignRequestStatus @default(SUBMITTED)
+  customerName     String?
+  email            String
+  phone            String?
+  division         String
+  occasion         String?
+  /// Null for a custom ("Other") size.
+  catalogVariantId String?
+  catalogVariant   CatalogVariant?     @relation(fields: [catalogVariantId], references: [id])
+  customWidthMm    Int?
+  customHeightMm   Int?
+  /// "single" | "double"
+  sides            String
+  /// Personalized only. The DesignTemplate table and its foreign key arrive with migration 0006.
+  templateId       String?
+  names            String?
+  eventDate        String?
+  verseId          String?
+  verseText        String?
+  /// "en" | "vi" | "both"
+  language         String
+  notes            String?
+  consentRightsAt  DateTime
+  consentPhotoAt   DateTime
+  consentTermsAt   DateTime
+  /// SHA-256 of the private link token. The token itself is never stored.
+  linkTokenHash    String              @unique
+  linkExpiresAt    DateTime?
+  acceptedQuoteId  String?             @unique
+  approvedProofId  String?             @unique
+  approvedAt       DateTime?
+  approvedByEmail  String?
+  freeSwapsUsed    Int                 @default(0)
+  orderId          String?             @unique
+  order            Order?              @relation(fields: [orderId], references: [id])
+  internalNotes    String?
+  closeReason      String?
+  /// When the "your deposit is still open" reminder went out (founder answer 6).
+  reminderSentAt   DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  closedAt         DateTime?
+
+  references DesignRequestReference[]
+  files      DesignRequestFile[]
+  quotes     DesignRequestQuote[]
+  payments   DesignRequestPayment[]
+  changes    DesignRequestChange[]
+  proofs     DesignProof[]
+  events     DesignRequestEvent[]
+
+  @@index([status, createdAt])
+  @@index([tier, status])
+  @@index([email])
+}
+
+/// A customer photo or an uploaded reference image, stored privately.
+model DesignRequestFile {
+  id         String        @id @default(uuid())
+  requestId  String
+  request    DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  /// "PHOTO" | "REFERENCE"
+  purpose    String
+  /// Unique: one stored image belongs to one request, so an upload ticket cannot be used twice.
+  objectKey  String        @unique
+  mimeType   String
+  sha256     String
+  width      Int
+  height     Int
+  sizeBytes  Int
+  /// A swapped Personalized photo.
+  replacedAt DateTime?
+  deletedAt  DateTime?
+  createdAt  DateTime      @default(now())
+
+  @@index([requestId, purpose])
+}
+
+/// An image uploaded ahead of the form (one request per image). Claimed when the form is sent.
+/// A row that is never claimed marks an abandoned upload: its file is deleted after a day.
+model DesignRequestUpload {
+  id        String    @id @default(uuid())
+  /// One visit to the form. Caps how many images that visit may upload.
+  sessionId String
+  objectKey String    @unique
+  /// "PHOTO" | "REFERENCE"
+  purpose   String
+  sizeBytes Int
+  createdAt DateTime  @default(now())
+  claimedAt DateTime?
+  deletedAt DateTime?
+
+  @@index([sessionId])
+  @@index([claimedAt, createdAt])
+}
+
+model DesignRequestReference {
+  id        String        @id @default(uuid())
+  requestId String
+  request   DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  /// "CATALOG_DESIGN" | "UPLOAD"
+  kind      String
+  designId  String?
+  design    Design?       @relation(fields: [designId], references: [id])
+  /// A DesignRequestFile with purpose REFERENCE (inspiration only).
+  fileId    String?       @unique
+  position  Int
+
+  @@unique([requestId, position])
+}
+
+model DesignRequestQuote {
+  id         String        @id @default(uuid())
+  requestId  String
+  request    DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  version    Int
+  linesJson  Json
+  totalMinor BigInt
+  currency   String        @default("USD")
+  /// "DRAFT" | "SENT" | "ACCEPTED" | "SUPERSEDED"
+  status     String        @default("DRAFT")
+  sentAt     DateTime?
+  acceptedAt DateTime?
+  createdAt  DateTime      @default(now())
+
+  @@unique([requestId, version])
+}
+
+/// A deposit. Financial record: no cascade, never hard-deleted.
+model DesignRequestPayment {
+  id                      String        @id @default(uuid())
+  requestId               String
+  request                 DesignRequest @relation(fields: [requestId], references: [id])
+  /// "DEPOSIT" | "CHANGE" | "PHOTO_SWAP"
+  kind                    String
+  /// The quote the amount was taken from.
+  quoteId                 String?
+  changeId                String?       @unique
+  baseMinor               BigInt
+  ratePercent             Int
+  amountMinor             BigInt
+  currency                String        @default("USD")
+  /// "PENDING" | "PAID" | "REFUNDED" | "DISPUTED" | "VOID"
+  status                  String        @default("PENDING")
+  stripeCheckoutSessionId String?       @unique
+  providerChargeId        String?       @unique
+  termsAcceptedAt         DateTime
+  paidAt                  DateTime?
+  refundedAt              DateTime?
+  createdAt               DateTime      @default(now())
+
+  @@index([requestId, status])
+}
+
+model DesignRequestChange {
+  id         String        @id @default(uuid())
+  requestId  String
+  request    DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  /// The proof the change is about.
+  proofId    String
+  comment    String
+  /// Personalized photo swap.
+  newPhotoId String?
+  free       Boolean       @default(false)
+  /// "OPEN" | "PAID" | "WITHDRAWN" | "DONE"
+  status     String        @default("OPEN")
+  createdAt  DateTime      @default(now())
+
+  @@index([requestId, createdAt])
+}
+
+model DesignProof {
+  id        String        @id @default(uuid())
+  requestId String
+  request   DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  version   Int
+  side      String        @default("front")
+  objectKey String
+  mimeType  String
+  sha256    String
+  imageKind String        @default("CONCEPT_RENDER")
+  sentAt    DateTime?
+  createdAt DateTime      @default(now())
+
+  @@unique([requestId, version, side])
+}
+
+/// Activity log: who, what, when. No file data, no token.
+model DesignRequestEvent {
+  id        String         @id @default(uuid())
+  requestId String?
+  request   DesignRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  /// "ADMIN" | "CUSTOMER" | "SYSTEM"
+  actor     String
+  type      String
+  detail    Json?
+  createdAt DateTime       @default(now())
+
+  @@index([requestId, createdAt])
+}
+
+/// Single row (id 1), edited on the admin settings page.
+model CustomOrderSettings {
+  id                 Int      @id @default(1)
+  depositsEnabled    Boolean  @default(true)
+  depositPercent     Int      @default(10)
+  freePhotoSwaps     Int      @default(1)
+  minWidthMm         Int      @default(76)
+  minHeightMm        Int      @default(76)
+  maxWidthMm         Int      @default(203)
+  maxHeightMm        Int      @default(254)
+  maxReferences      Int      @default(3)
+  unpaidReminderDays Int      @default(7)
+  unpaidCloseDays    Int      @default(14)
+  notifyFounder      Boolean  @default(true)
+  updatedAt          DateTime @updatedAt
 }

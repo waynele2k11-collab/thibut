@@ -12,7 +12,6 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { orderMailto } from "@/lib/catalog/contact";
 import { RESIN_KEEPSAKE_PRODUCT_SLUG } from "@/lib/catalog/divisions";
 import {
   getCatalogDesign,
@@ -25,8 +24,6 @@ export const metadata: Metadata = {
     "Send your photos and wording. A ThiBút designer composes a personalized crystal-look resin keepsake, you approve the proof, then we produce and ship it.",
   alternates: { canonical: "/custom" },
 };
-
-const ORDER_SUBJECT = "Custom Design Order";
 
 const FORMATS: {
   name: string;
@@ -78,10 +75,10 @@ const STEPS = [
   },
   {
     num: "03",
-    title: "Place order and pay",
+    title: "Quote and deposit",
     icon: CreditCard,
     description:
-      "Payment is collected before any custom artwork begins, so your designer can start right away.",
+      "We send a quote. A deposit on the quote starts the design work and counts toward your final price.",
   },
   {
     num: "04",
@@ -95,7 +92,7 @@ const STEPS = [
     title: "Review and approve",
     icon: ScanEye,
     description:
-      "You receive a digital proof and can request changes. One revision round is included with every order.",
+      "You receive a digital proof to approve. Each change after the first design needs a further deposit, which also counts toward the price. You pay the balance only after you approve.",
   },
   {
     num: "06",
@@ -116,9 +113,10 @@ export default async function CustomKeepsakePage({
     getKeepsakePriceTable(RESIN_KEEPSAKE_PRODUCT_SLUG),
     designSlug ? getCatalogDesign(designSlug) : Promise.resolve(null),
   ]);
-  const orderEmail = orderMailto(
-    inspiration ? `${ORDER_SUBJECT} — based on ${inspiration.title}` : ORDER_SUBJECT
-  );
+  // The form looks the reference up again on the server; only its public slug travels.
+  const requestHref = inspiration
+    ? `/custom/request?ref=${encodeURIComponent(inspiration.slug)}`
+    : "/custom/request";
   const fromLabel = priceTable?.sizes[0]?.singleLabel ?? null;
 
   return (
@@ -155,13 +153,13 @@ export default async function CustomKeepsakePage({
             for a crystal-look resin keepsake, and nothing is produced until you approve
             the proof.
           </p>
-          <a
-            href={orderEmail}
+          <Link
+            href={requestHref}
             className="inline-flex items-center justify-center gap-2 min-h-12 w-full sm:w-auto bg-primary text-on-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
           >
             Start a Custom Order
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
-          </a>
+          </Link>
           <p className="mt-4">
             <Link
               href="/personal"
@@ -290,8 +288,8 @@ export default async function CustomKeepsakePage({
             </table>
           </Card>
           <p className="font-body-md text-body-md text-on-surface-variant text-center mt-4">
-            Illustrative launch prices. Custom Design includes a digital proof and one
-            revision round; shipping is quoted with your order.
+            Illustrative launch prices. Custom Design is quoted for your piece and
+            includes a digital proof; other sizes are possible and cost more.
           </p>
         </section>
         )}
@@ -338,17 +336,17 @@ export default async function CustomKeepsakePage({
             Ready to Begin?
           </h2>
           <p className="font-body-md text-body-md text-on-surface-variant mb-8">
-            Email us your format, size and occasion. We reply with a quote and
-            how to send your photos.
+            Tell us your format, size and occasion and add your photos. We reply
+            with a quote.
           </p>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
-            <a
-              href={orderEmail}
+            <Link
+              href={requestHref}
               className="inline-flex items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
             >
               Start a Custom Order
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </a>
+            </Link>
             <Link
               href="/support"
               className="inline-flex items-center justify-center min-h-12 border border-outline text-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"

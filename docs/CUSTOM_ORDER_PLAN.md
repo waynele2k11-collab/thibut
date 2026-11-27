@@ -600,3 +600,49 @@ The founder was shown the eight open questions with a recommendation each and re
 | 8 | Personalized: one free photo swap per order |
 
 Phase 1a starts on branch `feat/custom-orders-1a`.
+
+## As built: Phase 1a part 1 (CO-01, CO-02, CO-03)
+
+Code: `src/lib/custom-orders/` (rules, ports, use cases, database store), `src/app/custom/request/` (form, action, confirmation page), `src/app/api/custom-requests/uploads/route.ts` (one image per request), `prisma/migrations/0005_custom_orders/`. Tests: `tests/custom-orders*.test.ts`.
+
+### How photos are uploaded, and why
+
+Each image travels in its own request to the upload route. The form itself carries no file, only a sealed ticket per image.
+
+1. The form page is given a sealed upload session, valid for two hours.
+2. The browser makes a large photo smaller before sending it (longest side 3000 px, JPEG; a second, smaller try if it is still too big). This is a convenience only.
+3. The upload route is the authority. It is rate limited, refuses anything over 4 MB, checks the first bytes of the file (JPEG, PNG or WebP only), decodes the image and writes a new one (which drops location data and anything hidden in the file), and stores it in the private store under a random name. It never reads the file name or the type the browser claims.
+4. The route answers with a ticket: the storage address and the image's facts, encrypted and signed with a key derived from `ANON_SESSION_SECRET`. The browser cannot read or alter it, and it never sees the storage address.
+5. On submit the server opens each ticket. A ticket counts only with the session of the page it came from, for the field it was uploaded to, for two hours, and for one request (the file's address is unique in the database).
+
+Why not send every file with the form: Vercel refuses a request over 4.5 MB, and a Next.js server action over 1 MB. Five phone photos do not fit.
+
+Why not let the browser upload straight to the Blob store (client upload): the server would never see the bytes before they are stored, so the byte check and the re-encoding could only happen afterwards, and an unchecked file would sit in the store in the meantime. Going through the server keeps one rule: nothing is stored that was not checked and rewritten first. The price is the 4 MB limit per image, which the browser step hides for ordinary photos. The form states the limit.
+
+Images uploaded but never sent with a form: every stored image is first written to `DesignRequestUpload`. Submitting a request marks its images as claimed in the same database step. Images still unclaimed after 24 hours are to be deleted by the clean-up job (CO-06), which finds them with `listUnclaimedUploads`. The job itself, and deleting from the store, are not built yet.
+
+If storage or the server secret is missing, the form still works without photos and says "Photo upload is not available right now"; the request is taken and photos are asked for by email.
+
+### Additions to the data model in section 8
+
+- `DesignRequestUpload` (new table): the record of images awaiting a form, described above.
+- `DesignRequestFile.objectKey` is unique, so one upload cannot be attached to two requests.
+- `DesignRequest.reminderSentAt` and `CustomOrderSettings.unpaidReminderDays` (default 7): needed for founder answer 6.
+- `DesignRequest.templateId` has no foreign key yet; `DesignTemplate` arrives with migration 0006.
+
+### Differences from the plan
+
+- With deposits switched off, a customer's change request at `DESIGN_READY` goes straight back to `IN_DESIGN` (it needs a comment). The plan's table had no route for this case.
+- The form accepts both `?ref=<slug>` (the plan) and `?design=<slug>` (the task wording).
+- Photos: 0 to 5, as in section 4.
+- The "Custom keepsake" product is seeded with price 0 and no design attached, so it cannot be put in a basket; the quote sets the price.
+- Three sentences on `/custom` were changed to match the founder's deposit and paid-change decisions.
+- No email is sent yet (CO-06). The confirmation page shows the reference number and the private link once; the link page `/r/[token]` is CO-05.
+
+### What the founder must set
+
+- `BLOB_READ_WRITE_TOKEN` on Vercel (Production and Preview): the read-write token of the private store "thibut-blob". Without it photo upload is switched off and the form says so.
+- `ANON_SESSION_SECRET`: already required by the site; nothing new.
+- Run migration 0005 and the keepsake seed on the database (not run by the agent).
+
+Not part of this work, but found on the way: `src/lib/print-generator.tsx:690` stores with `access: "public"`, which a private store refuses. It needs its own decision.

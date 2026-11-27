@@ -1,0 +1,206 @@
+/**
+ * Upload tickets. A customer's image is uploaded on its own, before the form is sent; the
+ * server stores it privately and hands the browser a ticket. The form then carries tickets,
+ * not files. A ticket is sealed (AES-256-GCM): the browser cannot read where the file is
+ * stored, cannot change what it describes, and cannot make one up. Uses node:crypto only.
+ */
+import crypto from "node:crypto";
+import { openSecret, sealSecret } from "../auth/secret-box";
+import { isUploadPurpose, type UploadPurpose } from "./upload-rules";
+
+export const UPLOAD_TICKET_TTL_MS = 2 * 60 * 60 * 1000;
+export const UPLOAD_TICKET_MAX_LENGTH = 2000;
+
+export interface UploadTicketPayload {
+  /** The upload session (one visit to the form) the image was uploaded in. */
+  sessionId: string;
+  purpose: UploadPurpose;
+  objectKey: string;
+  mimeType: string;
+  sha256: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  /** Milliseconds since the epoch after which the ticket is refused. */
+  expiresAt: number;
+}
+
+/** One key for tickets only, derived from a server secret of at least 32 characters. */
+export function deriveUploadTicketKey(serverSecret: string): Buffer {
+  const secret = typeof serverSecret === "string" ? serverSecret.trim() : "";
+  if (secret.length < 32) {
+    throw new Error("The server secret for upload tickets is missing or shorter than 32 characters");
+  }
+  return Buffer.from(
+    crypto.hkdfSync(
+      "sha256",
+      Buffer.from(secret, "utf8"),
+      Buffer.from("thibut-custom-orders", "utf8"),
+      Buffer.from("upload-ticket", "utf8"),
+      32
+    )
+  );
+}
+
+const SESSION_ID = /^[0-9a-f]{32}$/;
+
+/**
+ * An upload session: issued when the form page is shown, sent with every upload and again
+ * with the form. It ties each uploaded image to one visit, caps how many images that visit may
+ * upload, and stops a ticket from one form being used on another. Sealed like a ticket.
+ */
+export interface UploadSession {
+  sessionId: string;
+  expiresAt: number;
+}
+
+export const UPLOAD_SESSION_MAX_LENGTH = 400;
+
+export function newUploadSession(now: Date): UploadSession {
+  return {
+    sessionId: crypto.randomBytes(16).toString("hex"),
+    expiresAt: now.getTime() + UPLOAD_TICKET_TTL_MS,
+  };
+}
+
+export function sealUploadSession(session: UploadSession, key: Uint8Array): string {
+  return sealSecret(Buffer.from(JSON.stringify({ v: 1, kind: "session", ...session }), "utf8"), key);
+}
+
+/** Null when malformed, altered, sealed with another key, expired, or not a session at all. */
+export function openUploadSession(sealed: unknown, key: Uint8Array, now: Date): UploadSession | null {
+  if (typeof sealed !== "string" || sealed.length === 0 || sealed.length > UPLOAD_SESSION_MAX_LENGTH) {
+    return null;
+  }
+  const plain = openSecret(sealed, key);
+  if (!plain) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(plain.toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  if (record.v !== 1 || record.kind !== "session") return null;
+  if (typeof record.sessionId !== "string" || !SESSION_ID.test(record.sessionId)) return null;
+  if (typeof record.expiresAt !== "number" || now.getTime() >= record.expiresAt) return null;
+  return { sessionId: record.sessionId, expiresAt: record.expiresAt };
+}
+
+export function sealUploadTicket(payload: UploadTicketPayload, key: Uint8Array): string {
+  return sealSecret(Buffer.from(JSON.stringify({ v: 1, kind: "ticket", ...payload }), "utf8"), key);
+}
+
+function isPositiveInt(value: unknown, max: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 && value <= max;
+}
+
+/**
+ * Opens a ticket. Null when it is malformed, altered, sealed with another key, expired, or
+ * for a different purpose than the field it arrived in.
+ */
+export function openUploadTicket(
+  ticket: unknown,
+  key: Uint8Array,
+  now: Date,
+  expectedPurpose: UploadPurpose
+): UploadTicketPayload | null {
+  if (typeof ticket !== "string" || ticket.length === 0 || ticket.length > UPLOAD_TICKET_MAX_LENGTH) {
+    return null;
+  }
+  const plain = openSecret(ticket, key);
+  if (!plain) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(plain.toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  if (record.v !== 1 || record.kind !== "ticket") return null;
+  if (typeof record.sessionId !== "string" || !SESSION_ID.test(record.sessionId)) return null;
+  if (!isUploadPurpose(record.purpose) || record.purpose !== expectedPurpose) return null;
+  if (typeof record.objectKey !== "string" || record.objectKey.length === 0 || record.objectKey.length > 1000) {
+    return null;
+  }
+  if (record.mimeType !== "image/png" && record.mimeType !== "image/webp") return null;
+  if (typeof record.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(record.sha256)) return null;
+  if (!isPositiveInt(record.width, 20000) || !isPositiveInt(record.height, 20000)) return null;
+  if (!isPositiveInt(record.sizeBytes, 50 * 1024 * 1024)) return null;
+  if (typeof record.expiresAt !== "number" || !Number.isFinite(record.expiresAt)) return null;
+  if (now.getTime() >= record.expiresAt) return null;
+  return {
+    sessionId: record.sessionId,
+    purpose: record.purpose,
+    objectKey: record.objectKey,
+    mimeType: record.mimeType,
+    sha256: record.sha256,
+    width: record.width,
+    height: record.height,
+    sizeBytes: record.sizeBytes,
+    expiresAt: record.expiresAt,
+  };
+}
+
+/**
+ * The confirmation page learns the new request's number and link from a short-lived sealed
+ * cookie, so neither ever appears in an address. Same sealing, a key of its own.
+ */
+export function deriveReceiptKey(serverSecret: string): Buffer {
+  const secret = typeof serverSecret === "string" ? serverSecret.trim() : "";
+  if (secret.length < 32) {
+    throw new Error("The server secret for receipts is missing or shorter than 32 characters");
+  }
+  return Buffer.from(
+    crypto.hkdfSync(
+      "sha256",
+      Buffer.from(secret, "utf8"),
+      Buffer.from("thibut-custom-orders", "utf8"),
+      Buffer.from("request-receipt", "utf8"),
+      32
+    )
+  );
+}
+
+export const RECEIPT_TTL_MS = 15 * 60 * 1000;
+
+export interface RequestReceipt {
+  requestNumber: string;
+  /** The private link token, shown once. */
+  token: string;
+  emailed: boolean;
+  expiresAt: number;
+}
+
+export function sealReceipt(receipt: RequestReceipt, key: Uint8Array): string {
+  return sealSecret(Buffer.from(JSON.stringify({ v: 1, ...receipt }), "utf8"), key);
+}
+
+export function openReceipt(sealed: unknown, key: Uint8Array, now: Date): RequestReceipt | null {
+  if (typeof sealed !== "string" || sealed.length === 0 || sealed.length > 1000) return null;
+  const plain = openSecret(sealed, key);
+  if (!plain) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(plain.toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  if (record.v !== 1) return null;
+  if (typeof record.requestNumber !== "string" || !/^TBR-[0-9A-Z]{8}$/.test(record.requestNumber)) {
+    return null;
+  }
+  if (typeof record.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(record.token)) return null;
+  if (typeof record.emailed !== "boolean") return null;
+  if (typeof record.expiresAt !== "number" || now.getTime() >= record.expiresAt) return null;
+  return {
+    requestNumber: record.requestNumber,
+    token: record.token,
+    emailed: record.emailed,
+    expiresAt: record.expiresAt,
+  };
+}
