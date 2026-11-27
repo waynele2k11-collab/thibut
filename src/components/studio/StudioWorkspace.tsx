@@ -61,6 +61,8 @@ import {
   ProductSelectionModal,
   type ProductMock,
 } from "./ProductSelectionModal";
+import type { SampleStageRef } from "./sample/SampleStage";
+import type { SampleCatalog, SampleStudioProps } from "./sample/SampleStudio";
 import { StudioInspector } from "./StudioInspector";
 import { StudioToolbar } from "./StudioToolbar";
 
@@ -76,6 +78,13 @@ const LazyMainStageCanvas = dynamic<MainStageCanvasProps>(
   }
 );
 
+// Admin only: the sample builder (piece-shaped stage, images, export, save into the shop).
+// Loaded on demand, so the public Studio never downloads it.
+const LazySampleStudio = dynamic<SampleStudioProps>(
+  () => import("./sample/SampleStudio").then((mod) => mod.SampleStudio),
+  { ssr: false }
+);
+
 /** `useSyncExternalStore` needs a subscribe function; nothing ever changes here. */
 function subscribeToNothing(): () => void {
   return () => {};
@@ -83,6 +92,8 @@ function subscribeToNothing(): () => void {
 
 export interface StudioWorkspaceProps {
   isAdmin?: boolean;
+  /** Admin Studio only: divisions, subcategories and products for "Save as sample". */
+  sampleCatalog?: SampleCatalog;
   products?: ProductMock[];
   availableFonts?: StudioFontOption[];
   galleryRemix?: GalleryRemixContext | null;
@@ -98,6 +109,7 @@ export interface StudioWorkspaceProps {
 
 function StudioWorkspaceContainer({
   isAdmin,
+  sampleCatalog,
   products,
   availableFonts,
   galleryRemix,
@@ -110,6 +122,7 @@ function StudioWorkspaceContainer({
   initialSealTransform,
 }: {
   isAdmin: boolean;
+  sampleCatalog?: SampleCatalog;
   products: ProductMock[];
   availableFonts: readonly StudioFontOption[];
   galleryRemix: GalleryRemixContext | null;
@@ -125,6 +138,11 @@ function StudioWorkspaceContainer({
   const [state, setState] = useStudioStore();
   const [mobileCanvasExpanded, setMobileCanvasExpanded] = useState(false);
   const canvasRef = useRef<MainStageCanvasRef>(null);
+  // The sample builder exists for administrators only; the public Studio never shows it.
+  const sampleAvailable = isAdmin && sampleCatalog !== undefined;
+  const [sampleMode, setSampleMode] = useState(sampleAvailable);
+  const sampleActive = sampleAvailable && sampleMode;
+  const sampleStageRef = useRef<SampleStageRef | null>(null);
 
   const {
     renderedText,
@@ -287,6 +305,35 @@ function StudioWorkspaceContainer({
     ]
   );
 
+  // The same brush text, in the chosen ink and with the seal, for the admin sample stage.
+  const sampleArtworkSvg = useMemo(
+    () =>
+      generateInstantSvgString({
+        text: renderedText,
+        tradition: state.tradition,
+        fontFamily: state.fontFamily,
+        layout: state.layoutMode,
+        strokePreset: state.strokePreset,
+        variationType: state.variationType,
+        inkColor: state.inkColor,
+        hasSeal: state.hasSeal,
+        sealText: state.sealText,
+        sealFontFamily: state.sealFontFamily,
+      }),
+    [
+      renderedText,
+      state.tradition,
+      state.fontFamily,
+      state.layoutMode,
+      state.strokePreset,
+      state.variationType,
+      state.inkColor,
+      state.hasSeal,
+      state.sealText,
+      state.sealFontFamily,
+    ]
+  );
+
   const artworkSvgDataUri = useMemo(
     () => `data:image/svg+xml;base64,${safeBase64Encode(artworkSvgString)}`,
     [artworkSvgString]
@@ -401,9 +448,45 @@ function StudioWorkspaceContainer({
       {/* Main Interactive Stage (Always visible on Desktop; full unclipped square card on Mobile Step 3 or when expanded) */}
       <div
         className={`${
-          showFullStageOnMobile ? "flex" : "hidden lg:flex"
+          showFullStageOnMobile || sampleActive ? "flex" : "hidden lg:flex"
         } relative flex-col bg-background w-full lg:h-full border-b lg:border-b-0 border-surface-variant shrink-0 lg:overflow-hidden`}
       >
+        {sampleAvailable && (
+          <div
+            role="group"
+            aria-label="Stage"
+            className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-surface-variant bg-surface-container-low"
+          >
+            <span className="font-label-caps text-[10px] uppercase tracking-wide text-on-surface-variant">
+              Stage
+            </span>
+            <button
+              type="button"
+              aria-pressed={sampleMode}
+              onClick={() => setSampleMode(true)}
+              className={`min-h-11 px-3 rounded-lg border font-label-caps text-[10px] uppercase tracking-wide cursor-pointer ${
+                sampleMode
+                  ? "bg-primary text-on-primary border-primary"
+                  : "bg-surface-container-lowest text-on-background border-outline-variant"
+              }`}
+            >
+              Sample builder (images)
+            </button>
+            <button
+              type="button"
+              aria-pressed={!sampleMode}
+              onClick={() => setSampleMode(false)}
+              className={`min-h-11 px-3 rounded-lg border font-label-caps text-[10px] uppercase tracking-wide cursor-pointer ${
+                !sampleMode
+                  ? "bg-primary text-on-primary border-primary"
+                  : "bg-surface-container-lowest text-on-background border-outline-variant"
+              }`}
+            >
+              Classic stage
+            </button>
+          </div>
+        )}
+
         <StudioToolbar
           isLocked={state.isLocked}
           viewMode={state.viewMode}
@@ -412,10 +495,22 @@ function StudioWorkspaceContainer({
           onChangeLayoutMode={(layoutMode: StudioLayoutMode) =>
             setState({ layoutMode })
           }
-          onZoomIn={() => canvasRef.current?.nudgeArtworkScale(1.14)}
-          onZoomOut={() => canvasRef.current?.nudgeArtworkScale(0.88)}
-          onRotate={() => canvasRef.current?.rotateArtwork(90)}
-          onResetTransform={() => canvasRef.current?.resetTransforms()}
+          onZoomIn={() =>
+            sampleActive
+              ? sampleStageRef.current?.scaleBy(1.14)
+              : canvasRef.current?.nudgeArtworkScale(1.14)
+          }
+          onZoomOut={() =>
+            sampleActive
+              ? sampleStageRef.current?.scaleBy(0.88)
+              : canvasRef.current?.nudgeArtworkScale(0.88)
+          }
+          onRotate={() =>
+            sampleActive ? sampleStageRef.current?.rotateBy(90) : canvasRef.current?.rotateArtwork(90)
+          }
+          onResetTransform={() =>
+            sampleActive ? sampleStageRef.current?.resetArtwork() : canvasRef.current?.resetTransforms()
+          }
         />
 
         <div
@@ -467,6 +562,16 @@ function StudioWorkspaceContainer({
           )}
         </div>
 
+        {sampleActive && sampleCatalog ? (
+          <div className="w-full min-h-[75vh] lg:min-h-0 lg:flex-1 overflow-hidden">
+            <LazySampleStudio
+              artworkSvg={sampleArtworkSvg}
+              catalog={sampleCatalog}
+              stageRef={sampleStageRef}
+              onStartAnother={() => setState({ inputText: "", selectedInterpretationId: null })}
+            />
+          </div>
+        ) : (
         <div className="w-full aspect-square max-h-[380px] lg:max-h-none lg:aspect-auto lg:flex-1 lg:min-h-0 overflow-hidden">
           <LazyMainStageCanvas
             stageRef={canvasRef}
@@ -489,6 +594,7 @@ function StudioWorkspaceContainer({
             locked={state.isLocked}
           />
         </div>
+        )}
 
         <div className="hidden lg:block">
           <CulturalMeaningBar
@@ -630,6 +736,7 @@ function StudioWorkspaceContainer({
 
 export function StudioWorkspace({
   isAdmin = false,
+  sampleCatalog,
   products = [],
   availableFonts,
   galleryRemix = null,
@@ -729,6 +836,7 @@ export function StudioWorkspace({
     <StudioStoreContext.Provider value={store}>
       <StudioWorkspaceContainer
         isAdmin={isAdmin}
+        sampleCatalog={isAdmin ? sampleCatalog : undefined}
         products={products}
         availableFonts={effectiveFonts}
         galleryRemix={galleryRemix}

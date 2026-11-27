@@ -8,11 +8,11 @@ import {
   ADMIN_FULFILLMENT_STATUSES,
   PRODUCT_STATUSES,
   isValidSlug,
-  parseCatalogImagePaths,
   parseMultiplierToBps,
   slugify,
 } from "@/lib/catalog/adminInput";
-import { PLATFORM_CREATOR_SLUG, isDivisionSlug } from "@/lib/catalog/divisions";
+import { isDivisionSlug } from "@/lib/catalog/divisions";
+import { saveCatalogDesign } from "@/lib/catalog/saveCatalogDesign";
 import {
   FAILED_ORDER_CONFIRM_ERROR,
   FAILED_ORDER_CONFIRM_FIELD,
@@ -174,160 +174,20 @@ export async function updateCategoryFormAction(formData: FormData) {
 export async function saveCatalogDesignFormAction(formData: FormData) {
   await requireAdmin();
   const path = adminPath("/catalog/designs");
-  const rawId = String(formData.get("designId") ?? "");
-  const designId = rawId ? Uuid.safeParse(rawId) : null;
-  const title = String(formData.get("title") ?? "").trim();
-  const description = String(formData.get("description") ?? "").trim();
-  const categoryId = Uuid.safeParse(formData.get("categoryId"));
-  const imageKind = z
-    .enum(["CONCEPT_RENDER", "PRODUCT_PHOTO"])
-    .safeParse(formData.get("imageKind"));
-  const images = parseCatalogImagePaths(String(formData.get("images") ?? ""));
-  const productIds = z
-    .array(Uuid)
-    .max(20)
-    .safeParse(formData.getAll("productIds").map(String));
-  const published = formData.get("published") === "on";
-
-  if (designId && !designId.success) finish(path, "error", "Invalid design.");
-  if (title.length < 3 || title.length > 140) {
-    finish(path, "error", "Title must be 3 to 140 characters.");
-  }
-  if (description.length > 1000) {
-    finish(path, "error", "Description must be 1,000 characters or fewer.");
-  }
-  if (!categoryId.success || !imageKind.success || !productIds.success) {
-    finish(path, "error", "Choose a category, an image type and valid products.");
-  }
-  if (!images) {
-    finish(
-      path,
-      "error",
-      "List 1 to 8 image paths, one per line, such as /keepsakes/name.webp."
-    );
-  }
-  if (published && productIds.data.length === 0) {
-    finish(path, "error", "A published design needs at least one product.");
-  }
-
-  const category = await prisma.category.findUnique({
-    where: { id: categoryId.data },
-    include: { parent: true },
+  // The rules live in one place, shared with "Save as sample" in the Admin Studio.
+  const result = await saveCatalogDesign({
+    designId: String(formData.get("designId") ?? ""),
+    title: String(formData.get("title") ?? ""),
+    description: String(formData.get("description") ?? ""),
+    categoryId: formData.get("categoryId"),
+    imageKind: formData.get("imageKind"),
+    images: String(formData.get("images") ?? ""),
+    productIds: formData.getAll("productIds").map(String),
+    published: formData.get("published") === "on",
+    slug: String(formData.get("slug") ?? ""),
   });
-  if (!category?.parent || !isDivisionSlug(category.parent.slug)) {
-    finish(path, "error", "Choose a subcategory inside Personal, Business or Living.");
-  }
-  const products = await prisma.catalogProduct.findMany({
-    where: { id: { in: productIds.data }, fulfillmentMode: "IN_HOUSE" },
-    select: { id: true },
-  });
-  if (products.length !== productIds.data.length) {
-    finish(path, "error", "One of the selected products is not available.");
-  }
-
-  const creator = await prisma.creatorProfile.findUnique({
-    where: { slug: PLATFORM_CREATOR_SLUG },
-  });
-  if (!creator) {
-    finish(path, "error", "Platform creator missing. Run the keepsake seed first.");
-  }
-
-  const existing = designId
-    ? await prisma.design.findUnique({ where: { id: designId.data } })
-    : null;
-  if (designId && (!existing || existing.creatorId !== creator.id)) {
-    finish(path, "error", "Design not found.");
-  }
-
-  let slug = existing?.slug ?? slugify(String(formData.get("slug") ?? "") || title);
-  if (!isValidSlug(slug)) finish(path, "error", "Enter a valid URL name.");
-  if (!existing) {
-    const clash = await prisma.design.findUnique({ where: { slug } });
-    if (clash) slug = `${slug}-${Date.now().toString(36)}`.slice(0, 80);
-  }
-
-  await prisma.$transaction(async (tx) => {
-    const data = {
-      title,
-      description: description || null,
-      categoryId: category.id,
-      imageKind: imageKind.data,
-      catalogImageUrls: images,
-      status: published ? ("PUBLISHED" as const) : ("PAUSED" as const),
-      visibility: published ? ("PUBLIC" as const) : ("PRIVATE" as const),
-    };
-    const design = existing
-      ? await tx.design.update({
-          where: { id: existing.id },
-          data: {
-            ...data,
-            publishedAt: published ? (existing.publishedAt ?? new Date()) : existing.publishedAt,
-          },
-        })
-      : await tx.design.create({
-          data: {
-            ...data,
-            creatorId: creator.id,
-            slug,
-            publishedAt: published ? new Date() : null,
-          },
-        });
-
-    await tx.designVersion.upsert({
-      where: { designId_versionNumber: { designId: design.id, versionNumber: 1 } },
-      update: {},
-      create: { designId: design.id, versionNumber: 1 },
-    });
-    await tx.designPolicyVersion.upsert({
-      where: { designId_versionNumber: { designId: design.id, versionNumber: 1 } },
-      update: {},
-      create: {
-        designId: design.id,
-        versionNumber: 1,
-        allowName: false,
-        allowQuote: false,
-        allowTranslation: false,
-        allowCalligraphy: false,
-        allowBackgroundRemoval: false,
-      },
-    });
-    const licence = await tx.licenseOffer.findFirst({
-      where: { designId: design.id, type: "PERSONAL_PRODUCT" },
-    });
-    if (!licence) {
-      await tx.licenseOffer.create({
-        data: {
-          designId: design.id,
-          type: "PERSONAL_PRODUCT",
-          priceMinor: 0n,
-          currency: "USD",
-          active: true,
-        },
-      });
-    }
-
-    // Product compatibility: activate the chosen links, deactivate the rest.
-    await tx.designProduct.updateMany({
-      where: { designId: design.id, catalogProductId: { notIn: productIds.data } },
-      data: { active: false },
-    });
-    for (const catalogProductId of productIds.data) {
-      await tx.designProduct.upsert({
-        where: {
-          designId_catalogProductId: { designId: design.id, catalogProductId },
-        },
-        update: { active: true },
-        create: {
-          designId: design.id,
-          catalogProductId,
-          active: true,
-          defaultPlacement: "front",
-        },
-      });
-    }
-  });
-
-  finish(path, "notice", `${title} saved.`);
+  if (!result.ok) finish(path, "error", result.message);
+  finish(path, "notice", `${result.title} saved.`);
 }
 
 // ── Order fulfilment ─────────────────────────────────────────────────────────

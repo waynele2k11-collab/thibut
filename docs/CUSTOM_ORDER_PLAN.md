@@ -850,3 +850,50 @@ megapixels per image, 8 MB for the re-written image.
 | Samples | A finished Studio sample is saved into a division and subcategory the founder selects and keeps the "Concept render" label |
 
 Branch: `feat/studio-samples`. CO-16 (loading a customer request into the Studio and the editor) follows these three tasks.
+
+## As built: Admin Studio samples (CO-13, CO-14, CO-15)
+
+Nothing here changes checkout, pricing, the ledger, the keepsake editor's own code or the
+custom-order workflow. The public Studio is unchanged: every part below is behind `isAdmin`
+and is downloaded only by the Admin Studio.
+
+### What was built
+
+| Task | What | Where |
+| --- | --- | --- |
+| Catalog | "Faith & Blessings" under Living (slug `living-faith-blessings`) | `src/lib/catalog/divisions.ts`. The seed walks this list; saving a sample also creates the row if it is missing |
+| CO-13 | Sample builder: a stage in the piece's shape (preset or typed width and height, Turn for portrait or landscape), up to 3 images, drag, corner handles that keep the shape, rotate, in front of or behind the brush text, delete, keyboard and touch | `src/components/studio/sample/`, rules in `src/lib/studio/sample/geometry.ts` |
+| CO-14 | "Download proof PNG" at print resolution, made in the browser by the same drawing as the stage; refused while a brush font is not loaded. "Layers for the editor" downloads the images layer, the brush layer and a keepsake project file | `SampleStudio.tsx`, `src/lib/studio/sample/handoff.ts` |
+| CO-15 | "Save as sample": title, description, division, subcategory, products, draft unless "Publish now" is ticked. Always a concept render | `src/app/api/admin/studio/samples/route.ts`, `src/lib/studio/sample/save-sample.ts` |
+
+### Where sample images live
+
+The Blob store is private, so a saved sample is not a public file. One new table,
+`CatalogImage` (migration `0006_catalog_images`, additive), records each stored image. The
+design lists it as `/catalog-image/<id>.<ext>`; the route of that name looks the id up and
+sends the image only while a published, public design lists it (an administrator also sees
+drafts). No storage address is ever taken from, or shown to, a visitor. The catalog form and
+the Studio now share one design service, `src/lib/catalog/saveCatalogDesign.ts`.
+
+### Differences from the plan
+
+- The stage shows the printed film (the piece less a 3 mm margin), so the exported layers sit
+  exactly on the keepsake editor's film.
+- The sample builder is a second stage beside the classic one ("Sample builder (images)" and
+  "Classic stage" at the top of the Admin Studio), not a change to the classic stage.
+- The hand-off to the editor is two pictures and a project file to open there; the admin
+  attaches the two pictures by name. Nothing is sent between the two tools automatically.
+- A published image is cached for a year. Unpublishing stops new requests at once, but a
+  browser that already has the picture may keep it.
+
+### What the founder must do
+
+1. `npx prisma generate`
+2. `node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy` (adds `CatalogImage`)
+3. Optional: re-run the keepsake seed to add "Faith & Blessings" now (saving a sample in it also adds it).
+4. Stop the dev server, delete `.next`, start it again.
+
+### Not yet tested by hand
+
+Everything on screen: the stage, dragging and resizing, the downloads, the font check, saving
+to storage and the picture appearing in the shop.

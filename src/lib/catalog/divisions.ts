@@ -64,6 +64,8 @@ export const DIVISIONS: readonly DivisionSeed[] = [
       { slug: "abstract-seasonal", name: "Abstract & Seasonal Art", inputs: "Palettes, patterns, metallic effects, holiday themes." },
       { slug: "decorative-trays", name: "Decorative Trays", inputs: "Shape, artwork, decorative accents." },
       { slug: "commercial-interiors", name: "Commercial Interiors", inputs: "Logo, reception panels, decorative surfaces." },
+      // Added by the founder on 27 November 2026. Personal keeps "Religious & Spiritual".
+      { slug: "faith-blessings", name: "Faith & Blessings", inputs: "Faith subject or symbol, verse, prayer or blessing." },
     ],
   },
 ];
