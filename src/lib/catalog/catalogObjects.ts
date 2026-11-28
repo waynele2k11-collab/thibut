@@ -99,6 +99,50 @@ export async function putPrivateObject(
 }
 
 /**
+ * Stores bytes privately at exactly this address, replacing what is there. For a file whose
+ * address is worked out from another file's (a proof's display copy), so it can be found
+ * again without a database row. The address must be one of ours: a local private path, or a
+ * path in the private Blob store this server writes to. False when it was not stored.
+ */
+export async function putPrivateObjectAt(objectKey: string, bytes: Uint8Array, contentType: string): Promise<boolean> {
+  if (bytes.byteLength === 0) return false;
+  const local = localPath(objectKey);
+  if (local) {
+    if (process.env.NODE_ENV === "production") return false;
+    try {
+      await fs.mkdir(path.dirname(local), { recursive: true });
+      await fs.writeFile(local, bytes);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const url = privateBlobUrl(objectKey);
+  const token = blobToken();
+  if (!url || !token) return false;
+  const pathname = url.pathname.replace(/^\/+/, "");
+  if (!/^[a-z0-9-]{1,64}\/[a-zA-Z0-9._-]{1,200}$/.test(pathname)) return false;
+  try {
+    const { put, del } = await import("@vercel/blob");
+    const blob = await put(pathname, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
+      access: "private",
+      addRandomSuffix: false,
+      allowOverwrite: true,
+      contentType,
+      token,
+    });
+    if (blob.url === url.toString()) return true;
+    // The token writes to another store than the address names: the file would never be
+    // found again at this address, so it is not kept.
+    await del(blob.url, { token }).catch(() => undefined);
+    return false;
+  } catch (error: unknown) {
+    console.error("[CatalogObjects] Private store write failed:", error instanceof Error ? error.name : "UnknownError");
+    return false;
+  }
+}
+
+/**
  * Reads `length` bytes from `start` of a privately stored file (the whole file when `length`
  * is null). Null when the file is missing, larger than `maxBytes`, or not one of ours.
  */

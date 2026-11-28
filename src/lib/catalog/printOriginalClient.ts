@@ -23,20 +23,29 @@ export function uploadSlices(size: number, partBytes = ORIGINAL_PART_MAX_BYTES):
   return slices;
 }
 
-/** Sends a print original (a PNG) for a saved catalog picture. Throws with a message to show. */
+/** How the upload proves it may store the file: the save that made the picture, or a replacement. */
+export type PrintOriginalGrant = { saveKey: string } | { replace: true };
+
+/**
+ * Sends a print original (a PNG) for a saved catalog picture. Throws with a message to show.
+ * `grant`: the save key of the save that just created the picture, or `{ replace: true }`
+ * from "Replace print original" after the administrator confirmed.
+ */
 export async function uploadPrintOriginal(
   imageId: string,
   png: Uint8Array,
-  dpi: number
+  dpi: number,
+  grant: PrintOriginalGrant
 ): Promise<{ width: number; height: number; sizeBytes: number }> {
   if (png.byteLength === 0) throw new Error("The print file is empty.");
   if (png.byteLength > ORIGINAL_MAX_BYTES) throw new Error("The print file is too large to store.");
   const slices = uploadSlices(png.byteLength);
   const uploadKey = crypto.randomUUID();
+  const proof = "replace" in grant ? "&replace=1" : `&save=${encodeURIComponent(grant.saveKey)}`;
   for (let part = 0; part < slices.length; part += 1) {
     const { start, end } = slices[part];
     const response = await fetch(
-      `${originalUrl(imageId)}?upload=${uploadKey}&part=${part}&of=${slices.length}`,
+      `${originalUrl(imageId)}?upload=${uploadKey}&part=${part}&of=${slices.length}&size=${png.byteLength}${proof}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/octet-stream" },
@@ -48,7 +57,12 @@ export async function uploadPrintOriginal(
   const done = await fetch(`${originalUrl(imageId)}/complete`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ upload: uploadKey, parts: slices.length, dpi }),
+    body: JSON.stringify({
+      upload: uploadKey,
+      parts: slices.length,
+      dpi,
+      ...("replace" in grant ? { replace: true } : { save: grant.saveKey }),
+    }),
   });
   if (!done.ok) throw new Error(await messageOf(done, "The print file could not be stored."));
   const body = (await done.json().catch(() => null)) as

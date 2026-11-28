@@ -9,6 +9,7 @@ import "server-only";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { UploadService } from "@/lib/services/UploadService";
+import { proofDisplayKey } from "@/lib/catalog/proofDisplayCopy";
 import type { PrivateFileStore } from "./workflow-ports";
 
 const LOCAL_PRIVATE_PREFIX = "local-private://";
@@ -77,6 +78,17 @@ export const privateFileStore: PrivateFileStore = {
   },
 
   async remove(objectKey) {
+    // A proof file has a display-size copy stored beside it (see catalog/proofDisplayCopy):
+    // it goes first, so a copy never outlives its proof. If that fails the proof file is
+    // kept and the caller's clean-up tries both again.
+    const displayKey = proofDisplayKey(objectKey);
+    if (displayKey && !(await removeOne(displayKey))) return false;
+    return removeOne(objectKey);
+  },
+};
+
+async function removeOne(objectKey: string): Promise<boolean> {
+  {
     const local = localPath(objectKey);
     if (local) {
       if (process.env.NODE_ENV === "production") return false;
@@ -101,5 +113,5 @@ export const privateFileStore: PrivateFileStore = {
       );
       return false;
     }
-  },
-};
+  }
+}

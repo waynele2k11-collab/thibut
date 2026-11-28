@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { printOriginalDeps } from "@/lib/catalog/catalogImageStore";
 import {
   LEGACY_ORIGINAL_NOTE,
+  ORIGINAL_MAX_BYTES,
   ORIGINAL_PART_MAX_BYTES,
   acceptOriginalPart,
   originalDownload,
@@ -45,7 +46,7 @@ function wholeNumber(raw: string | null): number | null {
  *
  *   ?info=1   what the file is: name, size, how many pieces, print quality or not
  *   ?part=N   piece N of the file (at most 4 MB, so each answer stays under the host's limit)
- *   neither   the whole file as an attachment (for small files and local use)
+ *   neither   not found
  *
  * The public image route cannot reach this file: it is in another folder and is recorded as
  * another kind.
@@ -97,27 +98,18 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     });
   }
 
-  const found = await originalDownload(printOriginalDeps, id);
-  if (!found.ok) return notFound();
-  const { download } = found;
-  const whole = await printOriginalDeps.readRange(download.objectKey, 0, download.sizeBytes);
-  if (!whole || whole.byteLength !== download.sizeBytes) return notFound();
-  return new Response(whole as BodyInit, {
-    status: 200,
-    headers: {
-      ...PRIVATE_HEADERS,
-      "Content-Type": download.mimeType,
-      "Content-Length": String(whole.byteLength),
-      // The name is made of letters, digits and dashes only (see printFileName).
-      "Content-Disposition": `attachment; filename="${download.fileName}"`,
-    },
-  });
+  // There is no whole-file answer: a print file is larger than one answer from the host may
+  // be, so it is always fetched in pieces (see DownloadForPrintButton).
+  return notFound();
 }
 
 /**
  * Admin only: one piece of a print original being uploaded from the Admin Studio
- * (?upload=<key>&part=N&of=M, raw bytes in the body). The body is counted while it is read
- * and refused past the cap. "complete" then joins and checks the pieces.
+ * (?upload=<key>&part=N&of=M&size=<bytes of the whole file>, raw bytes in the body, and
+ * either &save=<the save key of the sample just saved> or &replace=1 from the "Replace print
+ * original" action). The whole file's size is checked against the cap before anything is
+ * stored; the body is counted while it is read and refused past the piece cap. "complete"
+ * then joins and checks the pieces.
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -132,8 +124,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const part = wholeNumber(query.get("part"));
   const of = wholeNumber(query.get("of"));
   const uploadKey = query.get("upload");
-  if (part === null || of === null || !uploadKey) {
+  const sizeParam = query.get("size");
+  const totalBytes = sizeParam !== null && /^[1-9][0-9]{0,8}$/.test(sizeParam) ? Number(sizeParam) : null;
+  if (part === null || of === null || !uploadKey || totalBytes === null) {
     return NextResponse.json({ ok: false, message: "The upload could not be read." }, { status: 400, headers: PRIVATE_HEADERS });
+  }
+  // Refused before the body is read at all.
+  if (totalBytes > ORIGINAL_MAX_BYTES) {
+    return NextResponse.json({ ok: false, message: "The print file is too large." }, { status: 413, headers: PRIVATE_HEADERS });
   }
   const read = await readBodyCapped(request.body, ORIGINAL_PART_MAX_BYTES);
   if (!read.ok) {
@@ -149,6 +147,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       uploadKey: uploadKey.toLowerCase(),
       part,
       of,
+      totalBytes,
+      grant: { saveKey: query.get("save") ?? undefined, replace: query.get("replace") === "1" },
       bytes: read.bytes,
     });
   } catch (error: unknown) {

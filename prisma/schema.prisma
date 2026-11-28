@@ -1938,6 +1938,9 @@ model CatalogImage {
   deletedAt DateTime?
   createdAt DateTime  @default(now())
 
+  /// Sized files, the print original and upload pieces (migration 0007).
+  variants  CatalogImageVariant[]
+
   @@index([designId])
   @@index([deletedAt, createdAt])
 }
@@ -1947,9 +1950,10 @@ model CatalogImage {
 /// original the administrator downloads, and the pieces of an original being uploaded.
 model CatalogImageVariant {
   id         String       @id @default(uuid())
-  /// The CatalogImage row this file belongs to. Not a foreign key, like CatalogImage.designId:
-  /// rows are removed by the application's own sweeps.
+  /// The CatalogImage row this file belongs to. A foreign key with cascade, so a row can
+  /// never outlive its picture. (The stored files themselves are removed by the sweeps.)
   imageId    String
+  image      CatalogImage @relation(fields: [imageId], references: [id], onDelete: Cascade)
   /// ORIGINAL, ORIGINAL_PART, DISPLAY or THUMBNAIL. Only DISPLAY and THUMBNAIL are public.
   kind       String
   /// DISPLAY and THUMBNAIL: the fixed width asked for. ORIGINAL: 0. ORIGINAL_PART: its number.
@@ -1967,6 +1971,10 @@ model CatalogImageVariant {
   dpi        Int?
   /// ORIGINAL_PART: the upload this piece belongs to.
   uploadKey  String?
+  /// ORIGINAL_PART: how many pieces and how many bytes the upload declared with its first
+  /// piece. Every later piece must declare the same.
+  partsTotal Int?
+  totalBytes Int?
   createdAt  DateTime     @default(now())
 
   @@unique([imageId, kind, bucket])

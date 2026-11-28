@@ -70,7 +70,17 @@ export async function GET(request: Request, { params }: { params: Promise<{ file
     console.error("[CatalogImage] lookup failed:", error instanceof Error ? error.name : "UnknownError");
     return notFound();
   }
-  if (!result.ok) return notFound();
+  if (!result.ok) {
+    // The sized file could not be made just now: say so for a minute, so browsers and the
+    // server do not repeat the work on every request.
+    if (result.retrySoon) {
+      return new Response("Not found", {
+        status: 404,
+        headers: { "Cache-Control": "public, max-age=60", "X-Content-Type-Options": "nosniff" },
+      });
+    }
+    return notFound();
+  }
 
   if (result.notModified) {
     return new Response(null, {

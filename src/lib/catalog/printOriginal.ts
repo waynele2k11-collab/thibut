@@ -9,11 +9,19 @@
  * shape, writes it again from its decoded pixels, and stores that. The server's checks are
  * the authority: nothing the browser says about the file is trusted.
  *
+ * Who may store one: the save that created the picture, within an hour and only while the
+ * picture has no original (it proves itself with the save key the Studio made for that save),
+ * or an administrator who explicitly chose "Replace print original". The file must be at
+ * least as large as the widest picture the shop shows, and of the same shape.
+ *
  * No framework, database or storage imports: the routes supply the ports, tests supply fakes.
  */
+import { largestDisplaySize } from "./catalogImages";
+
 export const ORIGINAL_PART_MAX_BYTES = 3_500_000;
-export const ORIGINAL_MAX_PARTS = 16;
 export const ORIGINAL_MAX_BYTES = 48 * 1024 * 1024;
+/** The most pieces a file of the largest allowed size is cut into. */
+export const ORIGINAL_MAX_PARTS = Math.ceil(ORIGINAL_MAX_BYTES / ORIGINAL_PART_MAX_BYTES);
 /** The Studio exports at most 12 megapixels; a little room for rounding. */
 export const ORIGINAL_MAX_PIXELS = 12_500_000;
 export const ORIGINAL_MAX_SIDE = 5000;
@@ -23,6 +31,11 @@ export const ORIGINAL_MAX_DPI = 1200;
 export const DOWNLOAD_PART_BYTES = 4_000_000;
 /** How far the original's shape may differ from the saved picture's (rounding of each side). */
 export const ORIGINAL_SHAPE_TOLERANCE = 0.02;
+/**
+ * How long after a sample is saved its print original may be sent by the save that made it.
+ * After that, or once an original is stored, only "Replace print original" stores one.
+ */
+export const ORIGINAL_FIRST_UPLOAD_WINDOW_MS = 60 * 60_000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -36,12 +49,26 @@ export interface OriginalImageFacts {
   sizeBytes: number;
   designId: string | null;
   deletedAt: Date | null;
+  /** The key of the save that created the picture; null for older rows. */
+  saveKey: string | null;
+  createdAt: Date;
 }
 
 export interface OriginalPartRecord {
   part: number;
   objectKey: string;
   sizeBytes: number;
+  /** What the upload declared with this piece: number of pieces and total bytes. */
+  partsTotal: number | null;
+  totalBytes: number | null;
+}
+
+/** How a request proves it may store an original for a picture. */
+export interface OriginalGrant {
+  /** The save key of the save that created the picture (first upload only). */
+  saveKey?: unknown;
+  /** True only from the "Replace print original" action, after the admin confirmed. */
+  replace?: unknown;
 }
 
 export interface StoredOriginalRecord {
@@ -52,6 +79,8 @@ export interface StoredOriginalRecord {
   sizeBytes: number;
   dpi: number | null;
   lossless: boolean;
+  /** The upload that stored it, so a repeated "complete" can be answered again. */
+  uploadKey: string | null;
 }
 
 export interface EncodedOriginal {
@@ -65,11 +94,16 @@ export interface PrintOriginalDeps {
   findImage(imageId: string): Promise<OriginalImageFacts | null>;
   /** Stores one piece privately and returns where. Null when storage is not available. */
   storePart(bytes: Uint8Array): Promise<{ objectKey: string; sha256: string } | null>;
-  /** Records a piece, replacing any piece with the same number. Returns addresses no longer used. */
+  /**
+   * Records a piece in one step, replacing any piece with the same number and any piece of
+   * an earlier upload of this picture. Returns addresses no longer used.
+   */
   recordPart(input: {
     imageId: string;
     uploadKey: string;
     part: number;
+    partsTotal: number;
+    totalBytes: number;
     objectKey: string;
     sizeBytes: number;
     sha256: string;
@@ -85,9 +119,13 @@ export interface PrintOriginalDeps {
    */
   encodeOriginal(bytes: Uint8Array, dpi: number): Promise<EncodedOriginal | null>;
   storeOriginal(bytes: Uint8Array): Promise<{ objectKey: string } | null>;
-  /** Records the original, replacing an earlier one. Returns addresses no longer used. */
+  /**
+   * Records the original in one step: the new record is in place before the earlier one is
+   * forgotten, or nothing changes. Returns addresses no longer used.
+   */
   recordOriginal(input: {
     imageId: string;
+    uploadKey: string;
     objectKey: string;
     width: number;
     height: number;
@@ -97,6 +135,9 @@ export interface PrintOriginalDeps {
   }): Promise<string[]>;
   findOriginal(imageId: string): Promise<StoredOriginalRecord | null>;
   removeObjects(objectKeys: readonly string[]): Promise<void>;
+  /** Notes who replaced a print original (a fixed sentence and ids; never a storage address). */
+  noteReplaced?(imageId: string): void;
+  now(): Date;
   /** Reads `length` bytes from `start` of a stored file. */
   readRange(objectKey: string, start: number, length: number): Promise<Uint8Array | null>;
   /** The web name of the design the picture belongs to, for the download's file name. */
@@ -132,28 +173,87 @@ export function sameShape(a: { width: number; height: number }, b: { width: numb
   return Math.abs(ratioA - ratioB) / ratioB <= ORIGINAL_SHAPE_TOLERANCE;
 }
 
+export const ORIGINAL_NOT_ALLOWED_MESSAGE =
+  "The print file for this sample can no longer be stored from here. Open Catalog, Designs and use Replace print original.";
+
+function sameText(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/**
+ * May this request store an original for this picture? "replace" is the explicit action.
+ * Otherwise only the save that created the picture, within the window, and only while the
+ * picture has no original.
+ */
+export function mayStoreOriginal(
+  image: OriginalImageFacts,
+  grant: OriginalGrant,
+  hasOriginal: boolean,
+  now: Date
+): "first" | "replace" | null {
+  if (grant.replace === true) return "replace";
+  if (hasOriginal) return null;
+  if (typeof grant.saveKey !== "string" || !UUID.test(grant.saveKey.toLowerCase())) return null;
+  if (!image.saveKey || !sameText(image.saveKey.toLowerCase(), grant.saveKey.toLowerCase())) return null;
+  const age = now.getTime() - image.createdAt.getTime();
+  return age >= 0 && age <= ORIGINAL_FIRST_UPLOAD_WINDOW_MS ? "first" : null;
+}
+
+/** The size piece `part` of `of` must have for a file of `totalBytes`. */
+export function expectedPartBytes(part: number, of: number, totalBytes: number): number {
+  return part < of - 1 ? ORIGINAL_PART_MAX_BYTES : totalBytes - (of - 1) * ORIGINAL_PART_MAX_BYTES;
+}
+
 /** Takes one piece of an original being uploaded. */
 export async function acceptOriginalPart(
   deps: PrintOriginalDeps,
-  input: { imageId: unknown; uploadKey: unknown; part: unknown; of: unknown; bytes: Uint8Array }
+  input: {
+    imageId: unknown;
+    uploadKey: unknown;
+    part: unknown;
+    of: unknown;
+    totalBytes: unknown;
+    grant?: OriginalGrant;
+    bytes: Uint8Array;
+  }
 ): Promise<OriginalResult<{ received: number }>> {
-  const { imageId, uploadKey, part, of, bytes } = input;
+  const { imageId, uploadKey, part, of, totalBytes, bytes } = input;
+  const grant = input.grant ?? {};
   if (typeof imageId !== "string" || !UUID.test(imageId)) return refuse(404, "Not found");
   if (typeof uploadKey !== "string" || !UUID.test(uploadKey)) return refuse(400, "The upload could not be read.");
-  if (!wholeNumber(of, 1, ORIGINAL_MAX_PARTS) || !wholeNumber(part, 0, of - 1)) {
+  // The whole file's size is declared with every piece and checked against the cap before
+  // anything is stored; the number of pieces follows from it.
+  if (!wholeNumber(totalBytes, 1, Number.MAX_SAFE_INTEGER)) return refuse(400, "The upload could not be read.");
+  if (totalBytes > ORIGINAL_MAX_BYTES) return refuse(413, "The print file is too large.");
+  if (!wholeNumber(of, 1, ORIGINAL_MAX_PARTS) || of !== partCount(totalBytes, ORIGINAL_PART_MAX_BYTES)) {
     return refuse(400, "The upload could not be read.");
   }
+  if (!wholeNumber(part, 0, of - 1)) return refuse(400, "The upload could not be read.");
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) return refuse(400, "The upload was empty.");
   if (bytes.byteLength > ORIGINAL_PART_MAX_BYTES) return refuse(413, "A piece of the print file is too large.");
-  // Every piece but the last must be full, so the pieces cannot add up to more than the cap
-  // without a full-sized piece being refused first.
-  if (part < of - 1 && bytes.byteLength !== ORIGINAL_PART_MAX_BYTES) {
+  // Each piece has exactly the size its place in the declared file gives it.
+  if (bytes.byteLength !== expectedPartBytes(part, of, totalBytes)) {
     return refuse(400, "The upload could not be read.");
   }
   if (part === 0 && !isPng(bytes)) return refuse(422, "The print file is not a PNG image.");
 
   const image = await deps.findImage(imageId);
   if (!image || image.deletedAt) return refuse(404, "Not found");
+  const existing = await deps.findOriginal(imageId);
+  if (!mayStoreOriginal(image, grant, existing !== null, deps.now())) {
+    return refuse(409, ORIGINAL_NOT_ALLOWED_MESSAGE);
+  }
+
+  // The first piece fixes how many pieces and bytes this upload has; no later piece may differ.
+  const recorded = await deps.listParts(imageId, uploadKey);
+  if (recorded.some((row) => row.partsTotal !== of || row.totalBytes !== totalBytes)) {
+    return refuse(400, "The upload could not be read.");
+  }
+  const others = recorded.filter((row) => row.part !== part).reduce((sum, row) => sum + row.sizeBytes, 0);
+  if (others + bytes.byteLength > totalBytes) return refuse(413, "The print file is too large.");
 
   const stored = await deps.storePart(bytes);
   if (!stored) return refuse(503, "Image storage is not available right now.");
@@ -163,6 +263,8 @@ export async function acceptOriginalPart(
       imageId,
       uploadKey,
       part,
+      partsTotal: of,
+      totalBytes,
       objectKey: stored.objectKey,
       sizeBytes: bytes.byteLength,
       sha256: stored.sha256,
@@ -178,9 +280,10 @@ export async function acceptOriginalPart(
 /** Joins the pieces, checks the result and stores it as the picture's print original. */
 export async function completeOriginal(
   deps: PrintOriginalDeps,
-  input: { imageId: unknown; uploadKey: unknown; parts: unknown; dpi: unknown }
+  input: { imageId: unknown; uploadKey: unknown; parts: unknown; dpi: unknown; grant?: OriginalGrant }
 ): Promise<OriginalResult<{ width: number; height: number; sizeBytes: number; dpi: number }>> {
   const { imageId, uploadKey, parts, dpi } = input;
+  const grant = input.grant ?? {};
   if (typeof imageId !== "string" || !UUID.test(imageId)) return refuse(404, "Not found");
   if (typeof uploadKey !== "string" || !UUID.test(uploadKey)) return refuse(400, "The upload could not be read.");
   if (!wholeNumber(parts, 1, ORIGINAL_MAX_PARTS)) return refuse(400, "The upload could not be read.");
@@ -189,14 +292,34 @@ export async function completeOriginal(
   const image = await deps.findImage(imageId);
   if (!image || image.deletedAt) return refuse(404, "Not found");
 
+  const existing = await deps.findOriginal(imageId);
+  // The same "complete" sent again (its first answer was lost): the original is already
+  // stored by this upload, so say so again instead of reporting a failure.
+  if (existing && existing.uploadKey === uploadKey) {
+    return {
+      ok: true,
+      width: existing.width,
+      height: existing.height,
+      sizeBytes: existing.sizeBytes,
+      dpi: existing.dpi ?? dpi,
+    };
+  }
+  const mode = mayStoreOriginal(image, grant, existing !== null, deps.now());
+  if (!mode) return refuse(409, ORIGINAL_NOT_ALLOWED_MESSAGE);
+
   const recorded = await deps.listParts(imageId, uploadKey);
   const complete =
-    recorded.length === parts && recorded.every((row, index) => row.part === index && row.sizeBytes > 0);
+    recorded.length === parts &&
+    recorded.every((row, index) => row.part === index && row.sizeBytes > 0 && row.partsTotal === parts);
   if (!complete) return refuse(409, "Part of the print file did not arrive. Save the sample again.");
   const total = recorded.reduce((sum, row) => sum + row.sizeBytes, 0);
   if (total > ORIGINAL_MAX_BYTES) {
     await discardParts(deps, imageId);
     return refuse(413, "The print file is too large.");
+  }
+  if (recorded.some((row) => row.totalBytes !== total)) {
+    await discardParts(deps, imageId);
+    return refuse(400, "The upload could not be read.");
   }
 
   const joined = new Uint8Array(total);
@@ -231,6 +354,12 @@ export async function completeOriginal(
     await discardParts(deps, imageId);
     return refuse(422, "The print file does not match the saved sample. Nothing was kept.");
   }
+  // A print file smaller than the widest picture the shop shows is not a print file.
+  const least = largestDisplaySize(image);
+  if (!least || encoded.width < least.width || encoded.height < least.height) {
+    await discardParts(deps, imageId);
+    return refuse(422, "The print file is smaller than the picture shown in the shop. Nothing was kept.");
+  }
 
   const stored = await deps.storeOriginal(encoded.bytes);
   if (!stored) return refuse(503, "Image storage is not available right now.");
@@ -238,6 +367,7 @@ export async function completeOriginal(
   try {
     unused = await deps.recordOriginal({
       imageId,
+      uploadKey,
       objectKey: stored.objectKey,
       width: encoded.width,
       height: encoded.height,
@@ -249,6 +379,7 @@ export async function completeOriginal(
     await deps.removeObjects([stored.objectKey]).catch(() => undefined);
     return refuse(503, "The print file could not be saved. Try again.");
   }
+  if (mode === "replace" && existing) deps.noteReplaced?.(imageId);
   await deps.removeObjects(unused).catch(() => undefined);
   await discardParts(deps, imageId);
   return { ok: true, width: encoded.width, height: encoded.height, sizeBytes: encoded.bytes.byteLength, dpi };
@@ -316,7 +447,15 @@ export async function originalDownload(
   const slug = image.designId ? await deps.designSlug(image.designId).catch(() => null) : null;
   const original = await deps.findOriginal(imageId);
   const source = original
-    ? { ...original, printQuality: original.lossless }
+    ? {
+        objectKey: original.objectKey,
+        mimeType: original.mimeType,
+        width: original.width,
+        height: original.height,
+        sizeBytes: original.sizeBytes,
+        dpi: original.dpi,
+        printQuality: original.lossless,
+      }
     : {
         objectKey: image.objectKey,
         mimeType: image.mimeType,

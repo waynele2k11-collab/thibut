@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { printOriginalDeps } from "@/lib/catalog/catalogImageStore";
+import { printOriginalDeps, sweepStaleOriginalParts } from "@/lib/catalog/catalogImageStore";
 import { completeOriginal } from "@/lib/catalog/printOriginal";
 import { readBodyCapped } from "@/lib/custom-orders/read-body";
 import { AdminAuthError, assertAdminApi } from "@/utils/admin/auth";
@@ -67,11 +67,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       uploadKey: typeof uploadKey === "string" ? uploadKey.toLowerCase() : uploadKey,
       parts: get("parts"),
       dpi: get("dpi"),
+      grant: { saveKey: get("save"), replace: get("replace") === true },
     });
   } catch (error: unknown) {
     console.error("[CatalogOriginal] complete failed:", error instanceof Error ? error.name : "UnknownError");
     return NextResponse.json({ ok: false, message: "The print file could not be saved. Try again." }, { status: 503, headers: PRIVATE_HEADERS });
   }
+  // Pieces of uploads that never finished are cleared here too, not only when the Studio opens.
+  await sweepStaleOriginalParts();
   if (!result.ok) {
     if (result.status === 404) return notFound();
     return NextResponse.json({ ok: false, message: result.message }, { status: result.status, headers: PRIVATE_HEADERS });

@@ -8,10 +8,12 @@
  * before a "not modified" answer, so a browser's cached copy stops being confirmed as soon as
  * the sample is unpublished.
  *
- * What is sent is never the stored picture itself: it is one of a few fixed-width files made
- * from it (a thumbnail and three display widths, WebP). The print original is kept in another
- * folder and is not reachable from here: this module only ever reads a file that is recorded
- * as a thumbnail or display file AND sits in the catalog-image folder.
+ * What is sent is one of a few fixed-width files made from the stored picture (a thumbnail
+ * and three display widths, WebP). The stored picture itself is sent only in two cases: the
+ * record of sized files cannot be read at all, or the stored picture is no wider than the
+ * largest display width. The print original is kept in another folder and is not reachable
+ * from here: this module only ever reads a file that is recorded as a thumbnail or display
+ * file, or the stored picture, AND that sits in the catalog-image folder.
  */
 import {
   PRIVATE_IMAGE_CACHE,
@@ -64,12 +66,15 @@ export interface ServeCatalogImageDeps {
    * null when it cannot be made. Called at most once at a time per picture and width.
    */
   makeVariant(image: CatalogImageRecord, width: CatalogPublicWidth): Promise<CatalogVariantRecord | null>;
+  /** Told once when the record of sized files could not be read; logs one fixed sentence. */
+  reportVariantStoreDown?(): void;
 }
 
 export type ServeCatalogImageResult =
   | { ok: true; notModified: false; bytes: Uint8Array; contentType: string; cacheControl: string; etag: string }
   | { ok: true; notModified: true; cacheControl: string; etag: string }
-  | { ok: false };
+  /** `retrySoon`: a public picture whose sized file could not be made just now. */
+  | { ok: false; retrySoon?: boolean };
 
 /** True when a recorded file is one the public route may send for this width. */
 function usableVariant(variant: CatalogVariantRecord | null, width: CatalogPublicWidth): variant is CatalogVariantRecord {
@@ -110,25 +115,79 @@ export async function serveCatalogImage(
 
   // The fixed-width file: the recorded one, or made now (a picture saved before sizes
   // existed, or one whose files were not made when it was saved).
-  let variant = await deps.findVariant(image.id, width);
+  let variant: CatalogVariantRecord | null;
+  try {
+    variant = await deps.findVariant(image.id, width);
+  } catch {
+    // The record of sized files cannot be read at all (its table is not there yet, or the
+    // database refused). A published picture must not disappear for that reason: send the
+    // stored display picture, as was done before sized files existed.
+    deps.reportVariantStoreDown?.();
+    return sendStoredPicture(deps, image, isPublic, cacheControl, ifNoneMatch);
+  }
   if (!usableVariant(variant, width)) {
     variant = await deps.makeVariant(image, width).catch(() => null);
   }
-  if (usableVariant(variant, width)) {
-    const etag = catalogImageEtag(variant.sha256);
-    // An administrator's draft preview is never cached, so it is never answered "not modified".
-    if (isPublic && etagMatches(ifNoneMatch, etag)) {
-      return { ok: true, notModified: true, cacheControl, etag };
-    }
-    const bytes = await deps.readObject(variant.objectKey);
-    if (bytes && bytes.byteLength > 0) {
-      return { ok: true, notModified: false, bytes, contentType: variant.mimeType, cacheControl, etag };
-    }
-  }
+  const sized = await sendVariant(deps, variant, width, isPublic, cacheControl, ifNoneMatch);
+  if (sized) return sized;
 
-  // The sized file could not be made or read. Rather than a broken picture in the shop, send
-  // the stored display picture (2000 pixels at most; never the print original, which this
-  // record does not point to).
+  // The sized file could not be made or read. What is sent instead is bounded: another
+  // recorded file of this picture (never wider than the largest display width), nearest
+  // width first; then the stored picture only if it is itself no wider than that; otherwise
+  // "not found" for a short while, so the work is not repeated on every request.
+  for (const other of fallbackWidths(width)) {
+    const recorded = await deps.findVariant(image.id, other).catch(() => null);
+    const sent = await sendVariant(deps, recorded, other, isPublic, cacheControl, ifNoneMatch);
+    if (sent) return sent;
+  }
+  if (image.width <= CATALOG_MAX_PUBLIC_WIDTH) {
+    return sendStoredPicture(deps, image, isPublic, cacheControl, ifNoneMatch);
+  }
+  return { ok: false, retrySoon: isPublic };
+}
+
+/** The widest file the public route ever sends. */
+export const CATALOG_MAX_PUBLIC_WIDTH = CATALOG_PUBLIC_WIDTHS[CATALOG_PUBLIC_WIDTHS.length - 1];
+
+/** The other fixed widths, nearest to the one asked for first; the thumbnail last. */
+export function fallbackWidths(width: CatalogPublicWidth): CatalogPublicWidth[] {
+  const thumbnail = CATALOG_PUBLIC_WIDTHS[0];
+  const display = CATALOG_PUBLIC_WIDTHS.filter((w) => w !== width && w !== thumbnail);
+  display.sort((a, b) => Math.abs(a - width) - Math.abs(b - width) || b - a);
+  return width === thumbnail ? display : [...display, thumbnail];
+}
+
+async function sendVariant(
+  deps: ServeCatalogImageDeps,
+  variant: CatalogVariantRecord | null,
+  width: CatalogPublicWidth,
+  isPublic: boolean,
+  cacheControl: string,
+  ifNoneMatch: string | null | undefined
+): Promise<ServeCatalogImageResult | null> {
+  if (!usableVariant(variant, width)) return null;
+  const etag = catalogImageEtag(variant.sha256);
+  // An administrator's draft preview is never cached, so it is never answered "not modified".
+  if (isPublic && etagMatches(ifNoneMatch, etag)) {
+    return { ok: true, notModified: true, cacheControl, etag };
+  }
+  const bytes = await deps.readObject(variant.objectKey).catch(() => null);
+  if (!bytes || bytes.byteLength === 0) return null;
+  return { ok: true, notModified: false, bytes, contentType: variant.mimeType, cacheControl, etag };
+}
+
+/**
+ * The stored display picture itself (up to 4096 pixels a side and 4 MB; never the print
+ * original, which this record does not point to). Used only when the record of sized files
+ * cannot be read, or when the stored picture is no wider than the largest display width.
+ */
+async function sendStoredPicture(
+  deps: ServeCatalogImageDeps,
+  image: CatalogImageRecord,
+  isPublic: boolean,
+  cacheControl: string,
+  ifNoneMatch: string | null | undefined
+): Promise<ServeCatalogImageResult> {
   const etag = catalogImageEtag(image.sha256);
   if (isPublic && etagMatches(ifNoneMatch, etag)) {
     return { ok: true, notModified: true, cacheControl, etag };

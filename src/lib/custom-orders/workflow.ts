@@ -391,17 +391,30 @@ export async function requestChange(
 }
 
 /** A sent proof image for the customer's page. Null for anything not theirs to see. */
+/**
+ * Where a proof the customer may see is stored, after the same checks as customerProofFile,
+ * without reading the file. The route uses it to look for the stored display copy first.
+ */
+export async function customerProofSource(
+  deps: Pick<WorkflowDeps, "store" | "now">,
+  token: unknown,
+  proofId: string
+): Promise<{ objectKey: string; mimeType: string } | null> {
+  const detail = await resolveCustomerRequest(deps, token);
+  if (!detail) return null;
+  const proof = detail.proofs.find((p) => p.id === proofId && p.sentAt && !p.deletedAt);
+  return proof ? { objectKey: proof.objectKey, mimeType: safeImageType(proof.mimeType) } : null;
+}
+
 export async function customerProofFile(
   deps: Pick<WorkflowDeps, "store" | "files" | "now">,
   token: unknown,
   proofId: string
 ): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
-  const detail = await resolveCustomerRequest(deps, token);
-  if (!detail) return null;
-  const proof = detail.proofs.find((p) => p.id === proofId && p.sentAt && !p.deletedAt);
+  const proof = await customerProofSource(deps, token, proofId);
   if (!proof) return null;
   const bytes = await deps.files.read(proof.objectKey);
-  return bytes ? { bytes, mimeType: safeImageType(proof.mimeType) } : null;
+  return bytes ? { bytes, mimeType: proof.mimeType } : null;
 }
 
 // ── Admin: quotes ───────────────────────────────────────────

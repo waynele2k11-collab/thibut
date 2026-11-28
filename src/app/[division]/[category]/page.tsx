@@ -80,7 +80,7 @@ export default async function CategoryPage({ params }: Props) {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-gutter">
             {designs.map((design, index) => (
-              <DesignCard key={design.id} design={design} priority={index === 0} />
+              <DesignCard key={design.id} design={design} preload={index === 0} />
             ))}
           </div>
         )}

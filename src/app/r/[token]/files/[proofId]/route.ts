@@ -1,6 +1,6 @@
 import { proofDisplayCopy } from "@/lib/catalog/proofDisplay";
 import { workflowDeps } from "@/lib/custom-orders/runtime";
-import { customerProofFile } from "@/lib/custom-orders/workflow";
+import { customerProofSource } from "@/lib/custom-orders/workflow";
 import {
   RateLimitError,
   enforceDistributedRateLimit,
@@ -13,8 +13,10 @@ import {
  * Every refusal is the same empty 404.
  *
  * The customer gets a display-size copy (at most 1600 pixels wide, WebP), which loads quickly
- * on a phone. The file as uploaded stays with the administrator, who downloads it from the
- * request page. If the copy cannot be made, the stored image is sent as before.
+ * on a phone. The copy is made on the first view and kept in private storage beside the
+ * proof, so later views render nothing; it is removed with the proof file. The file as
+ * uploaded stays with the administrator, who downloads it from the request page. If the copy
+ * cannot be made, the stored image is sent as before.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,15 +45,19 @@ export async function GET(request: Request, context: { params: Promise<{ token: 
     if (error instanceof RateLimitError) return gone();
     throw error;
   }
-  const file = await customerProofFile(workflowDeps(), token, proofId);
-  if (!file) return gone();
-  const copy = await proofDisplayCopy(proofId, new Uint8Array(file.bytes));
-  const bytes = copy ? copy.bytes : new Uint8Array(file.bytes);
+  const deps = workflowDeps();
+  const proof = await customerProofSource(deps, token, proofId);
+  if (!proof) return gone();
+  // The stored display copy when there is one; the proof file is read only to make it.
+  const shown = await proofDisplayCopy(proof.objectKey, () => deps.files.read(proof.objectKey));
+  if (!shown) return gone();
+  const copy = shown.kind === "copy";
+  const bytes = shown.bytes;
   return new Response(bytes as BodyInit, {
     status: 200,
     headers: {
       ...PRIVATE_HEADERS,
-      "Content-Type": copy ? copy.mimeType : file.mimeType,
+      "Content-Type": copy ? "image/webp" : proof.mimeType,
       "Content-Length": String(bytes.byteLength),
       "Content-Disposition": "inline",
     },

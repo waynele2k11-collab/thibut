@@ -8,6 +8,7 @@ import {
   AdminNotice,
 } from "@/components/admin/AdminNotice";
 import { DownloadForPrintButton } from "@/components/catalog/DownloadForPrintButton";
+import { ReplacePrintOriginalButton } from "@/components/catalog/ReplacePrintOriginalButton";
 import { catalogImageIdOf } from "@/lib/catalog/catalogImages";
 import { DIVISION_SLUGS, PLATFORM_CREATOR_SLUG } from "@/lib/catalog/divisions";
 import prisma from "@/lib/prisma";
@@ -269,10 +270,14 @@ export default async function AdminCatalogDesignsPage({
                 .map((url) => catalogImageIdOf(url))
                 .filter((id): id is string => id !== null)
                 .map((imageId, index, all) => (
-                  <div key={imageId}>
+                  <div key={imageId} className="flex flex-wrap items-start gap-2">
                     <DownloadForPrintButton
                       imageId={imageId}
                       label={all.length > 1 ? `Download for print (image ${index + 1})` : "Download for print"}
+                    />
+                    <ReplacePrintOriginalButton
+                      imageId={imageId}
+                      label={all.length > 1 ? `Replace print original (image ${index + 1})` : "Replace print original"}
                     />
                   </div>
                 ))}

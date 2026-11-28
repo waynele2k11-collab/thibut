@@ -5,7 +5,7 @@
 // then answers 404. This shows a neutral placeholder in that case, never a broken image.
 import { useState } from "react";
 import Image from "next/image";
-import { catalogImageLoader, storedCatalogImage } from "@/lib/catalog/catalogImages";
+import { catalogThumbSources } from "@/lib/catalog/catalogImages";
 
 export function CatalogThumb({
   src,
@@ -15,6 +15,7 @@ export function CatalogThumb({
 }: {
   src: string;
   alt: string;
+  /** Used for the shop's own pictures only; a stored picture always gets the thumbnail. */
   sizes: string;
   className?: string;
 }) {
@@ -29,16 +30,32 @@ export function CatalogThumb({
       />
     );
   }
+  const stored = catalogThumbSources(src);
+  if (stored) {
+    // A cart row gets the 240 px thumbnail (the 480 px file on a sharp screen), never the
+    // full picture. A plain <img> so the two files named are exactly the two the route sends;
+    // the image optimizer is not used for stored pictures.
+    return (
+      <picture className="contents">
+        <img
+          src={stored.src}
+          srcSet={stored.srcSet}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          data-catalog-thumb="stored"
+          onError={() => setFailed(true)}
+          className={`absolute inset-0 h-full w-full ${className}`}
+        />
+      </picture>
+    );
+  }
   return (
     <Image
       src={src}
       alt={alt}
       fill
       sizes={sizes}
-      // Stored images are served by our own route with a short cache life, at a fixed width:
-      // a cart row gets the thumbnail, never the full picture. The image optimizer would keep
-      // its own copy for much longer, so it is not used for them.
-      loader={storedCatalogImage(src) !== null ? catalogImageLoader : undefined}
       onError={() => setFailed(true)}
       className={className}
     />

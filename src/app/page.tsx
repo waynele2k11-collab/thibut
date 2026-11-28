@@ -53,7 +53,7 @@ export default async function Home() {
                 <CatalogPicture
                   src={hero.imageUrl}
                   alt={hero.title}
-                  priority
+                  preload
                   sizes="(max-width: 768px) 100vw, 50vw"
                   className={heroStored && !fillsLandscapeBox(heroStored) ? "object-contain" : "object-cover"}
                 />

@@ -6,10 +6,10 @@ import { ConceptRenderBadge } from "./ConceptRenderBadge";
 
 export function DesignCard({
   design,
-  priority = false,
+  preload = false,
 }: {
   design: CatalogDesignSummary;
-  priority?: boolean;
+  preload?: boolean;
 }) {
   // A stored image (a Studio sample) is film-shaped: square, portrait or landscape. The card
   // stays one shape, and a picture that is not 3:2 is shown whole on the card's neutral ground
@@ -25,7 +25,7 @@ export function DesignCard({
         <CatalogPicture
           src={design.imageUrl}
           alt={design.title}
-          priority={priority}
+          preload={preload}
           sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 33vw"
           className={`${whole ? "object-contain" : "object-cover"} transition-transform duration-700 group-hover:scale-105 motion-reduce:transition-none motion-reduce:transform-none`}
         />

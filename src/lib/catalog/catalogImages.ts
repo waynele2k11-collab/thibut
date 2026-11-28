@@ -118,23 +118,46 @@ export const PRIVATE_IMAGE_CACHE = "private, no-store";
 export const CATALOG_IMAGE_FOLDER = "catalog-images";
 
 const LOCAL_PRIVATE_PREFIX = "local-private://";
+/** The host every private Blob store address ends with; a public store's host is refused. */
+const PRIVATE_STORE_HOST_SUFFIX = ".blob.vercel-storage.com";
+const PUBLIC_STORE_HOST_SUFFIX = ".public.blob.vercel-storage.com";
 
-/** True when a storage address is inside the catalog-image folder (blob URL or local key). */
-export function isCatalogImageObjectKey(objectKey: unknown): boolean {
+/**
+ * True when a storage address is one of ours and sits inside `folder`. The folder is read from
+ * the address itself: for a private Blob store URL its path, for a local key what follows the
+ * prefix. A URL on any other host is refused whatever its path says.
+ */
+export function objectKeyInFolder(objectKey: unknown, folder: string): boolean {
   if (typeof objectKey !== "string" || objectKey.length === 0 || objectKey.length > 2048) return false;
   if (objectKey.includes("..") || objectKey.includes("\\")) return false;
-  let path = objectKey;
+  let path: string;
   if (objectKey.startsWith(LOCAL_PRIVATE_PREFIX)) {
     path = objectKey.slice(LOCAL_PRIVATE_PREFIX.length);
-  } else if (/^https?:\/\//i.test(objectKey)) {
+  } else {
+    let url: URL;
     try {
-      path = decodeURIComponent(new URL(objectKey).pathname);
+      url = new URL(objectKey);
     } catch {
       return false;
     }
-    if (path.includes("..")) return false;
+    const host = url.hostname.toLowerCase();
+    if (url.protocol !== "https:" || url.username || url.password) return false;
+    if (!host.endsWith(PRIVATE_STORE_HOST_SUFFIX) || host.endsWith(PUBLIC_STORE_HOST_SUFFIX)) return false;
+    try {
+      path = decodeURIComponent(url.pathname);
+    } catch {
+      return false;
+    }
+    if (path.includes("..") || path.includes("\\")) return false;
   }
-  return path.replace(/^\/+/, "").startsWith(`${CATALOG_IMAGE_FOLDER}/`);
+  // Directly inside the folder, and a file name follows.
+  const inside = path.replace(/^\/+/, "");
+  return inside.startsWith(`${folder}/`) && inside.length > folder.length + 1;
+}
+
+/** True when a storage address is inside the catalog-image folder (private store URL or local key). */
+export function isCatalogImageObjectKey(objectKey: unknown): boolean {
+  return objectKeyInFolder(objectKey, CATALOG_IMAGE_FOLDER);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -201,6 +224,11 @@ export function catalogVariantSize(
   return { width: targetWidth, height: targetHeight };
 }
 
+/** The widest display file a stored picture gets: what a print original must at least match. */
+export function largestDisplaySize(stored: { width: number; height: number }): { width: number; height: number } | null {
+  return catalogVariantSize(stored, CATALOG_DISPLAY_WIDTHS[CATALOG_DISPLAY_WIDTHS.length - 1]);
+}
+
 /**
  * The address of one fixed-width file of a stored catalog image: the stored address plus
  * `?w=`. For anything that is not a stored catalog image the address is returned unchanged,
@@ -220,6 +248,40 @@ export function catalogImageLoader({ src, width }: { src: string; width: number;
   return catalogImageVariantUrl(src, width);
 }
 
+/**
+ * The `srcset` for a stored catalog image, written so each entry says the width of the file
+ * the route really sends. A picture is never enlarged, so a stored picture 1000 px wide has
+ * no 1600 px file: its widest entry is `?w=1600 1000w`, and the widths above the first one
+ * that reaches the stored size are left out (they would be the same file again). Null for
+ * anything that is not a stored catalog image.
+ */
+export function catalogImageSrcSet(src: string): string | null {
+  const stored = storedCatalogImage(src);
+  if (!stored) return null;
+  const plain = src.split("?")[0];
+  const entries: string[] = [];
+  for (const width of CATALOG_DISPLAY_WIDTHS) {
+    entries.push(`${plain}?w=${width} ${Math.min(width, stored.width)}w`);
+    if (stored.width <= width) break;
+  }
+  return entries.join(", ");
+}
+
+/**
+ * The files for a small fixed slot (a cart row, a checkout line): the 240 px thumbnail, and
+ * the 480 px file for a screen with two device pixels per CSS pixel. Null when `src` is not a
+ * stored catalog image.
+ */
+export function catalogThumbSources(src: string): { src: string; srcSet: string } | null {
+  const stored = storedCatalogImage(src);
+  if (!stored) return null;
+  const plain = src.split("?")[0];
+  const small = `${plain}?w=${CATALOG_THUMBNAIL_WIDTH}`;
+  // A stored picture no wider than the thumbnail has nothing sharper to offer.
+  if (stored.width <= CATALOG_THUMBNAIL_WIDTH) return { src: small, srcSet: `${small} 1x` };
+  return { src: small, srcSet: `${small} 1x, ${plain}?w=${CATALOG_DISPLAY_WIDTHS[0]} 2x` };
+}
+
 /** The id inside a stored catalog image address, or null. */
 export function catalogImageIdOf(src: unknown): string | null {
   if (typeof src !== "string" || !src.startsWith(`${CATALOG_IMAGE_ROUTE}/`)) return null;
@@ -231,23 +293,6 @@ export function catalogImageIdOf(src: unknown): string | null {
 export const CATALOG_ORIGINAL_FOLDER = "catalog-originals";
 /** The private folder the pieces of an original wait in while it is being uploaded. */
 export const CATALOG_ORIGINAL_PART_FOLDER = "catalog-original-parts";
-
-function objectKeyInFolder(objectKey: unknown, folder: string): boolean {
-  if (typeof objectKey !== "string" || objectKey.length === 0 || objectKey.length > 2048) return false;
-  if (objectKey.includes("..") || objectKey.includes("\\")) return false;
-  let path = objectKey;
-  if (objectKey.startsWith(LOCAL_PRIVATE_PREFIX)) {
-    path = objectKey.slice(LOCAL_PRIVATE_PREFIX.length);
-  } else if (/^https?:\/\//i.test(objectKey)) {
-    try {
-      path = decodeURIComponent(new URL(objectKey).pathname);
-    } catch {
-      return false;
-    }
-    if (path.includes("..")) return false;
-  }
-  return path.replace(/^\/+/, "").startsWith(`${folder}/`);
-}
 
 /** True when a storage address is inside the print-original folder. */
 export function isCatalogOriginalObjectKey(objectKey: unknown): boolean {

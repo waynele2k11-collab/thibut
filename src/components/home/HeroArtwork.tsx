@@ -19,7 +19,7 @@ export function HeroArtwork({ slide }: HeroArtworkProps) {
         fill
         sizes="(max-width: 768px) 92vw, 672px"
         className="object-cover object-[center_35%] md:object-center pointer-events-none"
-        priority
+        preload
       />
 
       <div className="absolute top-4 left-4 bg-tertiary-container/80 backdrop-blur-md text-on-tertiary font-label-caps text-label-caps px-3 py-1.5 rounded uppercase flex items-center gap-2 border border-on-tertiary/15">

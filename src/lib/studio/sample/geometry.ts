@@ -143,6 +143,31 @@ export function proofPixels(
   };
 }
 
+/**
+ * Pixels for the print original kept with a saved sample. Normally the film at print
+ * resolution (`proofPixels`). A small piece at 300 dpi has fewer pixels than the picture the
+ * shop shows; the server refuses a print file smaller than that picture, so for such a piece
+ * the original is exported at the shop picture's size and the resolution written in the file
+ * is raised to match (the printed size in millimetres stays the film's).
+ */
+export function printOriginalPixels(
+  piece: PieceSize,
+  shopPicture: { width: number; height: number },
+  maxDpi = 1200
+): ExportPixels {
+  const print = proofPixels(piece);
+  if (print.width >= shopPicture.width && print.height >= shopPicture.height) return print;
+  const film = filmSizeMm(piece);
+  const inches = film.wMm / 25.4;
+  const dpi = inches > 0 ? Math.round(shopPicture.width / inches) : PRINT_DPI;
+  return {
+    width: Math.max(1, Math.round(shopPicture.width)),
+    height: Math.max(1, Math.round(shopPicture.height)),
+    dpi: Math.max(print.dpi, Math.min(maxDpi, dpi)),
+    reduced: print.reduced,
+  };
+}
+
 /** Pixels for the shop image: the stage's shape with the longer side at `side`. */
 export function samplePixels(stage: StageSize, side = SAMPLE_IMAGE_SIDE_PX): { width: number; height: number } {
   const longer = Math.max(stage.width, stage.height);

@@ -144,6 +144,8 @@ export const CATALOG_IMAGE_VARIANT_COLUMNS = [
   "lossless",
   "dpi",
   "uploadKey",
+  "partsTotal",
+  "totalBytes",
   "createdAt",
 ] as const;
 
@@ -161,6 +163,8 @@ interface VariantRow {
   lossless: boolean;
   dpi: number | null;
   uploadKey: string | null;
+  partsTotal: number | null;
+  totalBytes: number | null;
 }
 
 const VARIANT_SELECT = {
@@ -177,14 +181,33 @@ const VARIANT_SELECT = {
   lossless: true,
   dpi: true,
   uploadKey: true,
+  partsTotal: true,
+  totalBytes: true,
 } as const;
 
 interface VariantWhere {
   imageId?: string;
   kind?: string;
   bucket?: number;
+  uploadKey?: string | { in: string[] };
+  createdAt?: { lt: Date } | { gte: Date };
+}
+
+interface VariantCreateData {
+  imageId: string;
+  kind: string;
+  bucket: number;
+  objectKey: string;
+  mimeType: string;
+  sha256: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  lossless?: boolean;
+  dpi?: number;
   uploadKey?: string;
-  createdAt?: { lt: Date };
+  partsTotal?: number;
+  totalBytes?: number;
 }
 
 interface CatalogVariantsDb {
@@ -199,25 +222,11 @@ interface CatalogVariantsDb {
       orderBy?: { bucket: "asc" } | { createdAt: "asc" };
       take?: number;
     }): Promise<VariantRow[]>;
-    create(args: {
-      data: {
-        imageId: string;
-        kind: string;
-        bucket: number;
-        objectKey: string;
-        mimeType: string;
-        sha256: string;
-        width: number;
-        height: number;
-        sizeBytes: number;
-        lossless?: boolean;
-        dpi?: number;
-        uploadKey?: string;
-      };
-      select: typeof VARIANT_SELECT;
-    }): Promise<VariantRow>;
+    create(args: { data: VariantCreateData; select: typeof VARIANT_SELECT }): Promise<VariantRow>;
     deleteMany(args: { where: VariantWhere | { id: { in: string[] } } }): Promise<{ count: number }>;
   };
+  /** Array form: every statement happens, or none does. */
+  $transaction(statements: unknown[]): Promise<unknown[]>;
   catalogImage: {
     findUnique(args: {
       where: { id: string };
@@ -236,6 +245,8 @@ const ORIGINAL_IMAGE_SELECT = {
   sizeBytes: true,
   designId: true,
   deletedAt: true,
+  saveKey: true,
+  createdAt: true,
 } as const;
 
 interface OriginalImageRow {
@@ -248,6 +259,8 @@ interface OriginalImageRow {
   sizeBytes: number;
   designId: string | null;
   deletedAt: Date | null;
+  saveKey: string | null;
+  createdAt: Date;
 }
 
 function variantDb(): CatalogVariantsDb {
@@ -266,50 +279,112 @@ async function findVariantRow(imageId: string, width: CatalogPublicWidth): Promi
 
 const variantFlight = createSingleFlight<CatalogVariantRecord | null>();
 
+/** After a sized file could not be made, it is not tried again for this long. */
+export const VARIANT_RETRY_MS = 5 * 60_000;
+/** At most this many pictures are being resized at once in one server process. */
+export const VARIANT_MAX_CONCURRENT = 2;
+const VARIANT_FAILURES_KEPT = 500;
+/** picture:width -> the time it may be tried again. In this process only (see singleFlight). */
+const variantRetryAt = new Map<string, number>();
+let variantsBeingMade = 0;
+
+function rememberVariantFailure(key: string, now: number): void {
+  for (const [k, at] of variantRetryAt) {
+    if (at <= now) variantRetryAt.delete(k);
+  }
+  while (variantRetryAt.size >= VARIANT_FAILURES_KEPT) {
+    const oldest = variantRetryAt.keys().next().value;
+    if (oldest === undefined) break;
+    variantRetryAt.delete(oldest);
+  }
+  variantRetryAt.set(key, now + VARIANT_RETRY_MS);
+}
+
+function recordedVariantIsUsable(row: CatalogVariantRecord, width: CatalogPublicWidth): boolean {
+  return row.kind === catalogVariantKind(width) && row.bucket === width && isCatalogImageObjectKey(row.objectKey);
+}
+
 /**
  * Makes the file for one fixed width from the stored picture, stores it and records it. One
  * at a time per picture and width in this process; the unique index on (picture, kind, width)
  * settles two processes doing it at once (the loser removes its file and uses the winner's).
+ * A failure is remembered for a few minutes, so a picture that cannot be resized is not read
+ * and decoded again on every request; and only a couple are resized at once.
  */
 async function makeVariantRow(image: CatalogImageRecord, width: CatalogPublicWidth): Promise<CatalogVariantRecord | null> {
-  return variantFlight(`${image.id}:${width}`, async () => {
+  const key = `${image.id}:${width}`;
+  const now = Date.now();
+  const retryAt = variantRetryAt.get(key);
+  if (retryAt !== undefined && retryAt > now) return null;
+  return variantFlight(key, async () => {
     const existing = await findVariantRow(image.id, width);
-    if (existing) return existing;
+    if (existing && recordedVariantIsUsable(existing, width)) return existing;
     if (image.deletedAt || !isCatalogImageObjectKey(image.objectKey)) return null;
-    const target = catalogVariantSize(image, width);
-    if (!target) return null;
-    const source = await privateFileStore.read(image.objectKey);
-    if (!source) return null;
-    const rendition = await webpRendition(
-      source,
-      target.width,
-      width === CATALOG_THUMBNAIL_WIDTH ? CATALOG_THUMBNAIL_QUALITY : CATALOG_DISPLAY_QUALITY,
-      DISPLAY_SOURCE_MAX_PIXELS
-    );
-    if (!rendition) return null;
-    const objectKey = await putPrivateObject(rendition.bytes, CATALOG_IMAGE_FOLDER, "webp", CATALOG_VARIANT_MIME);
-    if (!objectKey) return null;
+    // Busy: answer "not now" without remembering a failure; the next request tries again.
+    if (variantsBeingMade >= VARIANT_MAX_CONCURRENT) return null;
+    variantsBeingMade += 1;
     try {
-      return await variantDb().catalogImageVariant.create({
-        data: {
-          imageId: image.id,
-          kind: catalogVariantKind(width),
-          bucket: width,
-          objectKey,
-          mimeType: CATALOG_VARIANT_MIME,
-          sha256: rendition.sha256,
-          width: rendition.width,
-          height: rendition.height,
-          sizeBytes: rendition.bytes.byteLength,
-        },
-        select: VARIANT_SELECT,
-      });
+      const made = await makeAndRecordVariant(image, width, existing !== null);
+      if (made) variantRetryAt.delete(key);
+      else rememberVariantFailure(key, Date.now());
+      return made;
     } catch (error: unknown) {
-      await privateFileStore.remove(objectKey).catch(() => undefined);
-      if (isUniqueViolation(error)) return findVariantRow(image.id, width);
+      rememberVariantFailure(key, Date.now());
       throw error;
+    } finally {
+      variantsBeingMade -= 1;
     }
   });
+}
+
+async function makeAndRecordVariant(
+  image: CatalogImageRecord,
+  width: CatalogPublicWidth,
+  replaceUnusableRow: boolean
+): Promise<CatalogVariantRecord | null> {
+  const target = catalogVariantSize(image, width);
+  if (!target) return null;
+  const source = await privateFileStore.read(image.objectKey);
+  if (!source) return null;
+  const rendition = await webpRendition(
+    source,
+    target.width,
+    width === CATALOG_THUMBNAIL_WIDTH ? CATALOG_THUMBNAIL_QUALITY : CATALOG_DISPLAY_QUALITY,
+    DISPLAY_SOURCE_MAX_PIXELS
+  );
+  if (!rendition) return null;
+  const objectKey = await putPrivateObject(rendition.bytes, CATALOG_IMAGE_FOLDER, "webp", CATALOG_VARIANT_MIME);
+  if (!objectKey) return null;
+  const kind = catalogVariantKind(width);
+  const create = {
+    data: {
+      imageId: image.id,
+      kind,
+      bucket: width,
+      objectKey,
+      mimeType: CATALOG_VARIANT_MIME,
+      sha256: rendition.sha256,
+      width: rendition.width,
+      height: rendition.height,
+      sizeBytes: rendition.bytes.byteLength,
+    },
+    select: VARIANT_SELECT,
+  };
+  try {
+    if (replaceUnusableRow) {
+      // A row was there but pointed nowhere usable: replace it in one step.
+      const results = await variantDb().$transaction([
+        variantDb().catalogImageVariant.deleteMany({ where: { imageId: image.id, kind, bucket: width } }),
+        variantDb().catalogImageVariant.create(create),
+      ]);
+      return results[1] as VariantRow;
+    }
+    return await variantDb().catalogImageVariant.create(create);
+  } catch (error: unknown) {
+    await privateFileStore.remove(objectKey).catch(() => undefined);
+    if (isUniqueViolation(error)) return findVariantRow(image.id, width);
+    throw error;
+  }
 }
 
 /**
@@ -374,26 +449,29 @@ export const printOriginalDeps: PrintOriginalDeps = {
       select: VARIANT_SELECT,
     });
     // Pieces of an earlier upload of this picture, or an earlier copy of this piece, go.
+    // Forgetting them and recording the new piece happen together, or not at all.
     const stale = existing.filter((row) => row.uploadKey !== input.uploadKey || row.bucket === input.part);
-    if (stale.length > 0) {
-      await variantDb().catalogImageVariant.deleteMany({ where: { id: { in: stale.map((row) => row.id) } } });
-      unused.push(...stale.map((row) => row.objectKey));
-    }
-    await variantDb().catalogImageVariant.create({
-      data: {
-        imageId: input.imageId,
-        kind: PART_KIND,
-        bucket: input.part,
-        objectKey: input.objectKey,
-        mimeType: "application/octet-stream",
-        sha256: input.sha256,
-        width: 0,
-        height: 0,
-        sizeBytes: input.sizeBytes,
-        uploadKey: input.uploadKey,
-      },
-      select: VARIANT_SELECT,
-    });
+    await variantDb().$transaction([
+      variantDb().catalogImageVariant.deleteMany({ where: { id: { in: stale.map((row) => row.id) } } }),
+      variantDb().catalogImageVariant.create({
+        data: {
+          imageId: input.imageId,
+          kind: PART_KIND,
+          bucket: input.part,
+          objectKey: input.objectKey,
+          mimeType: "application/octet-stream",
+          sha256: input.sha256,
+          width: 0,
+          height: 0,
+          sizeBytes: input.sizeBytes,
+          uploadKey: input.uploadKey,
+          partsTotal: input.partsTotal,
+          totalBytes: input.totalBytes,
+        },
+        select: VARIANT_SELECT,
+      }),
+    ]);
+    unused.push(...stale.map((row) => row.objectKey));
     return unused;
   },
   async listParts(imageId, uploadKey) {
@@ -402,7 +480,13 @@ export const printOriginalDeps: PrintOriginalDeps = {
       select: VARIANT_SELECT,
       orderBy: { bucket: "asc" },
     });
-    return rows.map((row) => ({ part: row.bucket, objectKey: row.objectKey, sizeBytes: row.sizeBytes }));
+    return rows.map((row) => ({
+      part: row.bucket,
+      objectKey: row.objectKey,
+      sizeBytes: row.sizeBytes,
+      partsTotal: row.partsTotal,
+      totalBytes: row.totalBytes,
+    }));
   },
   async readPart(objectKey) {
     if (!isCatalogOriginalPartObjectKey(objectKey)) return null;
@@ -428,25 +512,28 @@ export const printOriginalDeps: PrintOriginalDeps = {
       where: { imageId: input.imageId, kind: ORIGINAL_KIND },
       select: VARIANT_SELECT,
     });
-    if (earlier.length > 0) {
-      await variantDb().catalogImageVariant.deleteMany({ where: { imageId: input.imageId, kind: ORIGINAL_KIND } });
-    }
-    await variantDb().catalogImageVariant.create({
-      data: {
-        imageId: input.imageId,
-        kind: ORIGINAL_KIND,
-        bucket: 0,
-        objectKey: input.objectKey,
-        mimeType: "image/png",
-        sha256: input.sha256,
-        width: input.width,
-        height: input.height,
-        sizeBytes: input.sizeBytes,
-        lossless: true,
-        dpi: input.dpi,
-      },
-      select: VARIANT_SELECT,
-    });
+    // One step: the earlier record goes and the new one is written, or nothing changes. The
+    // earlier file's address is returned only after that, so it is never lost without a row.
+    await variantDb().$transaction([
+      variantDb().catalogImageVariant.deleteMany({ where: { imageId: input.imageId, kind: ORIGINAL_KIND } }),
+      variantDb().catalogImageVariant.create({
+        data: {
+          imageId: input.imageId,
+          kind: ORIGINAL_KIND,
+          bucket: 0,
+          objectKey: input.objectKey,
+          mimeType: "image/png",
+          sha256: input.sha256,
+          width: input.width,
+          height: input.height,
+          sizeBytes: input.sizeBytes,
+          lossless: true,
+          dpi: input.dpi,
+          uploadKey: input.uploadKey,
+        },
+        select: VARIANT_SELECT,
+      }),
+    ]);
     return earlier.map((row) => row.objectKey);
   },
   async findOriginal(imageId) {
@@ -464,9 +551,15 @@ export const printOriginalDeps: PrintOriginalDeps = {
       sizeBytes: row.sizeBytes,
       dpi: row.dpi,
       lossless: row.lossless,
+      uploadKey: row.uploadKey,
     };
   },
   removeObjects: removeCatalogObjects,
+  noteReplaced(imageId) {
+    // The picture's id only: no storage address and nothing the admin typed.
+    console.info(`[CatalogOriginal] print original replaced for picture ${imageId.slice(0, 8)}`);
+  },
+  now: () => new Date(),
   async readRange(objectKey, start, length) {
     // The original, or (for a sample saved before originals) the stored display picture.
     if (!isCatalogOriginalObjectKey(objectKey) && !isCatalogImageObjectKey(objectKey)) return null;
@@ -481,15 +574,32 @@ export const printOriginalDeps: PrintOriginalDeps = {
 /** Pieces of a print original whose upload never finished are removed after this long. */
 export const STALE_ORIGINAL_PART_AGE_MS = 60 * 60_000;
 
-/** Removes pieces of print originals that were never joined. Small batches; never throws. */
+/**
+ * Removes pieces of print originals that were never joined. A piece is left alone while its
+ * upload is still receiving pieces. Small batches; never throws. Runs when the Admin Studio
+ * opens and after every print original is completed.
+ */
 export async function sweepStaleOriginalParts(now: Date = new Date(), batch = 40): Promise<number> {
   try {
-    const rows = await variantDb().catalogImageVariant.findMany({
-      where: { kind: PART_KIND, createdAt: { lt: new Date(now.getTime() - STALE_ORIGINAL_PART_AGE_MS) } },
+    const cutoff = new Date(now.getTime() - STALE_ORIGINAL_PART_AGE_MS);
+    const old = await variantDb().catalogImageVariant.findMany({
+      where: { kind: PART_KIND, createdAt: { lt: cutoff } },
       select: VARIANT_SELECT,
       orderBy: { createdAt: "asc" },
       take: Math.max(1, Math.min(100, batch)),
     });
+    if (old.length === 0) return 0;
+    const uploadKeys = [...new Set(old.map((row) => row.uploadKey).filter((key): key is string => key !== null))];
+    const running = new Set<string>();
+    if (uploadKeys.length > 0) {
+      const recent = await variantDb().catalogImageVariant.findMany({
+        where: { kind: PART_KIND, uploadKey: { in: uploadKeys }, createdAt: { gte: cutoff } },
+        select: VARIANT_SELECT,
+        take: 200,
+      });
+      for (const row of recent) if (row.uploadKey) running.add(row.uploadKey);
+    }
+    const rows = old.filter((row) => !row.uploadKey || !running.has(row.uploadKey));
     if (rows.length === 0) return 0;
     await variantDb().catalogImageVariant.deleteMany({ where: { id: { in: rows.map((row) => row.id) } } });
     await removeCatalogObjects(rows.map((row) => row.objectKey));
@@ -499,6 +609,8 @@ export async function sweepStaleOriginalParts(now: Date = new Date(), batch = 40
     return 0;
   }
 }
+
+let variantStoreDownLoggedAt = 0;
 
 export const serveCatalogImageDeps: ServeCatalogImageDeps = {
   async findImage(id) {
@@ -529,6 +641,15 @@ export const serveCatalogImageDeps: ServeCatalogImageDeps = {
   },
   findVariant: findVariantRow,
   makeVariant: makeVariantRow,
+  reportVariantStoreDown() {
+    // One fixed sentence, at most once a minute per process.
+    const now = Date.now();
+    if (now - variantStoreDownLoggedAt < 60_000) return;
+    variantStoreDownLoggedAt = now;
+    console.error(
+      "[CatalogImage] The record of sized picture files could not be read; sending stored pictures instead. Apply migration 0007 and regenerate the database client."
+    );
+  },
 };
 
 function isUniqueViolation(error: unknown): boolean {
@@ -712,9 +833,69 @@ export async function sweepOrphanCatalogImages(
       await removeVariantsOf(row.id).catch(() => undefined);
       removed += 1;
     }
+    removed += await sweepUnlistedCatalogImages(now);
     await sweepStaleOriginalParts(now);
   } catch (error: unknown) {
     console.error("[CatalogImage] orphan sweep failed:", error instanceof Error ? error.name : "UnknownError");
+  }
+  return removed;
+}
+
+/** A picture no design lists any more is kept this long before its files are removed. */
+export const UNLISTED_IMAGE_AGE_MS = 24 * 60 * 60_000;
+export const UNLISTED_SWEEP_BATCH = 10;
+let unlistedSweepOffset = 0;
+
+interface UnlistedImagesDb {
+  catalogImage: {
+    findMany(args: {
+      where: { designId: { not: null }; deletedAt: null; createdAt: { lt: Date } };
+      select: typeof IMAGE_SELECT;
+      orderBy: { createdAt: "asc" };
+      skip: number;
+      take: number;
+    }): Promise<CatalogImageRow[]>;
+    updateMany(args: {
+      where: { id: string; deletedAt: null };
+      data: { deletedAt: Date };
+    }): Promise<{ count: number }>;
+  };
+}
+
+/**
+ * Removes the files of pictures that were saved for a design but that no design lists any
+ * more (the picture was taken off its design in the catalog form, or the design is gone).
+ * Such a picture is not public (the public route needs a published design that lists it),
+ * but its sized files and print original would otherwise be kept for good. Looks at a small
+ * batch each time and moves on through the table from call to call.
+ */
+async function sweepUnlistedCatalogImages(now: Date, batch: number = UNLISTED_SWEEP_BATCH): Promise<number> {
+  const take = Math.max(1, Math.min(25, batch));
+  const rows = await (prisma as unknown as UnlistedImagesDb).catalogImage.findMany({
+    where: { designId: { not: null }, deletedAt: null, createdAt: { lt: new Date(now.getTime() - UNLISTED_IMAGE_AGE_MS) } },
+    select: IMAGE_SELECT,
+    orderBy: { createdAt: "asc" },
+    skip: unlistedSweepOffset,
+    take,
+  });
+  unlistedSweepOffset = rows.length < take ? 0 : unlistedSweepOffset + take;
+  let removed = 0;
+  for (const row of rows) {
+    const path = catalogImagePath(row);
+    // Without a well-formed address nothing can be concluded: leave the picture alone.
+    if (!path) continue;
+    const listed = await prisma.design.findFirst({ where: { catalogImageUrls: { has: path } }, select: { id: true } });
+    if (listed) continue;
+    const marked = await (prisma as unknown as UnlistedImagesDb).catalogImage.updateMany({
+      where: { id: row.id, deletedAt: null },
+      data: { deletedAt: now },
+    });
+    if (marked.count !== 1) continue;
+    if (isCatalogImageObjectKey(row.objectKey)) await privateFileStore.remove(row.objectKey).catch(() => undefined);
+    await removeVariantsOf(row.id).catch(() => undefined);
+    removed += 1;
+    // A row was removed from the range being walked: step back so none is skipped.
+    if (unlistedSweepOffset > 0) unlistedSweepOffset -= 1;
   }
   return removed;
 }

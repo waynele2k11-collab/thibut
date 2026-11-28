@@ -87,6 +87,19 @@ const nextConfig: NextConfig = {
     ];
   },
   images: {
+    // The only local pictures the image optimizer may fetch: the shop's own static folders
+    // under public/. Everything else on this site is refused by the optimizer, above all
+    // /catalog-image/ (stored catalog pictures, which a signed-in admin can also preview
+    // before publication: the optimizer must never fetch one and keep a public copy) and the
+    // private /r/ and admin file routes. `search: ""` also refuses any query string.
+    localPatterns: [
+      { pathname: "/keepsakes/**", search: "" },
+      { pathname: "/gallery/**", search: "" },
+      { pathname: "/mockups/**", search: "" },
+      { pathname: "/hero/**", search: "" },
+      { pathname: "/uploads/**", search: "" },
+      { pathname: "/thibut-logo.png", search: "" },
+    ],
     remotePatterns: [
       {
         protocol: "https",

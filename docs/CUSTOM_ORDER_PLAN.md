@@ -992,3 +992,39 @@ Each display file, thumbnail, original and upload piece is one `CatalogImageVari
 Nothing here was run against the image library (sharp), private storage, the database or a
 browser: making the WebP files, the chunked upload and download, ranged reads from storage,
 the `srcset` the browser really requests, and the proof display copy.
+
+## As built: fixes after the picture-sizes review (`docs/CATALOG_IMAGE_VARIANTS_REVIEW.md`)
+
+Where this section and the CO-16 section above disagree, this section is the current state.
+
+| Finding | What changed |
+|---|---|
+| IV-M1 | If the record of sized files cannot be read (migration 0007 not applied, or the database refuses), a published picture is sent from the stored picture instead of "not found". One fixed log sentence, at most once a minute. |
+| IV-M2 | `images.localPatterns` in `next.config.ts` lists only `/keepsakes`, `/gallery`, `/mockups`, `/hero`, `/uploads` and the logo, each with no query string. The image optimizer refuses `/catalog-image/`, `/r/` and every admin route. |
+| IV-M3 | A sized file that cannot be made is remembered for 5 minutes (per picture and width) and at most two are made at once. What is sent instead is bounded: another recorded file of the picture (nearest width first, thumbnail last); the stored picture only if it is 1600 px wide or less; otherwise 404 cached for 60 seconds. Exception: the IV-M1 case above sends the stored picture (up to 2000 px from the Studio). |
+| IV-M4 | A print original is accepted only (a) from the save that created the picture, proved by that save's key, within one hour, while the picture has none; or (b) from "Replace print original" on Catalog, Designs, after a confirmation. It must have the saved picture's shape and be at least as large as the widest shop file. A small piece whose 300 dpi export would be smaller is exported at the shop picture's size with a higher dpi written in the file. A replacement is logged with the picture's short id. |
+| IV-L1, L2 | Every piece carries the whole file's size (`size=`). The server refuses a total over 48 MB before reading the body or storing anything, derives the number of pieces from the size (15 at most), requires each piece to have exactly its expected length, and refuses a later piece that declares another size or count. |
+| IV-L3 | Recording a piece or an original and forgetting the one it replaces is one database transaction. |
+| IV-L4 | A repeated "complete" for an upload that already stored the original answers success again. |
+| IV-L5 | `CatalogImageVariant.imageId` is now a foreign key to `CatalogImage` with cascade delete. The clean-up also marks pictures that belong to a design but that no design lists any more (after 24 hours) and removes their files, and leaves upload pieces alone while their upload is still arriving. Not covered: a file written to storage whose database row was never inserted (the server stopped between the two); finding those needs a listing of the store. |
+| IV-L6 | Left as it is: the public route's rate limit is per address (1200 per 10 minutes) and a width is one of four, so the work one visitor can cause is bounded; no per-picture limit was added. |
+| IV-L7 | Stored pictures are plain `<img>` elements with a hand-written `srcset` whose descriptors are the true widths of the files (a 1000 px picture says `?w=1600 1000w`). Cart and checkout rows use the 240 px thumbnail, and the 480 px file on a 2x screen. The shop's own `/keepsakes` pictures still use `next/image`. |
+| IV-L8 | The deprecated `priority` property is replaced by `preload` (next/image) and `loading="eager"` with `fetchPriority="high"` (stored pictures). |
+| IV-L9 | The whole-file download address is removed; the print file is only ever fetched in pieces. |
+| IV-L10 | The proof's display copy is stored once, privately, in `custom-request-proof-display/` under a name derived from the proof file's address, and read from there on later views. Removing a proof file removes the copy first. No copy is kept in memory. |
+| IV-L11 | Which folder a stored file is in is read from the path of a private-store address (or a local key), never from the text of the whole address; other hosts and public stores are refused. |
+| IV-L12 | Tests added for all of the above in `tests/catalog-image-variants.test.ts`. |
+
+### Schema (migration `0007_catalog_image_variants`, edited in place; it had not been applied)
+
+- `CatalogImageVariant.partsTotal` and `totalBytes`, both nullable integers.
+- Foreign key `CatalogImageVariant.imageId` to `CatalogImage.id`, `ON DELETE CASCADE`.
+- `CatalogImage` gains only the relation field in `schema.prisma`; its table is not altered.
+
+The founder's three steps above are unchanged.
+
+### Not yet tested by hand
+
+As before, plus: the "Replace print original" button, the stored proof copy in the real
+private store (a named, overwritable private file), the foreign key against existing rows,
+and the `srcset` a real browser picks on a phone and on a desktop.

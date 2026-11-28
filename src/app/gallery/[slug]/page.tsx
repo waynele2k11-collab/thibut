@@ -227,7 +227,7 @@ export default async function GalleryDetailPage({ params }: Props) {
                       unoptimized
                       className="object-cover mix-blend-multiply absolute inset-0"
                       style={bgTransformStyle}
-                      priority
+                      preload
                     />
                     {artworkImage &&
                     artworkImage.startsWith("data:image/svg+xml;base64,") ? (

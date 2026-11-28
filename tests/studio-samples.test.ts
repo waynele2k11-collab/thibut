@@ -209,7 +209,9 @@ test("every preset, both ways round, exports exactly film-shaped, and layers sha
   const builder = withoutComments(read("src/components/studio/sample/SampleStudio.tsx"));
   // One size function for the proof, the layers and the print original kept with a saved
   // sample; each export names width and height.
-  assert.equal((builder.match(/proofPixels\(piece\)/g) ?? []).length, 3);
+  // (the print original is never smaller than the shop picture: printOriginalPixels).
+  assert.equal((builder.match(/proofPixels\(piece\)/g) ?? []).length, 2);
+  assert.equal((builder.match(/printOriginalPixels\(piece, size\)/g) ?? []).length, 1);
   assert.equal((builder.match(/width: pixels\.width,\s+height: pixels\.height,/g) ?? []).length, 3);
   assert.match(builder, /reduced from 300 dpi/);
   const stage = withoutComments(read("src/components/studio/sample/SampleStage.tsx"));
@@ -751,7 +753,10 @@ test("the public gets a stored image only while a published design lists it", as
     { published: true, admin: true, key: "https://store.private.blob.vercel-storage.com/custom-orders/photo.webp" },
   ]) {
     const attempt = serveDeps(options);
-    assert.deepEqual(await serveCatalogImage(attempt.deps, file), { ok: false }, JSON.stringify(options));
+    // Storage answers with nothing: "not found", kept for a short while (the 2000 px stored
+    // picture is not sent in its place). Every other case is a plain "not found".
+    const expected = "empty" in options ? { ok: false, retrySoon: true } : { ok: false };
+    assert.deepEqual(await serveCatalogImage(attempt.deps, file), expected, JSON.stringify(options));
     if (options.key) assert.equal(attempt.calls.some((c) => c.startsWith("read:")), false, "a key outside the folder is never read");
   }
   const unknown = serveDeps({ published: true, admin: true });
@@ -809,10 +814,11 @@ test("a public image is kept five minutes, then asked for again, and unpublishin
   assert.match(route, /export const dynamic = "force-dynamic";/);
 
   // The image optimizer would keep its own copy far longer, so stored images bypass it
-  // everywhere they are shown: they go through CatalogPicture (or CatalogThumb), whose loader
-  // asks our own route for a fixed width. The shop's own static pictures are untouched.
+  // everywhere they are shown: they go through CatalogPicture (or CatalogThumb), which names
+  // our own route's fixed-width files itself. The shop's own static pictures are untouched.
   const picture = withoutComments(read("src/components/catalog/CatalogPicture.tsx"));
-  assert.match(picture, /loader=\{stored \? catalogImageLoader : undefined\}/);
+  assert.match(picture, /const srcSet = catalogImageSrcSet\(src\);\s*if \(srcSet !== null\) \{/);
+  assert.match(picture, /srcSet=\{srcSet\}/);
   const card = withoutComments(read("src/components/catalog/DesignCard.tsx"));
   assert.match(card, /<CatalogPicture\s+src=\{design\.imageUrl\}/);
   assert.equal(/<Image\b/.test(card), false);
@@ -825,7 +831,8 @@ test("a public image is kept five minutes, then asked for again, and unpublishin
   assert.match(designPage, /stored \? "" : "aspect-\[3\/2\]"/);
   assert.match(withoutComments(read("src/app/page.tsx")), /<CatalogPicture\s+src=\{hero\.imageUrl\}/);
   const thumb = withoutComments(read("src/components/catalog/CatalogThumb.tsx"));
-  assert.match(thumb, /loader=\{storedCatalogImage\(src\) !== null \? catalogImageLoader : undefined\}/);
+  assert.match(thumb, /const stored = catalogThumbSources\(src\);/);
+  assert.match(thumb, /srcSet=\{stored\.srcSet\}/);
   assert.match(thumb, /onError=\{\(\) => setFailed\(true\)\}/);
   assert.match(thumb, /data-catalog-thumb="placeholder"/);
   // The cart and checkout show a neutral placeholder when a kept address stops answering.
@@ -913,7 +920,8 @@ test("CatalogImage: the store's columns, schema.prisma and migration 0006 agree"
   const listed = /CATALOG_IMAGE_COLUMNS = \[([\s\S]*?)\] as const/.exec(store);
   assert.ok(listed);
   const columns = [...listed[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual([...fields.keys()].sort(), [...columns].sort());
+  // `variants` is the relation to the sized files (migration 0007), not a column here.
+  assert.deepEqual([...fields.keys()].filter((name) => name !== "variants").sort(), [...columns].sort());
   assert.equal(fields.get("designId"), "String?");
   assert.equal(fields.get("deletedAt"), "DateTime?");
   assert.match(block[1], /objectKey\s+String\s+@unique/);

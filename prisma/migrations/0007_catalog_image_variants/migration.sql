@@ -1,7 +1,8 @@
 -- Sized files for saved catalog pictures: display widths and a thumbnail for the web, the
 -- print original for the administrator, and the pieces of an original being uploaded.
--- Additive only: one new table. CatalogImage (migration 0006) is not changed, and no
--- foreign key is added: rows are removed by the application's own sweeps.
+-- Additive only: one new table with a foreign key to CatalogImage (migration 0006), which
+-- is not changed. A row can never outlive its picture; stored files are removed by the
+-- application's own sweeps.
 
 -- CreateTable
 CREATE TABLE "CatalogImageVariant" (
@@ -18,6 +19,8 @@ CREATE TABLE "CatalogImageVariant" (
     "lossless" BOOLEAN NOT NULL DEFAULT false,
     "dpi" INTEGER,
     "uploadKey" TEXT,
+    "partsTotal" INTEGER,
+    "totalBytes" INTEGER,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "CatalogImageVariant_pkey" PRIMARY KEY ("id")
@@ -31,3 +34,6 @@ CREATE UNIQUE INDEX "CatalogImageVariant_imageId_kind_bucket_key" ON "CatalogIma
 
 -- CreateIndex
 CREATE INDEX "CatalogImageVariant_kind_createdAt_idx" ON "CatalogImageVariant"("kind", "createdAt");
+
+-- AddForeignKey
+ALTER TABLE "CatalogImageVariant" ADD CONSTRAINT "CatalogImageVariant_imageId_fkey" FOREIGN KEY ("imageId") REFERENCES "CatalogImage"("id") ON DELETE CASCADE ON UPDATE CASCADE;

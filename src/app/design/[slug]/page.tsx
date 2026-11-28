@@ -71,7 +71,7 @@ export default async function DesignPage({ params }: Props) {
                       ? design.title
                       : `${design.title}, alternate view ${index + 1}`
                   }
-                  priority={index === 0}
+                  preload={index === 0}
                   sizes="(max-width: 1024px) 100vw, 50vw"
                   className={stored ? "object-contain" : "object-cover"}
                 />

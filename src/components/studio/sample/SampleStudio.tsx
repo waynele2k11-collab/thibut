@@ -28,6 +28,7 @@ import {
   missingGlyphsMessage,
   parseMm,
   pieceSizeProblem,
+  printOriginalPixels,
   proofPixels,
   samplePixels,
   stageSizeFor,
@@ -450,7 +451,8 @@ export function SampleStudio({
       let printFile: SavedSample["printFile"] = { stored: false, reason: "The saved picture could not be identified." };
       if (imageId) {
         try {
-          const printPixels = proofPixels(piece);
+          // Never smaller than the picture the shop shows (the server refuses that).
+          const printPixels = printOriginalPixels(piece, size);
           const original = await stageApi.exportBlob({
             width: printPixels.width,
             height: printPixels.height,
@@ -461,7 +463,9 @@ export function SampleStudio({
           const stored = await uploadPrintOriginal(
             imageId,
             withPngDpi(new Uint8Array(await original.arrayBuffer()), printPixels.dpi),
-            printPixels.dpi
+            printPixels.dpi,
+            // Only the save that just made this picture may store its print file.
+            { saveKey: key }
           );
           printFile = {
             stored: true,

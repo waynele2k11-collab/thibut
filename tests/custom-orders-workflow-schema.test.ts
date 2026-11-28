@@ -186,7 +186,12 @@ test("every customer action re-validates the token and is rate limited; none is 
   assert.match(actions, /redirect\(`\$\{customerLinkPath\(token\)\}\?\$\{kind\}=\$\{code\}`\)/);
 
   const route = withoutComments(read(`${LINK}/files/[proofId]/route.ts`));
-  assert.match(route, /customerProofFile\(workflowDeps\(\), token, proofId\)/);
+  // The link and the proof are checked (customerProofSource, the checks customerProofFile
+  // uses) before the stored display copy or the proof file is read.
+  assert.match(route, /customerProofSource\(deps, token, proofId\)/);
+  assert.ok(route.indexOf("customerProofSource(deps, token, proofId)") < route.indexOf("proofDisplayCopy("));
+  const workflow = withoutComments(read("src/lib/custom-orders/workflow.ts"));
+  assert.match(workflow, /const proof = await customerProofSource\(deps, token, proofId\);\s*if \(!proof\) return null;\s*const bytes = await deps\.files\.read\(proof\.objectKey\);/);
   assert.match(route, /"Cache-Control": "private, no-store"/);
   assert.match(route, /"Referrer-Policy": "no-referrer"/);
   assert.match(route, /"X-Content-Type-Options": "nosniff"/);
