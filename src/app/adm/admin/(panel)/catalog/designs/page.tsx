@@ -7,6 +7,8 @@ import {
   ADMIN_LABEL,
   AdminNotice,
 } from "@/components/admin/AdminNotice";
+import { DownloadForPrintButton } from "@/components/catalog/DownloadForPrintButton";
+import { catalogImageIdOf } from "@/lib/catalog/catalogImages";
 import { DIVISION_SLUGS, PLATFORM_CREATOR_SLUG } from "@/lib/catalog/divisions";
 import prisma from "@/lib/prisma";
 import { requireAdmin } from "@/utils/admin/auth";
@@ -263,6 +265,17 @@ export default async function AdminCatalogDesignsPage({
                   View on storefront
                 </Link>
               )}
+              {design.catalogImageUrls
+                .map((url) => catalogImageIdOf(url))
+                .filter((id): id is string => id !== null)
+                .map((imageId, index, all) => (
+                  <div key={imageId}>
+                    <DownloadForPrintButton
+                      imageId={imageId}
+                      label={all.length > 1 ? `Download for print (image ${index + 1})` : "Download for print"}
+                    />
+                  </div>
+                ))}
               <DesignForm
                 design={{
                   id: design.id,

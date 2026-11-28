@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import Image from "next/image";
 import { fillsLandscapeBox, storedCatalogImage } from "@/lib/catalog/catalogImages";
 import { ArrowRight, ImageUp, PenTool, ScanEye } from "lucide-react";
+import { CatalogPicture } from "@/components/catalog/CatalogPicture";
 import { ConceptRenderBadge } from "@/components/catalog/ConceptRenderBadge";
 import { DesignCard } from "@/components/catalog/DesignCard";
 import { DIVISIONS } from "@/lib/catalog/divisions";
@@ -50,12 +50,10 @@ export default async function Home() {
                 href={`/design/${hero.slug}`}
                 className="relative block aspect-[3/2] rounded-lg overflow-hidden border border-surface-variant bg-surface-container md:order-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
               >
-                <Image
+                <CatalogPicture
                   src={hero.imageUrl}
                   alt={hero.title}
-                  fill
                   priority
-                  unoptimized={heroStored !== null}
                   sizes="(max-width: 768px) 100vw, 50vw"
                   className={heroStored && !fillsLandscapeBox(heroStored) ? "object-contain" : "object-cover"}
                 />

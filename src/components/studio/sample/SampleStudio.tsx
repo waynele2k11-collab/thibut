@@ -45,6 +45,8 @@ import {
   SAMPLE_TITLE_MAX,
 } from "@/lib/studio/sample/save-sample";
 import { adminPath } from "@/lib/admin-path";
+import { DownloadForPrintButton } from "@/components/catalog/DownloadForPrintButton";
+import { uploadPrintOriginal } from "@/lib/catalog/printOriginalClient";
 import { fallbackDrawnChars } from "./glyph-check";
 import type {
   SampleBackground,
@@ -103,7 +105,16 @@ export interface SampleStudioProps {
   stageRef: React.RefObject<SampleStageRef | null>;
 }
 
-type SavedSample = { title: string; published: boolean; adminUrl: string; storefrontUrl: string | null };
+type SavedSample = {
+  title: string;
+  published: boolean;
+  adminUrl: string;
+  storefrontUrl: string | null;
+  /** The stored picture's id, for "Download for print". */
+  imageId: string | null;
+  /** What happened to the full-resolution print file sent after the save. */
+  printFile: { stored: true; width: number; height: number; dpi: number; reduced: boolean } | { stored: false; reason: string };
+};
 
 const BUTTON =
   "inline-flex items-center justify-center gap-1.5 min-h-11 px-3 rounded-lg border border-outline-variant bg-surface-container-low text-on-background font-label-caps text-[10px] uppercase tracking-wide cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
@@ -420,7 +431,7 @@ export function SampleStudio({
       );
       const response = await fetch("/api/admin/studio/samples", { method: "POST", body: form });
       const body = (await response.json().catch(() => null)) as
-        | { ok: true; title: string; published: boolean; adminUrl: string; storefrontUrl: string | null }
+        | { ok: true; title: string; published: boolean; adminUrl: string; storefrontUrl: string | null; imageId?: string | null }
         | { ok: false; message?: string }
         | null;
       if (!response.ok || !body || body.ok !== true) {
@@ -430,11 +441,49 @@ export function SampleStudio({
             : "The sample could not be saved. Check that you are still signed in and try again."
         );
       }
+      // The shop shows small copies of the picture just saved. The print file is separate:
+      // the same stage drawn at print resolution (300 dpi where the piece allows), lossless,
+      // with the background as chosen here. It is sent in pieces and kept for
+      // "Download for print"; visitors never get it. It is made before the stage can be
+      // cleared. If it cannot be stored, the sample itself is still saved.
+      const imageId = typeof body.imageId === "string" ? body.imageId : null;
+      let printFile: SavedSample["printFile"] = { stored: false, reason: "The saved picture could not be identified." };
+      if (imageId) {
+        try {
+          const printPixels = proofPixels(piece);
+          const original = await stageApi.exportBlob({
+            width: printPixels.width,
+            height: printPixels.height,
+            part: "all",
+            background,
+            type: "image/png",
+          });
+          const stored = await uploadPrintOriginal(
+            imageId,
+            withPngDpi(new Uint8Array(await original.arrayBuffer()), printPixels.dpi),
+            printPixels.dpi
+          );
+          printFile = {
+            stored: true,
+            width: stored.width,
+            height: stored.height,
+            dpi: printPixels.dpi,
+            reduced: printPixels.reduced,
+          };
+        } catch (error: unknown) {
+          printFile = {
+            stored: false,
+            reason: error instanceof Error ? error.message : "The print file could not be stored.",
+          };
+        }
+      }
       setSaved({
         title: body.title,
         published: body.published,
         adminUrl: body.adminUrl,
         storefrontUrl: body.storefrontUrl,
+        imageId,
+        printFile,
       });
       // The server has confirmed the save. Only now: a new key for the next save, the saved
       // state remembered, and (if asked) the stage cleared.
@@ -760,8 +809,14 @@ export function SampleStudio({
                     </a>
                   </>
                 ) : null}
-                .
+                .{" "}
+                {saved.printFile.stored
+                  ? `The shop shows small copies. The print file is kept separately: ${saved.printFile.width} × ${saved.printFile.height} pixels at ${saved.printFile.dpi} dpi, lossless${saved.printFile.reduced ? " (reduced from 300 dpi to keep the picture under 12 megapixels)" : ""}.`
+                  : `The sample is saved, but its print file was not stored: ${saved.printFile.reason} Use “Download proof PNG” now if the stage is still as saved, or save the sample again.`}
               </p>
+            )}
+            {saved && saved.imageId && saved.printFile.stored && (
+              <DownloadForPrintButton imageId={saved.imageId} className={BUTTON} />
             )}
           </form>
         )}

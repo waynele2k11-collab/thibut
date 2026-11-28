@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { adminPath } from "@/lib/admin-path";
-import { saveSampleDeps } from "@/lib/catalog/catalogImageStore";
+import { ensureCatalogImageVariants, saveSampleDeps } from "@/lib/catalog/catalogImageStore";
+import { catalogImageIdOf } from "@/lib/catalog/catalogImages";
 import { readFormDataCapped } from "@/lib/custom-orders/read-body";
 import { checkUploadCandidate } from "@/lib/custom-orders/upload-rules";
 import {
@@ -79,6 +80,11 @@ export async function POST(request: Request) {
   }
   if (!result.ok) return refuse(result.status, result.message);
 
+  // The small files the shop shows (a thumbnail and three display widths) are made now, so the
+  // first visitor does not wait for them. If one cannot be made it is made on first request.
+  const imageId = catalogImageIdOf(result.imagePath);
+  if (imageId) await ensureCatalogImageVariants(imageId);
+
   // The storefront lists come from the database; show the new design without a redeploy.
   revalidatePath("/", "layout");
   return NextResponse.json(
@@ -87,6 +93,8 @@ export async function POST(request: Request) {
       title: result.title,
       published: result.published,
       imagePath: result.imagePath,
+      // The Studio sends the print original for this picture next (see catalog-images/[id]/original).
+      imageId,
       adminUrl: adminPath("/catalog/designs"),
       storefrontUrl: result.published ? `/design/${result.slug}` : null,
     },

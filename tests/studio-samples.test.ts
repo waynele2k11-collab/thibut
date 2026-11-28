@@ -207,8 +207,9 @@ test("every preset, both ways round, exports exactly film-shaped, and layers sha
   assert.equal(huge.width, huge.height);
 
   const builder = withoutComments(read("src/components/studio/sample/SampleStudio.tsx"));
-  // One size function for the proof and the layers; each export names width and height.
-  assert.equal((builder.match(/proofPixels\(piece\)/g) ?? []).length, 2);
+  // One size function for the proof, the layers and the print original kept with a saved
+  // sample; each export names width and height.
+  assert.equal((builder.match(/proofPixels\(piece\)/g) ?? []).length, 3);
   assert.equal((builder.match(/width: pixels\.width,\s+height: pixels\.height,/g) ?? []).length, 3);
   assert.match(builder, /reduced from 300 dpi/);
   const stage = withoutComments(read("src/components/studio/sample/SampleStage.tsx"));
@@ -660,6 +661,10 @@ test("an image address names one exact picture: id, content and size", () => {
   }
 });
 
+/** The display file the fake store holds for the width asked for (1600 when none is given). */
+const VARIANT_SHA = "5".repeat(64);
+const VARIANT_KEY = "local-private://catalog-images/display-1600.webp";
+
 function serveDeps(options: {
   published?: boolean; admin?: boolean; deleted?: boolean; mime?: string; empty?: boolean;
   key?: string; sha?: string; width?: number;
@@ -691,6 +696,24 @@ function serveDeps(options: {
       calls.push(`read:${key}`);
       return options.empty ? new Uint8Array(0) : new Uint8Array([9, 9]);
     },
+    // What is sent is a fixed-width display file made from the stored picture (see
+    // tests/catalog-image-variants.test.ts for the sizes themselves).
+    async findVariant(imageId, width) {
+      calls.push(`variant:${width}`);
+      return {
+        kind: width === 240 ? "THUMBNAIL" : "DISPLAY",
+        bucket: width,
+        objectKey: VARIANT_KEY.replace("1600", String(width)),
+        mimeType: "image/webp",
+        sha256: VARIANT_SHA,
+        width,
+        height: Math.round((width * 1300) / 2000),
+      };
+    },
+    async makeVariant() {
+      calls.push("make");
+      return null;
+    },
   };
   return { deps, calls };
 }
@@ -702,10 +725,11 @@ test("the public gets a stored image only while a published design lists it", as
   assert.ok(sent.ok && !sent.notModified);
   assert.equal(sent.contentType, "image/webp");
   assert.equal(sent.cacheControl, PUBLIC_IMAGE_CACHE);
-  assert.equal(sent.etag, catalogImageEtag(SHA));
+  assert.equal(sent.etag, catalogImageEtag(VARIANT_SHA));
   // The storage address comes from the record; the design is asked for the exact site path.
+  // What is read is the display file, not the stored picture.
   assert.deepEqual(open.calls, [
-    `find:${IMAGE_ID}`, `listed:${IMAGE_PATH}`, "read:local-private://catalog-images/abc.webp",
+    `find:${IMAGE_ID}`, `listed:${IMAGE_PATH}`, "variant:1600", `read:${VARIANT_KEY}`,
   ]);
 
   const draft = serveDeps({ published: false });
@@ -748,7 +772,7 @@ test("a public image is kept five minutes, then asked for again, and unpublishin
   assert.equal(/stale-while-revalidate|stale-if-error|s-maxage|immutable/.test(PUBLIC_IMAGE_CACHE), false);
   assert.match(PRIVATE_IMAGE_CACHE, /no-store/);
 
-  const etag = catalogImageEtag(SHA);
+  const etag = catalogImageEtag(VARIANT_SHA);
   assert.match(etag, /^"[0-9a-f]{32}"$/);
   assert.equal(etagMatches(etag, etag), true);
   assert.equal(etagMatches(`W/${etag}`, etag), true);
@@ -785,18 +809,23 @@ test("a public image is kept five minutes, then asked for again, and unpublishin
   assert.match(route, /export const dynamic = "force-dynamic";/);
 
   // The image optimizer would keep its own copy far longer, so stored images bypass it
-  // everywhere they are shown; the shop's own static pictures are untouched.
+  // everywhere they are shown: they go through CatalogPicture (or CatalogThumb), whose loader
+  // asks our own route for a fixed width. The shop's own static pictures are untouched.
+  const picture = withoutComments(read("src/components/catalog/CatalogPicture.tsx"));
+  assert.match(picture, /loader=\{stored \? catalogImageLoader : undefined\}/);
   const card = withoutComments(read("src/components/catalog/DesignCard.tsx"));
-  assert.match(card, /unoptimized=\{stored !== null\}/);
+  assert.match(card, /<CatalogPicture\s+src=\{design\.imageUrl\}/);
+  assert.equal(/<Image\b/.test(card), false);
   assert.match(card, /whole \? "object-contain" : "object-cover"/);
   assert.match(card, /aspect-\[3\/2\]/, "the card keeps one shape");
   const designPage = withoutComments(read("src/app/design/[slug]/page.tsx"));
-  assert.match(designPage, /unoptimized=\{stored !== null\}/);
+  assert.match(designPage, /<CatalogPicture\s+src=\{url\}/);
+  assert.equal(/<Image\b/.test(designPage), false);
   assert.match(designPage, /aspectRatio: `\$\{stored\.width\} \/ \$\{stored\.height\}`/);
   assert.match(designPage, /stored \? "" : "aspect-\[3\/2\]"/);
-  assert.match(withoutComments(read("src/app/page.tsx")), /unoptimized=\{heroStored !== null\}/);
+  assert.match(withoutComments(read("src/app/page.tsx")), /<CatalogPicture\s+src=\{hero\.imageUrl\}/);
   const thumb = withoutComments(read("src/components/catalog/CatalogThumb.tsx"));
-  assert.match(thumb, /unoptimized=\{isStoredCatalogImage\(src\)\}/);
+  assert.match(thumb, /loader=\{storedCatalogImage\(src\) !== null \? catalogImageLoader : undefined\}/);
   assert.match(thumb, /onError=\{\(\) => setFailed\(true\)\}/);
   assert.match(thumb, /data-catalog-thumb="placeholder"/);
   // The cart and checkout show a neutral placeholder when a kept address stops answering.
@@ -804,10 +833,17 @@ test("a public image is kept five minutes, then asked for again, and unpublishin
   assert.match(read("src/app/checkout/CheckoutViews.tsx"), /<CatalogThumb\s+src=\{line\.catalogImageUrl\}/);
 });
 
-test("the image route takes one file segment and the If-None-Match header, nothing else", () => {
+test("the image route takes one file segment, one fixed width and the If-None-Match header, nothing else", () => {
   const route = withoutComments(read("src/app/catalog-image/[file]/route.ts"));
-  assert.match(route, /serveCatalogImage\(serveCatalogImageDeps, file, request\.headers\.get\("if-none-match"\)\)/);
-  assert.equal(/searchParams|request\.url|nextUrl|\.json\(\)/.test(route), false);
+  assert.match(
+    route,
+    /serveCatalogImage\(\s*serveCatalogImageDeps,\s*file,\s*request\.headers\.get\("if-none-match"\),\s*width\s*\)/
+  );
+  // The only thing read from the query is `w`, through the fixed-width parser.
+  assert.match(route, /const width = parseCatalogWidth\(new URL\(request\.url\)\.searchParams\.get\("w"\)\);/);
+  assert.match(route, /if \(width === null\) return notFound\(\);/);
+  assert.equal((route.match(/searchParams/g) ?? []).length, 1);
+  assert.equal(/nextUrl|\.json\(\)/.test(route), false);
   assert.equal((route.match(/headers\.get\(/g) ?? []).length, 1);
   assert.equal(/prisma|@vercel\/blob|privateFileStore/.test(route), false);
   assert.match(route, /"X-Content-Type-Options": "nosniff"/);

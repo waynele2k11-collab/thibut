@@ -74,7 +74,9 @@ export function parseCatalogImageFile(file: unknown): CatalogImageFile | null {
  */
 export function storedCatalogImage(src: unknown): { width: number; height: number } | null {
   if (typeof src !== "string" || !src.startsWith(`${CATALOG_IMAGE_ROUTE}/`)) return null;
-  const parsed = parseCatalogImageFile(src.slice(CATALOG_IMAGE_ROUTE.length + 1));
+  // An address may carry `?w=<width>` (see catalogImageVariantUrl); the size in the name is
+  // always the stored picture's, which is what a page reserves space from.
+  const parsed = parseCatalogImageFile(src.slice(CATALOG_IMAGE_ROUTE.length + 1).split("?")[0]);
   return parsed ? { width: parsed.width, height: parsed.height } : null;
 }
 
@@ -133,4 +135,126 @@ export function isCatalogImageObjectKey(objectKey: unknown): boolean {
     if (path.includes("..")) return false;
   }
   return path.replace(/^\/+/, "").startsWith(`${CATALOG_IMAGE_FOLDER}/`);
+}
+
+// ---------------------------------------------------------------------------------------
+// Sizes. One saved picture is kept as several files:
+//   - display files for the web, WebP, at a few fixed widths;
+//   - a small thumbnail for cart rows, lists and search;
+//   - the print original, which is never sent by the public route.
+// A page asks for a width with `?w=`; only the widths below are accepted.
+// ---------------------------------------------------------------------------------------
+
+/** The thumbnail's width in pixels. */
+export const CATALOG_THUMBNAIL_WIDTH = 240;
+/** The display widths in pixels, smallest first. */
+export const CATALOG_DISPLAY_WIDTHS = [480, 960, 1600] as const;
+/** Every width the public route will send, smallest first. */
+export const CATALOG_PUBLIC_WIDTHS = [CATALOG_THUMBNAIL_WIDTH, ...CATALOG_DISPLAY_WIDTHS] as const;
+export type CatalogPublicWidth = (typeof CATALOG_PUBLIC_WIDTHS)[number];
+/** What an address with no `?w=` gets: the largest display file, never the stored picture itself. */
+export const CATALOG_DEFAULT_WIDTH: CatalogPublicWidth = 1600;
+export const CATALOG_DISPLAY_QUALITY = 80;
+export const CATALOG_THUMBNAIL_QUALITY = 72;
+export const CATALOG_VARIANT_MIME = "image/webp";
+
+export type CatalogVariantKind = "ORIGINAL" | "ORIGINAL_PART" | "DISPLAY" | "THUMBNAIL";
+
+/**
+ * Reads the `w` query value. Absent means the default width. Anything that is not exactly one
+ * of the fixed widths (another number, a decimal, spaces, a list) is refused: the route offers
+ * no free resizing.
+ */
+export function parseCatalogWidth(raw: string | null | undefined): CatalogPublicWidth | null {
+  if (raw === null || raw === undefined) return CATALOG_DEFAULT_WIDTH;
+  for (const width of CATALOG_PUBLIC_WIDTHS) {
+    if (raw === String(width)) return width;
+  }
+  return null;
+}
+
+/** The smallest fixed width that covers `wanted` pixels; the largest when none does. */
+export function catalogWidthFor(wanted: number): CatalogPublicWidth {
+  if (Number.isFinite(wanted)) {
+    for (const width of CATALOG_PUBLIC_WIDTHS) {
+      if (wanted <= width) return width;
+    }
+  }
+  return CATALOG_PUBLIC_WIDTHS[CATALOG_PUBLIC_WIDTHS.length - 1];
+}
+
+export function catalogVariantKind(width: CatalogPublicWidth): "DISPLAY" | "THUMBNAIL" {
+  return width === CATALOG_THUMBNAIL_WIDTH ? "THUMBNAIL" : "DISPLAY";
+}
+
+/**
+ * The pixel size of the file made for a fixed width. A picture is never enlarged: when the
+ * stored picture is narrower than the width asked for, the file keeps the stored size.
+ */
+export function catalogVariantSize(
+  stored: { width: number; height: number },
+  width: CatalogPublicWidth
+): { width: number; height: number } | null {
+  if (!validSide(stored.width) || !validSide(stored.height)) return null;
+  const targetWidth = Math.min(width, stored.width);
+  const targetHeight = Math.max(1, Math.round((stored.height * targetWidth) / stored.width));
+  return { width: targetWidth, height: targetHeight };
+}
+
+/**
+ * The address of one fixed-width file of a stored catalog image: the stored address plus
+ * `?w=`. For anything that is not a stored catalog image the address is returned unchanged,
+ * so the shop's own `/keepsakes/*.webp` pictures are never touched.
+ */
+export function catalogImageVariantUrl(src: string, wantedWidth: number): string {
+  if (!storedCatalogImage(src)) return src;
+  const plain = src.split("?")[0];
+  return `${plain}?w=${catalogWidthFor(wantedWidth)}`;
+}
+
+/**
+ * The loader `next/image` calls for a stored catalog image. Whatever width the browser's
+ * layout asks for, the answer is one of the fixed widths, so no other size can be requested.
+ */
+export function catalogImageLoader({ src, width }: { src: string; width: number; quality?: number }): string {
+  return catalogImageVariantUrl(src, width);
+}
+
+/** The id inside a stored catalog image address, or null. */
+export function catalogImageIdOf(src: unknown): string | null {
+  if (typeof src !== "string" || !src.startsWith(`${CATALOG_IMAGE_ROUTE}/`)) return null;
+  const parsed = parseCatalogImageFile(src.slice(CATALOG_IMAGE_ROUTE.length + 1).split("?")[0]);
+  return parsed ? parsed.id : null;
+}
+
+/** The private folder print originals go to. The public route never reads from it. */
+export const CATALOG_ORIGINAL_FOLDER = "catalog-originals";
+/** The private folder the pieces of an original wait in while it is being uploaded. */
+export const CATALOG_ORIGINAL_PART_FOLDER = "catalog-original-parts";
+
+function objectKeyInFolder(objectKey: unknown, folder: string): boolean {
+  if (typeof objectKey !== "string" || objectKey.length === 0 || objectKey.length > 2048) return false;
+  if (objectKey.includes("..") || objectKey.includes("\\")) return false;
+  let path = objectKey;
+  if (objectKey.startsWith(LOCAL_PRIVATE_PREFIX)) {
+    path = objectKey.slice(LOCAL_PRIVATE_PREFIX.length);
+  } else if (/^https?:\/\//i.test(objectKey)) {
+    try {
+      path = decodeURIComponent(new URL(objectKey).pathname);
+    } catch {
+      return false;
+    }
+    if (path.includes("..")) return false;
+  }
+  return path.replace(/^\/+/, "").startsWith(`${folder}/`);
+}
+
+/** True when a storage address is inside the print-original folder. */
+export function isCatalogOriginalObjectKey(objectKey: unknown): boolean {
+  return objectKeyInFolder(objectKey, CATALOG_ORIGINAL_FOLDER);
+}
+
+/** True when a storage address is inside the folder for pieces of an original being uploaded. */
+export function isCatalogOriginalPartObjectKey(objectKey: unknown): boolean {
+  return objectKeyInFolder(objectKey, CATALOG_ORIGINAL_PART_FOLDER);
 }

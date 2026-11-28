@@ -1,7 +1,7 @@
-import Image from "next/image";
 import Link from "next/link";
 import { fillsLandscapeBox, storedCatalogImage } from "@/lib/catalog/catalogImages";
 import type { CatalogDesignSummary } from "@/lib/catalog/keepsakeCatalog";
+import { CatalogPicture } from "./CatalogPicture";
 import { ConceptRenderBadge } from "./ConceptRenderBadge";
 
 export function DesignCard({
@@ -22,12 +22,10 @@ export function DesignCard({
       className="group flex flex-col rounded-lg border border-surface-variant bg-surface-container-lowest overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
     >
       <div className="relative aspect-[3/2] bg-surface-container overflow-hidden">
-        <Image
+        <CatalogPicture
           src={design.imageUrl}
           alt={design.title}
-          fill
           priority={priority}
-          unoptimized={stored !== null}
           sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 33vw"
           className={`${whole ? "object-contain" : "object-cover"} transition-transform duration-700 group-hover:scale-105 motion-reduce:transition-none motion-reduce:transform-none`}
         />

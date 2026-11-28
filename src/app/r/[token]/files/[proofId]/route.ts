@@ -1,3 +1,4 @@
+import { proofDisplayCopy } from "@/lib/catalog/proofDisplay";
 import { workflowDeps } from "@/lib/custom-orders/runtime";
 import { customerProofFile } from "@/lib/custom-orders/workflow";
 import {
@@ -10,6 +11,10 @@ import {
  * A design image for the customer's private page. The link token in the address is the only
  * key: it is checked again here, and only an image that was sent to this customer is served.
  * Every refusal is the same empty 404.
+ *
+ * The customer gets a display-size copy (at most 1600 pixels wide, WebP), which loads quickly
+ * on a phone. The file as uploaded stays with the administrator, who downloads it from the
+ * request page. If the copy cannot be made, the stored image is sent as before.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,12 +45,14 @@ export async function GET(request: Request, context: { params: Promise<{ token: 
   }
   const file = await customerProofFile(workflowDeps(), token, proofId);
   if (!file) return gone();
-  return new Response(new Uint8Array(file.bytes), {
+  const copy = await proofDisplayCopy(proofId, new Uint8Array(file.bytes));
+  const bytes = copy ? copy.bytes : new Uint8Array(file.bytes);
+  return new Response(bytes as BodyInit, {
     status: 200,
     headers: {
       ...PRIVATE_HEADERS,
-      "Content-Type": file.mimeType,
-      "Content-Length": String(file.bytes.byteLength),
+      "Content-Type": copy ? copy.mimeType : file.mimeType,
+      "Content-Length": String(bytes.byteLength),
       "Content-Disposition": "inline",
     },
   });

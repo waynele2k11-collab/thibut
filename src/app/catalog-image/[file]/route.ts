@@ -1,4 +1,5 @@
 import { serveCatalogImageDeps } from "@/lib/catalog/catalogImageStore";
+import { parseCatalogWidth } from "@/lib/catalog/catalogImages";
 import { serveCatalogImage } from "@/lib/catalog/serveCatalogImage";
 import {
   RateLimitError,
@@ -28,11 +29,18 @@ function notFound(): Response {
  * published design lists it; an administrator also sees drafts. Everything else, including an
  * unknown or malformed name, is the same plain "not found".
  *
+ * What is sent is a WebP file of one fixed width, chosen with `?w=` (240, 480, 960 or 1600;
+ * 1600 when absent). Any other value is "not found": there is no free resizing. The stored
+ * picture is never enlarged. The print original is not reachable here at all.
+ *
  * A public image may be kept by a browser for five minutes, then it must ask again; the
- * "is it still published" check runs on every request, also before "not modified".
+ * "is it still published" check runs on every request, also before "not modified". The
+ * answer does not depend on any request header, so no `Vary` is sent.
  */
 export async function GET(request: Request, { params }: { params: Promise<{ file: string }> }) {
   const { file } = await params;
+  const width = parseCatalogWidth(new URL(request.url).searchParams.get("w"));
+  if (width === null) return notFound();
   try {
     await enforceDistributedRateLimit({
       bucket: "catalog-image-ip",
@@ -52,7 +60,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ file
 
   let result: Awaited<ReturnType<typeof serveCatalogImage>>;
   try {
-    result = await serveCatalogImage(serveCatalogImageDeps, file, request.headers.get("if-none-match"));
+    result = await serveCatalogImage(
+      serveCatalogImageDeps,
+      file,
+      request.headers.get("if-none-match"),
+      width
+    );
   } catch (error: unknown) {
     console.error("[CatalogImage] lookup failed:", error instanceof Error ? error.name : "UnknownError");
     return notFound();

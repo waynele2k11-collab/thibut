@@ -1941,3 +1941,34 @@ model CatalogImage {
   @@index([designId])
   @@index([deletedAt, createdAt])
 }
+
+/// The files kept for one saved catalog picture besides the stored picture itself
+/// (migration 0007): the sized display files and thumbnail the public route sends, the print
+/// original the administrator downloads, and the pieces of an original being uploaded.
+model CatalogImageVariant {
+  id         String       @id @default(uuid())
+  /// The CatalogImage row this file belongs to. Not a foreign key, like CatalogImage.designId:
+  /// rows are removed by the application's own sweeps.
+  imageId    String
+  /// ORIGINAL, ORIGINAL_PART, DISPLAY or THUMBNAIL. Only DISPLAY and THUMBNAIL are public.
+  kind       String
+  /// DISPLAY and THUMBNAIL: the fixed width asked for. ORIGINAL: 0. ORIGINAL_PART: its number.
+  bucket     Int
+  objectKey  String       @unique
+  mimeType   String
+  sha256     String
+  /// The file's real pixel size (a picture is never enlarged, so width can be under bucket).
+  width      Int
+  height     Int
+  sizeBytes  Int
+  /// ORIGINAL: true when the stored file is a lossless PNG.
+  lossless   Boolean      @default(false)
+  /// ORIGINAL: the print resolution written in the file.
+  dpi        Int?
+  /// ORIGINAL_PART: the upload this piece belongs to.
+  uploadKey  String?
+  createdAt  DateTime     @default(now())
+
+  @@unique([imageId, kind, bucket])
+  @@index([kind, createdAt])
+}

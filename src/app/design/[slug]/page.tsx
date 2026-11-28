@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import { storedCatalogImage } from "@/lib/catalog/catalogImages";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "lucide-react";
+import { CatalogPicture } from "@/components/catalog/CatalogPicture";
 import { ConceptRenderBadge } from "@/components/catalog/ConceptRenderBadge";
 import { DesignPurchasePanel } from "@/components/catalog/DesignPurchasePanel";
 import { orderMailto } from "@/lib/catalog/contact";
@@ -64,16 +64,14 @@ export default async function DesignPage({ params }: Props) {
                 }`}
                 style={stored ? { aspectRatio: `${stored.width} / ${stored.height}` } : undefined}
               >
-                <Image
+                <CatalogPicture
                   src={url}
                   alt={
                     index === 0
                       ? design.title
                       : `${design.title}, alternate view ${index + 1}`
                   }
-                  fill
                   priority={index === 0}
-                  unoptimized={stored !== null}
                   sizes="(max-width: 1024px) 100vw, 50vw"
                   className={stored ? "object-contain" : "object-cover"}
                 />

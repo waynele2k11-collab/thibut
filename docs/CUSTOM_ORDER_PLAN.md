@@ -939,3 +939,56 @@ Everything on screen, as above, and: the 304 answer and 5-minute life in a real 
 behind the host's CDN, the rate limiter on the image route, the font check against the
 deployed font files, the keyboard on the stage, the leave-page warning, and the orphan sweep
 against real storage.
+
+## As built: small pictures for the shop, the full-size file for print (CO-16)
+
+The founder asked: "use thumbnail or smaller pixel when display on web/mobile. Higher pixel
+for download for printing."
+
+### What is stored for one saved sample (all private)
+
+| File | What it is | Who gets it |
+|---|---|---|
+| Stored picture (`CatalogImage`, as before) | The Studio's 2000 px render | Nobody directly; display files are made from it. Sent only if a display file cannot be made |
+| Display files | WebP, 480 / 960 / 1600 px wide, quality 80, never enlarged | Visitors, through `/catalog-image/<file>?w=<width>` |
+| Thumbnail | WebP, 240 px wide | Visitors and admin lists, `?w=240` |
+| Print original | Lossless PNG at print size (300 dpi where the piece allows, 12 megapixels at most), dpi written in the file, folder `catalog-originals` | Administrators only: "Download for print" |
+
+Each display file, thumbnail, original and upload piece is one `CatalogImageVariant` row
+(migration `0007_catalog_image_variants`: one new table, no foreign key, `0006` untouched).
+
+### How it works
+
+- **Public route.** `?w=` must be exactly 240, 480, 960 or 1600 (no `w` means 1600); anything
+  else is "not found". Published-only, id-only lookup, 5-minute cache, ETag/304, `nosniff`
+  and the rate limit are unchanged. The route reads only rows of kind `DISPLAY`/`THUMBNAIL`
+  in folder `catalog-images`, so the original cannot be reached through it.
+- **Making the files.** Right after "Save as sample", and again on first request if one is
+  missing (older samples). One at a time per picture and width; the unique index settles two
+  servers doing it at once.
+- **Pages.** `CatalogPicture` / `CatalogThumb` use `next/image` with a loader that maps any
+  layout width to one of the four. `sizes`, lazy loading and `priority` as before. The shop's
+  own `/keepsakes/*.webp` pictures are unchanged.
+- **Print original upload.** After the sample is saved, the Studio exports the stage as PNG
+  at print size and sends it in 3.5 MB pieces (the host takes 4.5 MB a request) to
+  `/api/admin/catalog-images/<id>/original`, then `/complete`. The server joins the pieces,
+  checks PNG, pixel limits and that the shape matches the saved picture, writes it again from
+  its pixels and stores it. If this fails the sample is still saved and the Studio says so.
+- **Download for print.** Admin design list and the Studio's "saved" panel. Fetched in 4 MB
+  pieces and saved with a safe file name; the plain address answers as an attachment.
+- **Older samples.** No original exists: the button gives the stored picture with the note
+  "Saved before print-quality export; re-save from the Studio for full resolution."
+- **Customer proofs (`/r/<token>`).** The page shows a 1600 px WebP copy made on request;
+  the stored proof file is unchanged.
+
+### What the founder must do
+
+1. `npx prisma generate`
+2. `node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy` (applies 0007)
+3. Delete `.next` and restart the dev server.
+
+### Not yet tested by hand
+
+Nothing here was run against the image library (sharp), private storage, the database or a
+browser: making the WebP files, the chunked upload and download, ranged reads from storage,
+the `srcset` the browser really requests, and the proof display copy.
