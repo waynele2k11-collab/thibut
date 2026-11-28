@@ -133,6 +133,7 @@ function FieldError({ id, message }: { id: string; message?: string }) {
 export default function CustomRequestForm({
   action,
   divisions,
+  occasionsStamp,
   sizes,
   limitsLabel,
   verses,
@@ -148,6 +149,8 @@ export default function CustomRequestForm({
   /** The server action, passed in by the page. */
   action: FormAction;
   divisions: DivisionOption[];
+  /** A fingerprint of the occasions above, so the server can tell when the list changed. */
+  occasionsStamp: string;
   sizes: { variantId: string; label: string }[];
   limitsLabel: string;
   verses: { id: string; occasion: string; preview: string }[];
@@ -242,6 +245,7 @@ export default function CustomRequestForm({
         <input id={id("hp")} name={HONEYPOT_FIELD} type="text" tabIndex={-1} autoComplete="off" />
       </div>
       <input type="hidden" name="uploadSession" value={uploadSession} />
+      <input type="hidden" name="occasionsStamp" value={occasionsStamp} />
 
       <Card className="p-6 md:p-8 space-y-6">
         <h2 className="font-headline-sm text-headline-sm text-primary">The piece</h2>

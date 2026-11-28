@@ -10,6 +10,7 @@ import {
   moveCategoryDesigns,
   moveDivisionPosition,
   moveSubcategoryPosition,
+  reviewMoveCategoryDesigns,
   updateDivision,
   updateSubcategory,
   type CategoryAdminDeps,
@@ -104,12 +105,36 @@ export async function moveSubcategoryPositionFormAction(formData: FormData) {
   );
 }
 
+/**
+ * Step one of "Move designs": changes nothing. It checks the two categories and sends the
+ * admin back to the page, which then shows both names and the count and asks for a tick.
+ */
+export async function reviewMoveCategoryDesignsFormAction(formData: FormData) {
+  const admin = await requireAdmin();
+  let target: string;
+  try {
+    const review = await reviewMoveCategoryDesigns(depsFor(admin.id), {
+      fromId: text(formData, "categoryId"),
+      toId: text(formData, "targetId"),
+    });
+    target = review.ok
+      ? `${PAGE}?moveFrom=${review.fromId}&moveTo=${review.toId}#confirm-move`
+      : `${PAGE}?error=${encodeURIComponent(review.message)}`;
+  } catch {
+    console.error("[catalog] A category change could not be saved.");
+    target = `${PAGE}?error=${encodeURIComponent("That could not be checked. Reload the page and try again.")}`;
+  }
+  redirect(target);
+}
+
+/** Step two: the move itself. Refused on the server without the confirmation tick. */
 export async function moveCategoryDesignsFormAction(formData: FormData) {
   const admin = await requireAdmin();
   await run(() =>
     moveCategoryDesigns(depsFor(admin.id), {
       fromId: text(formData, "categoryId"),
       toId: text(formData, "targetId"),
+      confirmed: formData.get("confirm") === "on",
     })
   );
 }

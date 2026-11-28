@@ -47,7 +47,8 @@ export default async function CreatorStudioPage() {
           designs: {
             orderBy: { updatedAt: "desc" },
             include: {
-              category: true,
+              // Only the name: a whole row would also read columns added by migration 0008.
+              category: { select: { name: true } },
               policyVersions: {
                 orderBy: { versionNumber: "desc" },
                 take: 1,

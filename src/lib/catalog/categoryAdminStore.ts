@@ -62,6 +62,22 @@ const ROW_SELECT = {
   parent: { select: { slug: true } },
 } as const;
 
+/**
+ * The columns Category had before migration 0008. The shop reads the tree with these when
+ * the new columns are not there yet, so it keeps working if the code goes live first.
+ */
+export const LEGACY_CATEGORY_COLUMNS = ["id", "parentId", "slug", "name", "active", "sortOrder"] as const;
+const LEGACY_ROW_SELECT = {
+  id: true,
+  parentId: true,
+  slug: true,
+  name: true,
+  active: true,
+  sortOrder: true,
+  parent: { select: { slug: true } },
+} as const;
+type LegacyCategoryRow = Omit<CategoryRow, "description" | "version">;
+
 type Where = Record<string, unknown>;
 
 interface CategoryDelegate {
@@ -71,6 +87,10 @@ interface CategoryDelegate {
     select: typeof ROW_SELECT;
     orderBy?: Array<Record<string, "asc" | "desc">>;
   }): Promise<CategoryRow[]>;
+  findMany(args: {
+    select: typeof LEGACY_ROW_SELECT;
+    orderBy?: Array<Record<string, "asc" | "desc">>;
+  }): Promise<LegacyCategoryRow[]>;
   create(args: { data: Record<string, unknown>; select: typeof ROW_SELECT }): Promise<CategoryRow>;
   update(args: { where: Where; data: Record<string, unknown> }): Promise<unknown>;
   updateMany(args: { where: Where; data: Record<string, unknown> }): Promise<{ count: number }>;
@@ -99,18 +119,36 @@ interface ChangeDelegate {
   }): Promise<Array<{ id: string; action: string; detail: string; createdAt: Date }>>;
 }
 
-interface CountDelegate {
+interface DesignDelegate {
+  count(args: { where: Where }): Promise<number>;
+  findMany(args: { where: Where; select: { id: true } }): Promise<Array<{ id: string }>>;
+  updateMany(args: { where: Where; data: Record<string, unknown> }): Promise<{ count: number }>;
+  groupBy(args: {
+    by: ["categoryId", "status"];
+    where: Where;
+    _count: { _all: true };
+  }): Promise<Array<{ categoryId: string | null; status: string; _count: { _all: number } }>>;
+}
+
+interface RequestDelegate {
   count(args: { where: Where }): Promise<number>;
   updateMany(args: { where: Where; data: Record<string, unknown> }): Promise<{ count: number }>;
+  groupBy(args: {
+    by: ["division", "occasion"];
+    _count: { _all: true };
+  }): Promise<Array<{ division: string; occasion: string | null; _count: { _all: number } }>>;
 }
 
 interface CategoryDb {
   category: CategoryDelegate;
   categorySlugRedirect: RedirectDelegate;
   categoryChange: ChangeDelegate;
-  design: CountDelegate;
-  designRequest: CountDelegate;
-  $transaction<T>(run: (tx: CategoryDb) => Promise<T>): Promise<T>;
+  design: DesignDelegate;
+  designRequest: RequestDelegate;
+  $transaction<T>(
+    run: (tx: CategoryDb) => Promise<T>,
+    options?: { isolationLevel: "Serializable" }
+  ): Promise<T>;
   $transaction(steps: Promise<unknown>[]): Promise<unknown[]>;
 }
 
@@ -137,6 +175,11 @@ const IN_ORDER: Record<string, "asc" | "desc">[] = [{ sortOrder: "asc" }, { name
 /** True for the database's "unique value already exists" error. */
 function isUniqueClash(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
+}
+
+/** True when two transactions touched the same rows and the database refused one of them. */
+function isWriteConflict(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2034";
 }
 
 export const prismaCategoryAdminStore: CategoryAdminStore = {
@@ -204,7 +247,7 @@ export const prismaCategoryAdminStore: CategoryAdminStore = {
             updatedAt: new Date(),
           },
         });
-        if (updated.count !== 1) return false;
+        if (updated.count !== 1) return "stale" as const;
         // The address being taken stops redirecting; the address being left starts to.
         await tx.categorySlugRedirect.deleteMany({ where: { fromSlug: change.toSlug } });
         await tx.categorySlugRedirect.upsert({
@@ -217,33 +260,59 @@ export const prismaCategoryAdminStore: CategoryAdminStore = {
           where: { division: change.requestsFrom.division, occasion: change.requestsFrom.segment },
           data: { division: change.requestsTo.division, occasion: change.requestsTo.segment },
         });
-        return true;
+        return "changed" as const;
       });
     } catch (error: unknown) {
-      if (isUniqueClash(error)) return false;
+      // Another category took this address in the same moment: say so, not "another tab".
+      if (isUniqueClash(error)) return "taken";
       throw error;
     }
   },
   async moveDesigns(fromId, toId) {
-    const result = await db().design.updateMany({
-      where: { categoryId: fromId },
-      data: { categoryId: toId },
+    // The ids are read and moved in one transaction, so the list that is recorded is exactly
+    // the set that moved.
+    return db().$transaction(async (tx) => {
+      const rows = await tx.design.findMany({ where: { categoryId: fromId }, select: { id: true } });
+      const ids = rows.map((row) => row.id);
+      if (ids.length === 0) return [];
+      await tx.design.updateMany({
+        where: { id: { in: ids }, categoryId: fromId },
+        data: { categoryId: toId },
+      });
+      return ids;
     });
-    return result.count;
   },
-  async remove(id, version) {
-    // One conditional statement: nothing is deleted if a design was attached meanwhile.
-    const result = await db().category.deleteMany({
-      where: { id, version, parentId: { not: null }, designs: { none: {} }, children: { none: {} } },
-    });
-    return result.count === 1;
+  async remove(id, version, requests) {
+    // The checks and the delete run in one serializable transaction: a design saved into
+    // the category, or a custom request that names it, in the same instant makes the
+    // database refuse one of the two, so nothing is left without its category.
+    try {
+      return await db().$transaction(
+        async (tx) => {
+          const designs = await tx.design.count({ where: { categoryId: id } });
+          if (designs > 0) return false;
+          const named = await tx.designRequest.count({
+            where: { division: requests.division, occasion: requests.segment },
+          });
+          if (named > 0) return false;
+          const result = await tx.category.deleteMany({
+            where: { id, version, parentId: { not: null }, designs: { none: {} }, children: { none: {} } },
+          });
+          return result.count === 1;
+        },
+        { isolationLevel: "Serializable" }
+      );
+    } catch (error: unknown) {
+      if (isWriteConflict(error)) return false;
+      throw error;
+    }
   },
   async log(entry) {
     await db().categoryChange.create({ data: entry });
   },
 };
 
-/** Every Category row, for the tree. Throws when the table cannot be read. */
+/** Every Category row with its description, for the tree. Throws when it cannot be read. */
 export async function loadCategoryTreeRows(): Promise<CategoryTreeRow[]> {
   const rows = await db().category.findMany({ select: ROW_SELECT, orderBy: IN_ORDER });
   return rows.map((row) => ({
@@ -251,6 +320,24 @@ export async function loadCategoryTreeRows(): Promise<CategoryTreeRow[]> {
     slug: row.slug,
     name: row.name,
     description: row.description,
+    active: row.active,
+    sortOrder: row.sortOrder,
+    parentSlug: row.parent?.slug ?? null,
+  }));
+}
+
+/**
+ * The same rows read with only the columns that existed before migration 0008. Used when
+ * the full read fails, so the shop keeps its real categories (names, order, hidden ones)
+ * while the migration is still to be applied. Descriptions come from the reference list.
+ */
+export async function loadCategoryTreeRowsLegacy(): Promise<CategoryTreeRow[]> {
+  const rows = await db().category.findMany({ select: LEGACY_ROW_SELECT, orderBy: IN_ORDER });
+  return rows.map((row) => ({
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    description: null,
     active: row.active,
     sortOrder: row.sortOrder,
     parentSlug: row.parent?.slug ?? null,
@@ -284,26 +371,46 @@ export async function loadAdminCategoryListing(
   isDivision: (slug: string) => boolean,
   segmentOf: (division: string, storedSlug: string) => string
 ): Promise<AdminCategoryListing> {
-  const rows = (await db().category.findMany({ select: ROW_SELECT, orderBy: IN_ORDER })).map(toRecord);
+  // Three queries for the whole page: the rows, design counts by category and status, and
+  // custom request counts by division and occasion.
+  const [found, designCounts, requestCounts] = await Promise.all([
+    db().category.findMany({ select: ROW_SELECT, orderBy: IN_ORDER }),
+    db().design.groupBy({
+      by: ["categoryId", "status"],
+      where: { categoryId: { not: null } },
+      _count: { _all: true },
+    }),
+    db().designRequest.groupBy({ by: ["division", "occasion"], _count: { _all: true } }),
+  ]);
+  const rows = found.map(toRecord);
+  const totals = new Map<string, { total: number; published: number }>();
+  for (const group of designCounts) {
+    if (group.categoryId === null) continue;
+    const entry = totals.get(group.categoryId) ?? { total: 0, published: 0 };
+    entry.total += group._count._all;
+    if (group.status === "PUBLISHED") entry.published += group._count._all;
+    totals.set(group.categoryId, entry);
+  }
+  const requestsFor = new Map<string, number>();
+  for (const group of requestCounts) {
+    if (group.occasion === null) continue;
+    requestsFor.set(`${group.division}/${group.occasion}`, group._count._all);
+  }
   const roots = rows.filter((row) => row.parentId === null && isDivision(row.slug));
-  const divisions = await Promise.all(
-    roots.map(async (root) => {
-      const children = rows.filter((row) => row.parentId === root.id);
-      const subcategories = await Promise.all(
-        children.map(async (child) => {
-          const [total, published, requests] = await Promise.all([
-            db().design.count({ where: { categoryId: child.id } }),
-            db().design.count({ where: { categoryId: child.id, status: "PUBLISHED" } }),
-            db().designRequest.count({
-              where: { division: root.slug, occasion: segmentOf(root.slug, child.slug) },
-            }),
-          ]);
-          return { ...child, published, drafts: total - published, requests };
-        })
-      );
-      return { ...root, subcategories };
-    })
-  );
+  const divisions = roots.map((root) => ({
+    ...root,
+    subcategories: rows
+      .filter((row) => row.parentId === root.id)
+      .map((child) => {
+        const counts = totals.get(child.id) ?? { total: 0, published: 0 };
+        return {
+          ...child,
+          published: counts.published,
+          drafts: counts.total - counts.published,
+          requests: requestsFor.get(`${root.slug}/${segmentOf(root.slug, child.slug)}`) ?? 0,
+        };
+      }),
+  }));
   const recentChanges = await db()
     .categoryChange.findMany({
       orderBy: { createdAt: "desc" },

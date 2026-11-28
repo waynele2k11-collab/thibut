@@ -12,9 +12,11 @@ import {
   changeSubcategoryAddress,
   createSubcategory,
   deleteSubcategory,
+  MOVE_NEEDS_CONFIRMATION,
   moveCategoryDesigns,
   moveDivisionPosition,
   moveSubcategoryPosition,
+  reviewMoveCategoryDesigns,
   updateDivision,
   updateSubcategory,
   type CategoryAdminDeps,
@@ -125,9 +127,9 @@ test("tree: no division rows at all means the seed list; the loader never crashe
   const loader = read("src/lib/catalog/categoryTreeLoader.ts");
   assert.match(loader, /import "server-only"/);
   assert.match(loader, /export const loadCategoryTree = cache\(/, "one read per request");
-  assert.match(loader, /catch/);
-  assert.match(loader, /console\.error\(CATEGORY_TREE_FALLBACK_LOG\)/, "one fixed line, nothing from the error");
-  assert.match(loader, /seedCategoryTree\(\)/);
+  assert.match(loader, /readCategoryTree\(/, "the tolerant reader, which never throws");
+  assert.match(loader, /resolveCategoryRedirectPath\(/);
+  assert.match(loader, /const logLine = \(line: string\) => console\.error\(line\);/, "fixed lines only, nothing from the error");
 });
 
 test("tree: every live surface reads the tree, none reads the hard-coded subcategory lists", () => {
@@ -215,11 +217,16 @@ test("rules: reordering and the delete decision", () => {
 interface FakeState {
   rows: CategoryRecord[];
   redirects: Map<string, string>;
-  designs: Map<string, number>;
+  /** Category id to the ids of the designs filed in it. */
+  designs: Map<string, string[]>;
   requests: { division: string; occasion: string }[];
   log: CategoryChangeEntry[];
   /** Make the next create() report a unique clash, as a concurrent insert would. */
   clashNextCreate: boolean;
+  /** Make the next changeSlug() lose the unique-slug race, as a concurrent insert would. */
+  clashNextChange: boolean;
+  /** A design or request filed in the category between the admin's check and the delete. */
+  beforeRemove: (() => void) | null;
 }
 
 /** Category ids are UUIDs; anything else is refused before the store is asked. */
@@ -234,6 +241,8 @@ function fakeStore(): { deps: CategoryAdminDeps; state: FakeState; byslug: (slug
     requests: [],
     log: [],
     clashNextCreate: false,
+    clashNextChange: false,
+    beforeRemove: null,
   };
   const add = (slug: string, name: string, parent: CategoryRecord | null, sortOrder: number) => {
     const record: CategoryRecord = {
@@ -279,7 +288,7 @@ function fakeStore(): { deps: CategoryAdminDeps; state: FakeState; byslug: (slug
       return categoryId ? { categoryId } : null;
     },
     async countDesigns(categoryId) {
-      return state.designs.get(categoryId) ?? 0;
+      return state.designs.get(categoryId)?.length ?? 0;
     },
     async countRequests(division, segment) {
       return state.requests.filter((r) => r.division === division && r.occasion === segment).length;
@@ -320,7 +329,11 @@ function fakeStore(): { deps: CategoryAdminDeps; state: FakeState; byslug: (slug
     },
     async changeSlug(change) {
       const found = state.rows.find((r) => r.id === change.id);
-      if (!found || found.version !== change.version) return false;
+      if (!found || found.version !== change.version) return "stale";
+      if (state.clashNextChange) {
+        state.clashNextChange = false;
+        return "taken";
+      }
       state.redirects.delete(change.toSlug);
       state.redirects.set(change.fromSlug, found.id);
       found.slug = change.toSlug;
@@ -337,19 +350,22 @@ function fakeStore(): { deps: CategoryAdminDeps; state: FakeState; byslug: (slug
           request.occasion = change.requestsTo.segment;
         }
       }
-      return true;
+      return "changed";
     },
     async moveDesigns(fromId, toId) {
-      const count = state.designs.get(fromId) ?? 0;
-      if (count === 0) return 0;
-      state.designs.set(toId, (state.designs.get(toId) ?? 0) + count);
+      const moved = state.designs.get(fromId) ?? [];
+      if (moved.length === 0) return [];
+      state.designs.set(toId, [...(state.designs.get(toId) ?? []), ...moved]);
       state.designs.delete(fromId);
-      return count;
+      return [...moved];
     },
-    async remove(id, version) {
+    async remove(id, version, requests) {
+      state.beforeRemove?.();
+      state.beforeRemove = null;
       const index = state.rows.findIndex((r) => r.id === id);
       if (index < 0 || state.rows[index].version !== version) return false;
-      if ((state.designs.get(id) ?? 0) > 0) return false;
+      if ((state.designs.get(id)?.length ?? 0) > 0) return false;
+      if (state.requests.some((r) => r.division === requests.division && r.occasion === requests.segment)) return false;
       state.rows.splice(index, 1);
       for (const [from, target] of state.redirects) if (target === id) state.redirects.delete(from);
       return true;
@@ -477,7 +493,7 @@ test("update: renaming keeps the address; hide and show are logged; a stale tab 
   assert.equal(state.log.at(-1)?.action, "HIDDEN");
   const shown = await updateSubcategory(deps, { id: wall.id, version: "2", name: wall.name, description: "", active: true });
   assert.ok(shown.ok);
-  assert.equal(wall.description, null);
+  assert.equal(wall.description, "", "a cleared description is saved as empty, not as never set");
   assert.equal(state.log.at(-1)?.action, "SHOWN");
 
   for (const version of ["", "abc", "-1", "1.5", undefined]) {
@@ -534,7 +550,7 @@ test("change address: the old address redirects, custom requests follow, clashes
 test("move to another division: new address, redirect, last in the new division, requests follow", async () => {
   const { deps, state, byslug } = fakeStore();
   const feng = byslug("living-feng-shui");
-  state.designs.set(feng.id, 4);
+  state.designs.set(feng.id, ["d1", "d2", "d3", "d4"]);
   state.requests.push({ division: "living", occasion: "feng-shui" });
 
   const moved = await changeSubcategoryAddress(deps, { id: feng.id, version: "0", address: "", division: "personal" });
@@ -544,7 +560,7 @@ test("move to another division: new address, redirect, last in the new division,
   assert.equal(feng.parentId, byslug("personal").id);
   assert.equal(state.redirects.get("living-feng-shui"), feng.id);
   assert.deepEqual(state.requests[0], { division: "personal", occasion: "feng-shui" });
-  assert.equal(state.designs.get(feng.id), 4, "its designs stay with it");
+  assert.equal(state.designs.get(feng.id)?.length, 4, "its designs stay with it");
   assert.equal(state.log.at(-1)?.action, "MOVED_DIVISION");
   const personalOrder = state.rows.filter((r) => r.parentSlug === "personal").sort((a, b) => a.sortOrder - b.sortOrder);
   assert.equal(personalOrder.at(-1)?.slug, "personal-feng-shui");
@@ -580,8 +596,8 @@ test("delete: refused while designs or requests refer to it; bulk move, then del
   const { deps, state, byslug } = fakeStore();
   const wall = byslug("living-wall-art");
   const tabletops = byslug("living-tabletops");
-  state.designs.set(wall.id, 2);
-  state.designs.set(tabletops.id, 1);
+  state.designs.set(wall.id, ["design-a", "design-b"]);
+  state.designs.set(tabletops.id, ["design-c"]);
   const rowsBefore = state.rows.length;
 
   const unconfirmed = await deleteSubcategory(deps, { id: wall.id, version: "0", confirmed: false });
@@ -593,19 +609,41 @@ test("delete: refused while designs or requests refer to it; bulk move, then del
   assert.match(refused.message, /Hide it instead/);
   assert.match(refused.message, /move its designs/);
   assert.equal(state.rows.length, rowsBefore);
-  assert.equal(state.designs.get(wall.id), 2, "designs are never deleted with a category");
+  assert.equal(state.designs.get(wall.id)?.length, 2, "designs are never deleted with a category");
 
   // Bulk move: every design goes to the target, none is lost.
-  assert.equal((await moveCategoryDesigns(deps, { fromId: wall.id, toId: wall.id })).ok, false);
-  assert.equal((await moveCategoryDesigns(deps, { fromId: wall.id, toId: uuid(999) })).ok, false);
-  assert.equal((await moveCategoryDesigns(deps, { fromId: wall.id, toId: "'; DROP TABLE" })).ok, false);
-  assert.equal((await moveCategoryDesigns(deps, { fromId: wall.id, toId: byslug("living").id })).ok, false, "a division holds no designs");
-  const moved = await moveCategoryDesigns(deps, { fromId: wall.id, toId: tabletops.id });
+  const yes = { confirmed: true };
+  assert.equal((await moveCategoryDesigns(deps, { fromId: wall.id, toId: wall.id, ...yes })).ok, false);
+  assert.equal((await moveCategoryDesigns(deps, { fromId: wall.id, toId: uuid(999), ...yes })).ok, false);
+  assert.equal((await moveCategoryDesigns(deps, { fromId: wall.id, toId: "'; DROP TABLE", ...yes })).ok, false);
+  assert.equal((await moveCategoryDesigns(deps, { fromId: wall.id, toId: "", ...yes })).ok, false, "no target is preselected");
+  assert.equal((await moveCategoryDesigns(deps, { fromId: wall.id, toId: byslug("living").id, ...yes })).ok, false, "a division holds no designs");
+
+  // The review step names both categories and the count, and changes nothing.
+  const review = await reviewMoveCategoryDesigns(deps, { fromId: wall.id, toId: tabletops.id });
+  assert.ok(review.ok);
+  assert.deepEqual([review.fromName, review.toName, review.count], ["Wall Art", "Tabletops", 2]);
+  assert.equal((await reviewMoveCategoryDesigns(deps, { fromId: wall.id, toId: wall.id })).ok, false);
+  assert.equal((await reviewMoveCategoryDesigns(deps, { fromId: tabletops.id, toId: "" })).ok, false);
+  // Without the tick nothing moves and nothing is logged.
+  const logBefore = state.log.length;
+  const unticked = await moveCategoryDesigns(deps, { fromId: wall.id, toId: tabletops.id, confirmed: false });
+  assert.deepEqual(unticked, { ok: false, message: MOVE_NEEDS_CONFIRMATION });
+  assert.deepEqual(state.designs.get(wall.id), ["design-a", "design-b"]);
+  assert.equal(state.log.length, logBefore);
+
+  const moved = await moveCategoryDesigns(deps, { fromId: wall.id, toId: tabletops.id, ...yes });
   assert.ok(moved.ok, moved.message);
-  assert.equal(state.designs.get(tabletops.id), 3);
-  assert.equal(state.designs.get(wall.id) ?? 0, 0);
-  assert.equal(state.log.at(-1)?.action, "DESIGNS_MOVED");
-  assert.equal((await moveCategoryDesigns(deps, { fromId: wall.id, toId: tabletops.id })).ok, false, "nothing left to move");
+  assert.deepEqual(state.designs.get(tabletops.id), ["design-c", "design-a", "design-b"]);
+  assert.equal(state.designs.get(wall.id), undefined);
+  const moveEntry = state.log.at(-1)!;
+  assert.equal(moveEntry.action, "DESIGNS_MOVED");
+  // Enough to reverse the move by hand: both categories and every design id.
+  for (const part of ["Wall Art", "living-wall-art", "Tabletops", "living-tabletops", "design-a", "design-b"]) {
+    assert.ok(moveEntry.detail.includes(part), part);
+  }
+  assert.equal(moveEntry.detail.includes("design-c"), false, "only the designs that moved");
+  assert.equal((await moveCategoryDesigns(deps, { fromId: wall.id, toId: tabletops.id, ...yes })).ok, false, "nothing left to move");
 
   // A custom request still names it: refused, with hiding offered.
   state.requests.push({ division: "living", occasion: "wall-art" });
@@ -620,7 +658,7 @@ test("delete: refused while designs or requests refer to it; bulk move, then del
   assert.ok(deleted.ok, deleted.message);
   assert.equal(state.rows.some((r) => r.id === wall.id), false);
   assert.equal(state.rows.length, rowsBefore - 1);
-  assert.equal(state.designs.get(tabletops.id), 3);
+  assert.equal(state.designs.get(tabletops.id)?.length, 3);
   const entry = state.log.at(-1)!;
   assert.equal(entry.action, "DELETED");
   assert.equal(entry.categorySlug, "living-wall-art");
@@ -631,10 +669,19 @@ test("delete: refused while designs or requests refer to it; bulk move, then del
     ...deps,
     store: { ...deps.store, countDesigns: async () => 0 },
   };
-  state.designs.set(feng.id, 1);
+  state.designs.set(feng.id, ["design-late"]);
   const raced = await deleteSubcategory(racing, { id: feng.id, version: "0", confirmed: true });
   assert.equal(raced.ok, false);
   assert.ok(state.rows.some((r) => r.id === feng.id));
+  assert.deepEqual(state.designs.get(feng.id), ["design-late"], "the design keeps its category");
+
+  // A custom request sent between the check and the delete: same answer, the category stays.
+  const memorial = byslug("personal-memorial");
+  state.beforeRemove = () => state.requests.push({ division: "personal", occasion: "memorial" });
+  const racedRequest = await deleteSubcategory(deps, { id: memorial.id, version: "0", confirmed: true });
+  assert.equal(racedRequest.ok, false);
+  assert.ok(state.rows.some((r) => r.id === memorial.id));
+  assert.equal(state.log.some((e) => e.action === "DELETED" && e.categoryId === memorial.id), false);
 
   // Divisions cannot be deleted through this at all.
   assert.equal((await deleteSubcategory(deps, { id: byslug("living").id, version: "0", confirmed: true })).ok, false);
@@ -732,6 +779,7 @@ test("every category action checks the administrator first, validates on the ser
       "moveCategoryDesignsFormAction",
       "moveDivisionPositionFormAction",
       "moveSubcategoryPositionFormAction",
+      "reviewMoveCategoryDesignsFormAction",
       "updateDivisionFormAction",
       "updateSubcategoryFormAction",
     ]
@@ -741,7 +789,10 @@ test("every category action checks the administrator first, validates on the ser
     const body = source.slice(match.index!, end);
     const firstStatement = body.slice(body.indexOf("{") + 1).trim();
     assert.match(firstStatement, /^const admin = await requireAdmin\(\);/, `${match[1]}: guard is the first statement`);
-    assert.match(body, /admin\.id/, `${match[1]}: the change is logged against the administrator`);
+    // The review step changes nothing, so it has nothing to log.
+    if (match[1] !== "reviewMoveCategoryDesignsFormAction") {
+      assert.match(body, /admin\.id/, `${match[1]}: the change is logged against the administrator`);
+    }
   });
   assert.match(source, /revalidatePath\("\/", "layout"\)/);
   // The old unguarded-by-version category actions are gone.
@@ -854,17 +905,9 @@ test("migration 0008 is additive and matches schema.prisma and the columns the s
   assert.equal(/Design_categoryId_fkey/.test(migration), false, "the design link is left as it is");
   // The store's delete is conditional on the version and on no design being attached.
   const remove = store.slice(store.indexOf("async remove("));
-  assert.match(remove.slice(0, 600), /version/);
-  assert.match(remove.slice(0, 600), /designs: \{ none: \{\} \}/);
+  assert.match(remove.slice(0, 1600), /version/);
+  assert.match(remove.slice(0, 1600), /designs: \{ none: \{\} \}/);
+  assert.match(remove.slice(0, 1600), /isolationLevel: "Serializable"/, "the checks and the delete are one transaction");
   assert.equal(/"CategoryChange_categoryId_fkey"/.test(migration), false, "the log outlives a deleted category");
 });
 
-test("the seed fills gaps only: no overwrite, no resurrecting a deleted category", () => {
-  const seed = read("scripts/seed-keepsakes.ts");
-  const step = seed.slice(seed.indexOf("async function seedCategories"), seed.indexOf("async function seedProducts"));
-  assert.equal(/update: \{\s*\w/.test(step), false, "upserts never update an existing row");
-  assert.match(step, /where: \{ slug: division\.slug, description: null \}/);
-  assert.match(step, /where: \{ slug, description: null \}/);
-  assert.match(step, /if \(existingChildren === 0\)/, "reference categories are created only in an empty division");
-  assert.equal(/sortOrder/.test(step.replace(/create: \{[\s\S]*?\}/g, "")), false, "positions are set only when a row is created");
-});

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import CustomRequestForm from "@/components/custom/CustomRequestForm";
+import { occasionIndex, occasionsStamp } from "@/lib/catalog/categoryTree";
 import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { FORM_NO_DEPOSIT_NOTE, formPaymentSentences, formTermsEnding } from "@/lib/custom-orders/customer-text";
 import {
@@ -80,6 +81,7 @@ export default async function CustomRequestPage({
 
         <CustomRequestForm
           action={submitCustomRequestAction}
+          occasionsStamp={occasionsStamp(occasionIndex(tree))}
           divisions={tree.divisions.map((division) => ({
             slug: division.slug,
             name: division.name,

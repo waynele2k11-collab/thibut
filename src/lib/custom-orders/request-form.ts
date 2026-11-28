@@ -7,7 +7,7 @@
  * never silently cut.
  */
 import { z } from "zod";
-import { SEED_OCCASION_INDEX, type OccasionIndex } from "../catalog/categoryTree";
+import { SEED_OCCASION_INDEX, occasionsStamp, type OccasionIndex } from "../catalog/categoryTree";
 import { isDivisionSlug, type DivisionSlug } from "../catalog/divisions";
 import { hiddenCharCount, normalizeText } from "../keepsake-editor/scene";
 import { MAX_REFERENCES_LIMIT } from "./settings";
@@ -71,6 +71,8 @@ const ticketList = (max: number, label: string) =>
 const rawSchema = z.strictObject({
   division: z.string().refine(isDivisionSlug, "Choose what the piece is for."),
   occasion: z.string().max(80),
+  // The fingerprint of the occasions the form was drawn with (see `occasionsStamp`).
+  occasionsStamp: z.string().max(16).optional(),
   sizeChoice: z.string().max(80),
   otherWidth: z.string().max(12),
   otherHeight: z.string().max(12),
@@ -151,6 +153,9 @@ export interface CustomRequestInput {
 
 export type FieldErrors = Partial<Record<string, string>>;
 
+export const OCCASIONS_CHANGED_MESSAGE =
+  "The list of occasions changed while this form was open. Reload the page and choose the occasion again.";
+
 export type ParsedCustomRequest =
   | { ok: true; input: CustomRequestInput }
   | { ok: false; fieldErrors: FieldErrors };
@@ -188,7 +193,14 @@ export function parseCustomRequestForm(
   let occasion: string | null = null;
   if (data.occasion !== OTHER_OCCASION) {
     if (offered && offered.includes(data.occasion)) occasion = data.occasion;
-    else fieldErrors.occasion = "Choose an occasion.";
+    else {
+      // The form was open while the categories were changed in admin: say so plainly.
+      const drawnWith = data.occasionsStamp ?? "";
+      fieldErrors.occasion =
+        drawnWith !== "" && drawnWith !== occasionsStamp(occasions)
+          ? OCCASIONS_CHANGED_MESSAGE
+          : "Choose an occasion.";
+    }
   }
 
   let size: RequestedSize | null = null;
@@ -281,6 +293,7 @@ export function readCustomRequestFormData(formData: FormData): RawCustomRequestF
   return {
     division: text(formData, "division"),
     occasion: text(formData, "occasion"),
+    occasionsStamp: text(formData, "occasionsStamp").slice(0, 16),
     sizeChoice: text(formData, "sizeChoice"),
     otherWidth: text(formData, "otherWidth"),
     otherHeight: text(formData, "otherHeight"),

@@ -14,6 +14,45 @@ export const CATEGORY_SEGMENT_FALLBACK = "category";
 export const CATEGORY_SLUG_ATTEMPTS = 50;
 
 const SEGMENT_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * Words a category address may not be. A category only ever lives at
+ * `/<division>/<segment>`, so none of these could shadow a real page; they are kept out so an
+ * address never reads like one ("/living/living", "/personal/cart", "/business/api").
+ */
+export const RESERVED_SEGMENTS: readonly string[] = [
+  ...DIVISION_SLUGS,
+  "about",
+  "adm",
+  "admin",
+  "api",
+  "artists",
+  "auth",
+  "business-partners",
+  "cart",
+  "catalog-image",
+  "checkout",
+  "create",
+  "cultural-guide",
+  "custom",
+  "design",
+  "gallery",
+  "how-it-works",
+  "legal",
+  "licensing",
+  "orders",
+  "r",
+  "robots",
+  "sitemap",
+  "studio",
+  "support",
+  "terms",
+  "verse-library",
+];
+
+export function isReservedSegment(segment: string): boolean {
+  return RESERVED_SEGMENTS.includes(segment);
+}
 // Control characters, zero-width characters, soft hyphen, bidi controls, BOM.
 const HIDDEN_CHARACTERS = /[\u0000-\u001F\u007F-\u009F­​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
 
@@ -52,7 +91,9 @@ export function checkCategoryDescription(raw: unknown): Checked<string | null> {
  */
 function plainSegment(text: unknown): string {
   return (typeof text === "string" ? text : "")
-    .normalize("NFD")
+    // NFKD also unfolds full-width letters and ligatures ("Ａ" to "A", "ﬁ" to "fi") before
+    // the marks are dropped, so they are kept instead of being cut out of the address.
+    .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[đĐ]/g, "d")
     .toLowerCase()
@@ -79,9 +120,12 @@ export function checkTypedSegment(raw: unknown): Checked<string | null> {
   if (segment.length === 0 || !SEGMENT_PATTERN.test(segment)) {
     return { ok: false, message: "Use letters a to z, digits and dashes in the address." };
   }
-  // A segment that is itself a division name would read as "/living/living".
+  // A segment that is itself a collection name would read as "/living/living".
   if (isDivisionSlug(segment)) {
-    return { ok: false, message: "That address is the name of a division. Choose another." };
+    return { ok: false, message: "That address is the name of a collection. Choose another." };
+  }
+  if (isReservedSegment(segment)) {
+    return { ok: false, message: "That address is the name of another page of the shop. Choose another." };
   }
   return { ok: true, value: segment };
 }
@@ -105,13 +149,18 @@ export function categorySegmentCandidate(base: string, attempt: number): string 
   return `${base.slice(0, CATEGORY_SEGMENT_MAX - suffix.length).replace(/-+$/g, "")}${suffix}`;
 }
 
-/** The first free segment for `base`, or null when every numbered name is taken. */
+/**
+ * The first free segment for `base`, or null when every numbered name is taken. A reserved
+ * word (a collection name, another page's name) is never handed out: "Living" in Personal
+ * becomes "living-2".
+ */
 export async function firstFreeSegment(
   base: string,
   isTaken: (segment: string) => Promise<boolean>
 ): Promise<string | null> {
   for (let attempt = 0; attempt < CATEGORY_SLUG_ATTEMPTS; attempt += 1) {
     const candidate = categorySegmentCandidate(base, attempt);
+    if (isReservedSegment(candidate)) continue;
     if (!(await isTaken(candidate))) return candidate;
   }
   return null;

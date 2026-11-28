@@ -14,6 +14,8 @@ import {
   parseCustomRequestForm,
   readCustomRequestFormData,
 } from "@/lib/custom-orders/request-form";
+import { occasionIndex } from "@/lib/catalog/categoryTree";
+import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { FORM_REFUSED_FOR_NOW, FORM_TOO_MANY_TRIES } from "@/lib/custom-orders/customer-text";
 import { clientHashFor, receiptKey, submitRequestDeps } from "@/lib/custom-orders/runtime";
 import { submitCustomRequest } from "@/lib/custom-orders/submit-request";
@@ -66,7 +68,12 @@ export async function submitCustomRequestAction(
   }
 
   const raw = readCustomRequestFormData(formData);
-  const parsed = parseCustomRequestForm(raw);
+  // The occasions are the visible categories as they are in admin right now (the same tree
+  // the form page drew). A category added in admin is accepted; a hidden or deleted one is
+  // refused, whatever the browser sent. The built-in list is used only when the tree
+  // cannot be read at all (the loader falls back and logs one line).
+  const occasions = occasionIndex(await loadCategoryTree());
+  const parsed = parseCustomRequestForm(raw, occasions);
   if (!parsed.ok) {
     return refuse("Please check the marked fields.", parsed.fieldErrors);
   }

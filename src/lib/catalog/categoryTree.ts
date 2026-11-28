@@ -64,6 +64,16 @@ function seedSubcategoryText(division: string, segment: string): string | null {
   return seed ? seed.inputs : null;
 }
 
+/**
+ * The reference text for an address, for the admin form: a row whose description was never
+ * set shows this in the shop, so the form shows it too and saving keeps it.
+ */
+export function referenceDescription(division: string, segment: string | null): string | null {
+  return segment === null
+    ? (seedDivisionText(division)?.tagline ?? null)
+    : seedSubcategoryText(division, segment);
+}
+
 /** The reference list as a tree: the starting content, and the fallback. */
 export function seedCategoryTree(): CategoryTree {
   return {
@@ -94,10 +104,21 @@ function clean(text: string | null): string | null {
 }
 
 /**
+ * The text to show for a row's description. `null` means nobody has set one yet (a row from
+ * before category management, or the column is not there yet): the reference list's text
+ * for the same address is shown. An empty string is a saved choice, "no description", and
+ * is never filled in again.
+ */
+function shownDescription(stored: string | null, reference: string | null): string | null {
+  return stored === null ? reference : clean(stored);
+}
+
+/**
  * Builds the visible tree from Category rows. Hidden divisions and hidden subcategories are
- * left out. A row with no description of its own shows the reference list's text for the
- * same address, so nothing changes on screen until an administrator edits it. When the rows
- * hold none of the three divisions, the reference list is returned instead.
+ * left out. A row whose description was never set (null) shows the reference list's text for
+ * the same address, so nothing changes on screen until an administrator edits it; a
+ * description an administrator emptied stays empty. When the rows hold none of the three
+ * divisions, the reference list is returned instead.
  */
 export function buildCategoryTree(rows: readonly CategoryTreeRow[]): CategoryTree {
   const roots = rows.filter((row) => row.parentSlug === null && isDivisionSlug(row.slug));
@@ -127,7 +148,7 @@ export function buildCategoryTree(rows: readonly CategoryTreeRow[]): CategoryTre
             slug: segment,
             fullSlug: row.slug,
             name: row.name,
-            description: clean(row.description) ?? seedSubcategoryText(slug, segment),
+            description: shownDescription(row.description, seedSubcategoryText(slug, segment)),
           };
         })
         .filter((sub) => sub.slug.length > 0);
@@ -135,7 +156,7 @@ export function buildCategoryTree(rows: readonly CategoryTreeRow[]): CategoryTre
         id: root.id,
         slug,
         name: root.name,
-        description: clean(root.description) ?? seed?.tagline ?? null,
+        description: shownDescription(root.description, seed?.tagline ?? null),
         subcategories: children,
       };
     });
@@ -163,6 +184,26 @@ export function occasionIndex(tree: CategoryTree): OccasionIndex {
     index[division.slug] = division.subcategories.map((sub) => sub.slug);
   }
   return index;
+}
+
+/**
+ * A short fingerprint of the occasions a form was drawn with. The public request form posts
+ * it back; when the occasion it names is no longer offered and the fingerprint differs from
+ * the current one, the customer is told the list changed instead of "Choose an occasion."
+ * Not a secret and not a security check: the occasion is still validated on its own.
+ */
+export function occasionsStamp(index: OccasionIndex): string {
+  const text = Object.keys(index)
+    .sort()
+    .map((division) => `${division}:${index[division].join(",")}`)
+    .join("|");
+  // FNV-1a, 32 bit.
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
 /** The reference list's occasions, used when no live tree is supplied. */

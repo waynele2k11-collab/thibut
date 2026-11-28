@@ -2,6 +2,7 @@ import prisma from "@/lib/prisma";
 import { formatMinor } from "@/lib/money";
 import { resolveSideSurchargeMinor } from "@/lib/pricing/quote";
 import { type DivisionSlug, isDivisionSlug } from "./divisions";
+import { LISTED_CATEGORY_WHERE, categoryIsListed } from "./listedDesigns";
 
 /**
  * Read model for the made-to-order storefront (BRD v1.0 Milestone 1).
@@ -140,13 +141,21 @@ export async function getCatalogDivision(
   divisionSlug: string
 ): Promise<CatalogDivision | null> {
   if (!isDivisionSlug(divisionSlug)) return null;
+  // Named columns only, all of them older than category management (migration 0008), so
+  // this page does not depend on whether that migration has been applied yet.
   const root = await prisma.category.findUnique({
     where: { slug: divisionSlug },
-    include: {
+    select: {
+      name: true,
+      active: true,
+      parentId: true,
       children: {
         where: { active: true },
         orderBy: { sortOrder: "asc" },
-        include: {
+        select: {
+          id: true,
+          slug: true,
+          name: true,
           _count: { select: { designs: { where: PUBLIC_DESIGN_WHERE } } },
         },
       },
@@ -173,9 +182,10 @@ export async function listDivisionDesigns(
   const rows = await prisma.design.findMany({
     where: {
       ...PUBLIC_DESIGN_WHERE,
+      // Listed only while both the category and its collection are shown.
       category: {
         active: true,
-        parent: { slug: divisionSlug },
+        parent: { slug: divisionSlug, active: true },
         ...(categorySubSlug ? { slug: `${divisionSlug}-${categorySubSlug}` } : {}),
       },
     },
@@ -187,7 +197,8 @@ export async function listDivisionDesigns(
 
 export async function listFeaturedDesigns(limit = 6): Promise<CatalogDesignSummary[]> {
   const rows = await prisma.design.findMany({
-    where: PUBLIC_DESIGN_WHERE,
+    // A design in a hidden category or collection is not featured (see listedDesigns.ts).
+    where: { ...PUBLIC_DESIGN_WHERE, ...LISTED_CATEGORY_WHERE },
     orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
     take: limit,
     include: DESIGN_SUMMARY_INCLUDE,
@@ -201,7 +212,15 @@ export async function getCatalogDesign(
   const row = await prisma.design.findFirst({
     where: { slug, ...PUBLIC_DESIGN_WHERE },
     include: {
-      category: { include: { parent: true } },
+      // Named columns only (all older than migration 0008).
+      category: {
+        select: {
+          slug: true,
+          name: true,
+          active: true,
+          parent: { select: { slug: true, name: true, active: true } },
+        },
+      },
       products: {
         where: { active: true },
         include: {
@@ -254,7 +273,11 @@ export async function getCatalogDesign(
     });
   }
 
-  const parent = row.category?.parent ?? null;
+  // The design's own page stays open while its category or collection is hidden, and it can
+  // still be bought. It then names no category and its back link goes to the home page, so
+  // nothing on the page leads to an address that is "not found".
+  const listed = categoryIsListed(row.category);
+  const parent = listed ? (row.category?.parent ?? null) : null;
   const division =
     parent && isDivisionSlug(parent.slug)
       ? { slug: parent.slug, name: parent.name }
@@ -269,11 +292,11 @@ export async function getCatalogDesign(
     imageUrl: row.catalogImageUrls[0],
     imageUrls: row.catalogImageUrls,
     imageKind: toImageKind(row.imageKind),
-    categoryName: row.category?.name ?? null,
+    categoryName: listed ? (row.category?.name ?? null) : null,
     fromLabel: firstActive?.sizes[0]?.singleLabel ?? null,
     division,
     category:
-      row.category && division
+      listed && row.category && division
         ? { slug: subSlug(division.slug, row.category.slug), name: row.category.name }
         : null,
     products,

@@ -93,6 +93,9 @@ export default async function Home() {
           </div>
         </section>
 
+        {/* With every collection hidden in admin, the heading and its empty grid are left
+            out and the rest of the page (hero, featured designs, how it works) stands alone. */}
+        {divisions.length > 0 && (
         <section
           aria-labelledby="home-divisions"
           className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop pt-14 md:pt-section-gap"
@@ -132,6 +135,7 @@ export default async function Home() {
             ))}
           </div>
         </section>
+        )}
 
         {featured.length > 0 && (
           <section

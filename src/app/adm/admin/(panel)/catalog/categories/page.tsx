@@ -6,6 +6,7 @@ import {
   moveCategoryDesignsFormAction,
   moveDivisionPositionFormAction,
   moveSubcategoryPositionFormAction,
+  reviewMoveCategoryDesignsFormAction,
   updateDivisionFormAction,
   updateSubcategoryFormAction,
 } from "@/app/actions/category-admin";
@@ -22,7 +23,7 @@ import {
   CATEGORY_NAME_MIN,
   CATEGORY_SEGMENT_MAX,
 } from "@/lib/catalog/categoryRules";
-import { subcategorySegment } from "@/lib/catalog/categoryTree";
+import { referenceDescription, subcategorySegment } from "@/lib/catalog/categoryTree";
 import { isDivisionSlug } from "@/lib/catalog/divisions";
 import { requireAdmin } from "@/utils/admin/auth";
 import { CatalogTabs } from "../CatalogTabs";
@@ -44,10 +45,10 @@ function when(date: Date): string {
 export default async function AdminCatalogCategoriesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ notice?: string; error?: string }>;
+  searchParams: Promise<{ notice?: string; error?: string; moveFrom?: string; moveTo?: string }>;
 }) {
   await requireAdmin();
-  const { notice, error } = await searchParams;
+  const { notice, error, moveFrom, moveTo } = await searchParams;
 
   const { divisions, recentChanges } = await loadAdminCategoryListing(
     isDivisionSlug,
@@ -56,9 +57,19 @@ export default async function AdminCatalogCategoriesPage({
   const allSubcategories = divisions.flatMap((division) =>
     division.subcategories.map((sub) => ({
       id: sub.id,
-      label: `${division.name} › ${sub.name}${sub.active ? "" : " (hidden)"}`,
+      name: sub.name,
+      designs: sub.published + sub.drafts,
+      label: `${division.name} › ${sub.name}${sub.active && division.active ? "" : " (hidden)"}`,
     }))
   );
+  // Step two of "Move designs": both categories are looked up again here by id, so the
+  // names and the count shown are the current ones, whatever the address says.
+  const moveSource = moveFrom ? allSubcategories.find((sub) => sub.id === moveFrom) : undefined;
+  const moveTarget = moveTo ? allSubcategories.find((sub) => sub.id === moveTo) : undefined;
+  const pendingMove =
+    moveSource && moveTarget && moveSource.id !== moveTarget.id && moveSource.designs > 0
+      ? { from: moveSource, to: moveTarget }
+      : null;
 
   return (
     <div className="space-y-6">
@@ -68,8 +79,13 @@ export default async function AdminCatalogCategoriesPage({
         </h1>
         <p className={HINT}>
           What you change here shows in the shop menu, the collection pages, the custom
-          request form and the Studio&apos;s &ldquo;Save as sample&rdquo; at once. A hidden
-          category is not listed anywhere; its designs keep their own pages.
+          request form and the Studio&apos;s &ldquo;Save as sample&rdquo; at once.
+        </p>
+        <p className={`${HINT} mt-2`}>
+          Hiding a category removes it from listings. Its designs keep their own pages. The
+          same goes for a collection: its menu item, its pages and its designs in the
+          listings are off, while each design can still be opened and bought from its own
+          address.
         </p>
         <p className={`${HINT} mt-2`}>
           The shop has three collections. You can rename, describe, reorder and hide them,
@@ -79,6 +95,41 @@ export default async function AdminCatalogCategoriesPage({
       </div>
       <CatalogTabs current={adminPath("/catalog/categories")} />
       <AdminNotice notice={notice} error={error} />
+
+      {pendingMove && (
+        <section
+          id="confirm-move"
+          aria-labelledby="confirm-move-title"
+          className="bg-surface-container-lowest border-2 border-error rounded-lg p-6"
+        >
+          <h2 id="confirm-move-title" className="font-headline-sm text-headline-sm text-on-background mb-3">
+            Move {pendingMove.from.designs} design{pendingMove.from.designs === 1 ? "" : "s"}?
+          </h2>
+          <p className={HINT}>
+            From <span className="text-on-surface">{pendingMove.from.label}</span> to{" "}
+            <span className="text-on-surface">{pendingMove.to.label}</span>. Drafts move too.
+            There is no undo button: the change record at the bottom of this page lists the
+            designs that moved, so they can be moved back by hand.
+          </p>
+          <form action={moveCategoryDesignsFormAction} className="mt-4 space-y-3">
+            <input type="hidden" name="categoryId" value={pendingMove.from.id} />
+            <input type="hidden" name="targetId" value={pendingMove.to.id} />
+            <label className={CHECK_LABEL}>
+              <input type="checkbox" name="confirm" className="w-5 h-5 accent-black" required />
+              Yes, move {pendingMove.from.designs} design{pendingMove.from.designs === 1 ? "" : "s"} from{" "}
+              {pendingMove.from.name} to {pendingMove.to.name}
+            </label>
+            <div className="flex flex-wrap gap-3">
+              <button type="submit" className={DANGER_BUTTON}>
+                Move designs
+              </button>
+              <a href={adminPath("/catalog/categories")} className={SMALL_BUTTON}>
+                Cancel
+              </a>
+            </div>
+          </form>
+        </section>
+      )}
 
       {divisions.length === 0 && (
         <p role="alert" className={HINT}>
@@ -234,7 +285,9 @@ export default async function AdminCatalogCategoriesPage({
               <input
                 id={`division-description-${division.id}`}
                 name="description"
-                defaultValue={division.description ?? ""}
+                // A tagline nobody has set yet shows the built-in one in the shop; show it
+                // here too, so saving a rename keeps it. Empty it to show none.
+                defaultValue={division.description ?? referenceDescription(division.slug, null) ?? ""}
                 maxLength={CATEGORY_DESCRIPTION_MAX}
                 className={ADMIN_FIELD}
               />
@@ -326,7 +379,8 @@ export default async function AdminCatalogCategoriesPage({
                       <input
                         id={`description-${category.id}`}
                         name="description"
-                        defaultValue={category.description ?? ""}
+                        // Same rule as the tagline above: never-set shows the built-in text.
+                        defaultValue={category.description ?? referenceDescription(division.slug, segment) ?? ""}
                         maxLength={CATEGORY_DESCRIPTION_MAX}
                         className={ADMIN_FIELD}
                       />
@@ -409,7 +463,7 @@ export default async function AdminCatalogCategoriesPage({
 
                       {total > 0 && (
                         <form
-                          action={moveCategoryDesignsFormAction}
+                          action={reviewMoveCategoryDesignsFormAction}
                           className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end"
                         >
                           <input type="hidden" name="categoryId" value={category.id} />
@@ -417,7 +471,17 @@ export default async function AdminCatalogCategoriesPage({
                             <label htmlFor={`designs-${category.id}`} className={ADMIN_LABEL}>
                               Move its {total} design{total === 1 ? "" : "s"} to
                             </label>
-                            <select id={`designs-${category.id}`} name="targetId" className={ADMIN_FIELD} required>
+                            <select
+                              id={`designs-${category.id}`}
+                              name="targetId"
+                              className={ADMIN_FIELD}
+                              defaultValue=""
+                              aria-describedby={`designs-hint-${category.id}`}
+                              required
+                            >
+                              <option value="" disabled>
+                                Choose a category…
+                              </option>
                               {allSubcategories
                                 .filter((option) => option.id !== category.id)
                                 .map((option) => (
@@ -426,9 +490,13 @@ export default async function AdminCatalogCategoriesPage({
                                   </option>
                                 ))}
                             </select>
+                            <p id={`designs-hint-${category.id}`} className={`${HINT} mt-1`}>
+                              Nothing moves yet: the next step shows both names and the count
+                              and asks you to confirm.
+                            </p>
                           </div>
                           <button type="submit" className={SMALL_BUTTON}>
-                            Move designs
+                            Review move
                           </button>
                         </form>
                       )}

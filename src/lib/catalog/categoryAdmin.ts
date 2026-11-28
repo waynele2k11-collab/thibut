@@ -80,7 +80,8 @@ export interface CategoryAdminStore {
    * Gives the category a new stored slug (and parent, when it changes division) in one
    * transaction: the old slug becomes a redirect to it, a redirect that used the new slug is
    * removed, and custom requests that named the old address are pointed at the new one.
-   * False when the version moved on.
+   * "stale" when the version moved on; "taken" when another category took the new address
+   * in the same moment.
    */
   changeSlug(change: {
     id: string;
@@ -91,10 +92,15 @@ export interface CategoryAdminStore {
     newSortOrder: number | null;
     requestsFrom: { division: string; segment: string };
     requestsTo: { division: string; segment: string };
-  }): Promise<boolean>;
-  moveDesigns(fromId: string, toId: string): Promise<number>;
-  /** Deletes only if the version matches and no design is attached. False otherwise. */
-  remove(id: string, version: number): Promise<boolean>;
+  }): Promise<"changed" | "stale" | "taken">;
+  /** Moves every design of one category to another in one step. Returns the moved design ids. */
+  moveDesigns(fromId: string, toId: string): Promise<string[]>;
+  /**
+   * Checks and deletes in one transaction: the row must still have this version, no design
+   * may be attached and no custom request may name `requests`. A design or request that
+   * arrives in the same instant makes this return false instead of losing its category.
+   */
+  remove(id: string, version: number, requests: { division: string; segment: string }): Promise<boolean>;
   log(entry: CategoryChangeEntry): Promise<void>;
 }
 
@@ -106,6 +112,8 @@ export interface CategoryAdminDeps {
 export type CategoryAdminResult = { ok: true; message: string } | { ok: false; message: string };
 
 const STALE = "This category was changed in another tab. Reload the page and try again.";
+const ADDRESS_JUST_TAKEN = "That address was just taken by another category. Type a different one.";
+export const MOVE_NEEDS_CONFIRMATION = "Tick the box to confirm before moving the designs.";
 const NOT_FOUND = "Category not found.";
 
 function fail(message: string): CategoryAdminResult {
@@ -217,7 +225,8 @@ export async function createSubcategory(
   const created = await deps.store.create({
     slug: storedCategorySlug(division.value, segment),
     name: name.value,
-    description: description.value,
+    // "" is "no description, on purpose": the reference text is never filled in again.
+    description: description.value ?? "",
     active: input.active,
     sortOrder: atStart ? -1 : siblings.length,
     parentId: root.id,
@@ -254,7 +263,8 @@ export async function updateSubcategory(
   // Renaming never changes the address: links and stored references keep working.
   const changed = await deps.store.update(row.id, version, {
     name: name.value,
-    description: description.value,
+    // "" is "no description, on purpose": the reference text is never filled in again.
+    description: description.value ?? "",
     active: input.active,
   });
   if (!changed) return fail(STALE);
@@ -269,7 +279,7 @@ export async function updateSubcategory(
   });
   return done(
     row.active && !input.active
-      ? `${name.value} is now hidden from the shop, the forms and the Studio. Its designs keep their own pages.`
+      ? `${name.value} is now hidden from the shop's listings, the forms and the Studio. Its designs keep their own pages and can still be bought from them.`
       : `${name.value} saved.`
   );
 }
@@ -347,7 +357,8 @@ export async function changeSubcategoryAddress(
     requestsFrom: { division: fromDivision, segment: fromSegment },
     requestsTo: { division: toDivision, segment: toSegment },
   });
-  if (!changed) return fail(STALE);
+  if (changed === "taken") return fail(ADDRESS_JUST_TAKEN);
+  if (changed !== "changed") return fail(STALE);
   if (moving && row.parentId) {
     // Close the gap the moved category left behind.
     const left = await deps.store.listChildren(row.parentId);
@@ -392,28 +403,62 @@ export async function moveSubcategoryPosition(
   return done(`${row.name} moved ${direction.value}.`);
 }
 
-/** Moves every design of one subcategory to another, so the first can then be deleted. */
-export async function moveCategoryDesigns(
+/**
+ * Step one of "Move designs": checks the two categories and counts the designs, changing
+ * nothing. The admin page then shows both names and the count and asks for a tick.
+ */
+export async function reviewMoveCategoryDesigns(
   deps: CategoryAdminDeps,
   input: { fromId: unknown; toId: unknown }
+): Promise<
+  | { ok: true; fromId: string; toId: string; fromName: string; toName: string; count: number }
+  | { ok: false; message: string }
+> {
+  const from = await loadSubcategory(deps, input.fromId);
+  if (!from.ok) return { ok: false, message: from.message };
+  const to = await loadSubcategory(deps, input.toId);
+  if (!to.ok) return { ok: false, message: "Choose the category to move the designs to." };
+  if (from.row.id === to.row.id) return { ok: false, message: "Choose a different category to move the designs to." };
+  const count = await deps.store.countDesigns(from.row.id);
+  if (count === 0) return { ok: false, message: `${from.row.name} has no designs to move.` };
+  return {
+    ok: true,
+    fromId: from.row.id,
+    toId: to.row.id,
+    fromName: from.row.name,
+    toName: to.row.name,
+    count,
+  };
+}
+
+/**
+ * Moves every design of one subcategory to another, so the first can then be deleted.
+ * Needs the confirmation tick. The change record lists the moved design ids, so the move
+ * can be reversed by hand.
+ */
+export async function moveCategoryDesigns(
+  deps: CategoryAdminDeps,
+  input: { fromId: unknown; toId: unknown; confirmed: boolean }
 ): Promise<CategoryAdminResult> {
   const from = await loadSubcategory(deps, input.fromId);
   if (!from.ok) return fail(from.message);
   const to = await loadSubcategory(deps, input.toId);
   if (!to.ok) return fail("Choose the category to move the designs to.");
   if (from.row.id === to.row.id) return fail("Choose a different category to move the designs to.");
-  const moved = await deps.store.moveDesigns(from.row.id, to.row.id);
+  if (!input.confirmed) return fail(MOVE_NEEDS_CONFIRMATION);
+  const movedIds = await deps.store.moveDesigns(from.row.id, to.row.id);
+  const moved = movedIds.length;
   if (moved === 0) return fail(`${from.row.name} has no designs to move.`);
   await log(deps, {
     categoryId: from.row.id,
     categorySlug: from.row.slug,
     action: "DESIGNS_MOVED",
-    detail: `Moved ${moved} design${moved === 1 ? "" : "s"} from "${from.row.name}" to "${to.row.name}".`,
+    detail: `Moved ${moved} design${moved === 1 ? "" : "s"} from "${from.row.name}" (${from.row.slug}) to "${to.row.name}" (${to.row.slug}). Design ids: ${movedIds.join(", ")}.`,
   });
   return done(
     `${moved} design${moved === 1 ? "" : "s"} moved from ${from.row.name} to ${to.row.name}.${
       to.row.active ? "" : ` ${to.row.name} is hidden, so they are not listed in the shop.`
-    }`
+    } The change record below lists them.`
   );
 }
 
@@ -434,11 +479,16 @@ export async function deleteSubcategory(
   });
   if (!decision.allowed) return fail(decision.message);
 
-  // The store deletes only a row that still has this version and no design attached, so a
-  // design saved into it a moment ago is never orphaned.
-  const removed = await deps.store.remove(row.id, version);
+  // The store checks again and deletes in one transaction, so a design or a request saved
+  // into it a moment ago makes the delete fail instead of losing its category.
+  const removed = await deps.store.remove(row.id, version, {
+    division,
+    segment: subcategorySegment(division, row.slug),
+  });
   if (!removed) {
-    return fail("The category changed or gained a design while deleting. Reload the page and try again.");
+    return fail(
+      "The category changed, or gained a design or a custom request, while deleting. Reload the page and try again."
+    );
   }
   if (row.parentId) {
     const left = await deps.store.listChildren(row.parentId);
@@ -471,7 +521,8 @@ export async function updateDivision(
 
   const changed = await deps.store.update(row.id, version, {
     name: name.value,
-    description: description.value,
+    // "" is "no description, on purpose": the reference text is never filled in again.
+    description: description.value ?? "",
     active: input.active,
   });
   if (!changed) return fail(STALE);
@@ -486,7 +537,7 @@ export async function updateDivision(
   });
   return done(
     row.active && !input.active
-      ? `${name.value} is now hidden: its menu item and pages are off.`
+      ? `${name.value} is now hidden: its menu item, its pages and its designs in the listings are off. Its designs keep their own pages and can still be bought from them.`
       : `${name.value} saved.`
   );
 }

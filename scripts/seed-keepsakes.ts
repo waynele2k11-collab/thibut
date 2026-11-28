@@ -19,6 +19,10 @@ import {
   RESIN_TABLETOP_PRODUCT_SLUG,
   categorySlug,
 } from "../src/lib/catalog/divisions";
+import {
+  SEED_INSTALLED_ACTION,
+  referenceSeedDecision,
+} from "../src/lib/catalog/referenceSeed";
 
 const prisma = new PrismaClient();
 
@@ -60,9 +64,11 @@ const DESIGNS = [
  * Categories are managed in the admin (Catalog, Categories), so this step only fills
  * what is missing and never overwrites or resurrects anything:
  *  - a division row is created when absent;
- *  - the reference subcategories are created only for a division that has none yet
- *    (a fresh database), so a category the administrator deleted stays deleted;
- *  - a description is filled only where it is still empty.
+ *  - the reference subcategories of a division are installed once per database. A
+ *    CategoryChange marker row records it (see referenceSeed.ts), so a category the
+ *    administrator deleted stays deleted and a division emptied on purpose stays empty;
+ *  - a description is filled only where it was never set (null). A description the
+ *    administrator cleared is stored as "" and is left alone.
  */
 interface SeedCategoryDb {
   category: {
@@ -71,10 +77,23 @@ interface SeedCategoryDb {
       data: { description: string };
     }): Promise<{ count: number }>;
   };
+  categoryChange: {
+    count(args: { where: { action: string; categorySlug: string } }): Promise<number>;
+    create(args: {
+      data: { categoryId: string; categorySlug: string; action: string; detail: string };
+    }): Promise<unknown>;
+  };
+  categorySlugRedirect: {
+    findUnique(args: {
+      where: { fromSlug: string };
+      select: { categoryId: true };
+    }): Promise<{ categoryId: string } | null>;
+  };
 }
 
+const seedDb = prisma as unknown as SeedCategoryDb;
+
 async function seedCategories() {
-  const descriptions = prisma as unknown as SeedCategoryDb;
   for (const [divisionIndex, division] of DIVISIONS.entries()) {
     const root = await prisma.category.upsert({
       where: { slug: division.slug },
@@ -86,32 +105,64 @@ async function seedCategories() {
         active: true,
       },
     });
-    await descriptions.category.updateMany({
+    await seedDb.category.updateMany({
       where: { slug: division.slug, description: null },
       data: { description: division.tagline },
     });
-    const existingChildren = await prisma.category.count({ where: { parentId: root.id } });
-    for (const [subIndex, sub] of division.subcategories.entries()) {
-      const slug = categorySlug(division.slug, sub.slug);
-      if (existingChildren === 0) {
-        await prisma.category.upsert({
-          where: { slug },
-          update: {},
-          create: {
-            slug,
-            name: sub.name,
-            parentId: root.id,
-            sortOrder: subIndex,
-            active: true,
-          },
+    const decision = referenceSeedDecision({
+      markerExists:
+        (await seedDb.categoryChange.count({
+          where: { action: SEED_INSTALLED_ACTION, categorySlug: division.slug },
+        })) > 0,
+      childCount: await prisma.category.count({ where: { parentId: root.id } }),
+    });
+    if (decision === "skip") continue;
+    if (decision === "install") {
+      for (const [subIndex, sub] of division.subcategories.entries()) {
+        // Created with its description, so nothing has to be filled in afterwards. A slug
+        // already in use elsewhere (a category moved here from another address) is skipped.
+        await prisma.category.createMany({
+          data: [
+            {
+              slug: categorySlug(division.slug, sub.slug),
+              name: sub.name,
+              parentId: root.id,
+              sortOrder: subIndex,
+              active: true,
+              description: sub.inputs,
+            } as never,
+          ],
+          skipDuplicates: true,
         });
       }
-      await descriptions.category.updateMany({
-        where: { slug, description: null },
-        data: { description: sub.inputs },
-      });
     }
+    await seedDb.categoryChange.create({
+      data: {
+        categoryId: root.id,
+        categorySlug: division.slug,
+        action: SEED_INSTALLED_ACTION,
+        detail:
+          decision === "install"
+            ? "Reference categories installed by the seed."
+            : "Categories were already present; the seed installed nothing.",
+      },
+    });
   }
+}
+
+/**
+ * Finds the category a seeded design belongs to. The administrator may have changed
+ * its address or deleted it, so this looks at the current slug, then at the redirect
+ * left by an address change, and answers null instead of throwing.
+ */
+async function findSeedCategoryId(slug: string): Promise<string | null> {
+  const current = await prisma.category.findUnique({ where: { slug }, select: { id: true } });
+  if (current) return current.id;
+  const moved = await seedDb.categorySlugRedirect.findUnique({
+    where: { fromSlug: slug },
+    select: { categoryId: true },
+  });
+  return moved?.categoryId ?? null;
 }
 
 async function seedProducts() {
@@ -242,9 +293,14 @@ async function ensurePlatformCreator() {
 
 async function seedDesigns(keepsakeProductId: string, creatorId: string) {
   for (const config of DESIGNS) {
-    const category = await prisma.category.findUniqueOrThrow({
-      where: { slug: categorySlug(config.division, config.subcategory) },
-    });
+    // Null when the administrator deleted the category: the design is then seeded
+    // without one (it keeps its own page and can be assigned in admin).
+    const categoryId = await findSeedCategoryId(
+      categorySlug(config.division, config.subcategory),
+    );
+    if (!categoryId) {
+      console.log(`Seed: category for ${config.slug} no longer exists; seeding it uncategorised.`);
+    }
 
     const design = await prisma.design.upsert({
       where: { slug: config.slug },
@@ -256,7 +312,7 @@ async function seedDesigns(keepsakeProductId: string, creatorId: string) {
         description: config.description,
         status: "PUBLISHED",
         visibility: "PUBLIC",
-        categoryId: category.id,
+        categoryId,
         imageKind: "CONCEPT_RENDER",
         catalogImageUrls: [...config.images],
         publishedAt: new Date(),

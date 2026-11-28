@@ -9,6 +9,7 @@ import "server-only";
 import crypto from "node:crypto";
 import prisma from "@/lib/prisma";
 import { RESIN_KEEPSAKE_PRODUCT_SLUG } from "@/lib/catalog/divisions";
+import { LISTED_CATEGORY_WHERE } from "@/lib/catalog/listedDesigns";
 import type {
   CreateRequestResult,
   CustomRequestStore,
@@ -147,7 +148,7 @@ interface CustomOrdersDb {
   };
   design: {
     findMany(args: {
-      where: typeof PUBLIC_DESIGN_WHERE & { slug?: { in: string[] } };
+      where: typeof PUBLIC_DESIGN_WHERE & { slug?: { in: string[] } } & Partial<typeof LISTED_CATEGORY_WHERE>;
       select: typeof DESIGN_SELECT;
       orderBy?: Array<{ publishedAt: "desc" } | { createdAt: "desc" }>;
       take?: number;
@@ -276,7 +277,8 @@ export const prismaCustomRequestStore: CustomRequestStore = {
 
   async listReferenceDesigns(limit) {
     const rows = await db().design.findMany({
-      where: PUBLIC_DESIGN_WHERE,
+      // The picker is a listing: designs in a hidden category or collection are left out.
+      where: { ...PUBLIC_DESIGN_WHERE, ...LISTED_CATEGORY_WHERE },
       select: DESIGN_SELECT,
       orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
       take: limit,
