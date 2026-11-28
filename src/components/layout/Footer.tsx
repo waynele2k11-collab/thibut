@@ -1,11 +1,12 @@
 import Link from "next/link";
+import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 
-export function Footer() {
+export async function Footer() {
+  // Division links follow the Category table, like the header.
+  const tree = await loadCategoryTree();
   const links = [
     { label: "Cultural Guide", href: "/cultural-guide" },
-    { label: "Personal", href: "/personal" },
-    { label: "Business", href: "/business" },
-    { label: "Living", href: "/living" },
+    ...tree.divisions.map((division) => ({ label: division.name, href: `/${division.slug}` })),
     { label: "Custom Design", href: "/custom" },
     { label: "Verse Library", href: "/verse-library" },
     { label: "How It Works", href: "/how-it-works" },

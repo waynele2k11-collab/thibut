@@ -56,7 +56,25 @@ const DESIGNS = [
   },
 ] as const;
 
+/**
+ * Categories are managed in the admin (Catalog, Categories), so this step only fills
+ * what is missing and never overwrites or resurrects anything:
+ *  - a division row is created when absent;
+ *  - the reference subcategories are created only for a division that has none yet
+ *    (a fresh database), so a category the administrator deleted stays deleted;
+ *  - a description is filled only where it is still empty.
+ */
+interface SeedCategoryDb {
+  category: {
+    updateMany(args: {
+      where: { slug: string; description: null };
+      data: { description: string };
+    }): Promise<{ count: number }>;
+  };
+}
+
 async function seedCategories() {
+  const descriptions = prisma as unknown as SeedCategoryDb;
   for (const [divisionIndex, division] of DIVISIONS.entries()) {
     const root = await prisma.category.upsert({
       where: { slug: division.slug },
@@ -68,18 +86,29 @@ async function seedCategories() {
         active: true,
       },
     });
+    await descriptions.category.updateMany({
+      where: { slug: division.slug, description: null },
+      data: { description: division.tagline },
+    });
+    const existingChildren = await prisma.category.count({ where: { parentId: root.id } });
     for (const [subIndex, sub] of division.subcategories.entries()) {
       const slug = categorySlug(division.slug, sub.slug);
-      await prisma.category.upsert({
-        where: { slug },
-        update: {},
-        create: {
-          slug,
-          name: sub.name,
-          parentId: root.id,
-          sortOrder: subIndex,
-          active: true,
-        },
+      if (existingChildren === 0) {
+        await prisma.category.upsert({
+          where: { slug },
+          update: {},
+          create: {
+            slug,
+            name: sub.name,
+            parentId: root.id,
+            sortOrder: subIndex,
+            active: true,
+          },
+        });
+      }
+      await descriptions.category.updateMany({
+        where: { slug, description: null },
+        data: { description: sub.inputs },
       });
     }
   }

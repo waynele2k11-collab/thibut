@@ -7,7 +7,8 @@
  * never silently cut.
  */
 import { z } from "zod";
-import { DIVISIONS, isDivisionSlug, type DivisionSlug } from "../catalog/divisions";
+import { SEED_OCCASION_INDEX, type OccasionIndex } from "../catalog/categoryTree";
+import { isDivisionSlug, type DivisionSlug } from "../catalog/divisions";
 import { hiddenCharCount, normalizeText } from "../keepsake-editor/scene";
 import { MAX_REFERENCES_LIMIT } from "./settings";
 import { SIZE_UNITS, type SizeUnit } from "./size";
@@ -158,8 +159,17 @@ function emptyToNull(value: string): string | null {
   return value === "" ? null : value;
 }
 
-/** Checks and normalises one submission. Never throws on customer input. */
-export function parseCustomRequestForm(raw: unknown): ParsedCustomRequest {
+/**
+ * Checks and normalises one submission. Never throws on customer input.
+ *
+ * `occasions` is the live list of visible divisions and their occasions (the category tree
+ * managed in admin). A division or occasion that is hidden or deleted there is refused here,
+ * whatever the browser sent. Without it, the built-in list is used.
+ */
+export function parseCustomRequestForm(
+  raw: unknown,
+  occasions: OccasionIndex = SEED_OCCASION_INDEX
+): ParsedCustomRequest {
   const parsed = rawSchema.safeParse(raw);
   if (!parsed.success) {
     const fieldErrors: FieldErrors = {};
@@ -173,10 +183,11 @@ export function parseCustomRequestForm(raw: unknown): ParsedCustomRequest {
   const fieldErrors: FieldErrors = {};
 
   const division = data.division as DivisionSlug;
+  const offered = Object.hasOwn(occasions, division) ? occasions[division] : null;
+  if (!offered) fieldErrors.division = "Choose what the piece is for.";
   let occasion: string | null = null;
   if (data.occasion !== OTHER_OCCASION) {
-    const known = DIVISIONS.find((d) => d.slug === division)?.subcategories ?? [];
-    if (known.some((sub) => sub.slug === data.occasion)) occasion = data.occasion;
+    if (offered && offered.includes(data.occasion)) occasion = data.occasion;
     else fieldErrors.occasion = "Choose an occasion.";
   }
 

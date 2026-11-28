@@ -4,6 +4,8 @@ import "server-only";
  * Pages, actions and routes import from here; the use cases themselves stay free of I/O.
  */
 import crypto from "node:crypto";
+import { occasionIndex } from "@/lib/catalog/categoryTree";
+import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { UploadService } from "@/lib/services/UploadService";
 import {
   deriveAdminLinkKey,
@@ -174,6 +176,8 @@ export function submitRequestDeps(): SubmitRequestDeps {
     notifier: customOrderNotifier,
     now: () => new Date(),
     ticketKey: uploadTicketKey(),
+    // The collections and occasions a request may name are the visible categories in admin.
+    loadOccasions: async () => occasionIndex(await loadCategoryTree()),
   };
 }
 

@@ -2,17 +2,23 @@ import Link from "next/link";
 import { ScrollText, Search } from "lucide-react";
 import { CartBadge } from "./CartBadge";
 import { HeaderNavClient, type NavLinkItem } from "./HeaderNavClient";
+import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 
-const NAV_LINKS: readonly NavLinkItem[] = [
-  { href: "/personal", label: "Personal" },
-  { href: "/business", label: "Business" },
-  { href: "/living", label: "Living" },
+const PAGE_LINKS: readonly NavLinkItem[] = [
   { href: "/verse-library", label: "Verse Library" },
   { href: "/how-it-works", label: "How It Works" },
   { href: "/business-partners", label: "Business Partners" },
 ];
 
-export function Header() {
+export async function Header() {
+  // The division links follow the Category table: names, order and hidden divisions are
+  // managed in admin (Catalog, Categories).
+  const tree = await loadCategoryTree();
+  const navLinks: readonly NavLinkItem[] = [
+    ...tree.divisions.map((division) => ({ href: `/${division.slug}`, label: division.name })),
+    ...PAGE_LINKS,
+  ];
+  const browseHref = tree.divisions[0] ? `/${tree.divisions[0].slug}` : "/";
   return (
     <header className="bg-background top-0 border-b border-surface-variant sticky z-50">
       <div className="flex justify-between items-center w-full px-margin-mobile md:px-margin-desktop py-3 md:py-4 max-w-container-max mx-auto">
@@ -24,12 +30,12 @@ export function Header() {
         </Link>
 
         <HeaderNavClient
-          links={NAV_LINKS}
+          links={navLinks}
           actions={
             <>
               <div className="hidden md:flex items-center space-x-4">
                 <Link
-                  href="/personal"
+                  href={browseHref}
                   aria-label="Browse designs"
                   className="p-1.5 rounded text-primary hover:text-secondary transition-colors duration-300 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
                 >

@@ -1,9 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { DesignCard } from "@/components/catalog/DesignCard";
-import { DIVISIONS, isDivisionSlug } from "@/lib/catalog/divisions";
+import { findTreeSubcategory } from "@/lib/catalog/categoryTree";
+import {
+  findCategoryRedirectPath,
+  loadCategoryTree,
+} from "@/lib/catalog/categoryTreeLoader";
+import { isDivisionSlug } from "@/lib/catalog/divisions";
 import {
   getCatalogDivision,
   listDivisionDesigns,
@@ -34,12 +39,19 @@ export default async function CategoryPage({ params }: Props) {
 
   const division = await getCatalogDivision(divisionSlug);
   const category = division?.categories.find((c) => c.slug === categorySlug);
-  if (!division || !category) notFound();
+  if (!division || !category) {
+    // An address a category used to have (changed or moved in admin) redirects for good.
+    const movedTo = await findCategoryRedirectPath(divisionSlug, categorySlug);
+    if (movedTo && movedTo !== `/${divisionSlug}/${categorySlug}`) permanentRedirect(movedTo);
+    // Hidden, deleted or never existed.
+    notFound();
+  }
 
-  const designs = await listDivisionDesigns(divisionSlug, categorySlug);
-  const inputs = DIVISIONS.find((d) => d.slug === divisionSlug)?.subcategories.find(
-    (s) => s.slug === categorySlug
-  )?.inputs;
+  const [designs, tree] = await Promise.all([
+    listDivisionDesigns(divisionSlug, categorySlug),
+    loadCategoryTree(),
+  ]);
+  const inputs = findTreeSubcategory(tree, divisionSlug, categorySlug)?.description ?? null;
 
   return (
     <main className="min-h-screen bg-background text-on-background pb-16 md:pb-24">

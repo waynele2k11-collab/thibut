@@ -7,11 +7,8 @@ import { z } from "zod";
 import {
   ADMIN_FULFILLMENT_STATUSES,
   PRODUCT_STATUSES,
-  isValidSlug,
   parseMultiplierToBps,
-  slugify,
 } from "@/lib/catalog/adminInput";
-import { isDivisionSlug } from "@/lib/catalog/divisions";
 import { saveCatalogDesign } from "@/lib/catalog/saveCatalogDesign";
 import {
   FAILED_ORDER_CONFIRM_ERROR,
@@ -103,71 +100,7 @@ export async function updateVariantFormAction(formData: FormData) {
   finish(path, "notice", `${variant.size ?? variant.sku} updated.`);
 }
 
-// ── Categories ───────────────────────────────────────────────────────────────
-
-export async function createCategoryFormAction(formData: FormData) {
-  await requireAdmin();
-  const path = adminPath("/catalog/categories");
-  const division = String(formData.get("division") ?? "");
-  const name = String(formData.get("name") ?? "").trim();
-  if (!isDivisionSlug(division) || name.length < 2 || name.length > 80) {
-    finish(path, "error", "Choose a division and enter a name of 2 to 80 characters.");
-  }
-  const slug = `${division}-${slugify(name)}`;
-  if (!isValidSlug(slug)) finish(path, "error", "That name cannot be used.");
-
-  const root = await prisma.category.findUnique({ where: { slug: division } });
-  if (!root) finish(path, "error", "Division not found. Run the keepsake seed first.");
-  if (await prisma.category.findUnique({ where: { slug } })) {
-    finish(path, "error", "A category with that name already exists in this division.");
-  }
-  const last = await prisma.category.findFirst({
-    where: { parentId: root.id },
-    orderBy: { sortOrder: "desc" },
-  });
-  await prisma.category.create({
-    data: {
-      slug,
-      name,
-      parentId: root.id,
-      sortOrder: (last?.sortOrder ?? -1) + 1,
-      active: true,
-    },
-  });
-  finish(path, "notice", `${name} added.`);
-}
-
-export async function updateCategoryFormAction(formData: FormData) {
-  await requireAdmin();
-  const path = adminPath("/catalog/categories");
-  const categoryId = Uuid.safeParse(formData.get("categoryId"));
-  const name = String(formData.get("name") ?? "").trim();
-  const sortOrder = z.coerce
-    .number()
-    .int()
-    .min(0)
-    .max(999)
-    .safeParse(formData.get("sortOrder"));
-  if (!categoryId.success || !sortOrder.success || name.length < 2 || name.length > 80) {
-    finish(path, "error", "Enter a name of 2 to 80 characters and an order from 0 to 999.");
-  }
-  const category = await prisma.category.findUnique({
-    where: { id: categoryId.data },
-  });
-  // Only subcategories are editable; the three divisions are fixed by the storefront routes.
-  if (!category || category.parentId === null) {
-    finish(path, "error", "Category not found.");
-  }
-  await prisma.category.update({
-    where: { id: category.id },
-    data: {
-      name,
-      sortOrder: sortOrder.data,
-      active: formData.get("active") === "on",
-    },
-  });
-  finish(path, "notice", `${name} updated.`);
-}
+// Categories are managed in src/app/actions/category-admin.ts.
 
 // ── Catalog designs ──────────────────────────────────────────────────────────
 

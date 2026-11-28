@@ -1,7 +1,10 @@
 import { MetadataRoute } from 'next';
+import { loadCategoryTree } from '@/lib/catalog/categoryTreeLoader';
 
-export default function sitemap(): MetadataRoute.Sitemap {
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = 'https://thibut.com';
+  // Visible divisions and subcategories, as managed in the catalog's Categories page.
+  const tree = await loadCategoryTree();
 
   return [
     {
@@ -16,12 +19,20 @@ export default function sitemap(): MetadataRoute.Sitemap {
       changeFrequency: 'monthly',
       priority: 0.8,
     },
-    ...['personal', 'business', 'living'].map((division) => ({
-      url: `${baseUrl}/${division}`,
+    ...tree.divisions.map((division) => ({
+      url: `${baseUrl}/${division.slug}`,
       lastModified: new Date(),
       changeFrequency: 'weekly' as const,
       priority: 0.9,
     })),
+    ...tree.divisions.flatMap((division) =>
+      division.subcategories.map((sub) => ({
+        url: `${baseUrl}/${division.slug}/${sub.slug}`,
+        lastModified: new Date(),
+        changeFrequency: 'weekly' as const,
+        priority: 0.7,
+      }))
+    ),
     ...['how-it-works', 'verse-library', 'business-partners'].map((page) => ({
       url: `${baseUrl}/${page}`,
       lastModified: new Date(),

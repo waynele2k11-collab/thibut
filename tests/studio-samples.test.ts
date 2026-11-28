@@ -98,13 +98,19 @@ test("Living has Faith & Blessings, and Personal keeps Religious & Spiritual", (
   // Category.slug is unique across the table: no two subcategories may collide.
   const all = DIVISIONS.flatMap((d) => d.subcategories.map((s) => categorySlug(d.slug, s.slug)));
   assert.equal(new Set(all).size, all.length);
-  // The seed walks DIVISIONS, so re-running it adds the new row without touching the others.
+  // The seed walks DIVISIONS for a fresh database and never overwrites an existing row;
+  // migration 0008 adds Faith & Blessings to a database that was seeded before it existed.
   const seed = read("scripts/seed-keepsakes.ts");
   assert.match(seed, /DIVISIONS/);
   assert.match(seed, /upsert/);
+  assert.equal(/update: \{\s*[a-zA-Z]/.test(seed.slice(seed.indexOf("async function seedCategories"), seed.indexOf("async function seedProducts"))), false);
+  const migration = read("prisma/migrations/0008_category_management/migration.sql");
+  assert.match(migration, /'living-faith-blessings'/);
+  assert.match(migration, /'Faith & Blessings'/);
+  assert.match(migration, /NOT EXISTS/);
 });
 
-test("the save dialog offers live subcategories, and ones the list names that are not seeded yet", () => {
+test("the save dialog offers exactly the live subcategories in the database", () => {
   const options = sampleDivisionOptions([
     { slug: "living", name: "Living", active: true, sortOrder: 2, parentSlug: null },
     { slug: "living-wall-art", name: "Wall Art (renamed)", active: true, sortOrder: 0, parentSlug: "living" },
@@ -112,13 +118,26 @@ test("the save dialog offers live subcategories, and ones the list names that ar
     { slug: "living-extra", name: "Added by admin", active: true, sortOrder: 99, parentSlug: "living" },
     { slug: "living-stray", name: "Wrong parent", active: true, sortOrder: 0, parentSlug: "personal" },
   ]);
-  assert.deepEqual(options.map((o) => o.division), ["personal", "business", "living"]);
-  const living = options[2].subcategories;
+  // Only the divisions that exist and are shown are offered; the reference list adds nothing.
+  assert.deepEqual(options.map((o) => o.division), ["living"]);
+  const living = options[0].subcategories;
   assert.equal(living.find((s) => s.slug === "wall-art")?.name, "Wall Art (renamed)");
   assert.equal(living.some((s) => s.slug === "tabletops"), false, "a switched-off subcategory is not offered");
   assert.ok(living.some((s) => s.slug === "extra"));
-  assert.ok(living.some((s) => s.slug === "faith-blessings"), "named in the list, not in the table yet");
+  assert.equal(living.some((s) => s.slug === "faith-blessings"), false, "not in the table, so not offered");
   assert.equal(living.some((s) => s.slug === "stray"), false);
+  assert.deepEqual(living.map((s) => s.slug), ["wall-art", "extra"]);
+  // A hidden division is not offered at all.
+  const hidden = sampleDivisionOptions([
+    { slug: "living", name: "Living", active: false, sortOrder: 2, parentSlug: null },
+    { slug: "personal", name: "Personal", active: true, sortOrder: 0, parentSlug: null },
+    { slug: "living-wall-art", name: "Wall Art", active: true, sortOrder: 0, parentSlug: "living" },
+  ]);
+  assert.deepEqual(hidden.map((o) => o.division), ["personal"]);
+  // An empty table (seed not run) falls back to the reference list rather than an empty dialog.
+  const empty = sampleDivisionOptions([]);
+  assert.deepEqual(empty.map((o) => o.division), ["personal", "business", "living"]);
+  assert.ok(empty[2].subcategories.some((s) => s.slug === "faith-blessings"));
 });
 
 // ---------------------------------------------------------------- geometry
@@ -370,9 +389,11 @@ test("sample details: a draft unless published is exactly true, and nothing unkn
 function fakeDeps(overrides: Partial<SaveSampleDeps> = {}) {
   const log: string[] = [];
   const designs: Parameters<SaveSampleDeps["saveDesign"]>[0][] = [];
-  const categories = new Map<string, { id: string; active: boolean; division: string }>([
+  const categories = new Map<string, { id: string; active: boolean; division: string; divisionActive?: boolean }>([
     ["living-wall-art", { id: "cat-wall", active: true, division: "living" }],
     ["living-tabletops", { id: "cat-off", active: false, division: "living" }],
+    ["living-faith-blessings", { id: "cat-faith", active: true, division: "living" }],
+    ["business-signage", { id: "cat-sign", active: true, division: "business", divisionActive: false }],
   ]);
   const deps: SaveSampleDeps = {
     async storeImage(bytes) {
@@ -393,12 +414,9 @@ function fakeDeps(overrides: Partial<SaveSampleDeps> = {}) {
     },
     async findSubcategory(division, fullSlug) {
       const row = categories.get(fullSlug);
-      return row && row.division === division ? { id: row.id, active: row.active } : null;
-    },
-    async createSubcategory(division, fullSlug, name, sortOrder) {
-      log.push(`create:${fullSlug}:${name}:${sortOrder}`);
-      categories.set(fullSlug, { id: "cat-new", active: true, division });
-      return { id: "cat-new", active: true };
+      return row && row.division === division
+        ? { id: row.id, active: row.active, divisionActive: row.divisionActive ?? true }
+        : null;
     },
     async recordImage(_image, saveKey) {
       log.push(`record:${saveKey}`);
@@ -437,24 +455,35 @@ test("saving a sample creates a draft concept render through the design service"
   assert.deepEqual(log, ["store:4", `record:${SAVE_KEY}`, `attach:${IMAGE_ID}:design-1`]);
 });
 
-test("Faith & Blessings is created on first use; an unknown subcategory never is", async () => {
+test("a sample is saved only into a category that exists and is shown; none is ever created", async () => {
   const first = fakeDeps();
   const saved = await saveStudioSample(first.deps, GOOD, BYTES);
   assert.ok(saved.ok);
-  const index = DIVISIONS[2].subcategories.findIndex((s) => s.slug === "faith-blessings");
-  assert.equal(first.log[0], `create:living-faith-blessings:Faith & Blessings:${index}`);
-  assert.equal(first.designs[0].categoryId, "cat-new");
+  assert.equal(first.designs[0].categoryId, "cat-faith");
+  assert.equal(first.log.some((line) => line.startsWith("create:")), false);
+  assert.equal("createSubcategory" in first.deps, false, "the Studio has no way to create a category");
 
   const unknown = fakeDeps();
-  const refused = await saveStudioSample(unknown.deps, { ...GOOD, subcategory: "made-up" }, BYTES);
-  assert.deepEqual(refused, { ok: false, status: 400, message: "That subcategory does not exist." });
+  // "new-baby" is in the reference list but not in this database: refused, not created.
+  for (const subcategory of ["made-up", "feng-shui"]) {
+    const refused = await saveStudioSample(unknown.deps, { ...GOOD, subcategory }, BYTES);
+    assert.deepEqual(refused, {
+      ok: false,
+      status: 400,
+      message: "That subcategory does not exist. Add it in Catalog, Categories first.",
+    });
+  }
   // A real subcategory of another division is not one of this division's.
   const crossed = await saveStudioSample(unknown.deps, { ...GOOD, division: "personal", subcategory: "wall-art" }, BYTES);
   assert.equal(crossed.ok, false);
   const off = await saveStudioSample(unknown.deps, { ...GOOD, subcategory: "tabletops" }, BYTES);
   assert.ok(!off.ok && /switched off/.test(off.message));
+  const hiddenDivision = await saveStudioSample(unknown.deps, { ...GOOD, division: "business", subcategory: "signage" }, BYTES);
+  assert.ok(!hiddenDivision.ok && /division is hidden/.test(hiddenDivision.message));
   assert.deepEqual(unknown.log, [], "nothing is stored or created for a refused category");
   assert.equal(unknown.designs.length, 0);
+  assert.equal(/createSubcategory/.test(read("src/lib/studio/sample/save-sample.ts")), false);
+  assert.equal(/createSubcategory/.test(read("src/lib/catalog/catalogImageStore.ts")), false);
 });
 
 test("nothing is stored for bad details or a bad image, and a failed save leaves nothing behind", async () => {

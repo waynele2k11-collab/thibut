@@ -3,7 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { DesignCard } from "@/components/catalog/DesignCard";
-import { DIVISIONS, isDivisionSlug } from "@/lib/catalog/divisions";
+import { findTreeDivision } from "@/lib/catalog/categoryTree";
+import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
+import { isDivisionSlug } from "@/lib/catalog/divisions";
 import {
   getCatalogDivision,
   listDivisionDesigns,
@@ -15,12 +17,13 @@ interface Props {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { division } = await params;
-  const seed = DIVISIONS.find((d) => d.slug === division);
-  if (!seed) return { title: "Not Found", robots: { index: false } };
+  // Names and taglines come from the Category table (edited in admin, Catalog, Categories).
+  const found = findTreeDivision(await loadCategoryTree(), division);
+  if (!found) return { title: "Not Found", robots: { index: false } };
   return {
-    title: `ThiBút ${seed.name} — Crystal-Look Resin Art`,
-    description: seed.tagline,
-    alternates: { canonical: `/${seed.slug}` },
+    title: `ThiBút ${found.name} — Crystal-Look Resin Art`,
+    ...(found.description ? { description: found.description } : {}),
+    alternates: { canonical: `/${found.slug}` },
   };
 }
 
@@ -28,12 +31,14 @@ export default async function DivisionPage({ params }: Props) {
   const { division: divisionSlug } = await params;
   if (!isDivisionSlug(divisionSlug)) notFound();
 
-  const [division, designs] = await Promise.all([
+  const [division, designs, tree] = await Promise.all([
     getCatalogDivision(divisionSlug),
     listDivisionDesigns(divisionSlug),
+    loadCategoryTree(),
   ]);
+  // A hidden division has no page.
   if (!division) notFound();
-  const tagline = DIVISIONS.find((d) => d.slug === divisionSlug)?.tagline;
+  const tagline = findTreeDivision(tree, divisionSlug)?.description ?? null;
 
   return (
     <main className="min-h-screen bg-background text-on-background pb-16 md:pb-24">

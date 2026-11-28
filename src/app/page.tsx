@@ -5,7 +5,7 @@ import { ArrowRight, ImageUp, PenTool, ScanEye } from "lucide-react";
 import { CatalogPicture } from "@/components/catalog/CatalogPicture";
 import { ConceptRenderBadge } from "@/components/catalog/ConceptRenderBadge";
 import { DesignCard } from "@/components/catalog/DesignCard";
-import { DIVISIONS } from "@/lib/catalog/divisions";
+import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { listFeaturedDesigns } from "@/lib/catalog/keepsakeCatalog";
 
 export const metadata: Metadata = {
@@ -33,7 +33,9 @@ const STEPS = [
 ] as const;
 
 export default async function Home() {
-  const featured = await listFeaturedDesigns(6);
+  const [featured, tree] = await Promise.all([listFeaturedDesigns(6), loadCategoryTree()]);
+  // The collections shown are the visible divisions, in the order set in admin.
+  const divisions = tree.divisions;
   const hero = featured[0] ?? null;
   // A stored image (a Studio sample) bypasses the image optimizer and is shown whole.
   const heroStored = hero ? storedCatalogImage(hero.imageUrl) : null;
@@ -99,10 +101,10 @@ export default async function Home() {
             id="home-divisions"
             className="font-headline-md text-headline-md text-primary mb-7 md:mb-12"
           >
-            Three Collections
+            {divisions.length === 3 ? "Three Collections" : "Our Collections"}
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter">
-            {DIVISIONS.map((division) => (
+            {divisions.map((division) => (
               <Link
                 key={division.slug}
                 href={`/${division.slug}`}
@@ -116,7 +118,7 @@ export default async function Home() {
                     {division.name}
                   </h3>
                   <p className="font-body-md text-body-md text-on-surface-variant">
-                    {division.tagline}
+                    {division.description}
                   </p>
                 </div>
                 <span className="inline-flex items-center font-label-caps text-label-caps uppercase text-primary">

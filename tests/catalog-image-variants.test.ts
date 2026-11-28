@@ -1118,7 +1118,11 @@ test("CatalogImageVariant: the store's columns, schema.prisma and migration 0007
   );
   assert.equal(/ALTER TABLE "CatalogImage"[ \n]/.test(code), false, "the CatalogImage table itself is not altered");
   const migrations = fs.readdirSync(path.join(ROOT, "prisma/migrations")).filter((name) => /^\d{4}_/.test(name)).sort();
-  assert.equal(migrations[migrations.length - 1], "0007_catalog_image_variants");
+  // 0007 follows 0006 directly, and no later migration touches the image tables.
+  assert.equal(migrations[migrations.indexOf("0006_catalog_images") + 1], "0007_catalog_image_variants");
+  for (const later of migrations.slice(migrations.indexOf("0007_catalog_image_variants") + 1)) {
+    assert.equal(/CatalogImage/.test(read(`prisma/migrations/${later}/migration.sql`)), false, later);
+  }
   assert.ok(migrations.includes("0006_catalog_images"));
   assert.equal(/Variant/.test(read("prisma/migrations/0006_catalog_images/migration.sql")), false);
 });

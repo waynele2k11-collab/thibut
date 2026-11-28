@@ -858,6 +858,7 @@ test("every admin page, admin route and admin action checks access itself", () =
 
   // Server actions: every exported function of an admin action file calls the guard
   const adminActionFiles = [
+    "src/app/actions/category-admin.ts",
     "src/app/actions/fonts.ts",
     "src/app/actions/gallery.ts",
     "src/app/actions/indexnow.ts",

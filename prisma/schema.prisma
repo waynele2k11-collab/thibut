@@ -435,8 +435,41 @@ model Category {
   name      String
   active    Boolean    @default(true)
   sortOrder Int        @default(0)
+  /// A division's tagline, or a subcategory's "we work from" line. Optional.
+  description String?
+  /// Raised by every admin edit, so two tabs cannot silently overwrite each other.
+  version   Int        @default(0)
+  updatedAt DateTime   @default(now()) @updatedAt
 
-  designs Design[]
+  designs   Design[]
+  redirects CategorySlugRedirect[]
+}
+
+/// An address a category used to have. The old address redirects to the category for good.
+model CategorySlugRedirect {
+  id         String   @id @default(uuid())
+  /// The full stored slug that was replaced, for example "living-wall-art".
+  fromSlug   String   @unique
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@index([categoryId])
+}
+
+/// Append-only record of category administration. Holds names and addresses only.
+model CategoryChange {
+  id           String   @id @default(uuid())
+  /// Not a foreign key: the record outlives a deleted category.
+  categoryId   String?
+  categorySlug String
+  action       String
+  detail       String
+  adminUserId  String?
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([categoryId])
 }
 
 // Tags (§19)

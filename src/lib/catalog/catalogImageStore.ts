@@ -701,22 +701,10 @@ export const saveSampleDeps: SaveSampleDeps = {
   async findSubcategory(division, fullSlug) {
     const row = await prisma.category.findUnique({
       where: { slug: fullSlug },
-      select: { id: true, active: true, parent: { select: { slug: true } } },
+      select: { id: true, active: true, parent: { select: { slug: true, active: true } } },
     });
     if (!row || row.parent?.slug !== division) return null;
-    return { id: row.id, active: row.active };
-  },
-  async createSubcategory(division, fullSlug, name, sortOrder) {
-    const parent = await prisma.category.findUnique({ where: { slug: division }, select: { id: true } });
-    if (!parent) return null;
-    // upsert: two saves at once must not fail on the unique slug.
-    const row = await prisma.category.upsert({
-      where: { slug: fullSlug },
-      update: {},
-      create: { slug: fullSlug, name, parentId: parent.id, sortOrder, active: true },
-      select: { id: true, active: true, parentId: true },
-    });
-    return row.parentId === parent.id ? { id: row.id, active: row.active } : null;
+    return { id: row.id, active: row.active, divisionActive: row.parent.active };
   },
   async saveKeyUsed(saveKey) {
     const row = await db().catalogImage.findUnique({ where: { saveKey }, select: { id: true } });

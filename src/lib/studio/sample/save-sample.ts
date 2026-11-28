@@ -4,7 +4,7 @@
  * case; storage and the database sit behind the ports so this is tested with fakes.
  */
 import { catalogImagePath } from "../../catalog/catalogImages";
-import { DIVISIONS, categorySlug, isDivisionSlug, type DivisionSlug } from "../../catalog/divisions";
+import { categorySlug, isDivisionSlug, type DivisionSlug } from "../../catalog/divisions";
 
 export const SAMPLE_TITLE_MIN = 3;
 export const SAMPLE_TITLE_MAX = 140;
@@ -119,6 +119,8 @@ export interface StoredSampleImage {
 export interface SampleCategory {
   id: string;
   active: boolean;
+  /** False when the division itself is hidden in admin. Absent means shown. */
+  divisionActive?: boolean;
 }
 
 export interface SaveSampleDeps {
@@ -138,8 +140,6 @@ export interface SaveSampleDeps {
   removeStoredImage(objectKey: string): Promise<void>;
   /** A subcategory by its full slug (`<division>-<sub>`), only when its parent is that division. */
   findSubcategory(division: DivisionSlug, fullSlug: string): Promise<SampleCategory | null>;
-  /** Creates a subcategory that the reference list names but the database does not have yet. */
-  createSubcategory(division: DivisionSlug, fullSlug: string, name: string, sortOrder: number): Promise<SampleCategory | null>;
   /** Throws `SaveKeyTakenError` when the save key was recorded by another request meanwhile. */
   recordImage(image: StoredSampleImage, saveKey: string): Promise<{ id: string }>;
   attachImage(imageId: string, designId: string): Promise<void>;
@@ -188,34 +188,23 @@ export async function saveStudioSample(
   }
 
   // Everything that can refuse the save is checked before anything is stored or created.
-  // The category must exist under the chosen division, or be one the reference list names.
+  // The category must exist in the Category table under the chosen division. Categories are
+  // managed in admin (Catalog, Categories); nothing is created here.
   const fullSlug = categorySlug(input.division, input.subcategory);
-  let category = await deps.findSubcategory(input.division, fullSlug);
-  const division = DIVISIONS.find((d) => d.slug === input.division);
-  const listedIndex = division ? division.subcategories.findIndex((s) => s.slug === input.subcategory) : -1;
-  if (!category && (!division || listedIndex < 0)) {
-    return { ok: false, status: 400, message: "That subcategory does not exist." };
+  const category = await deps.findSubcategory(input.division, fullSlug);
+  if (!category) {
+    return { ok: false, status: 400, message: "That subcategory does not exist. Add it in Catalog, Categories first." };
   }
-  if (category && !category.active) {
+  if (category.divisionActive === false) {
+    return { ok: false, status: 400, message: "That division is hidden. Show it in Catalog, Categories first." };
+  }
+  if (!category.active) {
     return { ok: false, status: 400, message: "That subcategory is switched off. Switch it on in Catalog, Categories first." };
   }
   const designCheck = await deps.checkDesignInputs(input.productIds);
   if (!designCheck.ok) return { ok: false, status: 400, message: designCheck.message };
   if (await deps.saveKeyUsed(input.saveKey)) {
     return { ok: false, status: 409, message: SAMPLE_DUPLICATE_MESSAGE };
-  }
-
-  if (!category && division && listedIndex >= 0) {
-    category = await deps.createSubcategory(
-      input.division,
-      fullSlug,
-      division.subcategories[listedIndex].name,
-      listedIndex
-    );
-  }
-  if (!category) return { ok: false, status: 400, message: "That subcategory does not exist." };
-  if (!category.active) {
-    return { ok: false, status: 400, message: "That subcategory is switched off. Switch it on in Catalog, Categories first." };
   }
 
   const stored = await deps.storeImage(imageBytes);

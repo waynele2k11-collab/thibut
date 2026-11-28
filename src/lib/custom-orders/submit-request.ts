@@ -8,6 +8,7 @@
 import crypto from "node:crypto";
 import { FORM_BUSY, FORM_REFUSED_FOR_NOW, FORM_TOO_MANY_TRIES } from "./customer-text";
 import type { CustomOrderNotifier, CustomRequestStore, NewRequestFile, NewRequestReference } from "./ports";
+import type { OccasionIndex } from "../catalog/categoryTree";
 import { parseCustomRequestForm, type FieldErrors } from "./request-form";
 import { SIZE_PROBLEM_TEXT, checkCustomSize, formatLimits } from "./size";
 import { generateLinkToken, generateRequestNumber, hashLinkToken } from "./token";
@@ -35,6 +36,11 @@ export interface SubmitRequestDeps {
   now: () => Date;
   /** Key that opens upload tickets, or null when tickets cannot be checked on this deployment. */
   ticketKey: Uint8Array | null;
+  /**
+   * The visible divisions and occasions right now (the category tree managed in admin).
+   * When absent, the built-in list is used.
+   */
+  loadOccasions?: () => Promise<OccasionIndex>;
   /** Replaceable in tests. */
   newRequestNumber?: () => string;
   newLinkToken?: () => string;
@@ -68,7 +74,8 @@ export async function submitCustomRequest(
   rawForm: unknown,
   context: { clientHash: string | null } = { clientHash: null }
 ): Promise<SubmitRequestResult> {
-  const parsed = parseCustomRequestForm(rawForm);
+  const occasions = deps.loadOccasions ? await deps.loadOccasions() : undefined;
+  const parsed = parseCustomRequestForm(rawForm, occasions);
   if (!parsed.ok) return fail(parsed.fieldErrors, "Please check the marked fields.");
   const input = parsed.input;
   const now = deps.now();

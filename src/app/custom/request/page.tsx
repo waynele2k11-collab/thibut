@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import CustomRequestForm from "@/components/custom/CustomRequestForm";
-import { DIVISIONS } from "@/lib/catalog/divisions";
+import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { FORM_NO_DEPOSIT_NOTE, formPaymentSentences, formTermsEnding } from "@/lib/custom-orders/customer-text";
 import {
   customRequestStore,
@@ -38,7 +38,9 @@ export default async function CustomRequestPage({
   const wanted = params.ref ?? params.design ?? "";
   const wantedSlug = SLUG.test(wanted) && wanted.length <= 120 ? wanted : null;
 
-  const [settings, sizes, pickerDesigns, preselected] = await Promise.all([
+  const [tree, settings, sizes, pickerDesigns, preselected] = await Promise.all([
+    // Collections and occasions are the visible categories, as managed in admin.
+    loadCategoryTree(),
     customRequestStore.getSettings(),
     customRequestStore.listCustomSizeOptions(),
     customRequestStore.listReferenceDesigns(REFERENCE_PICKER_LIMIT),
@@ -78,7 +80,7 @@ export default async function CustomRequestPage({
 
         <CustomRequestForm
           action={submitCustomRequestAction}
-          divisions={DIVISIONS.map((division) => ({
+          divisions={tree.divisions.map((division) => ({
             slug: division.slug,
             name: division.name,
             occasions: division.subcategories.map((sub) => ({ slug: sub.slug, name: sub.name })),
