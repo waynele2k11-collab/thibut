@@ -41,13 +41,15 @@ function back(request: Request, designId: string, kind: "notice" | "error", mess
  * an action's body to 1 MB.
  */
 export async function POST(request: Request, { params }: { params: Promise<{ designId: string }> }) {
-  const { designId } = await params;
+  // The guard is the first statement: nothing of the request is read before it. `params` is
+  // a Promise in this Next.js (node_modules/next/dist/docs, route handlers) and is awaited after.
   try {
     await assertAdminApi();
   } catch (error: unknown) {
     if (error instanceof AdminAuthError) return new NextResponse("Not found", { status: 404 });
     throw error;
   }
+  const { designId } = await params;
   if (!UUID.test(designId) || !sameOrigin(request)) return new NextResponse("Not found", { status: 404 });
 
   const tooLarge = `That image is larger than ${MAX_UPLOAD_FILE_LABEL}. Export a smaller one.`;

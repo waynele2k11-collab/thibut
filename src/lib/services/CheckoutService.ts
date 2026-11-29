@@ -21,6 +21,8 @@ import {
   type DesignComposition,
   type PlacementValue,
 } from "@/lib/print/types";
+import { designIsOfferedPersonalized } from "@/lib/custom-orders/template-offer";
+import { personalizedDesignRefusal } from "@/lib/custom-orders/templates";
 import prisma from "@/lib/prisma";
 import { getAppBaseUrl } from "@/lib/security/redirect";
 import {
@@ -194,6 +196,19 @@ export function assertPhysicalItemsMadeInHouse(
   if (hasPhysicalItemNotMadeInHouse(variants)) {
     throw new CheckoutHttpError(409, ITEM_UNAVAILABLE_MESSAGE);
   }
+}
+
+/**
+ * A design that now has an active Personalized template is made with the customer's photo
+ * and is no longer sold as it is. A cart line added before the template was switched on is
+ * refused here, before any money moves (review PT-M2). Validation only: it changes no price,
+ * ledger line, earning or signature.
+ */
+export async function assertNoPersonalizedTemplateDesigns(
+  designIds: ReadonlyArray<string | null | undefined>
+): Promise<void> {
+  const refusal = await personalizedDesignRefusal(designIds, designIsOfferedPersonalized);
+  if (refusal) throw new CheckoutHttpError(409, refusal);
 }
 
 export function assertStripeConfigured(): void {
@@ -891,6 +906,8 @@ async function executeCartCheckout(
 
   // Refuse before any money moves: a physical item must be made in-house (BRD v1.0 §10).
   assertPhysicalItemsMadeInHouse(cart.items.map((item) => item.catalogVariant));
+  // And none of the designs may have become a Personalized (photo) design since it was added.
+  await assertNoPersonalizedTemplateDesigns(cart.items.map((item) => item.designId));
 
   const reusable = await tryFindReusableCartOrder({
     cartId: cart.id,
@@ -1231,6 +1248,8 @@ async function executeDirectCheckout(
   }
   // Refuse before any money moves. A digital purchase has no variant and is not affected.
   assertPhysicalItemsMadeInHouse([variant]);
+  // A session can carry a catalog design: the same refusal as the cart's (review PT-M2).
+  await assertNoPersonalizedTemplateDesigns([resolvedSession.designId]);
 
   const licenseOffer = input.licenseOfferId
     ? await prisma.licenseOffer.findUnique({

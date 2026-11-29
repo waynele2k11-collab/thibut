@@ -76,6 +76,15 @@ export interface NewRequestRecord {
   /** Personalized only: the template the request is made from. */
   templateId?: string | null;
   /**
+   * The deposit percentage and photo-change rules in force when the request is sent, written
+   * on the request so later changes to the settings do not alter it.
+   */
+  terms?: {
+    depositPercentAtSubmit: number;
+    freePhotoSwapsAtSubmit: number;
+    maxPhotoSwapsAtSubmit: number;
+  } | null;
+  /**
    * Personalized only: the fixed price, written in the same write as version 1 of the
    * request's price and already marked as sent. A Personalized request has no quote step.
    */

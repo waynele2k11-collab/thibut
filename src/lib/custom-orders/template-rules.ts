@@ -46,6 +46,8 @@ export function checkTemplateProject(json: unknown): TemplateProjectCheck {
     return { ok: false, message: PROJECT_FILE_ERROR };
   }
   const slots = scene.blocks.filter((block) => block.kind === "image" && block.isCustomerPhoto);
+  // The editor's own parser refuses a file with more than one photo slot, so in practice
+  // only "found 0" is reached; the count is kept for a parser that changes.
   if (slots.length !== 1) {
     return { ok: false, message: `The project needs exactly one photo slot; found ${slots.length}.` };
   }
@@ -83,9 +85,11 @@ export function missingLayerFiles(layerFileNames: readonly string[], uploaded: r
   return layerFileNames.filter((name) => !have.has(name));
 }
 
-/** A layer file name as the project file allows it: no path, no control characters. */
+/** A layer file name as the project file allows it: no path, no control characters, not "." or "..". */
 export function isSafeLayerFileName(name: unknown): name is string {
-  return typeof name === "string" && name.length >= 1 && name.length <= 200 && !/[\\/\u0000-\u001f]/.test(name);
+  if (typeof name !== "string" || name.length < 1 || name.length > 200) return false;
+  if (name === "." || name === "..") return false;
+  return !/[\\/\u0000-\u001f]/.test(name);
 }
 
 export interface TemplateSizeFacts {
@@ -96,6 +100,8 @@ export interface TemplateSizeFacts {
   productActive: boolean;
   hasDimensions: boolean;
   priceMinor: bigint;
+  /** False when the size's product is no longer one the design is offered on. Absent: it is. */
+  onDesign?: boolean;
 }
 
 export interface TemplateActivationFacts {
@@ -131,6 +137,10 @@ export function templateActivationProblems(facts: TemplateActivationFacts): stri
   }
   if (facts.sizes.length === 0) problems.push("Choose at least one size.");
   for (const size of facts.sizes) {
+    if (size.onDesign === false) {
+      problems.push(`The size "${size.name}" belongs to a product this design is no longer offered on. Remove it.`);
+      continue;
+    }
     if (!size.active || !size.productActive || !size.inHouse) {
       problems.push(`The size "${size.name}" is not on sale. Remove it or switch it on under Catalog.`);
       continue;
@@ -168,6 +178,30 @@ export function templatePriceMinor(
   return (baseRetailMinor * BigInt(doubleSidedMultiplierBps) + 5000n) / 10000n;
 }
 
+/**
+ * Why one size of a template cannot be sold right now, in a few words, or null when it can
+ * (review PT-M1). A size is sellable only when it is on sale, has dimensions and a price
+ * above zero, and (double-sided) its product has a usable multiplier.
+ */
+export function templateSizeSaleProblem(
+  size: TemplateSizeFacts & { doubleSidedMultiplierBps: number | null },
+  sides: string
+): string | null {
+  if (size.onDesign === false) return "its product is no longer offered for this design";
+  if (!size.active || !size.productActive || !size.inHouse) return "not on sale";
+  if (!size.hasDimensions) return "no dimensions";
+  if (size.priceMinor <= 0n) return "no price";
+  if (templatePriceMinor(size.priceMinor, sides, size.doubleSidedMultiplierBps) === null) {
+    return "no double-sided price";
+  }
+  return null;
+}
+
+/** The admin's warning for a template that is on while one of its sizes cannot be sold. */
+export function templateSaleWarning(sizeName: string, problem: string): string {
+  return `Template is on, but ${sizeName} cannot be sold: ${problem}.`;
+}
+
 export interface DesignButtons {
   buyNow: boolean;
   personalize: boolean;
@@ -176,11 +210,18 @@ export interface DesignButtons {
 
 /**
  * Which buttons a design's page shows. Decided on the server. A design with an active
- * template offers "Personalize with your photo" and "Custom design" and never Buy Now; any
- * other design that can be bought keeps Buy Now and the custom button.
+ * template never shows Buy Now: it offers "Personalize with your photo" and "Custom design",
+ * or, while nothing about the template can be sold (`sellable` false), "Custom design" alone.
+ * Buy Now returns only when the admin switches the template off. Any other design that can
+ * be bought keeps Buy Now and the custom button.
  */
-export function designButtons(facts: { buyable: boolean; hasActiveTemplate: boolean }): DesignButtons {
-  if (facts.hasActiveTemplate) return { buyNow: false, personalize: true, custom: true };
+export function designButtons(facts: {
+  buyable: boolean;
+  hasActiveTemplate: boolean;
+  /** False when the template is on but cannot be sold in any size, or could not be read. */
+  sellable?: boolean;
+}): DesignButtons {
+  if (facts.hasActiveTemplate) return { buyNow: false, personalize: facts.sellable !== false, custom: true };
   return { buyNow: facts.buyable, personalize: false, custom: facts.buyable };
 }
 

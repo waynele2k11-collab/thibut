@@ -7,6 +7,7 @@ import {
   DEPOSIT_PERCENT_MIN,
   FREE_PHOTO_SWAPS_MAX,
   FREE_PHOTO_SWAPS_MIN,
+  MAX_PHOTO_SWAPS_LIMIT,
 } from "@/lib/custom-orders/deposit";
 import { customOrderEmailConfigured } from "@/lib/custom-orders/emails";
 import { paymentsConfigured, readAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
@@ -93,6 +94,17 @@ export default async function AdminCustomOrderSettingsPage({
             FREE_PHOTO_SWAPS_MIN,
             FREE_PHOTO_SWAPS_MAX
           )}
+          {number(
+            "maxPhotoSwapsPerOrder",
+            `Photo changes per Personalized order, free ones included (1 to ${MAX_PHOTO_SWAPS_LIMIT})`,
+            settings.maxPhotoSwapsPerOrder,
+            1,
+            MAX_PHOTO_SWAPS_LIMIT
+          )}
+          <p className={`${MUTED} md:col-span-2`}>
+            The deposit percent and the photo change numbers are written on each request when it
+            is sent. Changing them here affects new requests only.
+          </p>
           <p className={`${MUTED} md:col-span-2`}>
             Custom size limits, in millimetres. Now: {formatLimits(settings)}.
           </p>

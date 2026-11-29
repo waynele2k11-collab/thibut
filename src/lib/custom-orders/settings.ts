@@ -5,6 +5,8 @@
  */
 import {
   DEFAULT_DEPOSIT_PERCENT,
+  DEFAULT_MAX_PHOTO_SWAPS,
+  MAX_PHOTO_SWAPS_LIMIT,
   FREE_PHOTO_SWAPS_MAX,
   FREE_PHOTO_SWAPS_MIN,
   isValidDepositPercent,
@@ -16,6 +18,8 @@ export interface CustomOrderSettingsValues extends SizeLimits {
   depositsEnabled: boolean;
   depositPercent: number;
   freePhotoSwaps: number;
+  /** Personalized: the most photo changes one order may have, the free ones included. */
+  maxPhotoSwapsPerOrder: number;
   maxReferences: number;
   unpaidReminderDays: number;
   unpaidCloseDays: number;
@@ -41,6 +45,7 @@ export const DEFAULT_CUSTOM_ORDER_SETTINGS: CustomOrderSettingsValues = {
   depositsEnabled: true,
   depositPercent: DEFAULT_DEPOSIT_PERCENT,
   freePhotoSwaps: 1,
+  maxPhotoSwapsPerOrder: DEFAULT_MAX_PHOTO_SWAPS,
   ...DEFAULT_SIZE_LIMITS,
   maxReferences: 3,
   unpaidReminderDays: DEFAULT_UNPAID_REMINDER_DAYS,
@@ -59,6 +64,7 @@ export const SETTINGS_COLUMNS = [
   "depositsEnabled",
   "depositPercent",
   "freePhotoSwaps",
+  "maxPhotoSwapsPerOrder",
   "minWidthMm",
   "minHeightMm",
   "maxWidthMm",
@@ -88,6 +94,7 @@ export const FLOOD_SETTING_RANGE = {
 export type SettingsProblem =
   | "deposit-percent"
   | "free-photo-swaps"
+  | "max-photo-swaps"
   | "size-limits"
   | "max-references"
   | "reminder-days"
@@ -99,12 +106,19 @@ export type SettingsProblem =
 export function settingsProblems(values: CustomOrderSettingsValues): SettingsProblem[] {
   const problems: SettingsProblem[] = [];
   if (!isValidDepositPercent(values.depositPercent)) problems.push("deposit-percent");
+  const freeSwapsValid =
+    Number.isInteger(values.freePhotoSwaps) &&
+    values.freePhotoSwaps >= FREE_PHOTO_SWAPS_MIN &&
+    values.freePhotoSwaps <= FREE_PHOTO_SWAPS_MAX;
+  if (!freeSwapsValid) problems.push("free-photo-swaps");
   if (
-    !Number.isInteger(values.freePhotoSwaps) ||
-    values.freePhotoSwaps < FREE_PHOTO_SWAPS_MIN ||
-    values.freePhotoSwaps > FREE_PHOTO_SWAPS_MAX
+    !Number.isInteger(values.maxPhotoSwapsPerOrder) ||
+    values.maxPhotoSwapsPerOrder < 1 ||
+    values.maxPhotoSwapsPerOrder > MAX_PHOTO_SWAPS_LIMIT ||
+    // The cap counts the free ones, so it cannot be smaller than them.
+    (freeSwapsValid && values.maxPhotoSwapsPerOrder < values.freePhotoSwaps)
   ) {
-    problems.push("free-photo-swaps");
+    problems.push("max-photo-swaps");
   }
   if (!areValidSizeLimits(values)) problems.push("size-limits");
   if (
@@ -178,6 +192,50 @@ export function blockedOnUnbuiltPayment(
   return depositsActive(settings, paymentsConfigured) && !DEPOSIT_PAYMENT_BUILT;
 }
 
+/** The terms written on a request when it was sent. Null on a request older than the columns. */
+export interface RequestTermsSnapshot {
+  depositPercentAtSubmit: number | null;
+  freePhotoSwapsAtSubmit: number | null;
+  maxPhotoSwapsAtSubmit: number | null;
+  /** Photo changes the admin granted on top of the cap. */
+  extraPhotoSwaps: number;
+}
+
+export interface RequestTerms {
+  depositPercent: number;
+  freePhotoSwaps: number;
+  /** The most photo changes this order may have: its cap plus what the admin granted. */
+  maxPhotoSwaps: number;
+}
+
+/** What to write on a new request: today's settings, so later changes leave it alone. */
+export function termsSnapshot(
+  settings: Pick<CustomOrderSettingsValues, "depositPercent" | "freePhotoSwaps" | "maxPhotoSwapsPerOrder">
+): { depositPercentAtSubmit: number; freePhotoSwapsAtSubmit: number; maxPhotoSwapsAtSubmit: number } {
+  return {
+    depositPercentAtSubmit: settings.depositPercent,
+    freePhotoSwapsAtSubmit: settings.freePhotoSwaps,
+    maxPhotoSwapsAtSubmit: settings.maxPhotoSwapsPerOrder,
+  };
+}
+
+/**
+ * The terms of one request: what was written on it when it was sent. Today's settings are
+ * used only for a request that has no snapshot (made before the columns existed).
+ */
+export function requestTerms(
+  request: RequestTermsSnapshot,
+  settings: Pick<CustomOrderSettingsValues, "depositPercent" | "freePhotoSwaps" | "maxPhotoSwapsPerOrder">
+): RequestTerms {
+  const cap = request.maxPhotoSwapsAtSubmit ?? settings.maxPhotoSwapsPerOrder;
+  const free = request.freePhotoSwapsAtSubmit ?? settings.freePhotoSwaps;
+  return {
+    depositPercent: request.depositPercentAtSubmit ?? settings.depositPercent,
+    freePhotoSwaps: Math.max(0, Math.min(free, cap)),
+    maxPhotoSwaps: Math.max(0, cap) + Math.max(0, request.extraPhotoSwaps),
+  };
+}
+
 export type DepositState = "off" | "on-unpaid" | "active";
 
 export function depositState(
@@ -206,6 +264,8 @@ export function depositStateText(
 export const SETTINGS_PROBLEM_TEXT: Record<SettingsProblem, string> = {
   "deposit-percent": "The deposit must be a whole percent from 1 to 50.",
   "free-photo-swaps": "Free photo swaps must be a whole number from 0 to 5.",
+  "max-photo-swaps":
+    "Photo changes per order must be a whole number from 1 to 10, and not fewer than the free ones.",
   "size-limits": "The size limits must be whole millimetres, with each minimum no larger than its maximum.",
   "max-references": "References allowed must be a whole number from 0 to 5.",
   "reminder-days": "The reminder must come at least one day before the request is closed.",

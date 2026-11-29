@@ -113,7 +113,36 @@ test("migration 0010 creates exactly the columns, indexes and keys schema.prisma
 });
 
 test("migration 0010 is additive and is the newest migration", () => {
-  const sql = read(MIGRATION).replace(/^\s*--.*$/gm, "").replace(/ ON UPDATE CASCADE/g, "").replace(/ON DELETE (SET NULL|CASCADE|RESTRICT)/g, "");
+  const whole = read(MIGRATION).replace(/^\s*--.*$/gm, "").replace(/ ON UPDATE CASCADE/g, "").replace(/ON DELETE (SET NULL|CASCADE|RESTRICT)/g, "");
+  // The one row change: a dangling templateId is cleared, and it comes before the foreign key
+  const CLEAR = 'UPDATE "DesignRequest" SET "templateId" = NULL WHERE "templateId" IS NOT NULL AND "templateId" NOT IN (SELECT "id" FROM "DesignTemplate");';
+  assert.equal(whole.split(CLEAR).length, 2, "exactly one clean-up statement");
+  assert.ok(whole.indexOf(CLEAR) < whole.indexOf('ADD CONSTRAINT "DesignRequest_templateId_fkey"'));
+  assert.ok(whole.indexOf(CLEAR) > whole.indexOf('CREATE TABLE "DesignTemplate"'));
+  // The new columns: nullable, or with a default, so existing rows need no change
+  const ADDED: Record<string, string[]> = {
+    CustomOrderSettings: ['ADD COLUMN "maxPhotoSwapsPerOrder" INTEGER NOT NULL DEFAULT 3'],
+    DesignRequest: [
+      'ADD COLUMN "depositPercentAtSubmit" INTEGER',
+      'ADD COLUMN "freePhotoSwapsAtSubmit" INTEGER',
+      'ADD COLUMN "maxPhotoSwapsAtSubmit" INTEGER',
+      'ADD COLUMN "extraPhotoSwaps" INTEGER NOT NULL DEFAULT 0',
+    ],
+  };
+  const added = [...whole.matchAll(/ADD COLUMN "\w+" [A-Z ]+?(?: DEFAULT \d+)?(?=[,;])/g)].map((m) => m[0]);
+  assert.deepEqual(added.sort(), Object.values(ADDED).flat().sort());
+  for (const [table, columns] of Object.entries(ADDED)) {
+    const statement = new RegExp(`ALTER TABLE "${table}" ADD COLUMN[^;]+;`).exec(whole);
+    assert.ok(statement, table);
+    for (const column of columns) assert.ok(statement[0].includes(column), column);
+  }
+  const schemaText = read("prisma/schema.prisma");
+  assert.match(modelBlock(schemaText, "CustomOrderSettings"), /maxPhotoSwapsPerOrder\s+Int\s+@default\(3\)/);
+  for (const column of ["depositPercentAtSubmit", "freePhotoSwapsAtSubmit", "maxPhotoSwapsAtSubmit"]) {
+    assert.match(modelBlock(schemaText, "DesignRequest"), new RegExp(`${column}\\s+Int\\?`));
+  }
+  assert.match(modelBlock(schemaText, "DesignRequest"), /extraPhotoSwaps\s+Int\s+@default\(0\)/);
+  const sql = whole.replace(CLEAR, "").replace(/ALTER TABLE "(CustomOrderSettings|DesignRequest)" ADD COLUMN[^;]+;/g, "");
   assert.equal(/\b(DROP|TRUNCATE|DELETE FROM|UPDATE|RENAME|INSERT)\b/i.test(sql), false);
   assert.deepEqual([...sql.matchAll(/CREATE TABLE "(\w+)"/g)].map((m) => m[1]).sort(), [...MODELS].sort());
   // Existing tables are not altered, except for the one foreign key on DesignRequest
@@ -271,16 +300,22 @@ test("template layers and customer photos are private: no public address, no pub
 test("the server decides the buttons, and refuses Buy Now and add-to-cart for a template design", () => {
   const page = withoutComments(read("src/app/design/[slug]/page.tsx"));
   assert.equal(/^"use client"/.test(page), false);
-  assert.match(page, /const offer = await storefrontTemplateOffer\(design\.slug\);/);
-  assert.match(page, /designButtons\(\{ buyable: Boolean\(buyable\), hasActiveTemplate: offer !== null \}\)/);
+  assert.match(page, /const standing = await storefrontTemplateStanding\(design\.slug\);/);
+  assert.match(page, /hasActiveTemplate: standing\.state !== "none",\n\s*sellable: standing\.state === "offer",/);
   // Personalize comes first; Buy Now's panel is reached only when the server said so
   const personalizeAt = page.indexOf("buttons.personalize && offer ?");
   const buyAt = page.indexOf("buttons.buyNow && buyable ?");
   assert.ok(personalizeAt > 0 && buyAt > personalizeAt);
   assert.equal(page.slice(personalizeAt, buyAt).includes("DesignPurchasePanel"), false);
+  // A template that is on but cannot be sold: "being updated" with Custom Design, reached
+  // BEFORE Buy Now, so the page never falls back to selling the design as it is (PT-M1)
+  const updatingAt = page.indexOf('standing.state !== "none" ?');
+  assert.ok(updatingAt > personalizeAt && updatingAt < buyAt);
+  assert.match(page.slice(updatingAt, buyAt), /\{DESIGN_BEING_UPDATED\}/);
+  assert.match(page.slice(updatingAt, buyAt), /\{CUSTOM_DESIGN_BUTTON\}/);
   assert.match(page, /href=\{personalizePath\(design\.slug\)\}/);
   // "Custom design" opens the custom form with this design as its reference
-  assert.match(page, /href=\{`\/custom\/request\?design=\$\{encodeURIComponent\(design\.slug\)\}`\}/);
+  assert.match(page, /const customRequestHref = `\/custom\/request\?design=\$\{encodeURIComponent\(design\.slug\)\}`;/);
   assert.match(read("src/app/custom/request/page.tsx"), /params\.ref \?\? params\.design/);
   assert.match(page, /\{PERSONALIZE_BUTTON\}/);
   assert.match(page, /\{CUSTOM_DESIGN_BUTTON\}/);
@@ -297,11 +332,13 @@ test("the server decides the buttons, and refuses Buy Now and add-to-cart for a 
   const second = addToCart.indexOf("buyNowRefusedForTemplate(await designIsOfferedPersonalized(effectiveCreatorDesignId))");
   assert.ok(second > 0 && second < addToCart.indexOf("prisma.$transaction"));
 
-  // The storefront never fails on a database without migration 0010: no template, Buy Now stays
+  // The storefront never throws. Only a database without migration 0010 keeps Buy Now; any
+  // other failed read fails closed: "being updated" on the page, refused in cart and checkout
   const offer = withoutComments(read("src/lib/custom-orders/template-offer.ts"));
-  assert.equal([...offer.matchAll(/\} catch \{/g)].length, 2);
-  assert.match(offer, /return null;/);
-  assert.match(offer, /return false;/);
+  assert.equal([...offer.matchAll(/\} catch \(error: unknown\) \{/g)].length, 3);
+  assert.match(offer, /return missing \? \{ state: "none" \} : \{ state: "updating" \};/);
+  assert.match(offer, /return !missing;/);
+  assert.match(offer, /code === "P2021" \|\| code === "P2022"/);
   // It does not pull the upload and email code into the design page or the cart
   assert.equal(/from "\.\/runtime"|emails|UploadService/.test(offer), false);
 });
@@ -377,7 +414,11 @@ test("the Personalized form, its action and the private link do their checking o
   assert.match(store, /\.\.\.\(move\.photoSwap \? \{ freeSwapsUsed: move\.photoSwap\.expectFreeSwapsUsed \} : \{\}\)/);
   // The private page issues an upload session only when a swap can really be sent
   const linkPage = withoutComments(read("src/app/r/[token]/page.tsx"));
-  assert.match(linkPage, /model\.photoSwap\?\.canSend \? issueUploadSession\(\) : ""/);
+  // and only as a session bound to this request and this link (PT-M4); never a form's session
+  assert.match(linkPage, /model\.photoSwap\?\.canSend \? issueSwapUploadSession\(detail\.id, detail\.linkTokenHash\) : ""/);
+  assert.equal(/\bissueUploadSession\b/.test(linkPage), false);
+  assert.ok(useCase.includes("openSwapUploadSession(rawSession, deps.ticketKey, now, detail.id, detail.linkTokenHash)"));
+  assert.ok(useCase.includes("expectNotHeld: true"));
   // Payments are still not built: the gate is the existing one, untouched
   assert.match(read("src/lib/custom-orders/settings.ts"), /export const DEPOSIT_PAYMENT_BUILT = false;/);
 });
@@ -445,7 +486,8 @@ test("every new customer sentence lives in customer-text.ts", () => {
   assert.equal(CUSTOMER_EMAIL_TEXT.PHOTO_SWAP_RECEIVED, customerText.PERSONALIZED_EMAIL_TEXT.PHOTO_SWAP_RECEIVED);
   assert.ok(FOUNDER_EMAIL_TEXT.PHOTO_SWAP_REQUESTED);
   assert.deepEqual(Object.keys(customerText.PERSONALIZED_DONE_TEXT).sort(), ["photo-swapped", "price-accepted"]);
-  assert.deepEqual(Object.keys(customerText.PERSONALIZED_PROBLEM_TEXT).sort(), ["photo-expired", "photo-needed"]);
+  assert.deepEqual(Object.keys(customerText.PERSONALIZED_PROBLEM_TEXT).sort(), ["photo-expired", "photo-needed", "swap-limit"]);
+  assert.equal(CUSTOMER_EMAIL_TEXT.PERSONALIZED_UNPAID_REMINDER, customerText.PERSONALIZED_EMAIL_TEXT.PERSONALIZED_UNPAID_REMINDER);
   // No sentence promises a refund feature, a payment step or editable text that does not exist
   const all = Object.entries(text)
     .filter(([name]) => /^(PERSONALIZ|PHOTO_SWAP|BUY_NOW)/.test(name))

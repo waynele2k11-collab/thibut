@@ -11,6 +11,8 @@ import { DownloadForPrintButton } from "@/components/catalog/DownloadForPrintBut
 import { ReplacePrintOriginalButton } from "@/components/catalog/ReplacePrintOriginalButton";
 import { catalogImageIdOf } from "@/lib/catalog/catalogImages";
 import { DIVISION_SLUGS, PLATFORM_CREATOR_SLUG } from "@/lib/catalog/divisions";
+import { prismaTemplateStore } from "@/lib/custom-orders/template-store";
+import { activeTemplateWarnings } from "@/lib/custom-orders/templates";
 import prisma from "@/lib/prisma";
 import { requireAdmin } from "@/utils/admin/auth";
 import { CatalogTabs } from "../CatalogTabs";
@@ -203,6 +205,12 @@ export default async function AdminCatalogDesignsPage({
     }),
   ]);
 
+  // Templates that are switched on while something about them cannot be sold. A failed read
+  // (the template tables are not there yet) shows no warnings and never breaks this page.
+  const templateWarnings = await activeTemplateWarnings({ store: prismaTemplateStore }).catch(
+    () => new Map<string, string[]>()
+  );
+
   const categories: CategoryOption[] = divisions.flatMap((division) =>
     division.children.map((child) => ({
       id: child.id,
@@ -245,6 +253,9 @@ export default async function AdminCatalogDesignsPage({
                 {design.title}
               </span>
               <span className="flex items-center gap-3 font-label-caps text-label-caps uppercase text-on-surface-variant">
+                {templateWarnings.has(design.id) && (
+                  <span className="px-2 py-1 rounded bg-error-container text-on-error-container">Template needs attention</span>
+                )}
                 {design.category?.parent?.name} › {design.category?.name}
                 <span
                   className={`px-2 py-1 rounded ${
@@ -258,6 +269,15 @@ export default async function AdminCatalogDesignsPage({
               </span>
             </summary>
             <div className="px-6 pb-6 space-y-4">
+              {(templateWarnings.get(design.id) ?? []).map((warning) => (
+                <p
+                  key={warning}
+                  role="alert"
+                  className="rounded border border-error bg-error-container text-on-error-container px-4 py-3 font-body-md text-body-md"
+                >
+                  {warning}
+                </p>
+              ))}
               {published && (
                 <Link
                   href={`/design/${design.slug}`}

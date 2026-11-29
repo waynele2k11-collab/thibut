@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { workflowDeps } from "@/lib/custom-orders/runtime";
 import { customerLinkPath, isWellFormedLinkToken } from "@/lib/custom-orders/token";
+import { PHOTO_SWAP_CAP_REACHED } from "@/lib/custom-orders/customer-text";
 import {
   PAYMENT_PENDING_MESSAGE,
   PHOTO_SWAP_NEEDS_PHOTO,
@@ -41,6 +42,7 @@ function problemCode(
   result: Extract<CustomerActionResult, { ok: false }>
 ): PersonalizedProblemCode | CustomerProblemCode {
   if (result.message === PAYMENT_PENDING_MESSAGE) return "payment";
+  if (result.message === PHOTO_SWAP_CAP_REACHED) return "swap-limit";
   if (result.message === PHOTO_SWAP_NEEDS_PHOTO) return "photo-needed";
   if (result.message === PHOTO_SWAP_PHOTO_EXPIRED) return "photo-expired";
   if (result.message.startsWith("This was already answered")) return "answered";

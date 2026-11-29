@@ -40,6 +40,21 @@ export function isPastRetention(
   return after !== null && now.getTime() >= after.getTime();
 }
 
+/**
+ * Personalized: which superseded photos to delete. The photos in use (never replaced) and
+ * the newest replaced set are kept; every set replaced before that goes. A set is the photos
+ * replaced in one swap, which share one `replacedAt`.
+ */
+export function replacedPhotosToDelete<
+  F extends { purpose: string; replacedAt?: Date | null; deletedAt: Date | null },
+>(files: readonly F[]): F[] {
+  const replaced = files.filter((file) => file.purpose === "PHOTO" && file.replacedAt && !file.deletedAt);
+  const times = [...new Set(replaced.map((file) => (file.replacedAt as Date).getTime()))].sort((a, b) => b - a);
+  if (times.length <= 1) return [];
+  const newest = times[0];
+  return replaced.filter((file) => (file.replacedAt as Date).getTime() !== newest);
+}
+
 export interface UnpaidFacts {
   status: DesignRequestStatus;
   /** When the request started waiting for the deposit (the quote was sent). */

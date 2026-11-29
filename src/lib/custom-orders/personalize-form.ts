@@ -7,7 +7,11 @@ import { z } from "zod";
 import { EMAIL_MAX, NAME_MAX, NOTES_MAX, PHONE_MAX, manyLines, oneLine, type FieldErrors } from "./request-form";
 import { PERSONALIZED_MAX_PHOTOS } from "./template-rules";
 import { UPLOAD_SESSION_MAX_LENGTH, UPLOAD_TICKET_MAX_LENGTH } from "./upload-ticket";
-import { PERSONALIZE_PHOTO_REQUIRED } from "./customer-text";
+import {
+  PERSONALIZE_CONSENT_RIGHTS_NEEDED,
+  PERSONALIZE_PHOTO_REQUIRED,
+  PERSONALIZE_TERMS_NEEDED,
+} from "./customer-text";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -43,9 +47,9 @@ const rawSchema = z.strictObject({
     .array(z.string().min(1).max(UPLOAD_TICKET_MAX_LENGTH))
     .min(1, PERSONALIZE_PHOTO_REQUIRED)
     .max(PERSONALIZED_MAX_PHOTOS, `You can send at most ${PERSONALIZED_MAX_PHOTOS} photos.`),
-  consentRights: z.literal("on", "Please confirm you have the right to use what you send."),
+  consentRights: z.literal("on", PERSONALIZE_CONSENT_RIGHTS_NEEDED),
   consentPhoto: z.literal("on", "Please agree to how your photos are used."),
-  consentTerms: z.literal("on", "Please agree to the price."),
+  consentTerms: z.literal("on", PERSONALIZE_TERMS_NEEDED),
 });
 
 export type RawPersonalizeForm = z.input<typeof rawSchema>;

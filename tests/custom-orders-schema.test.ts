@@ -62,6 +62,12 @@ function migrationColumns(migration: string, model: string): Record<string, stri
   return columns;
 }
 
+/** Columns added to these tables later, by migration 0010 (checked in personalized-templates-schema.test.ts). */
+const ADDED_BY_0010: Record<string, readonly string[]> = {
+  DesignRequest: ["depositPercentAtSubmit", "freePhotoSwapsAtSubmit", "maxPhotoSwapsAtSubmit", "extraPhotoSwaps"],
+  CustomOrderSettings: ["maxPhotoSwapsPerOrder"],
+};
+
 const SQL_TYPE: Record<string, RegExp> = {
   String: /^TEXT\b/,
   Int: /^INTEGER\b/,
@@ -77,7 +83,7 @@ test("migration 0005 creates exactly the columns schema.prisma describes, with t
   const migration = read("prisma/migrations/0005_custom_orders/migration.sql");
 
   for (const model of MODELS) {
-    const fields = schemaFields(schema, model);
+    const fields = schemaFields(schema, model).filter((field) => !(ADDED_BY_0010[model] ?? []).includes(field.name));
     const columns = migrationColumns(migration, model);
     assert.deepEqual(Object.keys(columns).sort(), fields.map((f) => f.name).sort(), `${model}: columns`);
     for (const field of fields) {
@@ -152,8 +158,14 @@ test("settings: the database defaults, the seed and the code agree with the foun
   const migration = read("prisma/migrations/0005_custom_orders/migration.sql");
   const columns = migrationColumns(migration, "CustomOrderSettings");
   const fields = schemaFields(schema, "CustomOrderSettings");
+  const later = read("prisma/migrations/0010_design_templates/migration.sql");
   for (const [name, value] of Object.entries(DEFAULT_CUSTOM_ORDER_SETTINGS)) {
-    assert.match(columns[name], new RegExp(` DEFAULT ${value}$`), `migration default for ${name}`);
+    if (ADDED_BY_0010.CustomOrderSettings.includes(name)) {
+      // Added by migration 0010, with the same default the code uses
+      assert.ok(later.includes(`ALTER TABLE "CustomOrderSettings" ADD COLUMN "${name}" INTEGER NOT NULL DEFAULT ${value};`), `migration default for ${name}`);
+    } else {
+      assert.match(columns[name], new RegExp(` DEFAULT ${value}$`), `migration default for ${name}`);
+    }
     const field = fields.find((f) => f.name === name);
     assert.ok(field, name);
     assert.ok(field.rest.includes(`@default(${value})`), `schema default for ${name}`);

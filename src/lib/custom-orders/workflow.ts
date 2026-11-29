@@ -7,27 +7,42 @@
  * Nothing in this file logs what a customer typed, and no link token is ever logged.
  */
 import crypto from "node:crypto";
-import { changeDepositDecision, depositAmountMinor, balanceDueMinor, photoSwapIsFree } from "./deposit";
+import {
+  changeDepositDecision,
+  depositAmountMinor,
+  balanceDueMinor,
+  photoSwapIsFree,
+  photoSwapsLeft,
+} from "./deposit";
 import { computeQuote, QUOTE_ERROR_TEXT, type QuoteLine } from "./quote";
 import { EVENT_DATE_MAX, NAMES_FIELD_MAX, NOTES_MAX, VERSE_MAX, manyLines, oneLine } from "./request-form";
 import {
   RETENTION_DAYS_AFTER_CLOSED_WITHOUT_ORDER,
   RETENTION_DAYS_AFTER_DELIVERED,
   isPastRetention,
+  replacedPhotosToDelete,
   unpaidCloseDue,
   unpaidReminderDue,
 } from "./retention";
 import {
+  DEPOSIT_PAYMENT_BUILT,
   SETTINGS_PROBLEM_TEXT,
   blockedOnUnbuiltPayment,
   depositsActive,
+  requestTerms,
   settingsProblems,
   type CustomOrderSettingsValues,
 } from "./settings";
-import { PAYMENT_PENDING_MESSAGE, customerHeadline, personalizedHeadline } from "./customer-text";
+import {
+  HELD_LINK_MESSAGE,
+  PAYMENT_PENDING_MESSAGE,
+  PHOTO_SWAP_CAP_REACHED,
+  customerHeadline,
+  personalizedHeadline,
+} from "./customer-text";
 import { PENDING_OBJECT_PREFIX, type NewRequestFile } from "./ports";
 import { PERSONALIZED_MAX_PHOTOS } from "./template-rules";
-import { openUploadSession, openUploadTicket, type UploadTicketPayload } from "./upload-ticket";
+import { openSwapUploadSession, openUploadTicket, type SwapBinding, type UploadTicketPayload } from "./upload-ticket";
 import { requiredSides } from "./proof-plan";
 import { SIZE_PROBLEM_TEXT, checkCustomSize, formatLimits, type SizeUnit } from "./size";
 import {
@@ -205,22 +220,95 @@ export interface CustomerPageModel {
   personalized: boolean;
   /** Personalized, at review: the photo swap rule and whether a swap can be sent now. */
   photoSwap: PhotoSwapModel | null;
+  /** Held for review: the page shows one neutral sentence and offers nothing (review PT-H1). */
+  held: boolean;
 }
 
 export interface PhotoSwapModel {
   /** Free swaps this order still has. */
   freeLeft: number;
-  /** Free swaps an order gets (the admin's setting). */
+  /** Free swaps this order was given when it was sent. */
   freeAllowed: number;
+  /** The most photo changes this order may have: its cap plus any the admin granted. */
+  maxSwaps: number;
+  /** Photo changes this order still has, free or not. */
+  swapsLeft: number;
+  /** The order has had all its photo changes: the customer is asked to contact us. */
+  capReached: boolean;
   /** What a swap beyond the free ones costs: the deposit percentage of the fixed price. */
   percent: number;
   amountMinor: bigint | null;
-  /** The form is shown: the next swap is free, or deposits are not active. */
+  /** A further change really is charged: deposits are active and paying is built. */
+  charged: boolean;
+  /** The form is shown: a change is left, and it is free or deposits are not active. */
   canSend: boolean;
-  /** The next swap would be charged, and nothing is charged because deposits are not active. */
+  /** The next swap is not a free one, and nothing is charged because deposits are not active. */
   notChargedNow: boolean;
   /** The next swap must be paid first and paying is not available yet. */
   paymentPending: boolean;
+}
+
+/** Photo changes a Personalized order has already had. */
+export function photoSwapsUsed(detail: Pick<RequestDetail, "changes">): number {
+  return detail.changes.filter((change) => Boolean(change.newPhotoId)).length;
+}
+
+/**
+ * Where a Personalized order stands on photo changes, from the terms written on it when it
+ * was sent (never from today's settings, unless it has none). One rule for the customer's
+ * page, the swap itself and the admin's page.
+ */
+export function photoSwapStanding(
+  detail: Pick<
+    RequestDetail,
+    | "changes"
+    | "freeSwapsUsed"
+    | "depositPercentAtSubmit"
+    | "freePhotoSwapsAtSubmit"
+    | "maxPhotoSwapsAtSubmit"
+    | "extraPhotoSwaps"
+  >,
+  settings: CustomOrderSettingsValues
+): { used: number; maxSwaps: number; swapsLeft: number; freeAllowed: number; freeLeft: number; percent: number } {
+  const terms = requestTerms(detail, settings);
+  const used = photoSwapsUsed(detail);
+  const swapsLeft = photoSwapsLeft(used, terms.maxPhotoSwaps);
+  const freeLeft = Math.min(swapsLeft, Math.max(0, terms.freePhotoSwaps - detail.freeSwapsUsed));
+  return {
+    used,
+    maxSwaps: terms.maxPhotoSwaps,
+    swapsLeft,
+    freeAllowed: terms.freePhotoSwaps,
+    freeLeft,
+    percent: terms.depositPercent,
+  };
+}
+
+/** The page of a request that is still held for review: one neutral sentence, nothing to do. */
+function heldPageModel(detail: RequestDetail): CustomerPageModel {
+  return {
+    held: true,
+    personalized: detail.tier === "PERSONALIZED",
+    photoSwap: null,
+    requestNumber: detail.requestNumber,
+    headline: HELD_LINK_MESSAGE,
+    designStatus: null,
+    orderStatus: null,
+    closeReason: null,
+    quote: null,
+    quoteIsRevised: false,
+    depositPercent: null,
+    depositMinor: null,
+    canAcceptQuote: false,
+    paymentPending: false,
+    noPaymentNow: false,
+    canApprove: false,
+    canRequestChange: false,
+    changeDeposit: null,
+    balanceMinor: null,
+    proofs: [],
+    earlierProofs: [],
+  };
 }
 
 /** Everything the customer's page shows and which buttons it offers. Pure. */
@@ -229,10 +317,13 @@ export function customerPageModel(
   settings: CustomOrderSettingsValues,
   paymentsConfigured: boolean
 ): CustomerPageModel {
+  if (detail.heldAt) return heldPageModel(detail);
   const view = customerView(detail.status);
   const quotes = quoteView(detail);
   const proofs = proofView(detail);
   const active = depositsActive(settings, paymentsConfigured);
+  // The percentage written on the request when it was sent, not today's setting.
+  const terms = requestTerms(detail, settings);
   const quote = quotes.pending ?? quotes.accepted;
   const awaitingAnswer = quotes.pending !== null;
   const revised = awaitingAnswer && quotes.accepted !== null;
@@ -247,20 +338,26 @@ export function customerPageModel(
   const personalized = detail.tier === "PERSONALIZED";
   let photoSwap: PhotoSwapModel | null = null;
   if (personalized && atReview && !revised) {
-    const freeLeft = Math.max(0, settings.freePhotoSwaps - detail.freeSwapsUsed);
-    const free = photoSwapIsFree(detail.freeSwapsUsed, settings.freePhotoSwaps);
+    const standing = photoSwapStanding(detail, settings);
+    const capReached = standing.swapsLeft === 0;
+    const free = standing.freeLeft > 0;
     photoSwap = {
-      freeLeft,
-      freeAllowed: settings.freePhotoSwaps,
-      percent: settings.depositPercent,
-      amountMinor: quotes.accepted ? depositAmountMinor(quotes.accepted.totalMinor, settings.depositPercent) : null,
-      canSend: free || !active,
-      notChargedNow: !free && !active,
-      paymentPending: !free && active,
+      freeLeft: standing.freeLeft,
+      freeAllowed: standing.freeAllowed,
+      maxSwaps: standing.maxSwaps,
+      swapsLeft: standing.swapsLeft,
+      capReached,
+      percent: standing.percent,
+      amountMinor: quotes.accepted ? depositAmountMinor(quotes.accepted.totalMinor, standing.percent) : null,
+      charged: active && DEPOSIT_PAYMENT_BUILT,
+      canSend: !capReached && (free || !active),
+      notChargedNow: !capReached && !free && !active,
+      paymentPending: !capReached && !free && active,
     };
   }
 
   return {
+    held: false,
     personalized,
     photoSwap,
     requestNumber: detail.requestNumber,
@@ -270,10 +367,10 @@ export function customerPageModel(
     closeReason: detail.status === "DECLINED" ? detail.closeReason : null,
     quote,
     quoteIsRevised: revised,
-    depositPercent: active ? settings.depositPercent : null,
+    depositPercent: active ? terms.depositPercent : null,
     depositMinor:
       active && quote
-        ? depositAmountMinor(quote.totalMinor, settings.depositPercent)
+        ? depositAmountMinor(quote.totalMinor, terms.depositPercent)
         : null,
     // A first quote needs the deposit when deposits are active. A revised quote is only an
     // agreement on the new price: no payment is taken for it.
@@ -293,7 +390,7 @@ export function customerPageModel(
         ? changeDepositDecision({
             quoteTotalMinor: quotes.accepted.totalMinor,
             creditedPaidMinor: detail.paidDepositsMinor,
-            percent: settings.depositPercent,
+            percent: terms.depositPercent,
           })
         : null,
     balanceMinor:
@@ -308,11 +405,14 @@ export function customerPageModel(
 export type CustomerActionResult = { ok: true } | Refusal;
 
 const LINK_GONE = "This link is no longer valid.";
+/** A request held for review cannot be answered or changed through its link (review PT-H1). */
+const HELD_FOR_NOW = "That is not available right now.";
 
 /** "Accept quote": the first quote while deposits are off, or a revised quote at any time. */
 export async function acceptQuote(deps: WorkflowDeps, token: unknown): Promise<CustomerActionResult> {
   const detail = await resolveCustomerRequest(deps, token);
   if (!detail) return refuse(LINK_GONE);
+  if (detail.heldAt) return refuse(HELD_FOR_NOW);
   const settings = await deps.store.getSettings();
   const active = depositsActive(settings, deps.paymentsConfigured);
   const quotes = quoteView(detail);
@@ -333,6 +433,7 @@ export async function acceptQuote(deps: WorkflowDeps, token: unknown): Promise<C
       at,
       acceptQuoteId: quotes.pending.id,
       expectTokenHash: detail.linkTokenHash,
+      expectNotHeld: true,
       event: { actor: "CUSTOMER", type: "QUOTE_ACCEPTED", detail: { version: quotes.pending.version } },
     });
   } else if (
@@ -344,7 +445,7 @@ export async function acceptQuote(deps: WorkflowDeps, token: unknown): Promise<C
     done = await deps.store.touchRequest(
       detail.id,
       detail.status,
-      { acceptQuoteId: quotes.pending.id, expectTokenHash: detail.linkTokenHash },
+      { acceptQuoteId: quotes.pending.id, expectTokenHash: detail.linkTokenHash, expectNotHeld: true },
       at,
       { actor: "CUSTOMER", type: "REVISED_QUOTE_ACCEPTED", detail: { version: quotes.pending.version } }
     );
@@ -360,6 +461,7 @@ export async function acceptQuote(deps: WorkflowDeps, token: unknown): Promise<C
 export async function approveDesign(deps: WorkflowDeps, token: unknown): Promise<CustomerActionResult> {
   const detail = await resolveCustomerRequest(deps, token);
   if (!detail) return refuse(LINK_GONE);
+  if (detail.heldAt) return refuse(HELD_FOR_NOW);
   if (detail.status !== "DESIGN_READY") return refuse("There is no design waiting for your approval.");
   if (quoteView(detail).pending) {
     return refuse("Please accept the revised quote first, then approve the design.");
@@ -377,6 +479,7 @@ export async function approveDesign(deps: WorkflowDeps, token: unknown): Promise
     expectTokenHash: detail.linkTokenHash,
     expectLatestSentProof: { id: proof.id, version: proof.version },
     expectNoSentQuote: true,
+    expectNotHeld: true,
     event: { actor: "CUSTOMER", type: "DESIGN_APPROVED", detail: { proofVersion: proof.version } },
   });
   if (!done) return refuse("This was already answered. Reload the page to see where things stand.");
@@ -394,6 +497,7 @@ export async function requestChange(
 ): Promise<CustomerActionResult> {
   const detail = await resolveCustomerRequest(deps, token);
   if (!detail) return refuse(LINK_GONE);
+  if (detail.heldAt) return refuse(HELD_FOR_NOW);
   if (detail.status !== "DESIGN_READY") return refuse("There is no design to change right now.");
   // A Personalized design is fixed. Its only change is a different photo (requestPhotoSwap).
   if (detail.tier === "PERSONALIZED") return refuse("There is no design to change right now.");
@@ -424,6 +528,7 @@ export async function requestChange(
     at: deps.now(),
     change: { proofId: proof.id, comment },
     expectTokenHash: detail.linkTokenHash,
+    expectNotHeld: true,
     expectLatestSentProof: { id: proof.id, version: proof.version },
     event: { actor: "CUSTOMER", type: "CHANGE_REQUESTED", detail: { proofVersion: proof.version } },
   });
@@ -446,11 +551,13 @@ const PHOTO_SWAP_COMMENT = "Use a different photo.";
 
 /**
  * Personalized: "Use a different photo". The replacement photos arrive as sealed upload
- * tickets from the upload session the private page issued, and count only with a valid link
- * token for this request. An order's free swaps (the admin's setting) are used first. A
- * further swap follows the rule for a custom change: while deposits are not active it goes
- * ahead and nothing is charged; while they are active it must be paid first, and paying is
- * not built yet, so it is refused with the payment sentence.
+ * tickets from the upload session the private page issued FOR THIS REQUEST AND THIS LINK
+ * (review PT-M4): a form's session, or one issued for another request or an earlier link,
+ * is refused. An order has a fixed number of photo changes, the free ones included, written
+ * on it when it was sent (PT-M3); past it the customer is asked to contact us, and the admin
+ * can grant one more. The free ones are used first. A further one, while deposits are not
+ * active, goes ahead and nothing is charged; while they are active it must be paid first,
+ * and paying is not built yet, so it is refused with the payment sentence.
  */
 export async function requestPhotoSwap(
   deps: WorkflowDeps,
@@ -460,6 +567,7 @@ export async function requestPhotoSwap(
 ): Promise<CustomerActionResult> {
   const detail = await resolveCustomerRequest(deps, token);
   if (!detail) return refuse(LINK_GONE);
+  if (detail.heldAt) return refuse(HELD_FOR_NOW);
   if (detail.tier !== "PERSONALIZED" || detail.status !== "DESIGN_READY") {
     return refuse("There is no preview to change right now.");
   }
@@ -469,7 +577,10 @@ export async function requestPhotoSwap(
 
   const settings = await deps.store.getSettings();
   const active = depositsActive(settings, deps.paymentsConfigured);
-  const free = photoSwapIsFree(detail.freeSwapsUsed, settings.freePhotoSwaps);
+  const standing = photoSwapStanding(detail, settings);
+  // The cap holds whether or not deposits are active.
+  if (standing.swapsLeft === 0) return refuse(PHOTO_SWAP_CAP_REACHED);
+  const free = standing.freeLeft > 0 && photoSwapIsFree(detail.freeSwapsUsed, standing.freeAllowed);
   // A swap beyond the free ones needs its deposit paid first when deposits are active.
   if (!free && active) return refuse(PAYMENT_PENDING_MESSAGE);
   const allowed = canTransition("DESIGN_READY", "IN_DESIGN", "CUSTOMER", {
@@ -484,7 +595,8 @@ export async function requestPhotoSwap(
   if (sent.length < 1 || sent.length > PERSONALIZED_MAX_PHOTOS) return refuse(PHOTO_SWAP_NEEDS_PHOTO);
   if (!deps.ticketKey) return refuse(PHOTO_SWAP_PHOTO_EXPIRED);
   const now = deps.now();
-  const session = openUploadSession(rawSession, deps.ticketKey, now);
+  // Only a session this request's own page issued, under the link still in force.
+  const session = openSwapUploadSession(rawSession, deps.ticketKey, now, detail.id, detail.linkTokenHash);
   const tickets: UploadTicketPayload[] = [];
   for (const ticket of sent) {
     const opened = openUploadTicket(ticket, deps.ticketKey, now, "PHOTO");
@@ -522,6 +634,7 @@ export async function requestPhotoSwap(
     },
     // Repeated inside the write: the same link, the same preview, the same swap count.
     expectTokenHash: detail.linkTokenHash,
+    expectNotHeld: true,
     expectLatestSentProof: { id: proof.id, version: proof.version },
     event: {
       actor: "CUSTOMER",
@@ -531,12 +644,17 @@ export async function requestPhotoSwap(
         photos: files.length,
         free,
         freeSwapsUsed: detail.freeSwapsUsed + (free ? 1 : 0),
-        freeSwapsAllowed: settings.freePhotoSwaps,
+        freeSwapsAllowed: standing.freeAllowed,
+        swapsUsed: standing.used + 1,
+        maxSwaps: standing.maxSwaps,
         depositsActive: active,
       },
     },
   });
   if (!done) return refuse("This was already answered. Reload the page to see where things stand.");
+  // Photos replaced before the ones just replaced are no longer needed: only the newest two
+  // sets are kept. A failed delete changes nothing for the customer.
+  await pruneReplacedPhotos(deps, detail.id).catch(() => undefined);
   if (settings.notifyFounder) await deps.notifier.founder("PHOTO_SWAP_REQUESTED", detail.requestNumber);
   if (typeof token === "string") {
     await deps.notifier.customer("PHOTO_SWAP_RECEIVED", {
@@ -547,6 +665,52 @@ export async function requestPhotoSwap(
     });
   }
   return { ok: true };
+}
+
+/**
+ * Deletes a Personalized order's superseded photos: the photos in use and the set they
+ * replaced are kept, anything replaced earlier is deleted from storage (review PT-M4).
+ * Returns how many files were deleted.
+ */
+export async function pruneReplacedPhotos(
+  deps: Pick<WorkflowDeps, "store" | "files" | "now">,
+  requestId: string
+): Promise<number> {
+  const detail = await deps.store.getRequest(requestId);
+  if (!detail) return 0;
+  const gone: string[] = [];
+  for (const file of replacedPhotosToDelete(detail.files)) {
+    let removed = false;
+    try {
+      removed = await deps.files.remove(file.objectKey);
+    } catch {
+      removed = false;
+    }
+    if (removed) gone.push(file.id);
+  }
+  if (gone.length === 0) return 0;
+  await deps.store.markFilesDeleted(requestId, gone, [], deps.now(), {
+    actor: "SYSTEM",
+    type: "REPLACED_PHOTOS_DELETED",
+    detail: { files: gone.length },
+  });
+  return gone.length;
+}
+
+/**
+ * For the upload route: whether a replacement-photo session may still upload. True only
+ * while its request is a Personalized order at review, not held, still under the link the
+ * session was issued for, and with a photo change it can send.
+ */
+export async function swapUploadStillOpen(
+  deps: Pick<WorkflowDeps, "store" | "now" | "paymentsConfigured">,
+  swap: SwapBinding
+): Promise<boolean> {
+  const detail = await deps.store.getRequest(swap.requestId);
+  if (!detail || detail.heldAt || detail.linkTokenHash !== swap.tokenHash) return false;
+  if (isLinkExpired(detail.linkExpiresAt, deps.now())) return false;
+  const settings = await deps.store.getSettings();
+  return customerPageModel(detail, settings, deps.paymentsConfigured).photoSwap?.canSend === true;
 }
 
 /** A sent proof image for the customer's page. Null for anything not theirs to see. */
@@ -560,7 +724,8 @@ export async function customerProofSource(
   proofId: string
 ): Promise<{ objectKey: string; mimeType: string } | null> {
   const detail = await resolveCustomerRequest(deps, token);
-  if (!detail) return null;
+  // A held request shows nothing through its link.
+  if (!detail || detail.heldAt) return null;
   const proof = detail.proofs.find((p) => p.id === proofId && p.sentAt && !p.deletedAt);
   return proof ? { objectKey: proof.objectKey, mimeType: safeImageType(proof.mimeType) } : null;
 }
@@ -759,6 +924,29 @@ export async function releaseHeldRequest(deps: WorkflowDeps, requestId: string):
   }
   const released = await deps.store.releaseHeld(requestId, at, { actor: "ADMIN", type: "HOLD_RELEASED" });
   return released ? { ok: true, ...outcome } : refuse(MOVED);
+}
+
+const SWAP_GRANTABLE: readonly DesignRequestStatus[] = [
+  "AWAITING_DEPOSIT",
+  "IN_DESIGN",
+  "DESIGN_READY",
+  "CHANGE_AWAITING_DEPOSIT",
+];
+
+/** Personalized: the admin allows one more photo change on top of the order's cap. Logged. */
+export async function grantPhotoSwap(deps: WorkflowDeps, requestId: string): Promise<AdminResult> {
+  const detail = await deps.store.getRequest(requestId);
+  if (!detail) return refuse(NOT_FOUND);
+  if (detail.tier !== "PERSONALIZED") return refuse("Only a Personalized order has photo changes.");
+  if (!SWAP_GRANTABLE.includes(detail.status)) {
+    return refuse("A photo change cannot be added at this stage.");
+  }
+  const done = await deps.store.grantExtraPhotoSwap(requestId, SWAP_GRANTABLE, deps.now(), {
+    actor: "ADMIN",
+    type: "PHOTO_SWAP_GRANTED",
+    detail: { extraPhotoSwaps: detail.extraPhotoSwaps + 1 },
+  });
+  return done ? { ok: true } : refuse(MOVED);
 }
 
 // ── Admin: proofs ───────────────────────────────────────────
@@ -1073,6 +1261,8 @@ export async function runUnpaidSweep(deps: WorkflowDeps): Promise<UnpaidSweepRes
         closeReason: `No reply within ${settings.unpaidCloseDays} days`,
         closing: { closedAt: now, linkExpiresAt: linkExpiryAfterClose(now) },
         supersedeSentQuotes: true,
+        // Held meanwhile: it does not expire (the list already leaves held requests out).
+        expectNotHeld: true,
         event: { actor: "ADMIN", type: "EXPIRED", detail: { days: settings.unpaidCloseDays } },
       });
       if (done) result.closed += 1;
@@ -1086,7 +1276,9 @@ export async function runUnpaidSweep(deps: WorkflowDeps): Promise<UnpaidSweepRes
       // Send first: the reminder carries a fresh link, and the old one ends only once the
       // email was accepted. A refused email changes nothing and is tried again next time.
       const link = newLink(deps);
-      const sent = await deps.notifier.customer("UNPAID_REMINDER", {
+      // A Personalized order has a fixed price, not a quote: its reminder says "your order".
+      const kind = row.tier === "PERSONALIZED" ? "PERSONALIZED_UNPAID_REMINDER" : "UNPAID_REMINDER";
+      const sent = await deps.notifier.customer(kind, {
         requestNumber: row.requestNumber,
         email: row.email,
         customerName: row.customerName,

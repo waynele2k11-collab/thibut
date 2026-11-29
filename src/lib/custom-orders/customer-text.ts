@@ -7,6 +7,7 @@
  */
 import { BALANCE_FLOOR_PERCENT } from "./deposit";
 import { NOTES_MAX } from "./request-form";
+import { DEPOSIT_PAYMENT_BUILT } from "./settings";
 import { customerView, type DesignRequestStatus } from "./status";
 
 /** Shown wherever a customer might expect to pay and nothing is charged. */
@@ -106,6 +107,10 @@ export const FORM_TOO_MANY_TRIES =
   "Too many requests from this connection. Please try again in a little while.";
 
 /** The confirmation page for a request that is held for review: no link is shown or sent yet. */
+/** A private link opened while its request is still held for review: nothing else is shown. */
+export const HELD_LINK_TITLE = "Your Request";
+export const HELD_LINK_MESSAGE = "We have your request and will be in touch.";
+
 export const HELD_REQUEST_NOTE =
   "Your request is with us. We will write to the email address you gave, with your private link, once we have looked at it.";
 
@@ -158,11 +163,23 @@ export function personalizedDepositSentences(percent: number, amount: string): s
   ];
 }
 
-/** What the form says about paying. Chosen from what the code will really do. */
-export function personalizedFormPaymentSentences(depositsActive: boolean, percent: number, amount: string): string[] {
-  return depositsActive
+/**
+ * What the form says about paying. Chosen from what the code will really do: with deposits
+ * active and paying not built yet, the customer cannot confirm or pay anything, so the form
+ * says we will write (review PT-M5).
+ */
+export function personalizedFormPaymentSentences(
+  depositsActive: boolean,
+  percent: number,
+  amount: string,
+  paymentBuilt: boolean = DEPOSIT_PAYMENT_BUILT
+): string[] {
+  if (!depositsActive) {
+    return [`${NO_PAYMENT_NOW} You confirm the price on your private page, then we make your preview.`];
+  }
+  return paymentBuilt
     ? personalizedDepositSentences(percent, amount)
-    : [`${NO_PAYMENT_NOW} You confirm the price on your private page, then we make your preview.`];
+    : [...personalizedDepositSentences(percent, amount), PAYMENT_PENDING_MESSAGE];
 }
 
 /** The end of the Personalized form's terms tick box. */
@@ -172,37 +189,64 @@ export function personalizedTermsText(depositsActive: boolean): string {
     : "I agree to the fixed price for the size I chose.";
 }
 
-/** The photo swap rule: how many swaps are free, and what a further one costs. */
-export function photoSwapRuleSentence(freeSwaps: number, percent: number, amount: string): string {
-  const free =
-    freeSwaps === 0
-      ? "Using a different photo is charged."
-      : freeSwaps === 1
-        ? "You can use a different photo once at no charge."
-        : `You can use a different photo ${freeSwaps} times at no charge.`;
-  return `${free} Each further photo costs ${percent}% of the fixed price: ${amount}, paid before we redo the preview.`;
+/**
+ * The photo change rule, true to what the code does (review PT-M3, PT-M5): how many changes
+ * are free and how many the order may have in all. A price for a further change is stated
+ * only when one would really be charged: deposits active AND paying built.
+ */
+export function photoSwapRuleSentence(rule: {
+  freeSwaps: number;
+  maxSwaps: number;
+  /** A further change is charged: deposits are active and paying is built. */
+  charged: boolean;
+  percent: number;
+  amount: string;
+}): string {
+  const parts: string[] = [];
+  if (rule.freeSwaps === 1) parts.push("Your first photo change is free.");
+  else if (rule.freeSwaps > 1) parts.push(`Your first ${rule.freeSwaps} photo changes are free.`);
+  parts.push(
+    rule.maxSwaps === 1 ? "You can change the photo once." : `You can change the photo up to ${rule.maxSwaps} times.`
+  );
+  if (rule.charged && rule.amount) {
+    parts.push(
+      `Each photo change after the free ones costs ${rule.percent}% of the fixed price: ${rule.amount}, paid before we redo the preview.`
+    );
+  }
+  return parts.join(" ");
 }
 
-/** How many free swaps this order still has. */
+/** Shown once an order has had all its photo changes. */
+export const PHOTO_SWAP_CAP_REACHED = "For more changes, please contact us.";
+
+/** How many photo changes this order still has. */
 export function photoSwapsLeftSentence(left: number): string {
-  if (left <= 0) return "This order has no free photo swaps left.";
-  return left === 1 ? "This order has 1 free photo swap left." : `This order has ${left} free photo swaps left.`;
+  if (left <= 0) return PHOTO_SWAP_CAP_REACHED;
+  return left === 1 ? "This order has 1 photo change left." : `This order has ${left} photo changes left.`;
 }
 
 export const PHOTO_SWAP_BUTTON = "Use a Different Photo";
 export const PHOTO_SWAP_HELP = "Add the photo you would like us to use instead, then send it. We make a new preview and write to you.";
 /** A further swap while deposits are switched off: nothing is charged for it. */
-export const PHOTO_SWAP_NOT_CHARGED_NOW = `Deposits are not being taken at the moment, so this photo swap is not charged. ${NO_PAYMENT_NOW}`;
+export const PHOTO_SWAP_NOT_CHARGED_NOW = `This photo change is not charged. ${NO_PAYMENT_NOW}`;
 export const PERSONALIZED_APPROVE_NOTE =
   "Approving means the photo and the preview are right. We make the piece from the approved preview.";
 export const PERSONALIZED_ACCEPT_BUTTON = "Accept and Start My Preview";
 
 /** Top-of-page sentences for a Personalized request, where the custom wording would mislead. */
-export function personalizedHeadline(status: DesignRequestStatus, depositsActive: boolean): string {
+export function personalizedHeadline(
+  status: DesignRequestStatus,
+  depositsActive: boolean,
+  paymentBuilt: boolean = DEPOSIT_PAYMENT_BUILT
+): string {
   if (status === "AWAITING_DEPOSIT") {
-    return depositsActive
+    if (!depositsActive) {
+      return `We have your photo. Confirm the fixed price and we start on your preview. ${NO_PAYMENT_NOW}`;
+    }
+    // Nothing to confirm and nothing to pay yet: the customer waits for our email.
+    return paymentBuilt
       ? "We have your photo. We start on your preview once the deposit is paid."
-      : `We have your photo. Confirm the fixed price and we start on your preview. ${NO_PAYMENT_NOW}`;
+      : `We have your photo. ${PAYMENT_PENDING_MESSAGE}`;
   }
   if (status === "IN_DESIGN") return "We are placing your photo in the design. We will write when your preview is ready.";
   if (status === "DESIGN_READY") return "Your preview is ready to review.";
@@ -216,13 +260,14 @@ export const PERSONALIZED_DONE_TEXT = {
 } as const;
 
 export const PERSONALIZED_PROBLEM_TEXT = {
+  "swap-limit": PHOTO_SWAP_CAP_REACHED,
   "photo-needed": "Please add the photo you would like us to use instead.",
   "photo-expired": "Your photo could not be used. Please reload this page and add it again.",
 } as const;
 
 /** The confirmation page after the Personalized form. */
 export const PERSONALIZED_RECEIVED_INTRO =
-  "We have your photo. Open your private page to confirm the price; then we make your preview and write to you. Nothing is made before you approve the preview.";
+  "We have your photo. Your private page shows the fixed price and what happens next. We make your preview and write to you. Nothing is made before you approve the preview.";
 export const PERSONALIZED_RECEIVED_NO_RECEIPT =
   "Your photo is with us. We will write to the email address you gave.";
 export const PERSONALIZED_RECEIVED_EMAILED =
@@ -235,8 +280,15 @@ export const PERSONALIZED_EMAIL_TEXT = {
   PERSONALIZED_RECEIVED: {
     subject: "We received your Thi Bút personalized order request",
     heading: "We have your photo",
-    body: "Open your private page to confirm the fixed price. We then place your photo in the design and send you a preview. Nothing is made before you approve it.",
+    body: "Open your private page to see the fixed price and what happens next. We place your photo in the design and send you a preview. Nothing is made before you approve it.",
     button: "Open your request",
+  },
+  // A Personalized order has a fixed price, not a quote (review PT-M5).
+  PERSONALIZED_UNPAID_REMINDER: {
+    subject: "Your Thi Bút order is waiting",
+    heading: "Your order is still waiting",
+    body: "Your order has not been confirmed yet. If we do not hear from you, it will close on its own. This email carries a new private link; the earlier one no longer works.",
+    button: "Open your order",
   },
   PHOTO_SWAP_RECEIVED: {
     subject: "We received your new photo",
@@ -246,7 +298,31 @@ export const PERSONALIZED_EMAIL_TEXT = {
   },
 } as const;
 
+/** The line under every email's button. A Personalized order has a price, not a quote. */
+export const EMAIL_PRIVATE_LINK_NOTE =
+  "This link is private. It opens your quote, your design and your order, so please do not forward this email.";
+export const PERSONALIZED_EMAIL_PRIVATE_LINK_NOTE =
+  "This link is private. It opens your price, your preview and your order, so please do not forward this email.";
+
+/** Said when a cart or a checkout still holds a design that is now made with a photo. */
+export const CART_HAS_PERSONALIZED_DESIGN =
+  "One item in your cart is now a personalized design. Please remove it and use Personalize With Your Photo.";
+
+/** A design whose template is on but cannot be sold just now (review PT-M1). */
+export const DESIGN_BEING_UPDATED =
+  "This design is being updated; please check back or request a Custom Design.";
+
 /** Refusals on the Personalized form. */
+export const PERSONALIZE_CHECK_FIELDS = "Please check the marked fields.";
+export const PERSONALIZE_UPLOAD_OFF = "Photo upload is not available right now";
+export const PERSONALIZE_PHOTO_EXPIRED = "One of your photos has expired. Please add it again.";
+export const PERSONALIZE_PHOTO_TWICE = "The same photo was added twice.";
+export const PERSONALIZE_PHOTOS_TOO_LARGE = "Your photos are larger than 30 MB in total. Remove one and try again.";
+export const PERSONALIZE_PHOTO_REUSED =
+  "One of your photos was already sent with another request. Please add it again.";
+export const PERSONALIZE_NOT_SAVED = "We could not save your request just now. Please try again.";
+export const PERSONALIZE_CONSENT_RIGHTS_NEEDED = "Please confirm you have the right to use what you send.";
+export const PERSONALIZE_TERMS_NEEDED = "Please agree to the price.";
 export const PERSONALIZE_NOT_AVAILABLE = "This design is not available to personalize right now.";
 export const PERSONALIZE_SIZE_GONE = "That size is no longer available. Choose another.";
 export const PERSONALIZE_PHOTO_REQUIRED = "Add at least one photo.";

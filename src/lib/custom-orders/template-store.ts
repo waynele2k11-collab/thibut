@@ -99,6 +99,7 @@ type Where = Record<string, unknown>;
 interface Tables {
   designTemplate: {
     findFirst(args: { where: Where; select: typeof TEMPLATE_SELECT }): Promise<DesignTemplateCols | null>;
+    findMany(args: { where: Where; select: { id: true }; take: number }): Promise<Array<{ id: string }>>;
     upsert(args: {
       where: { designId: string };
       update: Partial<DesignTemplateCols>;
@@ -152,7 +153,12 @@ function toDesign(row: DesignRow): TemplateDesign {
   };
 }
 
-async function toSizes(rows: VariantRow[]): Promise<TemplateSizeRow[]> {
+/** Prisma's code for a unique-constraint clash. */
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
+}
+
+async function toSizes(rows: VariantRow[], onDesign?: ReadonlySet<string>): Promise<TemplateSizeRow[]> {
   // Read tolerantly, as everywhere: a size with no stored dimensions cannot be activated.
   const dimensions = await loadVariantDimensions(rows.map((row) => row.id));
   return rows.map((row) => {
@@ -165,6 +171,8 @@ async function toSizes(rows: VariantRow[]): Promise<TemplateSizeRow[]> {
       productActive: row.product.status === "ACTIVE",
       inHouse: row.product.fulfillmentMode === IN_HOUSE_FULFILMENT_MODE,
       hasDimensions: dimensions.has(row.id),
+      // Absent set: the rows were read as this design's own sizes already.
+      onDesign: onDesign ? onDesign.has(row.id) : true,
       priceMinor: row.baseRetailMinor,
       doubleSidedMultiplierBps: row.product.doubleSidedMultiplierBps,
     };
@@ -195,6 +203,18 @@ async function loadTemplate(where: Where): Promise<TemplateRecord | null> {
           orderBy: { baseRetailMinor: "asc" },
         })
       : [];
+  // Checked again on every read (review PT-L1): a size counts only while its product is
+  // still one the design is offered on. A design taken off a product stops selling its sizes.
+  const stillOffered =
+    ids.length > 0
+      ? await db().catalogVariant.findMany({
+          where: {
+            id: { in: ids },
+            product: { designProducts: { some: { designId: row.designId, active: true } } },
+          },
+          select: VARIANT_SELECT,
+        })
+      : [];
   return {
     id: row.id,
     designId: row.designId,
@@ -202,7 +222,7 @@ async function loadTemplate(where: Where): Promise<TemplateRecord | null> {
     sceneJson: row.sceneJson ?? null,
     notes: row.notes,
     active: row.active,
-    sizes: await toSizes(variants),
+    sizes: await toSizes(variants, new Set(stillOffered.map((variant) => variant.id))),
     assets,
   };
 }
@@ -242,6 +262,12 @@ export const prismaTemplateStore: TemplateStore = {
     return loadTemplate({ id: templateId });
   },
 
+  async listActiveTemplates() {
+    const rows = await db().designTemplate.findMany({ where: { active: true }, select: { id: true }, take: 200 });
+    const loaded = await Promise.all(rows.map((row) => loadTemplate({ id: row.id })));
+    return loaded.filter((template): template is TemplateRecord => template !== null);
+  },
+
   saveTemplate(designId, draft, event) {
     return db().$transaction(async (tx) => {
       const values: Partial<DesignTemplateCols> = { sides: draft.sides, notes: draft.notes };
@@ -272,8 +298,9 @@ export const prismaTemplateStore: TemplateStore = {
     });
   },
 
-  addAsset(templateId, asset, event) {
-    return db().$transaction(async (tx) => {
+  async addAsset(templateId, asset, event) {
+    const write = () =>
+      db().$transaction(async (tx) => {
       const template = await tx.designTemplate.findFirst({ where: { id: templateId }, select: TEMPLATE_SELECT });
       if (!template) return null;
       const earlier = await tx.designTemplateAsset.findFirst({
@@ -297,6 +324,13 @@ export const prismaTemplateStore: TemplateStore = {
       await tx.designRequestEvent.create({ data: eventData(event), select: { id: true } });
       return { id: created.id, replacedObjectKey: earlier?.objectKey ?? null };
     });
+    try {
+      return await write();
+    } catch (error: unknown) {
+      // Two uploads of the same new name at once: the second finds the first and replaces it.
+      if (!isUniqueViolation(error)) throw error;
+      return write();
+    }
   },
 
   removeAsset(templateId, assetId, event) {

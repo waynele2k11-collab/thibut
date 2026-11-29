@@ -92,6 +92,16 @@ export function balanceDueMinor(quoteTotalMinor: bigint, creditedPaidMinor: bigi
 
 export const FREE_PHOTO_SWAPS_MIN = 0;
 export const FREE_PHOTO_SWAPS_MAX = 5;
+/** Personalized: photo changes per order, the free ones included (review PT-M3). */
+export const DEFAULT_MAX_PHOTO_SWAPS = 3;
+export const MAX_PHOTO_SWAPS_LIMIT = 10;
+
+/** How many more photo changes an order may have. Never negative. */
+export function photoSwapsLeft(swapsUsed: number, maxSwaps: number): number {
+  if (!Number.isInteger(swapsUsed) || swapsUsed < 0) return 0;
+  if (!Number.isInteger(maxSwaps) || maxSwaps < 0) return 0;
+  return Math.max(0, maxSwaps - swapsUsed);
+}
 
 /** Personalized: founder answer 8, the free swaps are counted per order. */
 export function photoSwapIsFree(freeSwapsUsed: number, freeSwapsAllowed: number): boolean {

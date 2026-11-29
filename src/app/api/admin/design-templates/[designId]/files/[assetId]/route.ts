@@ -18,13 +18,14 @@ export async function GET(
   request: Request,
   { params }: { params: Promise<{ designId: string; assetId: string }> }
 ) {
-  const { designId, assetId } = await params;
+  // The guard first; `params` (a Promise in this Next.js) is awaited only after it.
   try {
     await assertAdminApi();
   } catch (error: unknown) {
     if (error instanceof AdminAuthError) return NOT_FOUND();
     throw error;
   }
+  const { designId, assetId } = await params;
   if (!UUID.test(designId) || !UUID.test(assetId)) return NOT_FOUND();
   const template = await templateStore.getTemplateForDesign(designId);
   const asset = template?.assets.find((candidate) => candidate.id === assetId);

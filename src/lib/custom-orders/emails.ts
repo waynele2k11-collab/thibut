@@ -9,7 +9,11 @@ import "server-only";
  */
 import { Resend } from "resend";
 import { escapeXml } from "@/lib/security/xml";
-import { PERSONALIZED_EMAIL_TEXT } from "./customer-text";
+import {
+  EMAIL_PRIVATE_LINK_NOTE,
+  PERSONALIZED_EMAIL_PRIVATE_LINK_NOTE,
+  PERSONALIZED_EMAIL_TEXT,
+} from "./customer-text";
 import type { CustomOrderNotifier } from "./ports";
 import { REQUEST_NUMBER_PATTERN, customerLinkPath, isWellFormedLinkToken } from "./token";
 import type { CustomerEmailKind, FounderEmailKind, WorkflowNotifier } from "./workflow-ports";
@@ -88,6 +92,7 @@ export const CUSTOMER_EMAIL_TEXT: Record<
   // Personalized: the sentences live with every other customer sentence (customer-text.ts).
   PERSONALIZED_RECEIVED: PERSONALIZED_EMAIL_TEXT.PERSONALIZED_RECEIVED,
   PHOTO_SWAP_RECEIVED: PERSONALIZED_EMAIL_TEXT.PHOTO_SWAP_RECEIVED,
+  PERSONALIZED_UNPAID_REMINDER: PERSONALIZED_EMAIL_TEXT.PERSONALIZED_UNPAID_REMINDER,
   UNPAID_REMINDER: {
     subject: "Your Thi Bút quote is waiting",
     heading: "Your quote is still waiting",
@@ -104,6 +109,13 @@ export const FOUNDER_EMAIL_TEXT: Record<FounderEmailKind | "NEW_REQUEST", string
   QUOTE_ACCEPTED: "A customer accepted their quote",
 };
 
+/** Emails about a Personalized order: it has a fixed price and a preview, not a quote. */
+const PERSONALIZED_EMAIL_KINDS: readonly CustomerEmailKind[] = [
+  "PERSONALIZED_RECEIVED",
+  "PHOTO_SWAP_RECEIVED",
+  "PERSONALIZED_UNPAID_REMINDER",
+];
+
 /** The customer's email as HTML. Every value is escaped; the link is built here, not passed in. */
 export function customerEmailHtml(
   kind: CustomerEmailKind,
@@ -119,7 +131,7 @@ export function customerEmailHtml(
         <p>${greeting}</p>
         <p>${escapeXml(text.body)}</p>
         <a href="${escapeXml(link)}" style="display: inline-block; padding: 10px 20px; background-color: #111; color: #fff; text-decoration: none; border-radius: 5px;">${escapeXml(text.button)}</a>
-        <p>This link is private. It opens your quote, your design and your order, so please do not forward this email.</p>
+        <p>${escapeXml(PERSONALIZED_EMAIL_KINDS.includes(kind) ? PERSONALIZED_EMAIL_PRIVATE_LINK_NOTE : EMAIL_PRIVATE_LINK_NOTE)}</p>
         <p>Reference: ${escapeXml(requestNumber)}</p>
         <p>Thi Bút</p>
       </div>

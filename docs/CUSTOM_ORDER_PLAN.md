@@ -1031,6 +1031,8 @@ and the `srcset` a real browser picks on a phone and on a desktop.
 
 ## As built: Phase 2, Personalized templates (CO-10, CO-11, CO-12)
 
+Partly superseded: see "As built: fixes after the templates review" at the end.
+
 Where this section and sections 1.C, 4, 8 or the Phase 2 table above disagree, this section
 is the current state. Payments are still not built: `DEPOSIT_PAYMENT_BUILT` is `false` and
 the gating is the Phase 1a gating, unchanged.
@@ -1114,3 +1116,46 @@ incomplete (a size removed, a layer removed) switches it off by itself and says 
 Nothing here was run against the database, private storage, the image library or a browser:
 the migration against real rows, the template page and its uploads, the Personalized form
 and its photo upload, the confirmation page, the swap from the private link, and the emails.
+
+## As built: fixes after the templates review (`docs/PERSONALIZED_TEMPLATES_REVIEW.md`)
+
+Where this section and "As built: Phase 2" above disagree, this section is the current
+state. Payments are still not built (`DEPOSIT_PAYMENT_BUILT` is `false`); no price, ledger,
+earnings or signature code was changed.
+
+### What changed, finding by finding
+
+| Finding | Now |
+|---|---|
+| PT-H1 held requests | A request held for review, of either tier, gets no reminder and no customer email, is not expired, and cannot be accepted, approved, changed or given a new photo through its link. A held link shows one sentence ("We have your request and will be in touch.") and serves no preview. The unpaid clock starts at release: releasing re-dates the price already recorded as sent and clears the reminder mark. In the store: `listAwaitingDeposit` and `markReminderSent` carry `heldAt: null`; every customer write and the unpaid close carry `expectNotHeld`. |
+| PT-M1 template that cannot be sold | Three answers instead of two (`templateStandingForDesign`): no active template (Buy Now), an offer of the sizes that are on sale, priced above zero and have dimensions (the others are left out), or "being updated" when no size qualifies or the project or a layer is incomplete. "Being updated" shows `DESIGN_BEING_UPDATED` with Custom Design and no Buy Now. The cart and checkout refuse whenever the template is on. Buy Now returns only when the admin switches the template off: an edit that leaves an active template incomplete no longer switches it off, it warns. A failed read is "being updated" too, except when the template tables do not exist yet (migration not applied), which keeps Buy Now. The admin template page and the admin design list show "Template is on, but Medium cannot be sold: no dimensions." |
+| PT-M2 design already in a cart | Checkout start refuses a cart line, and a direct checkout from a personalization session, whose design has an active template (`assertNoPersonalizedTemplateDesigns`, beside `assertPhysicalItemsMadeInHouse`), with `CART_HAS_PERSONALIZED_DESIGN`. The gallery checkout has no catalog design and needs no check. |
+| PT-M3 swap cap | New setting `maxPhotoSwapsPerOrder` (default 3, 1 to 10, the free ones included, not below the free count). It applies whether or not deposits are active. Past it the link says "For more changes, please contact us". The admin's request page has "Allow one more photo change" (`grantPhotoSwap`, event `PHOTO_SWAP_GRANTED`). |
+| PT-M4 replacement upload | The private page issues a swap session sealed with the request id and the hash of the link it was opened with, valid 30 minutes (`issueSwapUploadSession`). The upload route accepts it only while that request can still take a photo under that link (`swapUploadStillOpen`), photos only, three per session. The swap accepts no other session; the two forms refuse a swap session. After a swap, photos replaced before the set just replaced are deleted from storage (`pruneReplacedPhotos`): the photos in use and the previous set are kept. |
+| PT-M5 text and snapshot | The deposit percent, free changes and cap are written on the request at submit (`termsSnapshot`, both forms) and read from it on the link and in admin (`requestTerms`, `photoSwapStanding`); a request older than the columns falls back to the settings. A cost for a further photo change is stated only when one would be charged (deposits active and paying built). With deposits active and paying not built the page and form say "Payment is being set up; we will email you" and do not ask to confirm the price. A Personalized reminder says "your order" (`PERSONALIZED_UNPAID_REMINDER`). The sentences that were in `submit-personalized.ts` and `personalize-form.ts` moved to `customer-text.ts`. |
+| PT-L1 | A template's sizes are re-checked against the design's products on every read (`onDesign`), so also at submit. |
+| PT-L2 | The three template routes call the admin guard before awaiting `params`. |
+| PT-L3 | Migration 0010 clears a dangling `templateId` before adding the foreign key. |
+| PT-L4 | Left at Next's default 1 MB for a server action body; a project file is far smaller. Documented at the action. |
+| PT-L5, PT-L6 | "found 2" documented as unreachable today; `.` and `..` are refused as layer names; two uploads of one new name at once no longer end in an error. |
+
+Not changed: PT-L7 (the request page shows the template as it is today), PT-L8 (a
+Personalized request is cancelled, not declined), PT-L9 (the received page renders for any
+slug, showing nothing without the sealed cookie), PT-L10 (a template can be double-sided).
+
+### Schema (still migration `0010_design_templates`, edited in place, not yet applied)
+
+- `CustomOrderSettings.maxPhotoSwapsPerOrder` (integer, default 3).
+- `DesignRequest.depositPercentAtSubmit`, `freePhotoSwapsAtSubmit`, `maxPhotoSwapsAtSubmit`
+  (nullable integers) and `extraPhotoSwaps` (integer, default 0).
+- One row change: a non-null `DesignRequest.templateId` that points at no template is set
+  to null before the foreign key is added.
+- The custom order pages read the new columns, so they fail until the migration is applied.
+  Apply it before deploying.
+
+### Not yet tested by hand
+
+As above: nothing was run against the database, storage or a browser. New and untested by
+hand: the migration's clean-up and added columns, the "being updated" page, the checkout
+refusal, the swap cap and the admin's extra change, the swap session at the upload route,
+and the deletion of superseded photos.

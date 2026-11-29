@@ -10,11 +10,12 @@ import { orderMailto } from "@/lib/catalog/contact";
 import { getCatalogDesign } from "@/lib/catalog/keepsakeCatalog";
 import {
   CUSTOM_DESIGN_BUTTON,
+  DESIGN_BEING_UPDATED,
   PERSONALIZE_BUTTON,
   PERSONALIZE_BUTTONS_NOTE,
   PERSONALIZE_PRICE_NOTE,
 } from "@/lib/custom-orders/customer-text";
-import { storefrontTemplateOffer } from "@/lib/custom-orders/template-offer";
+import { storefrontTemplateStanding } from "@/lib/custom-orders/template-offer";
 import { designButtons, personalizePath } from "@/lib/custom-orders/template-rules";
 import { formatMinor } from "@/lib/money";
 
@@ -44,9 +45,19 @@ export default async function DesignPage({ params }: Props) {
   );
   const customHref = `/custom?design=${encodeURIComponent(design.slug)}`;
   // Decided here, on the server: a design with an active Personalized template offers
-  // "Personalize" and "Custom design" and never Buy Now (the cart refuses it too).
-  const offer = await storefrontTemplateOffer(design.slug);
-  const buttons = designButtons({ buyable: Boolean(buyable), hasActiveTemplate: offer !== null });
+  // "Personalize" (in the sizes that can be sold) and "Custom design", and never Buy Now.
+  // While nothing about the template can be sold, or it cannot be read, the page says the
+  // design is being updated and offers Custom Design alone. The cart refuses it throughout.
+  const standing = await storefrontTemplateStanding(design.slug);
+  const offer = standing.state === "offer" ? standing.offer : null;
+  const buttons = designButtons({
+    buyable: Boolean(buyable),
+    hasActiveTemplate: standing.state !== "none",
+    sellable: standing.state === "offer",
+  });
+  const customRequestHref = `/custom/request?design=${encodeURIComponent(design.slug)}`;
+  const QUIET_LINK =
+    "inline-flex w-full items-center justify-center min-h-12 border border-outline text-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary";
   const backHref = design.division
     ? design.category
       ? `/${design.division.slug}/${design.category.slug}`
@@ -144,14 +155,18 @@ export default async function DesignPage({ params }: Props) {
                     {PERSONALIZE_BUTTON}
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </Link>
-                  <Link
-                    href={`/custom/request?design=${encodeURIComponent(design.slug)}`}
-                    className="inline-flex w-full items-center justify-center min-h-12 border border-outline text-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
-                  >
+                  <Link href={customRequestHref} className={QUIET_LINK}>
                     {CUSTOM_DESIGN_BUTTON}
                   </Link>
                 </div>
                 <p className="font-body-md text-body-md text-on-surface-variant">{PERSONALIZE_BUTTONS_NOTE}</p>
+              </div>
+            ) : standing.state !== "none" ? (
+              <div className="border-t border-surface-variant pt-5 flex flex-col gap-3">
+                <p className="font-body-md text-body-md text-on-surface-variant">{DESIGN_BEING_UPDATED}</p>
+                <Link href={customRequestHref} className={QUIET_LINK}>
+                  {CUSTOM_DESIGN_BUTTON}
+                </Link>
               </div>
             ) : buttons.buyNow && buyable ? (
               <DesignPurchasePanel

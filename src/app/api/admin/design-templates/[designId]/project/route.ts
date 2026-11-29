@@ -15,13 +15,14 @@ const NOT_FOUND = () => new NextResponse("Not found", { status: 404, headers: { 
  * stored, re-checked project; it holds no customer data.
  */
 export async function GET(_request: Request, { params }: { params: Promise<{ designId: string }> }) {
-  const { designId } = await params;
+  // The guard first; `params` (a Promise in this Next.js) is awaited only after it.
   try {
     await assertAdminApi();
   } catch (error: unknown) {
     if (error instanceof AdminAuthError) return NOT_FOUND();
     throw error;
   }
+  const { designId } = await params;
   if (!UUID.test(designId)) return NOT_FOUND();
   const template = await templateStore.getTemplateForDesign(designId);
   if (!template) return NOT_FOUND();

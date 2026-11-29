@@ -65,6 +65,10 @@ export function requestDetail(overrides: Partial<RequestDetail> = {}): RequestDe
     catalogBaseMinor: 9900n,
     paidDepositsMinor: 0n,
     freeSwapsUsed: 0,
+    depositPercentAtSubmit: null,
+    freePhotoSwapsAtSubmit: null,
+    maxPhotoSwapsAtSubmit: null,
+    extraPhotoSwaps: 0,
     template: null,
     files: [],
     references: [],
@@ -222,6 +226,7 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
     const row = this.row(move.requestId);
     if (!row || row.status !== move.from) return false;
     if (move.expectTokenHash && row.linkTokenHash !== move.expectTokenHash) return false;
+    if (move.expectNotHeld && row.heldAt) return false;
     if (move.photoSwap) {
       const swap = move.photoSwap;
       if (row.freeSwapsUsed !== swap.expectFreeSwapsUsed || swap.files.length === 0) return false;
@@ -308,7 +313,12 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
     expected: DesignRequestStatus,
     extras: Pick<
       StatusMove,
-      "newTokenHash" | "sendQuoteId" | "acceptQuoteId" | "supersedeSentQuotes" | "expectTokenHash"
+      | "newTokenHash"
+      | "sendQuoteId"
+      | "acceptQuoteId"
+      | "supersedeSentQuotes"
+      | "expectTokenHash"
+      | "expectNotHeld"
     >,
     at: Date,
     event: NewEvent
@@ -316,6 +326,7 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
     const row = this.row(requestId);
     if (!row || row.status !== expected) return false;
     if (extras.expectTokenHash && row.linkTokenHash !== extras.expectTokenHash) return false;
+    if (extras.expectNotHeld && row.heldAt) return false;
     if (!this.extras(row, extras, at)) return false;
     this.log(row, event, at);
     return true;
@@ -331,6 +342,16 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
     const row = this.row(requestId);
     if (!row || !row.heldAt) return false;
     row.heldAt = null;
+    // As the database store does: the wait for an answer begins at the release.
+    row.reminderSentAt = null;
+    for (const quote of row.quotes) if (quote.status === "SENT") quote.sentAt = at;
+    this.log(row, event, at);
+    return true;
+  }
+  async grantExtraPhotoSwap(requestId: string, allowed: readonly DesignRequestStatus[], at: Date, event: NewEvent) {
+    const row = this.row(requestId);
+    if (!row || row.tier !== "PERSONALIZED" || !allowed.includes(row.status)) return false;
+    row.extraPhotoSwaps += 1;
     this.log(row, event, at);
     return true;
   }
@@ -407,11 +428,12 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
   }
   async listAwaitingDeposit(limit: number) {
     return this.requests
-      .filter((r) => r.status === "AWAITING_DEPOSIT")
+      .filter((r) => r.status === "AWAITING_DEPOSIT" && !r.heldAt)
       .slice(0, limit)
       .map((r) => ({
         id: r.id,
         requestNumber: r.requestNumber,
+        tier: r.tier,
         email: r.email,
         customerName: r.customerName,
         waitingSince: r.quotes.find((q) => q.status === "SENT")?.sentAt ?? null,
@@ -420,7 +442,7 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
   }
   async markReminderSent(requestId: string, newTokenHash: string, at: Date, event: NewEvent) {
     const row = this.row(requestId);
-    if (!row || row.status !== "AWAITING_DEPOSIT" || row.reminderSentAt) return false;
+    if (!row || row.status !== "AWAITING_DEPOSIT" || row.reminderSentAt || row.heldAt) return false;
     row.reminderSentAt = at;
     row.linkTokenHash = newTokenHash;
     this.log(row, event, at);

@@ -13,15 +13,22 @@ import {
   FORM_BUSY,
   FORM_REFUSED_FOR_NOW,
   FORM_TOO_MANY_TRIES,
+  PERSONALIZE_CHECK_FIELDS,
   PERSONALIZE_NOT_AVAILABLE,
+  PERSONALIZE_NOT_SAVED,
+  PERSONALIZE_PHOTOS_TOO_LARGE,
+  PERSONALIZE_PHOTO_EXPIRED,
+  PERSONALIZE_PHOTO_REUSED,
+  PERSONALIZE_PHOTO_TWICE,
   PERSONALIZE_SIZE_GONE,
+  PERSONALIZE_UPLOAD_OFF,
 } from "./customer-text";
 import { depositAmountMinor } from "./deposit";
 import type { CustomOrderNotifier, CustomRequestStore, NewRequestFile } from "./ports";
 import { parsePersonalizeForm } from "./personalize-form";
 import { computeQuote } from "./quote";
 import type { FieldErrors } from "./request-form";
-import { depositsActive } from "./settings";
+import { depositsActive, termsSnapshot } from "./settings";
 import {
   MAX_REQUESTS_PER_ADDRESS_PER_HOUR,
   MAX_REQUESTS_PER_EMAIL_PER_DAY,
@@ -30,7 +37,7 @@ import type { TemplateStore } from "./template-ports";
 import { templateOfferBySlug } from "./templates";
 import { generateLinkToken, generateRequestNumber, hashLinkToken } from "./token";
 import { MAX_UPLOAD_TOTAL_BYTES } from "./upload-rules";
-import { openUploadSession, openUploadTicket, type UploadTicketPayload } from "./upload-ticket";
+import { openFormUploadSession, openUploadTicket, type UploadTicketPayload } from "./upload-ticket";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -77,7 +84,7 @@ function fail(fieldErrors: FieldErrors, formError?: string): SubmitPersonalizedR
   return { ok: false, fieldErrors, formError };
 }
 
-const CHECK_FIELDS = "Please check the marked fields.";
+const CHECK_FIELDS = PERSONALIZE_CHECK_FIELDS;
 
 export async function submitPersonalizedRequest(
   deps: SubmitPersonalizedDeps,
@@ -104,23 +111,23 @@ export async function submitPersonalizedRequest(
   const fieldErrors: FieldErrors = {};
   const tickets: UploadTicketPayload[] = [];
   if (!deps.ticketKey) {
-    fieldErrors.photoTickets = "Photo upload is not available right now";
+    fieldErrors.photoTickets = PERSONALIZE_UPLOAD_OFF;
   } else {
-    const session = openUploadSession(input.uploadSession, deps.ticketKey, now);
+    const session = openFormUploadSession(input.uploadSession, deps.ticketKey, now);
     for (const ticket of input.photoTickets) {
       const opened = openUploadTicket(ticket, deps.ticketKey, now, "PHOTO");
       if (!opened || !session || opened.sessionId !== session.sessionId) {
-        fieldErrors.photoTickets = "One of your photos has expired. Please add it again.";
+        fieldErrors.photoTickets = PERSONALIZE_PHOTO_EXPIRED;
         continue;
       }
       tickets.push(opened);
     }
   }
   if (new Set(tickets.map((t) => t.objectKey)).size !== tickets.length) {
-    fieldErrors.photoTickets = "The same photo was added twice.";
+    fieldErrors.photoTickets = PERSONALIZE_PHOTO_TWICE;
   }
   if (tickets.reduce((sum, t) => sum + t.sizeBytes, 0) > MAX_UPLOAD_TOTAL_BYTES) {
-    fieldErrors.photoTickets = "Your photos are larger than 30 MB in total. Remove one and try again.";
+    fieldErrors.photoTickets = PERSONALIZE_PHOTOS_TOO_LARGE;
   }
   if (Object.keys(fieldErrors).length > 0) return fail(fieldErrors, CHECK_FIELDS);
 
@@ -185,6 +192,8 @@ export async function submitPersonalizedRequest(
       files,
       references: [{ kind: "CATALOG_DESIGN", designId: offer.design.id, fileId: null, position: 0 }],
       templateId: offer.templateId,
+      // The terms in force now are written on the request (review PT-M5).
+      terms: termsSnapshot(settings),
       fixedPrice: { lines: price.lines, totalMinor: price.totalMinor },
       event: {
         actor: "CUSTOMER",
@@ -194,15 +203,14 @@ export async function submitPersonalizedRequest(
           priceMinor: price.totalMinor.toString(),
           depositPercent: active ? settings.depositPercent : null,
           depositMinor: depositMinor === null ? null : depositMinor.toString(),
+          freePhotoSwaps: settings.freePhotoSwaps,
+          maxPhotoSwaps: settings.maxPhotoSwapsPerOrder,
           held,
         },
       },
     });
     if (!created.ok && created.reason === "file-reused") {
-      return fail(
-        { photoTickets: "One of your photos was already sent with another request. Please add it again." },
-        CHECK_FIELDS
-      );
+      return fail({ photoTickets: PERSONALIZE_PHOTO_REUSED }, CHECK_FIELDS);
     }
     if (!created.ok) continue;
 
@@ -225,5 +233,5 @@ export async function submitPersonalizedRequest(
       depositMinor,
     };
   }
-  return fail({}, "We could not save your request just now. Please try again.");
+  return fail({}, PERSONALIZE_NOT_SAVED);
 }

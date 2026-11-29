@@ -14,6 +14,7 @@ import {
   deleteExpiredFiles,
   deleteRequestFilesNow,
   discardProof,
+  grantPhotoSwap,
   issueNewLink,
   releaseHeldRequest,
   runUnpaidSweep,
@@ -156,6 +157,15 @@ export async function releaseHeldAction(formData: FormData) {
   );
 }
 
+/** Personalized: one more photo change on top of the order's cap. Written to the activity. */
+export async function grantPhotoSwapAction(formData: FormData) {
+  await requireAdmin();
+  const id = requestIdFrom(formData);
+  const result = await grantPhotoSwap(workflowDeps(), id);
+  if (!result.ok) finish(detailPath(id), "error", result.message);
+  finish(detailPath(id), "notice", "One more photo change was added to this order.");
+}
+
 export async function discardProofAction(formData: FormData) {
   await requireAdmin();
   const id = requestIdFrom(formData);
@@ -283,6 +293,7 @@ export async function saveSettingsAction(formData: FormData) {
     depositsEnabled: formData.get("depositsEnabled") === "on",
     depositPercent: percent,
     freePhotoSwaps: whole("freePhotoSwaps"),
+    maxPhotoSwapsPerOrder: whole("maxPhotoSwapsPerOrder"),
     minWidthMm: size("minWidth"),
     minHeightMm: size("minHeight"),
     maxWidthMm: size("maxWidth"),

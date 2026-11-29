@@ -24,11 +24,12 @@ import { prismaTemplateStore } from "./template-store";
 import type { TemplateDeps } from "./templates";
 import type { UploadFileDeps } from "./upload-file";
 import { MAX_STORED_IMAGE_BYTES, MAX_UPLOAD_DIMENSION } from "./upload-rules";
-import { sweepOrphanUploads, type WorkflowDeps } from "./workflow";
+import { sweepOrphanUploads, swapUploadStillOpen, type WorkflowDeps } from "./workflow";
 import { prismaWorkflowStore } from "./workflow-store";
 import {
   deriveReceiptKey,
   deriveUploadTicketKey,
+  newSwapUploadSession,
   newUploadSession,
   sealUploadSession,
 } from "./upload-ticket";
@@ -224,6 +225,8 @@ export function uploadFileDeps(): UploadFileDeps {
     ticketKey: uploadTicketKey(),
     // A small, bounded clean-up of abandoned images rides along with each accepted upload.
     afterAccepted: () => sweepOrphanUploads(workflowDeps()),
+    // A replacement photo uploads only while its request can still take one (review PT-M4).
+    swapStillOpen: (swap) => swapUploadStillOpen(workflowDeps(), swap),
   };
 }
 
@@ -231,6 +234,16 @@ export function uploadFileDeps(): UploadFileDeps {
 export function issueUploadSession(): string {
   const key = uploadTicketKey();
   return key ? sealUploadSession(newUploadSession(new Date()), key) : "";
+}
+
+/**
+ * A sealed upload session for replacement photos, issued only by the customer's private page:
+ * bound to that request and to the hash of the link the page was opened with, and short-lived.
+ * "" when uploads are off.
+ */
+export function issueSwapUploadSession(requestId: string, linkTokenHash: string): string {
+  const key = uploadTicketKey();
+  return key ? sealUploadSession(newSwapUploadSession(new Date(), requestId, linkTokenHash), key) : "";
 }
 
 export { prismaCustomRequestStore as customRequestStore, prismaTemplateStore as templateStore };

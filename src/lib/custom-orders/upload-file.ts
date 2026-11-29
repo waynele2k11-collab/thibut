@@ -14,7 +14,8 @@ import {
   isUploadPurpose,
   type UploadPurpose,
 } from "./upload-rules";
-import { UPLOAD_TICKET_TTL_MS, openUploadSession, sealUploadTicket } from "./upload-ticket";
+import { PERSONALIZED_MAX_PHOTOS } from "./template-rules";
+import { UPLOAD_TICKET_TTL_MS, openUploadSession, sealUploadTicket, type SwapBinding } from "./upload-ticket";
 
 export interface UploadFileDeps {
   store: Pick<
@@ -27,7 +28,14 @@ export interface UploadFileDeps {
   ticketKey: Uint8Array | null;
   /** Runs after an accepted upload: a small, bounded clean-up of abandoned images. */
   afterAccepted?: () => Promise<unknown>;
+  /**
+   * For a replacement-photo session: true only while its request can still take a different
+   * photo under the very link the session was issued for. Absent: such sessions are refused.
+   */
+  swapStillOpen?: (swap: SwapBinding) => Promise<boolean>;
 }
+
+const SESSION_REFUSED = "This page has been open too long. Reload it and add your images again.";
 
 const MB = 1024 * 1024;
 const HOUR_MS = 60 * 60 * 1000;
@@ -53,12 +61,13 @@ export async function uploadRequestFile(
   }
   const now = deps.now();
   const session = openUploadSession(input.session, deps.ticketKey as Uint8Array, now);
-  if (!session) {
-    return {
-      ok: false,
-      status: 403,
-      message: "This page has been open too long. Reload it and add your images again.",
-    };
+  if (!session) return { ok: false, status: 403, message: SESSION_REFUSED };
+  if (session.swap) {
+    // A replacement photo: photos only, and only while that request can still take one
+    // under the link the session was issued for (review PT-M4).
+    if (input.purpose !== "PHOTO") return { ok: false, status: 400, message: "That upload is not valid." };
+    const open = deps.swapStillOpen ? await deps.swapStillOpen(session.swap) : false;
+    if (!open) return { ok: false, status: 403, message: SESSION_REFUSED };
   }
   const checked = checkUploadCandidate(input.bytes);
   if (!checked.ok) return { ok: false, status: 400, message: checked.message };
@@ -84,7 +93,11 @@ export async function uploadRequestFile(
       daySince: new Date(now.getTime() - DAY_MS),
       hourSince: new Date(now.getTime() - HOUR_MS),
     });
-    const perPurpose = input.purpose === "PHOTO" ? MAX_PHOTOS : MAX_REFERENCE_UPLOADS;
+    const perPurpose = session.swap
+      ? PERSONALIZED_MAX_PHOTOS
+      : input.purpose === "PHOTO"
+        ? MAX_PHOTOS
+        : MAX_REFERENCE_UPLOADS;
     allowed =
       usage.dayCount <= settings.maxUploadsPerDay &&
       usage.dayBytes <= settings.maxUploadMbPerDay * MB &&

@@ -1,10 +1,22 @@
 -- Personalized templates (docs/CUSTOM_ORDER_PLAN.md, Phase 2, CO-10).
--- Additive only: three new tables, their indexes and foreign keys, and one foreign key on
--- "DesignRequest"."templateId" (the column itself was created, empty, by migration 0005). No existing row is changed and nothing is removed.
+-- Additive only: three new tables, their indexes and foreign keys, one foreign key on
+-- "DesignRequest"."templateId" (the column itself was created, empty, by migration 0005), and
+-- five new columns: the photo-change cap on "CustomOrderSettings", and on "DesignRequest" the
+-- terms in force when a request was sent plus the admin's extra photo changes. Nothing is
+-- removed. The one row change is the clean-up just before the foreign key (see there).
 --
--- Deploy order: apply this migration BEFORE the code that uses it goes live. If the code does
--- go live first, the storefront keeps working: a design whose template cannot be read simply
--- keeps its Buy Now button.
+-- Deploy order: apply this migration BEFORE the code that uses it goes live. The custom order
+-- pages read the new columns, so they fail until it is applied. The catalog keeps working: a
+-- design page that cannot read the template tables (they do not exist yet) keeps Buy Now.
+
+-- AlterTable
+ALTER TABLE "CustomOrderSettings" ADD COLUMN "maxPhotoSwapsPerOrder" INTEGER NOT NULL DEFAULT 3;
+
+-- AlterTable
+ALTER TABLE "DesignRequest" ADD COLUMN "depositPercentAtSubmit" INTEGER,
+ADD COLUMN "freePhotoSwapsAtSubmit" INTEGER,
+ADD COLUMN "maxPhotoSwapsAtSubmit" INTEGER,
+ADD COLUMN "extraPhotoSwaps" INTEGER NOT NULL DEFAULT 0;
 
 -- CreateTable
 CREATE TABLE "DesignTemplate" (
@@ -75,6 +87,11 @@ ALTER TABLE "DesignTemplateSize" ADD CONSTRAINT "DesignTemplateSize_catalogVaria
 
 -- AddForeignKey
 ALTER TABLE "DesignTemplateAsset" ADD CONSTRAINT "DesignTemplateAsset_templateId_fkey" FOREIGN KEY ("templateId") REFERENCES "DesignTemplate"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- Before the foreign key: "templateId" has been a plain text column since migration 0005, and
+-- no template table existed, so any value in it points at nothing and would make the
+-- constraint fail. Such a value is cleared. No template is lost: there were none.
+UPDATE "DesignRequest" SET "templateId" = NULL WHERE "templateId" IS NOT NULL AND "templateId" NOT IN (SELECT "id" FROM "DesignTemplate");
 
 -- AddForeignKey
 ALTER TABLE "DesignRequest" ADD CONSTRAINT "DesignRequest_templateId_fkey" FOREIGN KEY ("templateId") REFERENCES "DesignTemplate"("id") ON DELETE SET NULL ON UPDATE CASCADE;

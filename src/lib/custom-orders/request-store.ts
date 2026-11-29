@@ -34,6 +34,7 @@ const SETTINGS_SELECT = {
   depositsEnabled: true,
   depositPercent: true,
   freePhotoSwaps: true,
+  maxPhotoSwapsPerOrder: true,
   minWidthMm: true,
   minHeightMm: true,
   maxWidthMm: true,
@@ -188,6 +189,9 @@ interface CustomOrdersDb {
         clientHash: string | null;
         heldAt: Date | null;
         templateId?: string | null;
+        depositPercentAtSubmit?: number | null;
+        freePhotoSwapsAtSubmit?: number | null;
+        maxPhotoSwapsAtSubmit?: number | null;
         quotes?: {
           create: Array<{
             version: number;
@@ -341,6 +345,8 @@ export const prismaCustomRequestStore: CustomRequestStore = {
           clientHash: record.clientHash,
           heldAt: record.heldAt,
           ...(record.templateId ? { templateId: record.templateId } : {}),
+          // The terms in force now: later changes to the settings leave this request alone.
+          ...(record.terms ?? {}),
           // A Personalized request carries its fixed price from the first moment.
           ...(record.fixedPrice
             ? {

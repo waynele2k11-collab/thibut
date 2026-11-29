@@ -29,6 +29,7 @@ export function size(overrides: Partial<TemplateSizeRow> = {}): TemplateSizeRow 
     productActive: true,
     inHouse: true,
     hasDimensions: true,
+    onDesign: true,
     priceMinor: 9900n,
     doubleSidedMultiplierBps: 16000,
     ...overrides,
@@ -90,7 +91,11 @@ export class FakeTemplateStore implements TemplateStore {
       sizes: row.variantIds
         .map((id) => this.variants.find((variant) => variant.variantId === id))
         .filter((variant): variant is TemplateSizeRow => Boolean(variant))
-        .map((variant) => ({ ...variant })),
+        // As the database store does: is the size still one this design is offered in?
+        .map((variant) => ({
+          ...variant,
+          onDesign: (this.offerable.get(row.designId) ?? []).includes(variant.variantId),
+        })),
       assets: row.assets.map((asset) => ({ ...asset })),
     };
   }
@@ -105,6 +110,10 @@ export class FakeTemplateStore implements TemplateStore {
   async listOfferableSizes(designId: string) {
     const ids = this.offerable.get(designId) ?? [];
     return this.variants.filter((variant) => ids.includes(variant.variantId) && variant.active);
+  }
+  async listActiveTemplates() {
+    this.reading();
+    return this.templates.filter((template) => template.active).map((template) => this.record(template));
   }
   async getTemplateForDesign(designId: string) {
     this.reading();

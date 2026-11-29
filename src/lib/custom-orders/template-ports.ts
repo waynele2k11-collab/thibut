@@ -16,6 +16,8 @@ export interface TemplateSizeRow {
   productActive: boolean;
   inHouse: boolean;
   hasDimensions: boolean;
+  /** The size's product is still one this design is offered on (checked on every read). */
+  onDesign: boolean;
   priceMinor: bigint;
   doubleSidedMultiplierBps: number | null;
 }
@@ -73,6 +75,8 @@ export interface TemplateStore {
   listOfferableSizes(designId: string): Promise<TemplateSizeRow[]>;
   getTemplateForDesign(designId: string): Promise<TemplateRecord | null>;
   getTemplate(templateId: string): Promise<TemplateRecord | null>;
+  /** Every template that is switched on, for the admin's warnings. */
+  listActiveTemplates(): Promise<TemplateRecord[]>;
   /** Creates or updates the design's template and replaces its sizes, in one write. */
   saveTemplate(designId: string, draft: TemplateDraft, event: TemplateEvent): Promise<{ id: string }>;
   /** Switches the template on or off. False when no such template exists. */

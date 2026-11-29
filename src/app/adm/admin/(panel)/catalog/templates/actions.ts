@@ -38,7 +38,10 @@ function designIdFrom(formData: FormData): string {
 export async function saveTemplateAction(formData: FormData) {
   await requireAdmin();
   const designId = designIdFrom(formData);
-  // The project file is small text (the editor saves no images in it).
+  // The project file is small text (the editor saves no images in it): real ones are far
+  // under Next's default 1 MB limit for a server action's body, so the limit is left as it
+  // is (docs: next.config serverActions.bodySizeLimit). A larger file never reaches this
+  // code: Next refuses the body first. The check below is for a file between the two sizes.
   const project = formData.get("project");
   let projectJson = "";
   if (project instanceof Blob && project.size > 0) {
@@ -57,8 +60,8 @@ export async function saveTemplateAction(formData: FormData) {
   finish(
     templatePath(designId),
     "notice",
-    result.switchedOff
-      ? "Template saved. It was switched off, because it is no longer complete: see what is missing below."
+    result.cannotBeSold
+      ? "Template saved. It is still on, but it is no longer complete, so the design is shown as being updated and is not sold. See the warning below, or switch the template off to bring Buy Now back."
       : "Template saved."
   );
 }
@@ -95,8 +98,8 @@ export async function removeTemplateLayerAction(formData: FormData) {
   finish(
     templatePath(designId),
     "notice",
-    result.switchedOff
-      ? "Layer file removed. The template was switched off, because its project still names that layer."
+    result.cannotBeSold
+      ? "Layer file removed. The template is still on, but its project names that layer, so the design is shown as being updated and is not sold. Upload the layer again, or switch the template off."
       : "Layer file removed."
   );
 }

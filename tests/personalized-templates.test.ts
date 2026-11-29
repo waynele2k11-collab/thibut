@@ -54,6 +54,7 @@ import { hashLinkToken, verifyLinkToken } from "../src/lib/custom-orders/token";
 import { uploadRequestFile, type UploadFileDeps } from "../src/lib/custom-orders/upload-file";
 import {
   deriveUploadTicketKey,
+  newSwapUploadSession,
   newUploadSession,
   sealUploadSession,
   sealUploadTicket,
@@ -278,20 +279,23 @@ test("admin: publish requirement, sizes without dimensions or price, and edits t
   w.store.variants[0].priceMinor = 9900n;
   ok(await activateTemplate(w.deps, DESIGN_ID));
 
-  // Removing a layer the project still names switches the template off
+  // Removing a layer the project still names leaves the template on, and unsellable: only
+  // the admin switches a template off (review PT-M1)
   const asset = w.store.templates[0].assets[0];
   const removedLayer = ok(await removeTemplateLayer(w.deps, DESIGN_ID, asset.id));
-  assert.equal(removedLayer.switchedOff, true);
-  assert.equal(w.store.templates[0].active, false);
+  assert.equal(removedLayer.cannotBeSold, true);
+  assert.equal(w.store.templates[0].active, true);
+  assert.equal(await templateOfferBySlug(w.deps, "wedding-blessing"), null);
   assert.ok(w.removed.includes(asset.objectKey));
   assert.match(refused(await removeTemplateLayer(w.deps, DESIGN_ID, asset.id)), /no longer exists/);
 
-  // Saving with no sizes left also switches an active template off
+  // Saving with no sizes left does the same: still on, not sold
   ok(await addTemplateLayer(w.deps, DESIGN_ID, asset.fileName, jpegBytes()));
-  ok(await activateTemplate(w.deps, DESIGN_ID));
+  assert.ok(await templateOfferBySlug(w.deps, "wedding-blessing"), "complete again: offered again");
   const saved = ok(await saveTemplate(w.deps, DESIGN_ID, { sides: "single", notes: "", projectJson: "", variantIds: [] }));
-  assert.equal(saved.switchedOff, true);
-  assert.equal(w.store.templates[0].active, false);
+  assert.equal(saved.cannotBeSold, true);
+  assert.equal(w.store.templates[0].active, true);
+  assert.equal(await templateOfferBySlug(w.deps, "wedding-blessing"), null);
 });
 
 // ── The storefront: the offer and the buttons ───────────────────────────────
@@ -326,9 +330,9 @@ test("the offer exists only for a published design whose template is on and stil
   w.store.designs[0].published = false;
   assert.equal(await templateOfferBySlug(w.deps, "wedding-blessing"), null, "hidden design");
   w.store.designs[0].published = true;
-  // A size taken off sale after activation: the design is no longer offered as Personalized
+  // A size taken off sale after activation is left out; the other is still offered (PT-M1)
   w.store.variants[1].active = false;
-  assert.equal(await templateOfferBySlug(w.deps, "wedding-blessing"), null);
+  assert.deepEqual((await templateOfferBySlug(w.deps, "wedding-blessing"))?.sizes.map((s) => s.variantId), [SMALL]);
   w.store.variants[1].active = true;
   ok(await deactivateTemplate(w.deps, DESIGN_ID));
   assert.equal(await templateOfferBySlug(w.deps, "wedding-blessing"), null, "deactivated: back to Buy Now");
@@ -599,8 +603,11 @@ function swapKit(h: Harness) {
   const key = deriveUploadTicketKey("s".repeat(40));
   h.deps.ticketKey = key;
   let n = 0;
+  // As the private page does when it is shown: a session for that request, under the link
+  // it carries at that moment.
   const session = () => {
-    const opened = newUploadSession(h.clock.now);
+    const bound = h.store.requests.find((r) => r.tier === "PERSONALIZED") ?? h.store.requests[0];
+    const opened = newSwapUploadSession(h.clock.now, bound.id, bound.linkTokenHash);
     return { sealed: sealUploadSession(opened, key), id: opened.sessionId };
   };
   const ticket = (sessionId: string, overrides: Record<string, unknown> = {}) =>
@@ -680,7 +687,11 @@ test("deposits active: the fixed price shows its deposit, and the stand-in is re
   assert.equal(model.depositMinor, 990n);
   assert.equal(model.canAcceptQuote, false);
   assert.equal(model.paymentPending, true);
-  assert.match(personalizedHeadline("AWAITING_DEPOSIT", true), /once the deposit is paid/);
+  // Paying is not built: the page does not ask the customer to confirm or pay anything
+  assert.match(personalizedHeadline("AWAITING_DEPOSIT", true), /Payment is being set up; we will email you/);
+  assert.equal(/confirm/i.test(personalizedHeadline("AWAITING_DEPOSIT", true)), false);
+  assert.equal(model.headline, personalizedHeadline("AWAITING_DEPOSIT", true));
+  assert.match(personalizedHeadline("AWAITING_DEPOSIT", true, true), /once the deposit is paid/);
   // Paying is not built yet, so nothing can move: the existing gating, unchanged
   assert.equal(DEPOSIT_PAYMENT_BUILT, false);
   assert.equal(refused(await acceptQuote(h.deps, TOKEN_A)), PAYMENT_PENDING_MESSAGE);
@@ -799,10 +810,13 @@ test("photo swap with deposits active: free swaps still go ahead; a further one 
   const s = noneKit.session();
   assert.equal(refused(await requestPhotoSwap(none.deps, TOKEN_A, s.sealed, [noneKit.ticket(s.id)])), PAYMENT_PENDING_MESSAGE);
 
-  assert.match(photoSwapRuleSentence(1, 10, "$9.90"), /once at no charge.*10% of the fixed price: \$9\.90/);
-  assert.match(photoSwapRuleSentence(0, 10, "$9.90"), /is charged/);
-  assert.match(photoSwapsLeftSentence(1), /1 free photo swap left/);
-  assert.match(photoSwapsLeftSentence(0), /no free photo swaps left/);
+  // A price for a further change is stated only when one would really be charged
+  const rule = { freeSwaps: 1, maxSwaps: 3, percent: 10, amount: "$9.90" };
+  assert.equal(photoSwapRuleSentence({ ...rule, charged: false }), "Your first photo change is free. You can change the photo up to 3 times.");
+  assert.match(photoSwapRuleSentence({ ...rule, charged: true }), /costs 10% of the fixed price: \$9\.90/);
+  assert.equal(photoSwapRuleSentence({ ...rule, freeSwaps: 0, charged: false }), "You can change the photo up to 3 times.");
+  assert.match(photoSwapsLeftSentence(1), /1 photo change left/);
+  assert.equal(photoSwapsLeftSentence(0), "For more changes, please contact us.");
 });
 
 test("the replacement upload is bound to the link token, the page's session and the request", async () => {

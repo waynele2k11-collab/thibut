@@ -120,6 +120,12 @@ export interface RequestDetail extends RequestSummary {
   paidDepositsMinor: bigint;
   /** Personalized: free photo swaps already used on this order. */
   freeSwapsUsed: number;
+  /** The terms written on the request when it was sent (null on older requests). */
+  depositPercentAtSubmit: number | null;
+  freePhotoSwapsAtSubmit: number | null;
+  maxPhotoSwapsAtSubmit: number | null;
+  /** Personalized: photo changes the admin granted on top of the cap. */
+  extraPhotoSwaps: number;
   /** Personalized: the template the request was made from, and its design. */
   template: { id: string; designId: string; designSlug: string; designTitle: string } | null;
   files: RequestFileRow[];
@@ -174,6 +180,11 @@ export interface StatusMove {
    * a link that was replaced meanwhile is not recorded.
    */
   expectTokenHash?: string;
+  /**
+   * The request must not be held for review. Set on every customer write and on the unpaid
+   * close: a held request is not answered, changed or expired (review PT-H1).
+   */
+  expectNotHeld?: boolean;
   /** A customer's write: this proof must still be the newest one sent. */
   expectLatestSentProof?: { id: string; version: number };
   /** A customer's approval: no quote may be waiting for an answer. */
@@ -213,6 +224,7 @@ export interface ClosedRequestFiles {
 export interface AwaitingDepositRow {
   id: string;
   requestNumber: string;
+  tier: RequestTier;
   email: string;
   customerName: string | null;
   /** When the current quote was sent. */
@@ -268,7 +280,12 @@ export interface CustomOrderWorkflowStore {
     expected: DesignRequestStatus,
     extras: Pick<
       StatusMove,
-      "newTokenHash" | "sendQuoteId" | "acceptQuoteId" | "supersedeSentQuotes" | "expectTokenHash"
+      | "newTokenHash"
+      | "sendQuoteId"
+      | "acceptQuoteId"
+      | "supersedeSentQuotes"
+      | "expectTokenHash"
+      | "expectNotHeld"
     >,
     at: Date,
     event: NewEvent
@@ -278,9 +295,23 @@ export interface CustomOrderWorkflowStore {
    * an email carrying the new link was accepted for delivery. False when it did not match.
    */
   setLinkToken(requestId: string, expectHash: string, newHash: string, at: Date, event: NewEvent): Promise<boolean>;
-  /** Ends the hold on a request held for review. False when it was not held. */
+  /**
+   * Ends the hold on a request held for review. False when it was not held. The unpaid clock
+   * starts now: a price already recorded as sent (Personalized) is re-dated to `at`, and any
+   * reminder mark is cleared.
+   */
   releaseHeld(requestId: string, at: Date, event: NewEvent): Promise<boolean>;
   countHeld(): Promise<number>;
+  /**
+   * Personalized: one more photo change on top of the order's cap. Only while the request is
+   * in one of `allowed`. False when it was not (nothing written).
+   */
+  grantExtraPhotoSwap(
+    requestId: string,
+    allowed: readonly DesignRequestStatus[],
+    at: Date,
+    event: NewEvent
+  ): Promise<boolean>;
 
   /**
    * Adds a proof image, placed by `planProofUpload` (proof-plan.ts): it joins the working
@@ -315,8 +346,9 @@ export interface CustomOrderWorkflowStore {
     event: NewEvent
   ): Promise<void>;
 
+  /** Requests waiting for the customer's answer. Never one that is held for review. */
   listAwaitingDeposit(limit: number): Promise<AwaitingDepositRow[]>;
-  /** Marks the reminder as sent and replaces the link hash. False when no longer waiting. */
+  /** Marks the reminder as sent and replaces the link hash. False when no longer waiting, or held. */
   markReminderSent(requestId: string, newTokenHash: string, at: Date, event: NewEvent): Promise<boolean>;
 
   /** From part 1: images uploaded with a form that was never sent. Fewest failed deletes first. */
@@ -341,6 +373,7 @@ export type CustomerEmailKind =
   | "DESIGN_READY"
   | "CHANGE_RECEIVED"
   | "UNPAID_REMINDER"
+  | "PERSONALIZED_UNPAID_REMINDER"
   | "PERSONALIZED_RECEIVED"
   | "PHOTO_SWAP_RECEIVED";
 export type FounderEmailKind =

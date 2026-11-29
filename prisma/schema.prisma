@@ -1745,6 +1745,13 @@ model DesignRequest {
   approvedAt       DateTime?
   approvedByEmail  String?
   freeSwapsUsed    Int                 @default(0)
+  /// The terms in force when the request was sent (migration 0010). Later changes to the
+  /// settings do not alter an existing request. Null on requests older than the columns.
+  depositPercentAtSubmit Int?
+  freePhotoSwapsAtSubmit Int?
+  maxPhotoSwapsAtSubmit  Int?
+  /// Personalized: photo changes the admin granted on top of the order's cap.
+  extraPhotoSwaps  Int                 @default(0)
   orderId          String?             @unique
   order            Order?              @relation(fields: [orderId], references: [id])
   internalNotes    String?
@@ -1939,6 +1946,8 @@ model CustomOrderSettings {
   depositsEnabled    Boolean  @default(true)
   depositPercent     Int      @default(10)
   freePhotoSwaps     Int      @default(1)
+  /// Personalized: the most photo changes one order may have, the free ones included.
+  maxPhotoSwapsPerOrder Int   @default(3)
   minWidthMm         Int      @default(76)
   minHeightMm        Int      @default(76)
   maxWidthMm         Int      @default(203)

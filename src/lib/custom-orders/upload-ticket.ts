@@ -52,9 +52,31 @@ const SESSION_ID = /^[0-9a-f]{32}$/;
 export interface UploadSession {
   sessionId: string;
   expiresAt: number;
+  /**
+   * Set on a session issued by a customer's private page for a replacement photo: the
+   * request it belongs to and the hash of the link it was issued under. Such a session
+   * uploads for that request only, and stops counting once the link is replaced.
+   */
+  swap?: SwapBinding;
 }
 
-export const UPLOAD_SESSION_MAX_LENGTH = 400;
+export interface SwapBinding {
+  requestId: string;
+  tokenHash: string;
+}
+
+export const UPLOAD_SESSION_MAX_LENGTH = 600;
+/** A replacement-photo session is short-lived: the page issues a fresh one each time it is shown. */
+export const SWAP_SESSION_TTL_MS = 30 * 60 * 1000;
+
+/** A session for replacement photos, bound to one request and the link it was issued under. */
+export function newSwapUploadSession(now: Date, requestId: string, tokenHash: string): UploadSession {
+  return {
+    sessionId: crypto.randomBytes(16).toString("hex"),
+    expiresAt: now.getTime() + SWAP_SESSION_TTL_MS,
+    swap: { requestId, tokenHash },
+  };
+}
 
 export function newUploadSession(now: Date): UploadSession {
   return {
@@ -64,7 +86,16 @@ export function newUploadSession(now: Date): UploadSession {
 }
 
 export function sealUploadSession(session: UploadSession, key: Uint8Array): string {
-  return sealSecret(Buffer.from(JSON.stringify({ v: 1, kind: "session", ...session }), "utf8"), key);
+  const body = {
+    v: 1,
+    kind: "session",
+    sessionId: session.sessionId,
+    expiresAt: session.expiresAt,
+    ...(session.swap
+      ? { purpose: "swap", requestId: session.swap.requestId, tokenHash: session.swap.tokenHash }
+      : {}),
+  };
+  return sealSecret(Buffer.from(JSON.stringify(body), "utf8"), key);
 }
 
 /** Null when malformed, altered, sealed with another key, expired, or not a session at all. */
@@ -85,7 +116,41 @@ export function openUploadSession(sealed: unknown, key: Uint8Array, now: Date): 
   if (record.v !== 1 || record.kind !== "session") return null;
   if (typeof record.sessionId !== "string" || !SESSION_ID.test(record.sessionId)) return null;
   if (typeof record.expiresAt !== "number" || now.getTime() >= record.expiresAt) return null;
-  return { sessionId: record.sessionId, expiresAt: record.expiresAt };
+  if (record.purpose === undefined) return { sessionId: record.sessionId, expiresAt: record.expiresAt };
+  // Anything other than a well-formed swap session is refused, not read as a form session.
+  if (record.purpose !== "swap") return null;
+  if (typeof record.requestId !== "string" || record.requestId.length === 0 || record.requestId.length > 100) {
+    return null;
+  }
+  if (typeof record.tokenHash !== "string" || !/^[0-9a-f]{64}$/.test(record.tokenHash)) return null;
+  return {
+    sessionId: record.sessionId,
+    expiresAt: record.expiresAt,
+    swap: { requestId: record.requestId, tokenHash: record.tokenHash },
+  };
+}
+
+/** A form's session: one issued for a replacement photo does not count on a form. */
+export function openFormUploadSession(sealed: unknown, key: Uint8Array, now: Date): UploadSession | null {
+  const session = openUploadSession(sealed, key, now);
+  return session && !session.swap ? session : null;
+}
+
+/**
+ * A replacement-photo session for exactly this request and this link. A form's session, a
+ * session issued for another request, and one issued under a link that was since replaced
+ * are all refused.
+ */
+export function openSwapUploadSession(
+  sealed: unknown,
+  key: Uint8Array,
+  now: Date,
+  requestId: string,
+  tokenHash: string
+): UploadSession | null {
+  const session = openUploadSession(sealed, key, now);
+  if (!session?.swap) return null;
+  return session.swap.requestId === requestId && session.swap.tokenHash === tokenHash ? session : null;
 }
 
 export function sealUploadTicket(payload: UploadTicketPayload, key: Uint8Array): string {

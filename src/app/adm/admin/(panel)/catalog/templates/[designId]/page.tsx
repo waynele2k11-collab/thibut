@@ -45,7 +45,7 @@ export default async function AdminDesignTemplatePage({
 
   const view = await templateAdminView(templateDeps(), designId);
   if (!view) notFound();
-  const { design, template, offerableSizes, project, problems } = view;
+  const { design, template, offerableSizes, project, problems, saleWarnings } = view;
   const pagePath = adminPath(`/catalog/templates/${design.id}`);
   const chosen = new Set(template?.sizes.map((size) => size.variantId) ?? []);
   const uploaded = template?.assets.map((asset) => asset.fileName) ?? [];
@@ -85,9 +85,22 @@ export default async function AdminDesignTemplatePage({
         </div>
         <p className={MUTED}>
           {template?.active
-            ? "The design's page offers Personalize With Your Photo and Custom Design. Buy Now is not offered, and the server refuses it."
+            ? "The design's page offers Personalize With Your Photo and Custom Design. Buy Now is not offered, and the server refuses it. Buy Now comes back only when you switch the template off."
             : "The design's page shows Buy Now and the custom button, as for any design."}
         </p>
+        {saleWarnings.length > 0 && (
+          <div role="alert" className="rounded border border-error bg-error-container text-on-error-container px-4 py-3 space-y-1">
+            {saleWarnings.map((warning) => (
+              <p key={warning} className="font-body-md text-body-md">
+                {warning}
+              </p>
+            ))}
+            <p className="font-body-md text-body-md">
+              Sizes that cannot be sold are left off the design&rsquo;s page. If none can be sold, the page
+              says the design is being updated and offers Custom Design only.
+            </p>
+          </div>
+        )}
         {design.published && (
           <Link href={`/design/${design.slug}`} className={ADMIN_TAB}>
             View on storefront

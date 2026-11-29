@@ -416,6 +416,7 @@ test("settings: the founder's defaults, and the limits on each value", () => {
     depositsEnabled: true,
     depositPercent: 10,
     freePhotoSwaps: 1,
+    maxPhotoSwapsPerOrder: 3,
     minWidthMm: 76,
     minHeightMm: 76,
     maxWidthMm: 203,
@@ -436,6 +437,11 @@ test("settings: the founder's defaults, and the limits on each value", () => {
   assert.deepEqual(bad({ depositPercent: 0 }), ["deposit-percent"]);
   assert.deepEqual(bad({ depositPercent: 51 }), ["deposit-percent"]);
   assert.deepEqual(bad({ freePhotoSwaps: 6 }), ["free-photo-swaps"]);
+  // The cap on photo changes per order counts the free ones (review PT-M3)
+  assert.deepEqual(bad({ maxPhotoSwapsPerOrder: 0 }), ["max-photo-swaps"]);
+  assert.deepEqual(bad({ maxPhotoSwapsPerOrder: 11 }), ["max-photo-swaps"]);
+  assert.deepEqual(bad({ freePhotoSwaps: 4, maxPhotoSwapsPerOrder: 3 }), ["max-photo-swaps"]);
+  assert.deepEqual(bad({ freePhotoSwaps: 3, maxPhotoSwapsPerOrder: 3 }), []);
   assert.deepEqual(bad({ minWidthMm: 300 }), ["size-limits"]);
   assert.deepEqual(bad({ maxHeightMm: 2.5 }), ["size-limits"]);
   assert.deepEqual(bad({ maxReferences: 6 }), ["max-references"]);

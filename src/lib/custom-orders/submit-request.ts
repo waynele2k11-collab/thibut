@@ -10,10 +10,11 @@ import { FORM_BUSY, FORM_REFUSED_FOR_NOW, FORM_TOO_MANY_TRIES } from "./customer
 import type { CustomOrderNotifier, CustomRequestStore, NewRequestFile, NewRequestReference } from "./ports";
 import type { OccasionIndex } from "../catalog/categoryTree";
 import { parseCustomRequestForm, type FieldErrors } from "./request-form";
+import { termsSnapshot } from "./settings";
 import { SIZE_PROBLEM_TEXT, checkCustomSize, formatLimits } from "./size";
 import { generateLinkToken, generateRequestNumber, hashLinkToken } from "./token";
 import { MAX_UPLOAD_TOTAL_BYTES } from "./upload-rules";
-import { openUploadSession, openUploadTicket, type UploadTicketPayload } from "./upload-ticket";
+import { openFormUploadSession, openUploadTicket, type UploadTicketPayload } from "./upload-ticket";
 import { findLibraryVerse, libraryVerseText } from "./verses";
 
 /**
@@ -125,7 +126,7 @@ export async function submitCustomRequest(
     // Tickets count only with the upload session of the form they were uploaded from.
     const session =
       allTickets.length > 0
-        ? openUploadSession(input.uploadSession, deps.ticketKey as Uint8Array, now)
+        ? openFormUploadSession(input.uploadSession, deps.ticketKey as Uint8Array, now)
         : null;
     for (const [ticket, purpose, field] of allTickets) {
       const opened = openUploadTicket(ticket, deps.ticketKey as Uint8Array, now, purpose);
@@ -220,6 +221,8 @@ export async function submitCustomRequest(
       heldAt: held ? now : null,
       files,
       references,
+      // The deposit percentage in force now is written on the request (review PT-M5).
+      terms: termsSnapshot(settings),
       event: {
         actor: "CUSTOMER",
         type: "REQUEST_SUBMITTED",

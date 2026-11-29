@@ -48,6 +48,10 @@ interface DesignRequestCols {
   sides: string;
   templateId: string | null;
   freeSwapsUsed: number;
+  depositPercentAtSubmit: number | null;
+  freePhotoSwapsAtSubmit: number | null;
+  maxPhotoSwapsAtSubmit: number | null;
+  extraPhotoSwaps: number;
   names: string | null;
   eventDate: string | null;
   verseText: string | null;
@@ -206,7 +210,7 @@ interface Table<C> {
   create(args: { data: Partial<C>; select: { id: true } }): Promise<{ id: string }>;
   updateMany(args: {
     where: Where;
-    data: Partial<C> | Raise<C, Extract<keyof C, "fileDeleteTries" | "deleteTries">>;
+    data: Partial<C> | Raise<C, Extract<keyof C, "fileDeleteTries" | "deleteTries" | "extraPhotoSwaps">>;
   }): Promise<{ count: number }>;
   deleteMany(args: { where: Where }): Promise<{ count: number }>;
   upsert(args: { where: Where; update: Partial<C>; create: Partial<C> }): Promise<unknown>;
@@ -260,6 +264,7 @@ const SETTINGS_SELECT = {
   depositsEnabled: true,
   depositPercent: true,
   freePhotoSwaps: true,
+  maxPhotoSwapsPerOrder: true,
   minWidthMm: true,
   minHeightMm: true,
   maxWidthMm: true,
@@ -313,6 +318,10 @@ const DETAIL_SELECT = {
   quoteNeedsReview: true,
   templateId: true,
   freeSwapsUsed: true,
+  depositPercentAtSubmit: true,
+  freePhotoSwapsAtSubmit: true,
+  maxPhotoSwapsAtSubmit: true,
+  extraPhotoSwaps: true,
 } as const;
 
 function eventData(requestId: string | null, event: NewEvent, at?: Date): Partial<DesignRequestEventCols> {
@@ -487,6 +496,10 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
     catalogBaseMinor: variant ? variant.baseRetailMinor : null,
     paidDepositsMinor: payments.reduce((sum, p) => sum + p.amountMinor, 0n),
     freeSwapsUsed: row.freeSwapsUsed,
+    depositPercentAtSubmit: row.depositPercentAtSubmit,
+    freePhotoSwapsAtSubmit: row.freePhotoSwapsAtSubmit,
+    maxPhotoSwapsAtSubmit: row.maxPhotoSwapsAtSubmit,
+    extraPhotoSwaps: row.extraPhotoSwaps,
     template,
     files: files.map((f) => ({ ...f, purpose: f.purpose === "REFERENCE" ? "REFERENCE" : "PHOTO" })),
     references: references.map((r) => {
@@ -731,6 +744,8 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
           id: move.requestId,
           status: move.from,
           ...(move.expectTokenHash ? { linkTokenHash: move.expectTokenHash } : {}),
+          // A held request is not answered, changed or expired (review PT-H1).
+          ...(move.expectNotHeld ? { heldAt: null } : {}),
           // A photo swap counts against the number of free swaps the order showed when it
           // was decided: two swaps sent together cannot both be free.
           ...(move.photoSwap ? { freeSwapsUsed: move.photoSwap.expectFreeSwapsUsed } : {}),
@@ -846,6 +861,7 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
           id: requestId,
           status: expected,
           ...(extras.expectTokenHash ? { linkTokenHash: extras.expectTokenHash } : {}),
+          ...(extras.expectNotHeld ? { heldAt: null } : {}),
         },
         // An update with nothing to set still checks the status and locks the row.
         data: Object.keys(data).length > 0 ? data : { status: expected },
@@ -871,15 +887,30 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
     return attempt(async (tx) => {
       const released = await tx.designRequest.updateMany({
         where: { id: requestId, heldAt: { not: null } },
-        data: { heldAt: null },
+        // The reminder mark goes too: the wait for an answer begins now.
+        data: { heldAt: null, reminderSentAt: null },
       });
       if (released.count !== 1) throw new Lost();
+      // A Personalized request carries its price as "sent" from the moment it was made. The
+      // customer hears of it only now, so the unpaid clock starts at the release.
+      await tx.designRequestQuote.updateMany({ where: { requestId, status: "SENT" }, data: { sentAt: at } });
       await tx.designRequestEvent.create({ data: eventData(requestId, event, at), select: { id: true } });
     });
   },
 
   countHeld() {
     return db().designRequest.count({ where: { heldAt: { not: null } } });
+  },
+
+  grantExtraPhotoSwap(requestId, allowed, at, event) {
+    return attempt(async (tx) => {
+      const granted = await tx.designRequest.updateMany({
+        where: { id: requestId, tier: "PERSONALIZED", status: { in: [...allowed] } },
+        data: { extraPhotoSwaps: { increment: 1 } },
+      });
+      if (granted.count !== 1) throw new Lost();
+      await tx.designRequestEvent.create({ data: eventData(requestId, event, at), select: { id: true } });
+    });
   },
 
   async addProof(requestId, allowed, proof, event) {
@@ -1029,8 +1060,9 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
 
   async listAwaitingDeposit(limit) {
     const rows = await db().designRequest.findMany({
-      where: { status: "AWAITING_DEPOSIT" },
-      select: { id: true, requestNumber: true, email: true, customerName: true, reminderSentAt: true },
+      // A held request has not been written to yet: it is neither reminded nor closed.
+      where: { status: "AWAITING_DEPOSIT", heldAt: null },
+      select: { id: true, requestNumber: true, tier: true, email: true, customerName: true, reminderSentAt: true },
       orderBy: { createdAt: "asc" },
       take: limit,
     });
@@ -1042,14 +1074,14 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
     });
     return rows.map((row): AwaitingDepositRow => {
       const quote = quotes.find((q) => q.requestId === row.id);
-      return { ...row, waitingSince: quote?.sentAt ?? null };
+      return { ...row, tier: row.tier as RequestTier, waitingSince: quote?.sentAt ?? null };
     });
   },
 
   markReminderSent(requestId, newTokenHash, at, event) {
     return attempt(async (tx) => {
       const marked = await tx.designRequest.updateMany({
-        where: { id: requestId, status: "AWAITING_DEPOSIT", reminderSentAt: null },
+        where: { id: requestId, status: "AWAITING_DEPOSIT", reminderSentAt: null, heldAt: null },
         data: { reminderSentAt: at, linkTokenHash: newTokenHash },
       });
       if (marked.count !== 1) throw new Lost();

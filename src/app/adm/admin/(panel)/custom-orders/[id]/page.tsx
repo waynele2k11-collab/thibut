@@ -28,13 +28,20 @@ import { ADMIN_STATUS_LABEL, isClosedStatus } from "@/lib/custom-orders/status";
 import { customerLinkPath } from "@/lib/custom-orders/token";
 import { MAX_UPLOAD_FILE_LABEL } from "@/lib/custom-orders/upload-rules";
 import { openReceipt } from "@/lib/custom-orders/upload-ticket";
-import { INTERNAL_NOTES_MAX, REASON_MAX, proofView, quoteView } from "@/lib/custom-orders/workflow";
+import {
+  INTERNAL_NOTES_MAX,
+  REASON_MAX,
+  photoSwapStanding,
+  proofView,
+  quoteView,
+} from "@/lib/custom-orders/workflow";
 import type { ProofRow, QuoteRow } from "@/lib/custom-orders/workflow-ports";
 import { formatMinor, minorToDecimalInput } from "@/lib/money";
 import { requireAdmin } from "@/utils/admin/auth";
 import {
   deleteRequestFilesAction,
   discardProofAction,
+  grantPhotoSwapAction,
   moveRequestAction,
   newLinkAction,
   releaseHeldAction,
@@ -114,6 +121,10 @@ export default async function AdminCustomOrderPage({
   const fileUrl = (fileId: string) => `/api/admin/custom-orders/${detail.id}/files/${fileId}`;
   // A Personalized request follows its template: no brief to edit, no quote to write.
   const personalized = detail.tier === "PERSONALIZED";
+  // From the terms written on the request when it was sent, not from today's settings.
+  const swaps = photoSwapStanding(detail, settings);
+  const canGrantSwap =
+    personalized && ["AWAITING_DEPOSIT", "IN_DESIGN", "DESIGN_READY", "CHANGE_AWAITING_DEPOSIT"].includes(detail.status);
   const template = personalized && detail.template ? await templateStore.getTemplateForDesign(detail.template.designId) : null;
   const templateProject = template ? checkStoredTemplateScene(template.sceneJson) : null;
   const templateFiles = detail.template ? `/api/admin/design-templates/${detail.template.designId}` : "";
@@ -259,9 +270,19 @@ export default async function AdminCustomOrderPage({
               {quotes.accepted ? " (accepted by the customer)" : " (waiting for the customer to accept)"}
             </Field>
             <Field label="Photo swaps">
-              {detail.freeSwapsUsed} of {settings.freePhotoSwaps} free {settings.freePhotoSwaps === 1 ? "swap" : "swaps"} used
+              {swaps.used} of {swaps.maxSwaps} used ({detail.freeSwapsUsed} of {swaps.freeAllowed} free
+              {detail.extraPhotoSwaps > 0 ? `, ${detail.extraPhotoSwaps} added by you` : ""}).{" "}
+              {swaps.swapsLeft === 0 ? "The customer is asked to contact you for more." : `${swaps.swapsLeft} left.`}
             </Field>
           </dl>
+          {canGrantSwap && (
+            <form action={grantPhotoSwapAction}>
+              <input type="hidden" name="requestId" value={detail.id} />
+              <button type="submit" className={ADMIN_TAB}>
+                Allow one more photo change
+              </button>
+            </form>
+          )}
           <p className={BODY}>
             Prepare preview: download the project file and the layer pictures below, open the project in
             Prepare Films, attach the layers and the customer&apos;s photo in the photo slot, export the

@@ -6,6 +6,8 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { PhotoSwapForm } from "@/components/custom/PhotoSwapForm";
 import {
+  HELD_LINK_MESSAGE,
+  HELD_LINK_TITLE,
   NO_PAYMENT_NOW,
   PAYMENT_PENDING_MESSAGE,
   PERSONALIZED_ACCEPT_BUTTON,
@@ -26,7 +28,7 @@ import {
   photoSwapRuleSentence,
   photoSwapsLeftSentence,
 } from "@/lib/custom-orders/customer-text";
-import { issueUploadSession, paymentsConfigured, workflowDeps } from "@/lib/custom-orders/runtime";
+import { issueSwapUploadSession, paymentsConfigured, workflowDeps } from "@/lib/custom-orders/runtime";
 import { PERSONALIZED_MAX_PHOTOS } from "@/lib/custom-orders/template-rules";
 import { depositsActive } from "@/lib/custom-orders/settings";
 import { formatSizeMm } from "@/lib/custom-orders/size";
@@ -97,6 +99,20 @@ export default async function CustomerRequestPage({
   const deps = workflowDeps();
   const detail = await resolveCustomerRequest(deps, token);
   if (!detail) notFound();
+  // Held for review: one neutral sentence. Nothing about the request is shown and nothing
+  // can be done through the link until it is released (review PT-H1).
+  if (detail.heldAt) {
+    return (
+      <main className="min-h-screen bg-background text-on-background">
+        <div className="max-w-2xl mx-auto px-margin-mobile md:px-margin-desktop py-16 md:py-24 text-center">
+          <h1 className="font-display-lg-mobile text-display-lg-mobile md:font-display-lg md:text-display-lg text-primary mb-5">
+            {HELD_LINK_TITLE}
+          </h1>
+          <p className="font-body-lg text-body-lg text-on-surface-variant">{HELD_LINK_MESSAGE}</p>
+        </div>
+      </main>
+    );
+  }
   const settings = await deps.store.getSettings();
   const payments = paymentsConfigured();
   const model = customerPageModel(detail, settings, payments);
@@ -115,8 +131,9 @@ export default async function CustomerRequestPage({
       : problem && problem in PERSONALIZED_PROBLEM_TEXT
         ? PERSONALIZED_PROBLEM_TEXT[problem as keyof typeof PERSONALIZED_PROBLEM_TEXT]
         : null;
-  // A photo swap uploads ahead of its form: the session is issued only when a swap can be sent.
-  const swapSession = model.photoSwap?.canSend ? issueUploadSession() : "";
+  // A photo swap uploads ahead of its form. Its session is issued only here, only when a swap
+  // can be sent, and is bound to this request and to the link this page was opened with.
+  const swapSession = model.photoSwap?.canSend ? issueSwapUploadSession(detail.id, detail.linkTokenHash) : "";
   const sizeText =
     detail.sizeLabel ??
     (detail.customWidthMm && detail.customHeightMm
@@ -273,13 +290,15 @@ export default async function CustomerRequestPage({
               <div className="space-y-3 border-t border-outline-variant pt-4">
                 <h3 className="font-label-caps text-label-caps uppercase text-on-surface-variant">{PHOTO_SWAP_BUTTON}</h3>
                 <p className={BODY}>
-                  {photoSwapRuleSentence(
-                    model.photoSwap.freeAllowed,
-                    model.photoSwap.percent,
-                    model.photoSwap.amountMinor !== null ? formatMinor(model.photoSwap.amountMinor) : ""
-                  )}
+                  {photoSwapRuleSentence({
+                    freeSwaps: model.photoSwap.freeAllowed,
+                    maxSwaps: model.photoSwap.maxSwaps,
+                    charged: model.photoSwap.charged,
+                    percent: model.photoSwap.percent,
+                    amount: model.photoSwap.amountMinor !== null ? formatMinor(model.photoSwap.amountMinor) : "",
+                  })}
                 </p>
-                <p className={BODY}>{photoSwapsLeftSentence(model.photoSwap.freeLeft)}</p>
+                <p className={BODY}>{photoSwapsLeftSentence(model.photoSwap.swapsLeft)}</p>
                 {model.photoSwap.notChargedNow && <p className={BODY}>{PHOTO_SWAP_NOT_CHARGED_NOW}</p>}
                 {model.photoSwap.paymentPending && <p className={BODY}>{PAYMENT_PENDING_MESSAGE}</p>}
                 {model.photoSwap.canSend && swapSession && (
