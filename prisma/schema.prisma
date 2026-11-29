@@ -964,6 +964,10 @@ model CatalogVariant {
   color           String?
   colorHex        String?
   size            String?
+  /// Real size of the piece in whole millimetres, shorter side first. Null until measured.
+  /// Shown beside the size name everywhere ("Small · 4 × 4 in (10 × 10 cm)").
+  widthMm         Int?
+  heightMm        Int?
   active          Boolean        @default(true)
   baseRetailMinor BigInt
 

@@ -28,6 +28,7 @@ import {
   MAX_UPLOAD_FILE_LABEL,
   type UploadPurpose,
 } from "@/lib/custom-orders/upload-rules";
+import { SIZE_ORIENTATION_NOTE } from "@/lib/catalog/sizeLabel";
 
 type FormAction = (
   previous: CustomRequestFormState,
@@ -300,6 +301,7 @@ export default function CustomRequestForm({
 
         <fieldset className="space-y-2">
           <legend className={LABEL}>Size</legend>
+          <p className={HINT}>{SIZE_ORIENTATION_NOTE}</p>
           {sizes.map((size) => (
             <label key={size.variantId} className={CHOICE}>
               <input

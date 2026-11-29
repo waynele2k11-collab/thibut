@@ -10,6 +10,15 @@ import {
   AdminNotice,
 } from "@/components/admin/AdminNotice";
 import { PRODUCT_STATUSES, bpsToMultiplierInput } from "@/lib/catalog/adminInput";
+import {
+  SIZE_ORIENTATION_NOTE,
+  dimensionsText,
+  variantDimensionsFormValues,
+  withinSizeLimits,
+} from "@/lib/catalog/sizeLabel";
+import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
+import { customRequestStore } from "@/lib/custom-orders/runtime";
+import { formatLimits } from "@/lib/custom-orders/size";
 import { formatMinor, minorToDecimalInput } from "@/lib/money";
 import { resolveSideSurchargeMinor } from "@/lib/pricing/quote";
 import prisma from "@/lib/prisma";
@@ -36,6 +45,12 @@ export default async function AdminCatalogPage({
     orderBy: { createdAt: "asc" },
     include: { variants: { orderBy: { baseRetailMinor: "asc" } } },
   });
+  // Real sizes are read on their own (migration 0009); without it the fields are empty.
+  const dimensions = await loadVariantDimensions(
+    products.flatMap((product) => product.variants.map((variant) => variant.id))
+  );
+  // The custom "Other size" limits, for a note beside a size that falls outside them.
+  const sizeLimits = await customRequestStore.getSettings().catch(() => null);
 
   return (
     <div className="space-y-6">
@@ -45,6 +60,11 @@ export default async function AdminCatalogPage({
         </h1>
         <p className="font-body-md text-body-md text-on-surface-variant">
           Made-to-order products, size prices and the double-sided multiplier.
+        </p>
+        <p className="font-body-md text-body-md text-on-surface-variant mt-2">
+          Each size can carry its real width and height. Customers see them beside the size
+          name, for example “Small · 4 × 4 in (10 × 10 cm)”. {SIZE_ORIENTATION_NOTE} Type
+          inches or millimetres; leave both boxes empty to show the name only.
         </p>
       </div>
       <CatalogTabs current={adminPath("/catalog")} />
@@ -121,7 +141,14 @@ export default async function AdminCatalogPage({
                 <table className="w-full text-left">
                   <thead className="border-b border-surface-variant">
                     <tr>
-                      {["Size", "Single-sided price (USD)", "Double-sided", "On sale", ""].map(
+                      {[
+                        "Size",
+                        "Real size (width × height)",
+                        "Single-sided price (USD)",
+                        "Double-sided",
+                        "On sale",
+                        "",
+                      ].map(
                         (heading) => (
                           <th
                             key={heading}
@@ -152,6 +179,11 @@ export default async function AdminCatalogPage({
                           "both",
                           variant.baseRetailMinor
                         );
+                      const stored = dimensions.get(variant.id) ?? null;
+                      const sizeFields = variantDimensionsFormValues(stored);
+                      const sizeName = variant.size ?? variant.sku;
+                      const outsideLimits =
+                        stored && sizeLimits ? !withinSizeLimits(stored, sizeLimits) : false;
                       return (
                         <tr key={variant.id}>
                           <th
@@ -163,6 +195,56 @@ export default async function AdminCatalogPage({
                               <input type="hidden" name="variantId" value={variant.id} />
                             </form>
                           </th>
+                          <td className="py-3 pr-4">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label htmlFor={`width-${variant.id}`} className="sr-only">
+                                Width of {sizeName}
+                              </label>
+                              <input
+                                id={`width-${variant.id}`}
+                                form={formId}
+                                name="width"
+                                inputMode="decimal"
+                                defaultValue={sizeFields.width}
+                                placeholder="W"
+                                className={`${ADMIN_FIELD} max-w-20`}
+                              />
+                              <span aria-hidden="true">×</span>
+                              <label htmlFor={`height-${variant.id}`} className="sr-only">
+                                Height of {sizeName}
+                              </label>
+                              <input
+                                id={`height-${variant.id}`}
+                                form={formId}
+                                name="height"
+                                inputMode="decimal"
+                                defaultValue={sizeFields.height}
+                                placeholder="H"
+                                className={`${ADMIN_FIELD} max-w-20`}
+                              />
+                              <label htmlFor={`unit-${variant.id}`} className="sr-only">
+                                Unit for the size of {sizeName}
+                              </label>
+                              <select
+                                id={`unit-${variant.id}`}
+                                form={formId}
+                                name="unit"
+                                defaultValue={sizeFields.unit}
+                                className={`${ADMIN_FIELD} max-w-24`}
+                              >
+                                <option value="in">in</option>
+                                <option value="mm">mm</option>
+                              </select>
+                            </div>
+                            <p className="font-body-md text-body-md text-on-surface-variant mt-1">
+                              {stored ? `Shown as ${dimensionsText(stored)}` : "No real size stored: the name is shown alone."}
+                            </p>
+                            {outsideLimits && sizeLimits && (
+                              <p className="font-body-md text-body-md text-on-surface-variant mt-1">
+                                Note: outside the custom “Other size” range ({formatLimits(sizeLimits)}).
+                              </p>
+                            )}
+                          </td>
                           <td className="py-3 pr-4">
                             <label htmlFor={`price-${variant.id}`} className="sr-only">
                               Single-sided price for {variant.size ?? variant.sku}

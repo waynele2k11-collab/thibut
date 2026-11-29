@@ -10,6 +10,8 @@ import crypto from "node:crypto";
 import prisma from "@/lib/prisma";
 import { RESIN_KEEPSAKE_PRODUCT_SLUG } from "@/lib/catalog/divisions";
 import { LISTED_CATEGORY_WHERE } from "@/lib/catalog/listedDesigns";
+import { sizeLabel, type DimensionsMm } from "@/lib/catalog/sizeLabel";
+import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
 import type {
   CreateRequestResult,
   CustomRequestStore,
@@ -217,8 +219,9 @@ function db(): CustomOrdersDb {
   return prisma as unknown as CustomOrdersDb;
 }
 
-function toSizeOption(row: VariantRow): CustomSizeOption {
-  return { variantId: row.id, label: row.size ?? "One size" };
+/** "Small · 4 × 4 in (10 × 10 cm)"; just the name while the size has no stored dimensions. */
+function toSizeOption(row: VariantRow, dimensions: Map<string, DimensionsMm>): CustomSizeOption {
+  return { variantId: row.id, label: sizeLabel(row.size ?? "One size", dimensions.get(row.id)) };
 }
 
 function toDesignRef(row: DesignRow): PublicDesignRef {
@@ -249,7 +252,8 @@ export const prismaCustomRequestStore: CustomRequestStore = {
       orderBy: { baseRetailMinor: "asc" },
       select: { id: true, size: true },
     });
-    return rows.map(toSizeOption);
+    const dimensions = await loadVariantDimensions(rows.map((row) => row.id));
+    return rows.map((row) => toSizeOption(row, dimensions));
   },
 
   async findCustomSizeOption(variantId) {
@@ -257,7 +261,7 @@ export const prismaCustomRequestStore: CustomRequestStore = {
       where: { ...CUSTOM_SIZE_WHERE, id: variantId },
       select: { id: true, size: true },
     });
-    return row ? toSizeOption(row) : null;
+    return row ? toSizeOption(row, await loadVariantDimensions([row.id])) : null;
   },
 
   async findPublicDesignsBySlugs(slugs) {

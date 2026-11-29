@@ -84,6 +84,11 @@ export function DesignPurchasePanel({
                 }`}
               >
                 <span>{option.size}</span>
+                {option.dimensions && (
+                  <span className="normal-case tracking-normal font-body-md text-body-md text-center">
+                    {option.dimensions}
+                  </span>
+                )}
                 <span className="normal-case tracking-normal font-body-md text-body-md">
                   {sides === "double" ? option.doubleLabel : option.singleLabel}
                 </span>
@@ -129,7 +134,7 @@ export function DesignPurchasePanel({
           className="flex items-baseline justify-between gap-3"
         >
           <span className="font-body-md text-body-md text-on-surface-variant">
-            {size.size} · {sides === "double" ? "Double-sided" : "Single-sided"}
+            {size.label} · {sides === "double" ? "Double-sided" : "Single-sided"}
           </span>
           <span className="font-headline-md text-headline-md text-primary">
             {priceLabel}

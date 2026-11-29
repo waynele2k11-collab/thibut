@@ -1,18 +1,35 @@
-// Piece sizes offered in the keepsake editor.
-// PLACEHOLDERS: not validated against real molds or acrylic sheets. Replace when the founder
-// confirms the real sizes; custom millimetres are always available in the editor.
+// Piece sizes offered in the keepsake editor and the Studio sample builder.
+// They are built from the shop's one list of standard sizes (src/lib/catalog/sizeLabel.ts),
+// the same sizes customers choose on the design pages and the custom request form. A size
+// that is not square is offered both ways round. Custom millimetres are always available.
+//
+// These are code constants matching the defaults the database is given (migration 0009):
+// the editor runs in the browser and does not read the catalog, so a size an administrator
+// changes on the Catalog page is typed here as a custom size until this list is updated.
+import { STANDARD_KEEPSAKE_SIZES, dimensionsText } from "../catalog/sizeLabel";
 
 export type KeepsakeSize = { id: string; label: string; wMm: number; hMm: number };
 
-export const KEEPSAKE_SIZES: readonly KeepsakeSize[] = [
-  { id: "small-square", label: "Small square, 100 × 100 mm", wMm: 100, hMm: 100 },
-  { id: "medium-portrait", label: "Medium portrait, 100 × 150 mm", wMm: 100, hMm: 150 },
-  { id: "medium-landscape", label: "Medium landscape, 150 × 100 mm", wMm: 150, hMm: 100 },
-  { id: "large-portrait", label: "Large portrait, 150 × 200 mm", wMm: 150, hMm: 200 },
-  { id: "large-landscape", label: "Large landscape, 200 × 150 mm", wMm: 200, hMm: 150 },
-];
+function preset(key: string, name: string, way: "" | "portrait" | "landscape", wMm: number, hMm: number): KeepsakeSize {
+  const text = dimensionsText({ widthMm: wMm, heightMm: hMm });
+  return {
+    id: way ? `${key}-${way}` : key,
+    label: `${name}${way ? ` ${way}` : ""}, ${text}`,
+    wMm,
+    hMm,
+  };
+}
+
+export const KEEPSAKE_SIZES: readonly KeepsakeSize[] = STANDARD_KEEPSAKE_SIZES.flatMap((size) =>
+  size.widthMm === size.heightMm
+    ? [preset(size.key, size.name, "", size.widthMm, size.heightMm)]
+    : [
+        preset(size.key, size.name, "portrait", size.widthMm, size.heightMm),
+        preset(size.key, size.name, "landscape", size.heightMm, size.widthMm),
+      ]
+);
 
 export const KEEPSAKE_SIZES_NOTE =
-  "These sizes are placeholders and have not been validated against a real mold or sheet.";
+  "These are the shop's standard sizes. Confirm them against a real mold or sheet before making films.";
 
 export const DEFAULT_MARGIN_MM = 3;

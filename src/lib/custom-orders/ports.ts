@@ -10,7 +10,10 @@ import type { UploadPurpose } from "./upload-rules";
 
 export interface CustomSizeOption {
   variantId: string;
-  /** "Small", "Medium"… as the catalog names it. */
+  /**
+   * The catalog's name for the size with its real dimensions when they are stored:
+   * "Small · 4 × 4 in (10 × 10 cm)", or just "Small".
+   */
   label: string;
 }
 

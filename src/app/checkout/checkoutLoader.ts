@@ -23,6 +23,8 @@ import {
 } from "@/lib/security/tokens";
 import { getSessionUser } from "@/lib/auth/session";
 import type { CheckoutRequestPayload } from "./CheckoutButton";
+import { sizeLabel } from "@/lib/catalog/sizeLabel";
+import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 
@@ -306,6 +308,11 @@ export async function loadCheckoutViewData(
       }
     }
 
+    // Real sizes for the size badge. Display only: read on its own, never throws, and no
+    // amount below depends on it.
+    const variantDimensions = await loadVariantDimensions(
+      cart.items.map((ci) => ci.catalogVariant.id)
+    );
     const lines: CheckoutLineDisplay[] = [];
     try {
       for (const ci of cart.items) {
@@ -327,7 +334,9 @@ export async function loadCheckoutViewData(
             id: ci.id,
             designTitle: ci.design.title,
             productTitle: ci.catalogVariant.product.name,
-            variantBadge: ci.catalogVariant.size ?? ci.catalogVariant.sku,
+            variantBadge: ci.catalogVariant.size
+              ? sizeLabel(ci.catalogVariant.size, variantDimensions.get(ci.catalogVariant.id))
+              : ci.catalogVariant.sku,
             placementLabel: usesSideMultiplier
               ? quote.placement === "both" || quote.placement === "FRONT_AND_BACK"
                 ? "Double-sided"

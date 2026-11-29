@@ -3,6 +3,8 @@ import { formatMinor } from "@/lib/money";
 import { resolveSideSurchargeMinor } from "@/lib/pricing/quote";
 import { type DivisionSlug, isDivisionSlug } from "./divisions";
 import { LISTED_CATEGORY_WHERE, categoryIsListed } from "./listedDesigns";
+import { dimensionsText, sizeLabel } from "./sizeLabel";
+import { loadVariantDimensions } from "./variantDimensions";
 
 /**
  * Read model for the made-to-order storefront (BRD v1.0 Milestone 1).
@@ -14,7 +16,12 @@ export type ImageKind = "CONCEPT_RENDER" | "PRODUCT_PHOTO";
 
 export interface CatalogSizeOption {
   variantId: string;
+  /** The size's name: "Small". */
   size: string;
+  /** Its real size, "4 × 4 in (10 × 10 cm)", or null while none is stored. */
+  dimensions: string | null;
+  /** Name and real size together: "Small · 4 × 4 in (10 × 10 cm)", or just the name. */
+  label: string;
   singleLabel: string;
   doubleLabel: string;
 }
@@ -83,6 +90,12 @@ const DESIGN_SUMMARY_INCLUDE = {
     },
   },
 } as const;
+
+/**
+ * Variant columns the storefront reads, named one by one (all older than migration 0009).
+ * The real dimensions are read separately and tolerantly (variantDimensions.ts).
+ */
+const VARIANT_SELECT = { id: true, size: true, active: true, baseRetailMinor: true } as const;
 
 /** 16000 -> "1.6×", 20000 -> "2×". Integer arithmetic only. */
 export function formatMultiplierBps(bps: number): string {
@@ -229,6 +242,7 @@ export async function getCatalogDesign(
               variants: {
                 where: { active: true },
                 orderBy: { baseRetailMinor: "asc" },
+                select: VARIANT_SELECT,
               },
             },
           },
@@ -238,6 +252,9 @@ export async function getCatalogDesign(
   });
   if (!row) return null;
 
+  const dimensions = await loadVariantDimensions(
+    row.products.flatMap((link) => link.catalogProduct.variants.map((variant) => variant.id))
+  );
   const products: CatalogProductOption[] = [];
   for (const link of row.products) {
     const product = link.catalogProduct;
@@ -255,9 +272,12 @@ export async function getCatalogDesign(
             const double =
               single +
               resolveSideSurchargeMinor(quoteVariant, "both", single);
+            const name = variant.size ?? "One size";
             return {
               variantId: variant.id,
-              size: variant.size ?? "One size",
+              size: name,
+              dimensions: dimensionsText(dimensions.get(variant.id)),
+              label: sizeLabel(name, dimensions.get(variant.id)),
               singleLabel: formatMinor(single),
               doubleLabel: formatMinor(double),
             };
@@ -310,12 +330,17 @@ export async function getKeepsakePriceTable(
   const product = await prisma.catalogProduct.findUnique({
     where: { slug: productSlug },
     include: {
-      variants: { where: { active: true }, orderBy: { baseRetailMinor: "asc" } },
+      variants: {
+        where: { active: true },
+        orderBy: { baseRetailMinor: "asc" },
+        select: VARIANT_SELECT,
+      },
     },
   });
   if (!product || product.status !== "ACTIVE" || product.variants.length === 0) {
     return null;
   }
+  const dimensions = await loadVariantDimensions(product.variants.map((variant) => variant.id));
   const bps = product.doubleSidedMultiplierBps ?? 10000;
   return {
     multiplierLabel: formatMultiplierBps(bps),
@@ -328,9 +353,12 @@ export async function getKeepsakePriceTable(
           "both",
           single
         );
+      const name = variant.size ?? "One size";
       return {
         variantId: variant.id,
-        size: variant.size ?? "One size",
+        size: name,
+        dimensions: dimensionsText(dimensions.get(variant.id)),
+        label: sizeLabel(name, dimensions.get(variant.id)),
         singleLabel: formatMinor(single),
         doubleLabel: formatMinor(double),
       };

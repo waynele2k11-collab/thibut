@@ -274,6 +274,9 @@ export default async function CustomKeepsakePage({
                       className="px-4 md:px-8 py-5 font-body-md text-body-md text-on-surface font-normal whitespace-nowrap"
                     >
                       {size.size}
+                      {size.dimensions && (
+                        <span className="block text-on-surface-variant">{size.dimensions}</span>
+                      )}
                     </th>
                     <td className="px-4 md:px-8 py-5 font-headline-sm text-headline-sm text-primary text-right">
                       {size.singleLabel}

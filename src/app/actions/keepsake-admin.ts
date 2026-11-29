@@ -10,6 +10,8 @@ import {
   parseMultiplierToBps,
 } from "@/lib/catalog/adminInput";
 import { saveCatalogDesign } from "@/lib/catalog/saveCatalogDesign";
+import { VARIANT_DIMENSIONS_PROBLEM_TEXT, parseVariantDimensions } from "@/lib/catalog/sizeLabel";
+import { saveVariantDimensions } from "@/lib/catalog/variantDimensions";
 import {
   FAILED_ORDER_CONFIRM_ERROR,
   FAILED_ORDER_CONFIRM_FIELD,
@@ -82,6 +84,15 @@ export async function updateVariantFormAction(formData: FormData) {
     finish(path, "error", "Price must be between $0.01 and $100,000.");
   }
 
+  // Real size: both sides or neither, in inches or millimetres, stored as whole millimetres.
+  // Validated before anything is written.
+  const size = parseVariantDimensions(
+    formData.get("width"),
+    formData.get("height"),
+    formData.get("unit")
+  );
+  if (!size.ok) finish(path, "error", VARIANT_DIMENSIONS_PROBLEM_TEXT[size.problem]);
+
   const variant = await prisma.catalogVariant.findUnique({
     where: { id: variantId.data },
     include: { product: true },
@@ -97,6 +108,19 @@ export async function updateVariantFormAction(formData: FormData) {
       active: formData.get("active") === "on",
     },
   });
+
+  // The real size is stored on its own so that the price is saved even on a database that
+  // does not have the dimension columns yet (migration 0009).
+  try {
+    await saveVariantDimensions(variant.id, size.dimensions);
+  } catch {
+    console.error("[catalog] Variant dimensions could not be saved (is migration 0009 applied?).");
+    finish(
+      path,
+      "error",
+      `${variant.size ?? variant.sku}: the price was saved, but the real size could not be stored. Apply the latest database update, then save again.`
+    );
+  }
   finish(path, "notice", `${variant.size ?? variant.sku} updated.`);
 }
 

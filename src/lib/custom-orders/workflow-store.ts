@@ -9,6 +9,8 @@ import "server-only";
  */
 import prisma from "@/lib/prisma";
 import { CUSTOM_KEEPSAKE_PRODUCT_SLUG } from "@/lib/catalog/divisions";
+import { sizeLabel } from "@/lib/catalog/sizeLabel";
+import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
 import { parseStoredQuoteLines, serializeQuoteLines, type StoredQuoteLine } from "./quote";
 import { planProofUpload } from "./proof-plan";
 import { DEFAULT_CUSTOM_ORDER_SETTINGS, type CustomOrderSettingsValues } from "./settings";
@@ -308,14 +310,26 @@ function eventData(requestId: string | null, event: NewEvent, at?: Date): Partia
   };
 }
 
-async function sizeLabels(ids: Array<string | null>): Promise<Map<string, CatalogVariantCols>> {
+/** A chosen catalog size with its label: "Small · 4 × 4 in (10 × 10 cm)", or just the name. */
+type SizedVariant = CatalogVariantCols & { label: string };
+
+async function sizeLabels(ids: Array<string | null>): Promise<Map<string, SizedVariant>> {
   const wanted = [...new Set(ids.filter((id): id is string => typeof id === "string"))];
   if (wanted.length === 0) return new Map();
-  const rows = await db().catalogVariant.findMany({
-    where: { id: { in: wanted } },
-    select: { id: true, size: true, baseRetailMinor: true, productId: true },
-  });
-  return new Map(rows.map((row) => [row.id, row]));
+  const [rows, dimensions] = await Promise.all([
+    db().catalogVariant.findMany({
+      where: { id: { in: wanted } },
+      select: { id: true, size: true, baseRetailMinor: true, productId: true },
+    }),
+    // Read on its own so the query above keeps to columns older than migration 0009.
+    loadVariantDimensions(wanted),
+  ]);
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      { ...row, label: sizeLabel(row.size ?? "One size", dimensions.get(row.id)) },
+    ])
+  );
 }
 
 async function loadDetail(where: Where): Promise<RequestDetail | null> {
@@ -412,7 +426,7 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
     status: row.status as DesignRequestStatus,
     customerName: row.customerName,
     email: row.email,
-    sizeLabel: variant ? variant.size ?? "One size" : null,
+    sizeLabel: variant ? variant.label : null,
     customWidthMm: row.customWidthMm,
     customHeightMm: row.customHeightMm,
     createdAt: row.createdAt,
@@ -551,7 +565,7 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
           status: row.status as DesignRequestStatus,
           customerName: row.customerName,
           email: row.email,
-          sizeLabel: variant ? variant.size ?? "One size" : null,
+          sizeLabel: variant ? variant.label : null,
           customWidthMm: row.customWidthMm,
           customHeightMm: row.customHeightMm,
           createdAt: row.createdAt,

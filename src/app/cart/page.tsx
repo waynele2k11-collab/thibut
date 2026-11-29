@@ -31,6 +31,8 @@ import {
   removeFromCartFormAction,
   updateCartItemQuantityFormAction,
 } from "@/app/actions/cart";
+import { sizeLabel } from "@/lib/catalog/sizeLabel";
+import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
 
 export const metadata: Metadata = {
   title: "Your Cart",
@@ -244,6 +246,12 @@ export default async function CartPage() {
     totalUnits += item.quantity;
   }
 
+  // Real sizes for the rows below, read on their own so the cart query is unchanged. Display
+  // only: no price here depends on them.
+  const variantDimensions = await loadVariantDimensions(
+    cartItems.map((item) => item.catalogVariant.id)
+  );
+
   const estimatedUsShippingMinor = calculateFlatShippingMinor({
     countryCode: "US",
     physicalQuantity: totalUnits,
@@ -305,7 +313,10 @@ export default async function CartPage() {
               item.catalogVariant.product.name,
               item.catalogVariant.color,
               item.catalogVariant.size
-                ? `Size ${item.catalogVariant.size}`
+                ? `Size ${sizeLabel(
+                    item.catalogVariant.size,
+                    variantDimensions.get(item.catalogVariant.id)
+                  )}`
                 : null,
             ].filter((part): part is string => Boolean(part));
 

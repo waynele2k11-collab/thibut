@@ -23,6 +23,7 @@ import {
   SEED_INSTALLED_ACTION,
   referenceSeedDecision,
 } from "../src/lib/catalog/referenceSeed";
+import { STANDARD_KEEPSAKE_SIZES } from "../src/lib/catalog/sizeLabel";
 
 const prisma = new PrismaClient();
 
@@ -32,12 +33,34 @@ const prisma = new PrismaClient();
 const INITIAL_PRODUCT_STATUS =
   process.env.NODE_ENV === "production" ? "DRAFT" : "ACTIVE";
 
-const SIZE_VARIANTS = [
-  { key: "small", size: "Small", baseRetailMinor: 4900n },
-  { key: "medium", size: "Medium", baseRetailMinor: 9900n },
-  { key: "large", size: "Large", baseRetailMinor: 14900n },
-  { key: "extra-large", size: "Extra Large", baseRetailMinor: 24900n },
-] as const;
+const SIZE_PRICES_MINOR: Record<string, bigint> = {
+  small: 4900n,
+  medium: 9900n,
+  large: 14900n,
+  "extra-large": 24900n,
+};
+
+// Names and real dimensions come from the shop's one list of standard sizes.
+const SIZE_VARIANTS = STANDARD_KEEPSAKE_SIZES.map((standard) => ({
+  key: standard.key,
+  size: standard.name,
+  baseRetailMinor: SIZE_PRICES_MINOR[standard.key],
+  widthMm: standard.widthMm,
+  heightMm: standard.heightMm,
+}));
+
+/**
+ * The dimension columns (migration 0009), named by hand so this script type-checks against a
+ * database client generated before that migration.
+ */
+interface VariantDimensionsDb {
+  catalogVariant: {
+    updateMany(args: {
+      where: { sku: string; widthMm: null; heightMm: null };
+      data: { widthMm: number; heightMm: number };
+    }): Promise<{ count: number }>;
+  };
+}
 
 const DESIGNS = [
   {
@@ -194,6 +217,12 @@ async function seedProducts() {
         baseRetailMinor: variant.baseRetailMinor,
         active: true,
       },
+    });
+    // Real dimensions are filled only while both are still empty, so a size an
+    // administrator has measured and saved is never overwritten by a re-run.
+    await (prisma as unknown as VariantDimensionsDb).catalogVariant.updateMany({
+      where: { sku, widthMm: null, heightMm: null },
+      data: { widthMm: variant.widthMm, heightMm: variant.heightMm },
     });
   }
 
