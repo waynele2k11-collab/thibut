@@ -8,6 +8,15 @@ import { ConceptRenderBadge } from "@/components/catalog/ConceptRenderBadge";
 import { DesignPurchasePanel } from "@/components/catalog/DesignPurchasePanel";
 import { orderMailto } from "@/lib/catalog/contact";
 import { getCatalogDesign } from "@/lib/catalog/keepsakeCatalog";
+import {
+  CUSTOM_DESIGN_BUTTON,
+  PERSONALIZE_BUTTON,
+  PERSONALIZE_BUTTONS_NOTE,
+  PERSONALIZE_PRICE_NOTE,
+} from "@/lib/custom-orders/customer-text";
+import { storefrontTemplateOffer } from "@/lib/custom-orders/template-offer";
+import { designButtons, personalizePath } from "@/lib/custom-orders/template-rules";
+import { formatMinor } from "@/lib/money";
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -34,6 +43,10 @@ export default async function DesignPage({ params }: Props) {
     (product) => product.status === "QUOTE_ONLY"
   );
   const customHref = `/custom?design=${encodeURIComponent(design.slug)}`;
+  // Decided here, on the server: a design with an active Personalized template offers
+  // "Personalize" and "Custom design" and never Buy Now (the cart refuses it too).
+  const offer = await storefrontTemplateOffer(design.slug);
+  const buttons = designButtons({ buyable: Boolean(buyable), hasActiveTemplate: offer !== null });
   const backHref = design.division
     ? design.category
       ? `/${design.division.slug}/${design.category.slug}`
@@ -109,7 +122,38 @@ export default async function DesignPage({ params }: Props) {
               </p>
             )}
 
-            {buyable ? (
+            {buttons.personalize && offer ? (
+              <div className="border-t border-surface-variant pt-5 flex flex-col gap-5">
+                <ul className="flex flex-col gap-1">
+                  {offer.sizes.map((size) => (
+                    <li
+                      key={size.variantId}
+                      className="flex items-baseline justify-between gap-3 font-body-md text-body-md text-on-surface"
+                    >
+                      <span>{size.label}</span>
+                      <span>{formatMinor(size.priceMinor)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="font-body-md text-body-md text-on-surface-variant">{PERSONALIZE_PRICE_NOTE}</p>
+                <div className="flex flex-col gap-3">
+                  <Link
+                    href={personalizePath(design.slug)}
+                    className="inline-flex w-full items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                  >
+                    {PERSONALIZE_BUTTON}
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </Link>
+                  <Link
+                    href={`/custom/request?design=${encodeURIComponent(design.slug)}`}
+                    className="inline-flex w-full items-center justify-center min-h-12 border border-outline text-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                  >
+                    {CUSTOM_DESIGN_BUTTON}
+                  </Link>
+                </div>
+                <p className="font-body-md text-body-md text-on-surface-variant">{PERSONALIZE_BUTTONS_NOTE}</p>
+              </div>
+            ) : buttons.buyNow && buyable ? (
               <DesignPurchasePanel
                 designId={design.id}
                 designTitle={design.title}

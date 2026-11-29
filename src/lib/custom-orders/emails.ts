@@ -9,6 +9,7 @@ import "server-only";
  */
 import { Resend } from "resend";
 import { escapeXml } from "@/lib/security/xml";
+import { PERSONALIZED_EMAIL_TEXT } from "./customer-text";
 import type { CustomOrderNotifier } from "./ports";
 import { REQUEST_NUMBER_PATTERN, customerLinkPath, isWellFormedLinkToken } from "./token";
 import type { CustomerEmailKind, FounderEmailKind, WorkflowNotifier } from "./workflow-ports";
@@ -84,6 +85,9 @@ export const CUSTOMER_EMAIL_TEXT: Record<
     body: "We are working on your design again and will write when the new version is ready.",
     button: "Open your request",
   },
+  // Personalized: the sentences live with every other customer sentence (customer-text.ts).
+  PERSONALIZED_RECEIVED: PERSONALIZED_EMAIL_TEXT.PERSONALIZED_RECEIVED,
+  PHOTO_SWAP_RECEIVED: PERSONALIZED_EMAIL_TEXT.PHOTO_SWAP_RECEIVED,
   UNPAID_REMINDER: {
     subject: "Your Thi Bút quote is waiting",
     heading: "Your quote is still waiting",
@@ -93,6 +97,7 @@ export const CUSTOMER_EMAIL_TEXT: Record<
 };
 
 export const FOUNDER_EMAIL_TEXT: Record<FounderEmailKind | "NEW_REQUEST", string> = {
+  PHOTO_SWAP_REQUESTED: "A customer sent a different photo",
   NEW_REQUEST: "A new custom request arrived",
   CHANGE_REQUESTED: "A customer asked for a change",
   DESIGN_APPROVED: "A customer approved their design",
@@ -202,7 +207,12 @@ export const customOrderNotifier: CustomOrderNotifier & WorkflowNotifier = {
   async requestReceived(notice) {
     // A request held for review carries no token: the customer is written to on release.
     const emailedCustomer =
-      notice.token === null ? false : await sendCustomer("REQUEST_RECEIVED", { ...notice, token: notice.token });
+      notice.token === null
+        ? false
+        : await sendCustomer(notice.tier === "PERSONALIZED" ? "PERSONALIZED_RECEIVED" : "REQUEST_RECEIVED", {
+            ...notice,
+            token: notice.token,
+          });
     if (notice.notifyFounder) await sendFounder("NEW_REQUEST", notice.requestNumber);
     return { emailedCustomer };
   },

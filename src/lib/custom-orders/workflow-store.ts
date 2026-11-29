@@ -46,6 +46,8 @@ interface DesignRequestCols {
   customWidthMm: number | null;
   customHeightMm: number | null;
   sides: string;
+  templateId: string | null;
+  freeSwapsUsed: number;
   names: string | null;
   eventDate: string | null;
   verseText: string | null;
@@ -73,9 +75,11 @@ interface DesignRequestFileCols {
   purpose: string;
   objectKey: string;
   mimeType: string;
+  sha256: string;
   width: number;
   height: number;
   sizeBytes: number;
+  replacedAt: Date | null;
   deletedAt: Date | null;
   createdAt: Date;
 }
@@ -110,8 +114,16 @@ interface DesignRequestChangeCols {
   requestId: string;
   proofId: string;
   comment: string;
+  newPhotoId: string | null;
+  free: boolean;
   status: string;
   createdAt: Date;
+}
+
+/** Added by migration 0010. Read only here. */
+interface DesignTemplateCols {
+  id: string;
+  designId: string;
 }
 
 interface DesignProofCols {
@@ -210,6 +222,7 @@ interface Tables {
   designProof: Table<DesignProofCols>;
   designRequestEvent: Table<DesignRequestEventCols>;
   designRequestUpload: Table<DesignRequestUploadCols>;
+  designTemplate: Table<DesignTemplateCols>;
   customOrderSettings: Table<CustomOrderSettingsCols>;
   catalogVariant: Table<CatalogVariantCols>;
   catalogProduct: Table<CatalogProductCols>;
@@ -298,6 +311,8 @@ const DETAIL_SELECT = {
   reminderSentAt: true,
   closedAt: true,
   quoteNeedsReview: true,
+  templateId: true,
+  freeSwapsUsed: true,
 } as const;
 
 function eventData(requestId: string | null, event: NewEvent, at?: Date): Partial<DesignRequestEventCols> {
@@ -348,6 +363,8 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
         height: true,
         sizeBytes: true,
         deletedAt: true,
+        replacedAt: true,
+        createdAt: true,
       },
       orderBy: { createdAt: "asc" },
     }),
@@ -385,7 +402,7 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
     }),
     db().designRequestChange.findMany({
       where: { requestId },
-      select: { id: true, proofId: true, comment: true, status: true, createdAt: true },
+      select: { id: true, proofId: true, comment: true, status: true, createdAt: true, free: true, newPhotoId: true },
       orderBy: { createdAt: "desc" },
     }),
     db().designRequestEvent.findMany({
@@ -410,6 +427,21 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
         })
       : [];
   const designById = new Map(designs.map((d) => [d.id, d]));
+
+  // Personalized: the template and its design, for the admin's page.
+  let template: RequestDetail["template"] = null;
+  if (row.templateId) {
+    const found = await db().designTemplate.findFirst({
+      where: { id: row.templateId },
+      select: { id: true, designId: true },
+    });
+    const design = found
+      ? await db().design.findFirst({ where: { id: found.designId }, select: { id: true, slug: true, title: true } })
+      : null;
+    if (found && design) {
+      template = { id: found.id, designId: design.id, designSlug: design.slug, designTitle: design.title };
+    }
+  }
 
   const variant = row.catalogVariantId ? variants.get(row.catalogVariantId) ?? null : null;
   // The double-sided multiplier comes from the chosen size's product, or, for a custom size,
@@ -454,6 +486,8 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
     doubleSidedMultiplierBps: product?.doubleSidedMultiplierBps ?? null,
     catalogBaseMinor: variant ? variant.baseRetailMinor : null,
     paidDepositsMinor: payments.reduce((sum, p) => sum + p.amountMinor, 0n),
+    freeSwapsUsed: row.freeSwapsUsed,
+    template,
     files: files.map((f) => ({ ...f, purpose: f.purpose === "REFERENCE" ? "REFERENCE" : "PHOTO" })),
     references: references.map((r) => {
       const design = r.designId ? designById.get(r.designId) : undefined;
@@ -542,7 +576,10 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
   },
 
   async listRequests(filter) {
-    const where: Where = filter.status ? { status: filter.status } : {};
+    const where: Where = {
+      ...(filter.status ? { status: filter.status } : {}),
+      ...(filter.tier ? { tier: filter.tier } : {}),
+    };
     const [rows, total] = await Promise.all([
       db().designRequest.findMany({
         where,
@@ -687,12 +724,16 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
         data.approvedAt = null;
         data.approvedByEmail = null;
       }
+      if (move.photoSwap?.free) data.freeSwapsUsed = move.photoSwap.expectFreeSwapsUsed + 1;
       // The expected status is part of the write: of two attempts only one matches.
       const moved = await tx.designRequest.updateMany({
         where: {
           id: move.requestId,
           status: move.from,
           ...(move.expectTokenHash ? { linkTokenHash: move.expectTokenHash } : {}),
+          // A photo swap counts against the number of free swaps the order showed when it
+          // was decided: two swaps sent together cannot both be free.
+          ...(move.photoSwap ? { freeSwapsUsed: move.photoSwap.expectFreeSwapsUsed } : {}),
         },
         data,
       });
@@ -741,6 +782,49 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
             proofId: move.change.proofId,
             comment: move.change.comment,
             status: "OPEN",
+          },
+          select: { id: true },
+        });
+      }
+      if (move.photoSwap) {
+        const swap = move.photoSwap;
+        const keys = swap.files.map((file) => file.objectKey);
+        // One stored image belongs to one request: an upload ticket cannot be used twice.
+        const reused = await tx.designRequestFile.count({ where: { objectKey: { in: keys } } });
+        if (swap.files.length === 0 || reused > 0) throw new Lost();
+        await tx.designRequestFile.updateMany({
+          where: { requestId: move.requestId, purpose: "PHOTO", replacedAt: null },
+          data: { replacedAt: move.at },
+        });
+        for (const file of swap.files) {
+          await tx.designRequestFile.create({
+            data: {
+              id: file.id,
+              requestId: move.requestId,
+              purpose: "PHOTO",
+              objectKey: file.objectKey,
+              mimeType: file.mimeType,
+              sha256: file.sha256,
+              width: file.width,
+              height: file.height,
+              sizeBytes: file.sizeBytes,
+              createdAt: move.at,
+            },
+            select: { id: true },
+          });
+        }
+        await tx.designRequestUpload.updateMany({
+          where: { objectKey: { in: keys }, claimedAt: null },
+          data: { claimedAt: move.at },
+        });
+        await tx.designRequestChange.create({
+          data: {
+            requestId: move.requestId,
+            proofId: swap.proofId,
+            comment: swap.comment,
+            status: "OPEN",
+            free: swap.free,
+            newPhotoId: swap.files[0].id,
           },
           select: { id: true },
         });

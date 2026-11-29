@@ -14,7 +14,14 @@ import { Card } from "@/components/ui/card";
 import { adminPath } from "@/lib/admin-path";
 import { ShownOnceLink } from "@/components/admin/ShownOnceLink";
 import { ADMIN_LINK_COOKIE } from "@/lib/custom-orders/admin-notice";
-import { adminLinkKey, customRequestStore, readAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
+import {
+  adminLinkKey,
+  customRequestStore,
+  readAdminNotice,
+  templateStore,
+  workflowDeps,
+} from "@/lib/custom-orders/runtime";
+import { checkStoredTemplateScene } from "@/lib/custom-orders/template-rules";
 import { depositStateText } from "@/lib/custom-orders/settings";
 import { formatSizeMm } from "@/lib/custom-orders/size";
 import { ADMIN_STATUS_LABEL, isClosedStatus } from "@/lib/custom-orders/status";
@@ -105,14 +112,15 @@ export default async function AdminCustomOrderPage({
   const proofs = proofView(detail);
   const closed = isClosedStatus(detail.status);
   const fileUrl = (fileId: string) => `/api/admin/custom-orders/${detail.id}/files/${fileId}`;
-  const briefEditable = ["SUBMITTED", "AWAITING_DEPOSIT", "IN_DESIGN"].includes(detail.status);
-  const quoteEditable = [
-    "SUBMITTED",
-    "AWAITING_DEPOSIT",
-    "IN_DESIGN",
-    "DESIGN_READY",
-    "CHANGE_AWAITING_DEPOSIT",
-  ].includes(detail.status);
+  // A Personalized request follows its template: no brief to edit, no quote to write.
+  const personalized = detail.tier === "PERSONALIZED";
+  const template = personalized && detail.template ? await templateStore.getTemplateForDesign(detail.template.designId) : null;
+  const templateProject = template ? checkStoredTemplateScene(template.sceneJson) : null;
+  const templateFiles = detail.template ? `/api/admin/design-templates/${detail.template.designId}` : "";
+  const briefEditable = !personalized && ["SUBMITTED", "AWAITING_DEPOSIT", "IN_DESIGN"].includes(detail.status);
+  const quoteEditable =
+    !personalized &&
+    ["SUBMITTED", "AWAITING_DEPOSIT", "IN_DESIGN", "DESIGN_READY", "CHANGE_AWAITING_DEPOSIT"].includes(detail.status);
   const canUploadDesign = detail.status === "IN_DESIGN";
   const beforePaid = [
     "SUBMITTED",
@@ -137,7 +145,12 @@ export default async function AdminCustomOrderPage({
   const extras = working?.lines.filter((line) => line.kind === "EXTRA") ?? [];
   const baseDefault = lineOf("BASE")?.amountMinor ?? detail.catalogBaseMinor;
   const discount = lineOf("DISCOUNT");
-  const photos = detail.files.filter((file) => file.purpose === "PHOTO");
+  // The photos to use come first; photos the customer replaced follow, marked.
+  const photos = detail.files
+    .filter((file) => file.purpose === "PHOTO")
+    .sort((a, b) => Number(Boolean(a.replacedAt)) - Number(Boolean(b.replacedAt)));
+  const photoSwapped = photos.some((file) => file.replacedAt);
+  const fixedPrice = quotes.accepted ?? quotes.pending;
 
   const proofFigure = (proof: ProofRow) => (
     <figure key={proof.id} className="space-y-2">
@@ -227,6 +240,53 @@ export default async function AdminCustomOrderPage({
         <p className={MUTED}>Loading the request into the studio comes in a later phase.</p>
       </Card>
 
+      {personalized && (
+        <Card className="p-6 space-y-4">
+          <h2 className={HEADING}>Personalized template</h2>
+          <dl className="grid gap-4 md:grid-cols-2">
+            <Field label="Design">
+              {detail.template ? (
+                <Link href={`/design/${detail.template.designSlug}`} className="underline underline-offset-4 hover:text-secondary">
+                  {detail.template.designTitle}
+                </Link>
+              ) : (
+                "The template is no longer available"
+              )}
+            </Field>
+            <Field label="Size">{sizeText}</Field>
+            <Field label="Fixed price">
+              {fixedPrice ? formatMinor(fixedPrice.totalMinor) : "Not recorded"}
+              {quotes.accepted ? " (accepted by the customer)" : " (waiting for the customer to accept)"}
+            </Field>
+            <Field label="Photo swaps">
+              {detail.freeSwapsUsed} of {settings.freePhotoSwaps} free {settings.freePhotoSwaps === 1 ? "swap" : "swaps"} used
+            </Field>
+          </dl>
+          <p className={BODY}>
+            Prepare preview: download the project file and the layer pictures below, open the project in
+            Prepare Films, attach the layers and the customer&apos;s photo in the photo slot, export the
+            preview, then upload it under Design and press Send design.
+          </p>
+          {detail.template && (
+            <div className="flex flex-wrap gap-3">
+              {templateProject?.ok && (
+                <a href={`${templateFiles}/project`} className={ADMIN_TAB}>
+                  Download the project file
+                </a>
+              )}
+              {template?.assets.map((asset) => (
+                <a key={asset.id} href={`${templateFiles}/files/${asset.id}?download=1`} className={ADMIN_TAB}>
+                  Layer: {asset.fileName}
+                </a>
+              ))}
+              <Link href={adminPath(`/catalog/templates/${detail.template.designId}`)} className={ADMIN_TAB}>
+                Open the template
+              </Link>
+            </div>
+          )}
+        </Card>
+      )}
+
       <Card className="p-6 space-y-4">
         <h2 className={HEADING}>Brief</h2>
         <dl className="grid gap-4 md:grid-cols-2">
@@ -269,6 +329,11 @@ export default async function AdminCustomOrderPage({
                     className="h-auto w-full rounded border border-outline-variant"
                   />
                 )}
+                {file.replacedAt ? (
+                  <Badge variant="outline">Replaced by the customer</Badge>
+                ) : photoSwapped ? (
+                  <Badge variant="seal">New photo</Badge>
+                ) : null}
                 <figcaption className={MUTED}>
                   Customer&apos;s photo, {file.width} x {file.height} px.{" "}
                   {!file.deletedAt && (
@@ -425,6 +490,10 @@ export default async function AdminCustomOrderPage({
               </button>
             </div>
           </form>
+        ) : personalized ? (
+          <p className={MUTED}>
+            A Personalized request follows its template: the size, sides and wording are fixed.
+          </p>
         ) : (
           <p className={MUTED}>
             The brief can be edited until the design is sent. Reopen an approved request to
@@ -434,7 +503,13 @@ export default async function AdminCustomOrderPage({
       </Card>
 
       <Card className="p-6 space-y-4">
-        <h2 className={HEADING}>Quote</h2>
+        <h2 className={HEADING}>{personalized ? "Price" : "Quote"}</h2>
+        {personalized && (
+          <p className={MUTED}>
+            The fixed price of the template in the chosen size, recorded when the request arrived.
+            There is no quote step.
+          </p>
+        )}
         {detail.quotes.length === 0 && <p className={MUTED}>No quote yet.</p>}
         {[...detail.quotes]
           .sort((a, b) => b.version - a.version)
@@ -542,7 +617,7 @@ export default async function AdminCustomOrderPage({
               </button>
             </form>
           )}
-          {quotes.pending && (
+          {quotes.pending && !personalized && (
             <form action={withdrawQuoteAction}>
               <input type="hidden" name="requestId" value={detail.id} />
               <button type="submit" className={ADMIN_TAB}>
@@ -640,7 +715,10 @@ export default async function AdminCustomOrderPage({
                 .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
                 .map((change) => (
                   <li key={change.id} className="rounded border border-outline-variant p-3">
-                    <p className={MUTED}>{dateTime.format(change.createdAt)}</p>
+                    <p className={MUTED}>
+                      {dateTime.format(change.createdAt)}
+                      {change.newPhotoId ? (change.free ? ": photo swap, free" : ": photo swap, beyond the free ones") : ""}
+                    </p>
                     <p className={`${BODY} whitespace-pre-wrap break-words`}>{change.comment}</p>
                   </li>
                 ))}

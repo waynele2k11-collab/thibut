@@ -4,13 +4,30 @@ import Image from "next/image";
 import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { PhotoSwapForm } from "@/components/custom/PhotoSwapForm";
 import {
   NO_PAYMENT_NOW,
   PAYMENT_PENDING_MESSAGE,
+  PERSONALIZED_ACCEPT_BUTTON,
+  PERSONALIZED_APPROVE_BUTTON,
+  PERSONALIZED_APPROVE_NOTE,
+  PERSONALIZED_PREVIEW_HEADING,
+  PERSONALIZED_PRICE_HEADING,
+  PERSONALIZE_PHOTO_HELP,
+  PERSONALIZE_PRICE_NOTE,
+  PHOTO_SWAP_BUTTON,
+  PHOTO_SWAP_HELP,
+  PHOTO_SWAP_NOT_CHARGED_NOW,
+  PHOTO_SWAP_PHOTO_LABEL,
+  PHOTO_SWAP_SEND_BUTTON,
   changeDepositSentence,
   depositRuleSentences,
+  personalizedDepositSentences,
+  photoSwapRuleSentence,
+  photoSwapsLeftSentence,
 } from "@/lib/custom-orders/customer-text";
-import { paymentsConfigured, workflowDeps } from "@/lib/custom-orders/runtime";
+import { issueUploadSession, paymentsConfigured, workflowDeps } from "@/lib/custom-orders/runtime";
+import { PERSONALIZED_MAX_PHOTOS } from "@/lib/custom-orders/template-rules";
 import { depositsActive } from "@/lib/custom-orders/settings";
 import { formatSizeMm } from "@/lib/custom-orders/size";
 import {
@@ -25,7 +42,13 @@ import {
   getClientIpFromHeaders,
 } from "@/lib/security/rate-limit";
 import { acceptQuoteAction, approveDesignAction, requestChangeAction } from "./actions";
-import { CUSTOMER_DONE_TEXT, CUSTOMER_PROBLEM_TEXT } from "./result-codes";
+import { swapPhotoAction } from "./swap-actions";
+import {
+  CUSTOMER_DONE_TEXT,
+  CUSTOMER_PROBLEM_TEXT,
+  PERSONALIZED_DONE_TEXT,
+  PERSONALIZED_PROBLEM_TEXT,
+} from "./result-codes";
 
 /**
  * The customer's private page (docs/CUSTOM_ORDER_PLAN.md, section 7). The token in the
@@ -79,11 +102,21 @@ export default async function CustomerRequestPage({
   const model = customerPageModel(detail, settings, payments);
   const showDepositRule = depositsActive(settings, payments) && model.depositPercent !== null;
 
-  const doneText = done && done in CUSTOMER_DONE_TEXT ? CUSTOMER_DONE_TEXT[done as keyof typeof CUSTOMER_DONE_TEXT] : null;
+  // The address carries only a short code; the sentence is looked up here.
+  const doneText =
+    done && done in CUSTOMER_DONE_TEXT
+      ? CUSTOMER_DONE_TEXT[done as keyof typeof CUSTOMER_DONE_TEXT]
+      : done && done in PERSONALIZED_DONE_TEXT
+        ? PERSONALIZED_DONE_TEXT[done as keyof typeof PERSONALIZED_DONE_TEXT]
+        : null;
   const problemText =
     problem && problem in CUSTOMER_PROBLEM_TEXT
       ? CUSTOMER_PROBLEM_TEXT[problem as keyof typeof CUSTOMER_PROBLEM_TEXT]
-      : null;
+      : problem && problem in PERSONALIZED_PROBLEM_TEXT
+        ? PERSONALIZED_PROBLEM_TEXT[problem as keyof typeof PERSONALIZED_PROBLEM_TEXT]
+        : null;
+  // A photo swap uploads ahead of its form: the session is issued only when a swap can be sent.
+  const swapSession = model.photoSwap?.canSend ? issueUploadSession() : "";
   const sizeText =
     detail.sizeLabel ??
     (detail.customWidthMm && detail.customHeightMm
@@ -141,7 +174,9 @@ export default async function CustomerRequestPage({
 
         {model.quote && (
           <Card className="p-6 md:p-8 space-y-4">
-            <h2 className={HEADING}>{model.quoteIsRevised ? "Revised quote" : "Your quote"}</h2>
+            <h2 className={HEADING}>
+              {model.personalized ? PERSONALIZED_PRICE_HEADING : model.quoteIsRevised ? "Revised quote" : "Your quote"}
+            </h2>
             <ul className="space-y-2">
               {model.quote.lines.map((line, index) => (
                 <li key={index} className={`${BODY} flex justify-between gap-4`}>
@@ -154,8 +189,17 @@ export default async function CustomerRequestPage({
               <span>Total</span>
               <span>{formatMinor(model.quote.totalMinor)}</span>
             </p>
-            <p className={MUTED}>Shipping and tax are added when you order.</p>
-            {showDepositRule && model.depositPercent !== null && (
+            <p className={MUTED}>{model.personalized ? PERSONALIZE_PRICE_NOTE : "Shipping and tax are added when you order."}</p>
+            {model.personalized && showDepositRule && model.depositPercent !== null && model.depositMinor !== null && (
+              <div className="space-y-1">
+                {personalizedDepositSentences(model.depositPercent, formatMinor(model.depositMinor)).map((sentence) => (
+                  <p key={sentence} className={MUTED}>
+                    {sentence}
+                  </p>
+                ))}
+              </div>
+            )}
+            {!model.personalized && showDepositRule && model.depositPercent !== null && (
               <div className="space-y-1">
                 {model.depositMinor !== null && (
                   <p className={BODY}>Deposit: {formatMinor(model.depositMinor)}</p>
@@ -175,7 +219,11 @@ export default async function CustomerRequestPage({
               <form action={acceptQuoteAction}>
                 <input type="hidden" name="token" value={token} />
                 <button type="submit" className={PRIMARY_BUTTON}>
-                  {model.quoteIsRevised ? "Accept revised quote" : "Accept quote"}
+                  {model.personalized
+                    ? PERSONALIZED_ACCEPT_BUTTON
+                    : model.quoteIsRevised
+                      ? "Accept revised quote"
+                      : "Accept quote"}
                 </button>
               </form>
             )}
@@ -185,7 +233,7 @@ export default async function CustomerRequestPage({
 
         {model.proofs.length > 0 && (
           <Card className="p-6 md:p-8 space-y-4">
-            <h2 className={HEADING}>Your design</h2>
+            <h2 className={HEADING}>{model.personalized ? PERSONALIZED_PREVIEW_HEADING : "Your design"}</h2>
             <p className={MUTED}>
               Concept preview. It shows the layout and wording; it is not a photo of the
               finished piece, and the engraved result will look different on the material.
@@ -212,13 +260,40 @@ export default async function CustomerRequestPage({
               <form action={approveDesignAction} className="space-y-2">
                 <input type="hidden" name="token" value={token} />
                 <p className={MUTED}>
-                  Approving means the names, dates and wording are right. We make the piece
-                  from the approved design.
+                  {model.personalized
+                    ? PERSONALIZED_APPROVE_NOTE
+                    : "Approving means the names, dates and wording are right. We make the piece from the approved design."}
                 </p>
                 <button type="submit" className={PRIMARY_BUTTON}>
-                  Approve design
+                  {model.personalized ? PERSONALIZED_APPROVE_BUTTON : "Approve design"}
                 </button>
               </form>
+            )}
+            {model.photoSwap && (
+              <div className="space-y-3 border-t border-outline-variant pt-4">
+                <h3 className="font-label-caps text-label-caps uppercase text-on-surface-variant">{PHOTO_SWAP_BUTTON}</h3>
+                <p className={BODY}>
+                  {photoSwapRuleSentence(
+                    model.photoSwap.freeAllowed,
+                    model.photoSwap.percent,
+                    model.photoSwap.amountMinor !== null ? formatMinor(model.photoSwap.amountMinor) : ""
+                  )}
+                </p>
+                <p className={BODY}>{photoSwapsLeftSentence(model.photoSwap.freeLeft)}</p>
+                {model.photoSwap.notChargedNow && <p className={BODY}>{PHOTO_SWAP_NOT_CHARGED_NOW}</p>}
+                {model.photoSwap.paymentPending && <p className={BODY}>{PAYMENT_PENDING_MESSAGE}</p>}
+                {model.photoSwap.canSend && swapSession && (
+                  <PhotoSwapForm
+                    action={swapPhotoAction}
+                    token={token}
+                    uploadSession={swapSession}
+                    maxPhotos={PERSONALIZED_MAX_PHOTOS}
+                    label={PHOTO_SWAP_PHOTO_LABEL}
+                    help={`${PHOTO_SWAP_HELP} ${PERSONALIZE_PHOTO_HELP}`}
+                    button={PHOTO_SWAP_SEND_BUTTON}
+                  />
+                )}
+              </div>
             )}
             {model.canRequestChange && (
               <form action={requestChangeAction} className="space-y-3">

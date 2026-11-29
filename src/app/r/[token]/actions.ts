@@ -18,7 +18,7 @@ import {
   enforceDistributedRateLimit,
   getClientIpFromHeaders,
 } from "@/lib/security/rate-limit";
-import type { CustomerDoneCode, CustomerProblemCode } from "./result-codes";
+import type { CustomerDoneCode, CustomerProblemCode, PersonalizedDoneCode } from "./result-codes";
 
 /**
  * What a customer can do from the private link (docs/CUSTOM_ORDER_PLAN.md, section 7). There
@@ -43,7 +43,11 @@ async function validToken(formData: FormData): Promise<string> {
   return token;
 }
 
-function back(token: string, kind: "done" | "problem", code: CustomerDoneCode | CustomerProblemCode): never {
+function back(
+  token: string,
+  kind: "done" | "problem",
+  code: CustomerDoneCode | CustomerProblemCode | PersonalizedDoneCode
+): never {
   redirect(`${customerLinkPath(token)}?${kind}=${code}`);
 }
 
@@ -81,6 +85,7 @@ export async function acceptQuoteAction(formData: FormData) {
   const revised = quoteView(before).accepted !== null;
   const result = await acceptQuote(deps, token);
   if (!result.ok) back(token, "problem", problemCode(result));
+  if (before.tier === "PERSONALIZED") back(token, "done", "price-accepted");
   back(token, "done", revised ? "accepted-revised" : "accepted");
 }
 

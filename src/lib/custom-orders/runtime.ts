@@ -18,7 +18,10 @@ import { customOrderEmailConfigured, customOrderEmailProblem, customOrderNotifie
 import type { PrivateImageStorage, StoreImageResult } from "./ports";
 import { privateFileStore } from "./private-files";
 import { prismaCustomRequestStore } from "./request-store";
+import type { SubmitPersonalizedDeps } from "./submit-personalized";
 import type { SubmitRequestDeps } from "./submit-request";
+import { prismaTemplateStore } from "./template-store";
+import type { TemplateDeps } from "./templates";
 import type { UploadFileDeps } from "./upload-file";
 import { MAX_STORED_IMAGE_BYTES, MAX_UPLOAD_DIMENSION } from "./upload-rules";
 import { sweepOrphanUploads, type WorkflowDeps } from "./workflow";
@@ -33,6 +36,7 @@ import {
 /** Folder names in private storage. Fixed here; never taken from a request. */
 const STORAGE_FOLDER = { PHOTO: "custom-request-photos", REFERENCE: "custom-request-references" } as const;
 const PROOF_FOLDER = "custom-request-proofs";
+const TEMPLATE_LAYER_FOLDER = "design-template-layers";
 
 let devFallbackSecret: string | null = null;
 
@@ -167,6 +171,37 @@ export function workflowDeps(): WorkflowDeps {
     emailProblem: customOrderEmailProblem(),
     storeProof: (bytes) => storeIn(PROOF_FOLDER, bytes),
     findSizeOption: (variantId) => prismaCustomRequestStore.findCustomSizeOption(variantId),
+    // A Personalized photo swap carries upload tickets, opened with the same key as the form's.
+    ticketKey: uploadTicketKey(),
+  };
+}
+
+/** Personalized templates: the admin's page and routes, and the storefront's reads. */
+export function templateDeps(): TemplateDeps {
+  return {
+    store: prismaTemplateStore,
+    storeLayer: (bytes) => storeIn(TEMPLATE_LAYER_FOLDER, bytes),
+    removeFile: async (objectKey) => {
+      let gone = false;
+      try {
+        gone = await privateFileStore.remove(objectKey);
+      } catch {
+        gone = false;
+      }
+      // Not deleted: written down so the clean-up of abandoned files tries again.
+      if (!gone) await prismaCustomRequestStore.trackOrphan(objectKey).catch(() => undefined);
+    },
+  };
+}
+
+export function submitPersonalizedDeps(): SubmitPersonalizedDeps {
+  return {
+    store: prismaCustomRequestStore,
+    templates: prismaTemplateStore,
+    notifier: customOrderNotifier,
+    now: () => new Date(),
+    ticketKey: uploadTicketKey(),
+    paymentsConfigured: paymentsConfigured(),
   };
 }
 
@@ -198,4 +233,4 @@ export function issueUploadSession(): string {
   return key ? sealUploadSession(newUploadSession(new Date()), key) : "";
 }
 
-export { prismaCustomRequestStore as customRequestStore };
+export { prismaCustomRequestStore as customRequestStore, prismaTemplateStore as templateStore };

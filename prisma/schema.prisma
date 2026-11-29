@@ -552,6 +552,7 @@ model Design {
   policyVersions DesignPolicyVersion[]
   cartItems      CartItem[]
   requestReferences DesignRequestReference[]
+  template          DesignTemplate?
 
   publishedAt DateTime?
   createdAt   DateTime  @default(now())
@@ -976,6 +977,7 @@ model CatalogVariant {
   orderItems       OrderItem[]
   mockups          ProductMockup[]
   designRequests   DesignRequest[]
+  templateSizes    DesignTemplateSize[]
 
   createdAt DateTime @default(now())
 
@@ -1722,8 +1724,9 @@ model DesignRequest {
   customHeightMm   Int?
   /// "single" | "double"
   sides            String
-  /// Personalized only. The DesignTemplate table and its foreign key arrive with migration 0006.
+  /// Personalized only: the template the request was made from (foreign key added by migration 0010).
   templateId       String?
+  template         DesignTemplate?     @relation(fields: [templateId], references: [id])
   names            String?
   eventDate        String?
   verseId          String?
@@ -1952,6 +1955,62 @@ model CustomOrderSettings {
   reviewHoldPerDay        Int @default(20)
   emergencyStopPerDay     Int @default(200)
   updatedAt          DateTime @updatedAt
+}
+
+/// A Personalized template (docs/CUSTOM_ORDER_PLAN.md, Phase 2): one catalog design whose
+/// text, background and layout are fixed, with exactly one photo slot swapped per customer.
+/// While `active`, the design's page offers "Personalize with your photo" instead of Buy Now.
+model DesignTemplate {
+  id        String   @id @default(uuid())
+  designId  String   @unique
+  design    Design   @relation(fields: [designId], references: [id])
+  /// "single" | "double". Version 1 offers single-sided templates.
+  sides     String   @default("single")
+  /// A keepsake editor project file (read by the editor's own parser) with exactly one image
+  /// block marked as the customer's photo. Null until a project file is uploaded.
+  sceneJson Json?
+  /// For the founder only.
+  notes     String?
+  active    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  sizes    DesignTemplateSize[]
+  assets   DesignTemplateAsset[]
+  requests DesignRequest[]
+
+  @@index([active])
+}
+
+/// A size a template is offered in. The price is the variant's own price at the time of the request.
+model DesignTemplateSize {
+  id               String         @id @default(uuid())
+  templateId       String
+  template         DesignTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  catalogVariantId String
+  catalogVariant   CatalogVariant @relation(fields: [catalogVariantId], references: [id])
+  createdAt        DateTime       @default(now())
+
+  @@unique([templateId, catalogVariantId])
+  @@index([catalogVariantId])
+}
+
+/// A fixed layer image of a template (background, brush text), stored privately. `fileName`
+/// is the name the project file's image block carries, so the editor can re-attach it.
+model DesignTemplateAsset {
+  id         String         @id @default(uuid())
+  templateId String
+  template   DesignTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  fileName   String
+  objectKey  String         @unique
+  mimeType   String
+  sha256     String
+  width      Int
+  height     Int
+  sizeBytes  Int
+  createdAt  DateTime       @default(now())
+
+  @@unique([templateId, fileName])
 }
 
 /// An image saved to private storage for the catalog (a sample saved from the Admin Studio).

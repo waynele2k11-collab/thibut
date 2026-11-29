@@ -5,6 +5,7 @@
  * tests run them against tests/helpers/custom-order-workflow-fakes.ts and the database code
  * stays in workflow-store.ts.
  */
+import type { NewRequestFile } from "./ports";
 import type { QuoteLine } from "./quote";
 import type { CustomOrderSettingsValues } from "./settings";
 import type { DesignRequestStatus, RequestTier } from "./status";
@@ -37,6 +38,9 @@ export interface RequestFileRow {
   height: number;
   sizeBytes: number;
   deletedAt: Date | null;
+  /** Personalized: set when the customer sent a different photo in place of this one. */
+  replacedAt?: Date | null;
+  createdAt?: Date;
 }
 
 export interface RequestReferenceRow {
@@ -73,6 +77,10 @@ export interface ChangeRow {
   comment: string;
   status: string;
   createdAt: Date;
+  /** Personalized photo swap: whether it used one of the order's free swaps. */
+  free?: boolean;
+  /** Personalized photo swap: the first of the replacement photos. */
+  newPhotoId?: string | null;
 }
 
 export interface EventRow {
@@ -110,6 +118,10 @@ export interface RequestDetail extends RequestSummary {
   catalogBaseMinor: bigint | null;
   /** Deposits already paid. Always zero until payments exist (Phase 1b). */
   paidDepositsMinor: bigint;
+  /** Personalized: free photo swaps already used on this order. */
+  freeSwapsUsed: number;
+  /** Personalized: the template the request was made from, and its design. */
+  template: { id: string; designId: string; designSlug: string; designTitle: string } | null;
   files: RequestFileRow[];
   references: RequestReferenceRow[];
   quotes: QuoteRow[];
@@ -172,6 +184,20 @@ export interface StatusMove {
   clearApproval?: boolean;
   /** A change request written with the move. */
   change?: { proofId: string; comment: string };
+  /**
+   * Personalized: the customer sends a different photo. In the same write the earlier photos
+   * are marked as replaced, the new ones are added and their upload records claimed, the
+   * change is recorded, and (when `free`) one free swap is used. The write happens only
+   * while the order still shows `expectFreeSwapsUsed`, so two swaps sent together cannot
+   * both be free.
+   */
+  photoSwap?: {
+    proofId: string;
+    comment: string;
+    free: boolean;
+    expectFreeSwapsUsed: number;
+    files: NewRequestFile[];
+  };
 }
 
 export interface ClosedRequestFiles {
@@ -201,6 +227,8 @@ export interface CustomOrderWorkflowStore {
 
   listRequests(filter: {
     status: DesignRequestStatus | null;
+    /** Absent or null: both tiers. */
+    tier?: RequestTier | null;
     page: number;
     pageSize: number;
   }): Promise<{ rows: RequestSummary[]; total: number }>;
@@ -312,8 +340,14 @@ export type CustomerEmailKind =
   | "QUOTE_READY"
   | "DESIGN_READY"
   | "CHANGE_RECEIVED"
-  | "UNPAID_REMINDER";
-export type FounderEmailKind = "CHANGE_REQUESTED" | "DESIGN_APPROVED" | "QUOTE_ACCEPTED";
+  | "UNPAID_REMINDER"
+  | "PERSONALIZED_RECEIVED"
+  | "PHOTO_SWAP_RECEIVED";
+export type FounderEmailKind =
+  | "CHANGE_REQUESTED"
+  | "DESIGN_APPROVED"
+  | "QUOTE_ACCEPTED"
+  | "PHOTO_SWAP_REQUESTED";
 
 export interface CustomerNotice {
   requestNumber: string;

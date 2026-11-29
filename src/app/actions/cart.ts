@@ -31,6 +31,9 @@ import {
 } from "@/lib/services/PolicyGuard";
 import { getSessionUser } from "@/lib/auth/session";
 import { isInHouseProduct } from "@/lib/catalog/fulfilmentMode";
+import { BUY_NOW_REFUSED_FOR_TEMPLATE } from "@/lib/custom-orders/customer-text";
+import { designIsOfferedPersonalized } from "@/lib/custom-orders/template-offer";
+import { buyNowRefusedForTemplate } from "@/lib/custom-orders/template-rules";
 
 const ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE = "This item is not available right now";
 
@@ -429,6 +432,11 @@ export async function addCatalogItemToCartAction(
     ) {
       return { success: false, error: "This design is unavailable" };
     }
+    // A design offered as Personalized is made with the customer's photo: it is never sold
+    // as it is. Its page shows no Buy Now, and a request sent here anyway is refused.
+    if (buyNowRefusedForTemplate(await designIsOfferedPersonalized(design.id))) {
+      return { success: false, error: BUY_NOW_REFUSED_FOR_TEMPLATE };
+    }
     const designVersion = design.versions[0];
     const licenseOffer = design.licenses[0];
     const isCompatible = design.products.some(
@@ -696,6 +704,14 @@ export async function addToCartAction(
         success: false,
         error: "Selected license offer does not belong to this design",
       };
+    }
+
+    // The same rule as Buy Now: a design offered as Personalized is not sold through the cart.
+    if (
+      effectiveCreatorDesignId &&
+      buyNowRefusedForTemplate(await designIsOfferedPersonalized(effectiveCreatorDesignId))
+    ) {
+      return { success: false, error: BUY_NOW_REFUSED_FOR_TEMPLATE };
     }
 
     await PolicyGuard.enforceCompositionPolicy({

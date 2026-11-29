@@ -1028,3 +1028,89 @@ The founder's three steps above are unchanged.
 As before, plus: the "Replace print original" button, the stored proof copy in the real
 private store (a named, overwritable private file), the foreign key against existing rows,
 and the `srcset` a real browser picks on a phone and on a desktop.
+
+## As built: Phase 2, Personalized templates (CO-10, CO-11, CO-12)
+
+Where this section and sections 1.C, 4, 8 or the Phase 2 table above disagree, this section
+is the current state. Payments are still not built: `DEPOSIT_PAYMENT_BUILT` is `false` and
+the gating is the Phase 1a gating, unchanged.
+
+### What the founder does to turn a design into a template
+
+1. Admin Studio: open the sample, "Layers for the editor". It downloads the layer pictures
+   (`studio-images-layer.png`, `studio-brush-layer.png`) and a keepsake project file.
+2. Prepare Films: open the project, check that exactly one image is marked as the customer
+   photo, save the project file.
+3. Catalog, Designs: open the design, "Personalized template".
+4. Tick the sizes, choose single-sided, choose the project file, "Save template".
+5. Upload each layer picture, choosing which layer it is from the list.
+6. "Switch the template on". Refused, with every reason listed, unless: the design is
+   published; the project has exactly one photo slot; every layer the project names is
+   uploaded; at least one size is chosen; every chosen size is on sale, has dimensions and a
+   price above zero.
+
+Switching off returns the design's page to Buy Now. An edit that leaves an active template
+incomplete (a size removed, a layer removed) switches it off by itself and says so.
+
+### What the customer sees
+
+- Design page, template on: the fixed price per size, "Personalize With Your Photo",
+  "Custom Design" (opens `/custom/request?design=<slug>`), and no Buy Now. Decided on the
+  server (`designButtons`); the cart action refuses the design too.
+- `/design/<slug>/personalize`: size, one to three photos, an optional note, name, email,
+  phone, three tick boxes. It says the wording cannot be edited. With deposits active it
+  shows the deposit rule and the amount for the chosen size; otherwise one line that no
+  payment is taken.
+- Private link: "Fixed Price" instead of a quote table. With no payment key, "Accept and
+  Start My Preview" stands in for the deposit. With deposits active the page says payment is
+  being set up, exactly as for a custom request.
+- When the preview is sent: "Approve", and "Use a Different Photo" with the rule, the amount
+  and the free swaps left. A swap uploads the new photo from the link.
+
+### Rules as coded
+
+| Rule | Where |
+|---|---|
+| A request is created at `AWAITING_DEPOSIT` with version 1 of its price already `SENT` (one BASE line: the chosen size's own price, times the product's double-sided multiplier only for a double-sided template). No status was added. | `submit-personalized.ts`, `request-store.ts` |
+| The price and the deposit are worked out on the server at submit time and written down (the quote row; the event's `priceMinor`, `depositPercent`, `depositMinor`). The form has no price field and refuses unknown fields. | `personalize-form.ts`, `submit-personalized.ts` |
+| Caps: the custom form's caps, counted over both kinds of request (3 per address per hour, 3 per email per day, held for review, emergency stop), same limiter bucket, same honeypot. | `submit-personalized.ts`, the form's action |
+| An unknown, hidden or unpublished design, a template that is off, and a template that is no longer complete all answer "not available". | `templates.ts` (`templateOfferForDesign`) |
+| Photo swap: free while `freeSwapsUsed < freePhotoSwaps` (setting, default 1), whatever the deposit state. After that: with deposits not active it goes ahead and is not charged (the stand-in, as for a custom change); with deposits active it is refused with the payment sentence. Only free swaps are counted. | `workflow.ts` (`requestPhotoSwap`), `status.ts` (unchanged) |
+| A swap is one conditional write: same status, same link, same latest preview, same free-swap count. It marks the earlier photos `replacedAt`, adds the new ones, claims their upload records, records a `DesignRequestChange` (`free`, `newPhotoId`) and an event. | `workflow-store.ts` (`moveStatus`, `photoSwap`) |
+| The replacement photo must come as sealed tickets from the upload session the private page issued, with a valid link token. A photo already on any request is refused. | `swap-actions.ts`, `workflow.ts` |
+| A Personalized request has no quote to write, send or withdraw, no brief to edit and no free-text change request. | `workflow.ts` |
+
+### Schema (migration `0010_design_templates`, additive)
+
+- `DesignTemplate` (one per design: `sides`, `sceneJson`, `notes`, `active`),
+  `DesignTemplateSize` (template to `CatalogVariant`), `DesignTemplateAsset` (a private layer
+  file, one per file name).
+- Foreign key `DesignRequest.templateId` to `DesignTemplate.id`, `ON DELETE SET NULL`. The
+  column has existed since `0005`; no column was added to any existing table.
+- Deploy order: `npx prisma migrate deploy` first, then deploy (the build runs
+  `prisma generate`). If the code goes live first the shop keeps working: a design whose
+  template cannot be read keeps Buy Now, with one fixed log sentence a minute.
+
+### Different from the plan
+
+- The template page is at `/adm/admin/catalog/templates/<designId>`, reached from Catalog,
+  Designs. There is no separate list of templates.
+- The form is at `/design/<slug>/personalize` (the plan said `/personalize/<slug>`).
+- Several sizes per template, each at its own catalog price. One project file serves all of
+  them: the founder scales it in Prepare Films when making a preview.
+- No editable text fields (`textFields` in section 8 is not built).
+- "Open in editor with the template loaded" is not built. The request page links to the
+  template's project file and layer pictures to download (one link each, no archive).
+- Layer pictures go through the same upload checks as a customer photo: 4 MB each, and they
+  are re-written by the image library (PNG or WebP), so they are for previews, not for print.
+- The swap action lives in its own file (`src/app/r/[token]/swap-actions.ts`).
+- The reminder and closing sweep for unanswered quotes also covers a Personalized request
+  whose price was never accepted; its reminder email speaks of a "quote".
+- A design already in a cart when its template is switched on can still be checked out:
+  checkout was not touched.
+
+### Not yet tested by hand
+
+Nothing here was run against the database, private storage, the image library or a browser:
+the migration against real rows, the template page and its uploads, the Personalized form
+and its photo upload, the confirmation page, the swap from the private link, and the emails.

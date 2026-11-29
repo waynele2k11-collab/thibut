@@ -25,6 +25,7 @@ import {
   type UploadUsage,
   type UploadUsageQuery,
 } from "./ports";
+import { serializeQuoteLines, type StoredQuoteLine } from "./quote";
 import { DEFAULT_CUSTOM_ORDER_SETTINGS, type CustomOrderSettingsValues } from "./settings";
 
 const SETTINGS_ROW_ID = 1;
@@ -186,6 +187,16 @@ interface CustomOrdersDb {
         linkTokenHash: string;
         clientHash: string | null;
         heldAt: Date | null;
+        templateId?: string | null;
+        quotes?: {
+          create: Array<{
+            version: number;
+            linesJson: StoredQuoteLine[];
+            totalMinor: bigint;
+            status: string;
+            sentAt: Date;
+          }>;
+        };
         files: {
           create: Array<{
             id: string;
@@ -329,6 +340,23 @@ export const prismaCustomRequestStore: CustomRequestStore = {
           linkTokenHash: record.linkTokenHash,
           clientHash: record.clientHash,
           heldAt: record.heldAt,
+          ...(record.templateId ? { templateId: record.templateId } : {}),
+          // A Personalized request carries its fixed price from the first moment.
+          ...(record.fixedPrice
+            ? {
+                quotes: {
+                  create: [
+                    {
+                      version: 1,
+                      linesJson: serializeQuoteLines(record.fixedPrice.lines),
+                      totalMinor: record.fixedPrice.totalMinor,
+                      status: "SENT",
+                      sentAt: record.createdAt,
+                    },
+                  ],
+                },
+              }
+            : {}),
           files: {
             create: record.files.map((file) => ({
               id: file.id,

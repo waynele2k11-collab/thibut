@@ -64,6 +64,8 @@ export function requestDetail(overrides: Partial<RequestDetail> = {}): RequestDe
     doubleSidedMultiplierBps: 16000,
     catalogBaseMinor: 9900n,
     paidDepositsMinor: 0n,
+    freeSwapsUsed: 0,
+    template: null,
     files: [],
     references: [],
     quotes: [],
@@ -117,9 +119,15 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
     this.settings = { ...values };
     this.settingsEvents.push(event);
   }
-  async listRequests(filter: { status: DesignRequestStatus | null; page: number; pageSize: number }) {
+  async listRequests(filter: {
+    status: DesignRequestStatus | null;
+    tier?: "CUSTOM" | "PERSONALIZED" | null;
+    page: number;
+    pageSize: number;
+  }) {
     const all = this.requests
       .filter((r) => !filter.status || r.status === filter.status)
+      .filter((r) => !filter.tier || r.tier === filter.tier)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     const start = (filter.page - 1) * filter.pageSize;
     return { rows: all.slice(start, start + filter.pageSize).map((r) => this.copy(r)), total: all.length };
@@ -214,6 +222,13 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
     const row = this.row(move.requestId);
     if (!row || row.status !== move.from) return false;
     if (move.expectTokenHash && row.linkTokenHash !== move.expectTokenHash) return false;
+    if (move.photoSwap) {
+      const swap = move.photoSwap;
+      if (row.freeSwapsUsed !== swap.expectFreeSwapsUsed || swap.files.length === 0) return false;
+      // One stored image belongs to one request, as the database's unique column insists.
+      const used = new Set(this.requests.flatMap((r) => r.files.map((file) => file.objectKey)));
+      if (swap.files.some((file) => used.has(file.objectKey))) return false;
+    }
     if (move.expectNoSentQuote && row.quotes.some((q) => q.status === "SENT")) return false;
     if (move.expectLatestSentProof) {
       const expected = move.expectLatestSentProof;
@@ -245,6 +260,36 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
     if (move.clearApproval) {
       row.approvedProofId = null;
       row.approvedAt = null;
+    }
+    if (move.photoSwap) {
+      const swap = move.photoSwap;
+      for (const file of row.files) {
+        if (file.purpose === "PHOTO" && !file.replacedAt) file.replacedAt = move.at;
+      }
+      for (const file of swap.files) {
+        row.files.push({
+          id: file.id,
+          purpose: "PHOTO",
+          objectKey: file.objectKey,
+          mimeType: file.mimeType,
+          width: file.width,
+          height: file.height,
+          sizeBytes: file.sizeBytes,
+          deletedAt: null,
+          replacedAt: null,
+          createdAt: move.at,
+        });
+      }
+      if (swap.free) row.freeSwapsUsed = swap.expectFreeSwapsUsed + 1;
+      row.changes.push({
+        id: randomUUID(),
+        proofId: swap.proofId,
+        comment: swap.comment,
+        status: "OPEN",
+        createdAt: move.at,
+        free: swap.free,
+        newPhotoId: swap.files[0].id,
+      });
     }
     if (move.change) {
       row.changes.push({

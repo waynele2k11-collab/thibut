@@ -6,7 +6,8 @@
  *
  * Nothing in this file logs what a customer typed, and no link token is ever logged.
  */
-import { changeDepositDecision, depositAmountMinor, balanceDueMinor } from "./deposit";
+import crypto from "node:crypto";
+import { changeDepositDecision, depositAmountMinor, balanceDueMinor, photoSwapIsFree } from "./deposit";
 import { computeQuote, QUOTE_ERROR_TEXT, type QuoteLine } from "./quote";
 import { EVENT_DATE_MAX, NAMES_FIELD_MAX, NOTES_MAX, VERSE_MAX, manyLines, oneLine } from "./request-form";
 import {
@@ -23,8 +24,10 @@ import {
   settingsProblems,
   type CustomOrderSettingsValues,
 } from "./settings";
-import { PAYMENT_PENDING_MESSAGE, customerHeadline } from "./customer-text";
-import { PENDING_OBJECT_PREFIX } from "./ports";
+import { PAYMENT_PENDING_MESSAGE, customerHeadline, personalizedHeadline } from "./customer-text";
+import { PENDING_OBJECT_PREFIX, type NewRequestFile } from "./ports";
+import { PERSONALIZED_MAX_PHOTOS } from "./template-rules";
+import { openUploadSession, openUploadTicket, type UploadTicketPayload } from "./upload-ticket";
 import { requiredSides } from "./proof-plan";
 import { SIZE_PROBLEM_TEXT, checkCustomSize, formatLimits, type SizeUnit } from "./size";
 import {
@@ -85,8 +88,11 @@ export interface WorkflowDeps {
   storeProof: (bytes: Uint8Array) => Promise<StoreImageResult>;
   /** Looks up an offered catalog size by id. */
   findSizeOption: (variantId: string) => Promise<{ variantId: string; label: string } | null>;
+  /** Key that opens upload tickets (a Personalized photo swap), or null when there is none. */
+  ticketKey?: Uint8Array | null;
   /** Replaceable in tests. */
   newLink?: () => RotatedLink;
+  newId?: () => string;
 }
 
 export type Refusal = { ok: false; message: string };
@@ -195,6 +201,26 @@ export interface CustomerPageModel {
   balanceMinor: bigint | null;
   proofs: ProofRow[];
   earlierProofs: ProofRow[];
+  /** A Personalized request: a fixed price (no quote table) and a photo swap instead of a change. */
+  personalized: boolean;
+  /** Personalized, at review: the photo swap rule and whether a swap can be sent now. */
+  photoSwap: PhotoSwapModel | null;
+}
+
+export interface PhotoSwapModel {
+  /** Free swaps this order still has. */
+  freeLeft: number;
+  /** Free swaps an order gets (the admin's setting). */
+  freeAllowed: number;
+  /** What a swap beyond the free ones costs: the deposit percentage of the fixed price. */
+  percent: number;
+  amountMinor: bigint | null;
+  /** The form is shown: the next swap is free, or deposits are not active. */
+  canSend: boolean;
+  /** The next swap would be charged, and nothing is charged because deposits are not active. */
+  notChargedNow: boolean;
+  /** The next swap must be paid first and paying is not available yet. */
+  paymentPending: boolean;
 }
 
 /** Everything the customer's page shows and which buttons it offers. Pure. */
@@ -218,10 +244,27 @@ export function customerPageModel(
           detail.status === "DESIGN_READY" ||
           detail.status === "CHANGE_AWAITING_DEPOSIT")));
   const atReview = detail.status === "DESIGN_READY" && proofs.latestSent.length > 0;
+  const personalized = detail.tier === "PERSONALIZED";
+  let photoSwap: PhotoSwapModel | null = null;
+  if (personalized && atReview && !revised) {
+    const freeLeft = Math.max(0, settings.freePhotoSwaps - detail.freeSwapsUsed);
+    const free = photoSwapIsFree(detail.freeSwapsUsed, settings.freePhotoSwaps);
+    photoSwap = {
+      freeLeft,
+      freeAllowed: settings.freePhotoSwaps,
+      percent: settings.depositPercent,
+      amountMinor: quotes.accepted ? depositAmountMinor(quotes.accepted.totalMinor, settings.depositPercent) : null,
+      canSend: free || !active,
+      notChargedNow: !free && !active,
+      paymentPending: !free && active,
+    };
+  }
 
   return {
+    personalized,
+    photoSwap,
     requestNumber: detail.requestNumber,
-    headline: customerHeadline(detail.status, active),
+    headline: personalized ? personalizedHeadline(detail.status, active) : customerHeadline(detail.status, active),
     designStatus: view.designStatus ? DESIGN_STATUS_LABEL[view.designStatus] : null,
     orderStatus: view.orderStatus ? ORDER_STATUS_LABEL[view.orderStatus] : null,
     closeReason: detail.status === "DECLINED" ? detail.closeReason : null,
@@ -235,13 +278,18 @@ export function customerPageModel(
     // A first quote needs the deposit when deposits are active. A revised quote is only an
     // agreement on the new price: no payment is taken for it.
     canAcceptQuote: mayAnswerQuote && (revised || !active),
+    // At review a custom change needs its deposit; a Personalized swap says so in its own block.
     paymentPending:
-      active && ((mayAnswerQuote && !revised) || (atReview && !revised) || detail.status === "CHANGE_AWAITING_DEPOSIT"),
+      active &&
+      ((mayAnswerQuote && !revised) ||
+        (atReview && !revised && !personalized) ||
+        detail.status === "CHANGE_AWAITING_DEPOSIT"),
     noPaymentNow: !active && mayAnswerQuote,
     canApprove: atReview && !revised,
-    canRequestChange: atReview && !active,
+    // A Personalized design is fixed: the customer approves it or sends a different photo.
+    canRequestChange: atReview && !active && !personalized,
     changeDeposit:
-      atReview && active && quotes.accepted
+      atReview && active && quotes.accepted && !personalized
         ? changeDepositDecision({
             quoteTotalMinor: quotes.accepted.totalMinor,
             creditedPaidMinor: detail.paidDepositsMinor,
@@ -347,6 +395,8 @@ export async function requestChange(
   const detail = await resolveCustomerRequest(deps, token);
   if (!detail) return refuse(LINK_GONE);
   if (detail.status !== "DESIGN_READY") return refuse("There is no design to change right now.");
+  // A Personalized design is fixed. Its only change is a different photo (requestPhotoSwap).
+  if (detail.tier === "PERSONALIZED") return refuse("There is no design to change right now.");
   const proof = proofView(detail).latestSent[0];
   if (!proof) return refuse("There is no design to change right now.");
   if (typeof rawComment !== "string" || rawComment.length > CHANGE_COMMENT_MAX * 4) {
@@ -381,6 +431,115 @@ export async function requestChange(
   if (settings.notifyFounder) await deps.notifier.founder("CHANGE_REQUESTED", detail.requestNumber);
   if (typeof token === "string") {
     await deps.notifier.customer("CHANGE_RECEIVED", {
+      requestNumber: detail.requestNumber,
+      email: detail.email,
+      customerName: detail.customerName,
+      token,
+    });
+  }
+  return { ok: true };
+}
+
+export const PHOTO_SWAP_NEEDS_PHOTO = "Add the photo to use instead.";
+export const PHOTO_SWAP_PHOTO_EXPIRED = "That photo could not be used. Reload the page and add it again.";
+const PHOTO_SWAP_COMMENT = "Use a different photo.";
+
+/**
+ * Personalized: "Use a different photo". The replacement photos arrive as sealed upload
+ * tickets from the upload session the private page issued, and count only with a valid link
+ * token for this request. An order's free swaps (the admin's setting) are used first. A
+ * further swap follows the rule for a custom change: while deposits are not active it goes
+ * ahead and nothing is charged; while they are active it must be paid first, and paying is
+ * not built yet, so it is refused with the payment sentence.
+ */
+export async function requestPhotoSwap(
+  deps: WorkflowDeps,
+  token: unknown,
+  rawSession: unknown,
+  rawTickets: unknown
+): Promise<CustomerActionResult> {
+  const detail = await resolveCustomerRequest(deps, token);
+  if (!detail) return refuse(LINK_GONE);
+  if (detail.tier !== "PERSONALIZED" || detail.status !== "DESIGN_READY") {
+    return refuse("There is no preview to change right now.");
+  }
+  if (quoteView(detail).pending) return refuse("There is no preview to change right now.");
+  const proof = proofView(detail).latestSent[0];
+  if (!proof) return refuse("There is no preview to change right now.");
+
+  const settings = await deps.store.getSettings();
+  const active = depositsActive(settings, deps.paymentsConfigured);
+  const free = photoSwapIsFree(detail.freeSwapsUsed, settings.freePhotoSwaps);
+  // A swap beyond the free ones needs its deposit paid first when deposits are active.
+  if (!free && active) return refuse(PAYMENT_PENDING_MESSAGE);
+  const allowed = canTransition("DESIGN_READY", "IN_DESIGN", "CUSTOMER", {
+    hasChangeComment: true,
+    depositsActive: active,
+    tier: detail.tier,
+    freeSwapAvailable: free,
+  });
+  if (!allowed) return refuse(PAYMENT_PENDING_MESSAGE);
+
+  const sent = Array.isArray(rawTickets) ? rawTickets : [];
+  if (sent.length < 1 || sent.length > PERSONALIZED_MAX_PHOTOS) return refuse(PHOTO_SWAP_NEEDS_PHOTO);
+  if (!deps.ticketKey) return refuse(PHOTO_SWAP_PHOTO_EXPIRED);
+  const now = deps.now();
+  const session = openUploadSession(rawSession, deps.ticketKey, now);
+  const tickets: UploadTicketPayload[] = [];
+  for (const ticket of sent) {
+    const opened = openUploadTicket(ticket, deps.ticketKey, now, "PHOTO");
+    if (!opened || !session || opened.sessionId !== session.sessionId) return refuse(PHOTO_SWAP_PHOTO_EXPIRED);
+    tickets.push(opened);
+  }
+  if (new Set(tickets.map((t) => t.objectKey)).size !== tickets.length) return refuse(PHOTO_SWAP_PHOTO_EXPIRED);
+  // A photo already on this request (or any other) cannot be sent again as a new one.
+  if (tickets.some((t) => detail.files.some((file) => file.objectKey === t.objectKey))) {
+    return refuse(PHOTO_SWAP_PHOTO_EXPIRED);
+  }
+  const newId = deps.newId ?? (() => crypto.randomUUID());
+  const files: NewRequestFile[] = tickets.map((t) => ({
+    id: newId(),
+    purpose: "PHOTO",
+    objectKey: t.objectKey,
+    mimeType: t.mimeType,
+    sha256: t.sha256,
+    width: t.width,
+    height: t.height,
+    sizeBytes: t.sizeBytes,
+  }));
+
+  const done = await deps.store.moveStatus({
+    requestId: detail.id,
+    from: "DESIGN_READY",
+    to: "IN_DESIGN",
+    at: now,
+    photoSwap: {
+      proofId: proof.id,
+      comment: PHOTO_SWAP_COMMENT,
+      free,
+      expectFreeSwapsUsed: detail.freeSwapsUsed,
+      files,
+    },
+    // Repeated inside the write: the same link, the same preview, the same swap count.
+    expectTokenHash: detail.linkTokenHash,
+    expectLatestSentProof: { id: proof.id, version: proof.version },
+    event: {
+      actor: "CUSTOMER",
+      type: "PHOTO_SWAP_REQUESTED",
+      detail: {
+        proofVersion: proof.version,
+        photos: files.length,
+        free,
+        freeSwapsUsed: detail.freeSwapsUsed + (free ? 1 : 0),
+        freeSwapsAllowed: settings.freePhotoSwaps,
+        depositsActive: active,
+      },
+    },
+  });
+  if (!done) return refuse("This was already answered. Reload the page to see where things stand.");
+  if (settings.notifyFounder) await deps.notifier.founder("PHOTO_SWAP_REQUESTED", detail.requestNumber);
+  if (typeof token === "string") {
+    await deps.notifier.customer("PHOTO_SWAP_RECEIVED", {
       requestNumber: detail.requestNumber,
       email: detail.email,
       customerName: detail.customerName,
@@ -429,6 +588,10 @@ const QUOTE_EDITABLE: readonly DesignRequestStatus[] = [
 
 export type SaveQuoteResult = { ok: true; version: number; totalMinor: bigint } | Refusal;
 
+/** A Personalized request has no quote step: its price is the template's, fixed at the request. */
+const FIXED_PRICE =
+  "A Personalized request has a fixed price taken from its template. To price it differently, cancel it and start a custom request.";
+
 /** Saves the working quote. The server adds the lines up; a sent quote is never rewritten. */
 export async function saveQuote(
   deps: WorkflowDeps,
@@ -437,6 +600,7 @@ export async function saveQuote(
 ): Promise<SaveQuoteResult> {
   const detail = await deps.store.getRequest(requestId);
   if (!detail) return refuse(NOT_FOUND);
+  if (detail.tier === "PERSONALIZED") return refuse(FIXED_PRICE);
   if (!QUOTE_EDITABLE.includes(detail.status)) {
     return refuse("The price cannot be changed at this stage. Reopen the request first.");
   }
@@ -502,6 +666,7 @@ export async function sendQuote(deps: WorkflowDeps, requestId: string): Promise<
   const detail = await deps.store.getRequest(requestId);
   if (!detail) return refuse(NOT_FOUND);
   if (detail.heldAt) return refuse(HELD);
+  if (detail.tier === "PERSONALIZED") return refuse(FIXED_PRICE);
   const { draft } = quoteView(detail);
   if (!draft) return refuse("Save a quote first.");
   const at = deps.now();
@@ -537,6 +702,7 @@ export type AdminResult = { ok: true } | Refusal;
 export async function withdrawQuote(deps: WorkflowDeps, requestId: string): Promise<AdminResult> {
   const detail = await deps.store.getRequest(requestId);
   if (!detail) return refuse(NOT_FOUND);
+  if (detail.tier === "PERSONALIZED") return refuse(FIXED_PRICE);
   if (!quoteView(detail).pending) return refuse("There is no sent quote to withdraw.");
   const at = deps.now();
   const event = { actor: "ADMIN" as const, type: "QUOTE_WITHDRAWN" };
@@ -582,7 +748,12 @@ export async function releaseHeldRequest(deps: WorkflowDeps, requestId: string):
   if (!detail) return refuse(NOT_FOUND);
   if (!detail.heldAt) return refuse("This request is not held.");
   const at = deps.now();
-  const outcome = await deliverNewLink(deps, detail, "REQUEST_RECEIVED", at);
+  const outcome = await deliverNewLink(
+    deps,
+    detail,
+    detail.tier === "PERSONALIZED" ? "PERSONALIZED_RECEIVED" : "REQUEST_RECEIVED",
+    at
+  );
   if (outcome.emailFailed || (!outcome.emailed && !outcome.token)) {
     return refuse("The email to the customer was refused, so the request is still held. Try again.");
   }
@@ -713,6 +884,10 @@ export interface BriefInput {
 
 /** "Edit": size, sides, names, date and wording. Not after the design was sent. */
 export async function updateBrief(deps: WorkflowDeps, requestId: string, input: BriefInput): Promise<AdminResult> {
+  const current = await deps.store.getRequest(requestId);
+  if (current?.tier === "PERSONALIZED") {
+    return refuse("A Personalized request follows its template: the size and wording cannot be edited here.");
+  }
   if (input.sides !== "single" && input.sides !== "double") return refuse("Choose single-sided or double-sided.");
   const names = oneLine(String(input.names ?? ""));
   const eventDate = oneLine(String(input.eventDate ?? ""));

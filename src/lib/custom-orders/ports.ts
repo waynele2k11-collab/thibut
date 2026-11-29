@@ -4,6 +4,7 @@
  * in-memory fakes (tests/helpers/custom-order-fakes.ts) and the database code stays in one
  * file (request-store.ts).
  */
+import type { QuoteLine } from "./quote";
 import type { CustomOrderSettingsValues } from "./settings";
 import type { DesignRequestStatus, RequestTier } from "./status";
 import type { UploadPurpose } from "./upload-rules";
@@ -72,6 +73,13 @@ export interface NewRequestRecord {
   heldAt: Date | null;
   files: NewRequestFile[];
   references: NewRequestReference[];
+  /** Personalized only: the template the request is made from. */
+  templateId?: string | null;
+  /**
+   * Personalized only: the fixed price, written in the same write as version 1 of the
+   * request's price and already marked as sent. A Personalized request has no quote step.
+   */
+  fixedPrice?: { lines: QuoteLine[]; totalMinor: bigint } | null;
   /** Written with the request. Holds counts and choices only: no customer text, no token. */
   event: { actor: "CUSTOMER"; type: string; detail: Record<string, string | number | boolean | null> };
 }
@@ -205,6 +213,8 @@ export interface RequestReceivedNotice {
    */
   token: string | null;
   notifyFounder: boolean;
+  /** Chooses the wording of the customer's email. Absent means a custom request. */
+  tier?: RequestTier;
 }
 
 export interface CustomOrderNotifier {

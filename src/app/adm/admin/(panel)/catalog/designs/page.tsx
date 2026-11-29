@@ -266,6 +266,12 @@ export default async function AdminCatalogDesignsPage({
                   View on storefront
                 </Link>
               )}
+              <Link
+                href={adminPath(`/catalog/templates/${design.id}`)}
+                className="inline-flex items-center min-h-11 ml-4 font-label-caps text-label-caps uppercase text-secondary hover:underline"
+              >
+                Personalized template
+              </Link>
               {design.catalogImageUrls
                 .map((url) => catalogImageIdOf(url))
                 .filter((id): id is string => id !== null)

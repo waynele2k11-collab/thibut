@@ -11,6 +11,7 @@ import {
   ADMIN_STATUS_LABEL,
   DESIGN_REQUEST_STATUSES,
   isDesignRequestStatus,
+  type RequestTier,
 } from "@/lib/custom-orders/status";
 import { requireAdmin } from "@/utils/admin/auth";
 import { closeExpiredAction, deleteExpiredFilesAction } from "./actions";
@@ -20,9 +21,10 @@ export const dynamic = "force-dynamic";
 const PAGE_SIZE = 25;
 const TIER_LABEL: Record<string, string> = { CUSTOM: "Custom", PERSONALIZED: "Personalized" };
 
-function queueHref(status: string | null, page: number): string {
+function queueHref(status: string | null, tier: RequestTier | null, page: number): string {
   const params = new URLSearchParams();
   if (status) params.set("status", status);
+  if (tier) params.set("tier", tier);
   if (page > 1) params.set("page", String(page));
   const query = params.toString();
   return `${adminPath("/custom-orders")}${query ? `?${query}` : ""}`;
@@ -31,11 +33,13 @@ function queueHref(status: string | null, page: number): string {
 export default async function AdminCustomOrdersPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; page?: string; notice?: string; error?: string }>;
+  searchParams: Promise<{ status?: string; tier?: string; page?: string; notice?: string; error?: string }>;
 }) {
   await requireAdmin();
-  const { status: rawStatus, page: rawPage, notice, error } = await searchParams;
+  const { status: rawStatus, tier: rawTier, page: rawPage, notice, error } = await searchParams;
   const status = isDesignRequestStatus(rawStatus) ? rawStatus : null;
+  // Only the two known tiers ever reach the query.
+  const tier: RequestTier | null = rawTier === "CUSTOM" || rawTier === "PERSONALIZED" ? rawTier : null;
   const page = /^\d{1,4}$/.test(rawPage ?? "") ? Math.max(1, Number.parseInt(rawPage as string, 10)) : 1;
 
   const deps = workflowDeps();
@@ -44,7 +48,7 @@ export default async function AdminCustomOrdersPage({
   await sweepOrphanUploads(deps);
   const now = new Date();
   const [{ rows, total }, settings, held, uploads, requestsToday] = await Promise.all([
-    deps.store.listRequests({ status, page, pageSize: PAGE_SIZE }),
+    deps.store.listRequests({ status, tier, page, pageSize: PAGE_SIZE }),
     deps.store.getSettings(),
     deps.store.countHeld(),
     customRequestStore.uploadTotalsSince(new Date(now.getTime() - 24 * 60 * 60 * 1000)),
@@ -62,8 +66,8 @@ export default async function AdminCustomOrdersPage({
         <div>
           <h1 className="font-headline-md text-headline-md text-on-background mb-2">Custom Orders</h1>
           <p className="font-body-md text-body-md text-on-surface-variant">
-            Requests from the custom form, newest first. Open one to quote it, attach the design
-            and follow it to approval.
+            Requests from the custom form and from Personalized templates, newest first. Open one
+            to quote it (custom) or make its preview (personalized), and follow it to approval.
           </p>
         </div>
         <Link href={adminPath("/custom-orders/settings")} className={ADMIN_TAB}>
@@ -109,14 +113,27 @@ export default async function AdminCustomOrdersPage({
         )}
       </Card>
 
+      <nav aria-label="Filter by tier" className="flex flex-wrap gap-2">
+        {([null, "CUSTOM", "PERSONALIZED"] as const).map((value) => (
+          <Link
+            key={value ?? "all"}
+            href={queueHref(status, value, 1)}
+            aria-current={tier === value ? "page" : undefined}
+            className={ADMIN_TAB}
+          >
+            {value ? TIER_LABEL[value] : "Both tiers"}
+          </Link>
+        ))}
+      </nav>
+
       <nav aria-label="Filter by status" className="flex flex-wrap gap-2">
-        <Link href={queueHref(null, 1)} aria-current={status === null ? "page" : undefined} className={ADMIN_TAB}>
+        <Link href={queueHref(null, tier, 1)} aria-current={status === null ? "page" : undefined} className={ADMIN_TAB}>
           All
         </Link>
         {DESIGN_REQUEST_STATUSES.map((value) => (
           <Link
             key={value}
-            href={queueHref(value, 1)}
+            href={queueHref(value, tier, 1)}
             aria-current={status === value ? "page" : undefined}
             className={ADMIN_TAB}
           >
@@ -185,7 +202,7 @@ export default async function AdminCustomOrdersPage({
       {pages > 1 && (
         <nav aria-label="Pages" className="flex items-center gap-3">
           {page > 1 && (
-            <Link href={queueHref(status, page - 1)} className={ADMIN_TAB}>
+            <Link href={queueHref(status, tier, page - 1)} className={ADMIN_TAB}>
               Newer
             </Link>
           )}
@@ -193,7 +210,7 @@ export default async function AdminCustomOrdersPage({
             Page {page} of {pages}
           </p>
           {page < pages && (
-            <Link href={queueHref(status, page + 1)} className={ADMIN_TAB}>
+            <Link href={queueHref(status, tier, page + 1)} className={ADMIN_TAB}>
               Older
             </Link>
           )}

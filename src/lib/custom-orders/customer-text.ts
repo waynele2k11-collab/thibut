@@ -120,3 +120,140 @@ export const HOW_IT_WORKS_QUOTE_STEP = {
 } as const;
 export const HOW_IT_WORKS_REVIEW_STEP =
   "You receive a digital proof to approve. You can ask for changes; if a change carries a charge, you are told the amount before we redo the design. Nothing is produced until you approve.";
+
+// ── Personalized (a fixed design with your photo) ────────────────────────────
+
+/** The two buttons on a design that has a template. */
+export const PERSONALIZE_BUTTON = "Personalize With Your Photo";
+export const CUSTOM_DESIGN_BUTTON = "Custom Design";
+export const PERSONALIZE_BUTTONS_NOTE =
+  "Personalize keeps this design exactly as shown and adds your photo, at a fixed price. Custom Design changes the wording, layout or size, and is quoted.";
+
+/** Said to a browser that still tries to buy a template design as it is. */
+export const BUY_NOW_REFUSED_FOR_TEMPLATE =
+  "This design is made with your photo. Choose Personalize With Your Photo on its page.";
+
+export const PERSONALIZE_INTRO =
+  "This design stays exactly as shown. We place your photo in it, send you a preview, and make the piece only after you approve.";
+/** Version 1 has no editable text; the form says so. */
+export const PERSONALIZE_NO_TEXT_NOTE =
+  "The wording and layout of this design are fixed and cannot be edited here. To change the wording, the names or the layout, choose Custom Design instead.";
+export const PERSONALIZE_PHOTO_HELP =
+  "Add one clear photo. You can add up to three so we can choose the one that works best. JPEG, PNG or WebP. Larger photos are made smaller in your browser before they are sent.";
+export const PERSONALIZE_CONSENT_RIGHTS =
+  "I own these photos or have permission to use them, and everyone shown agrees to appear on this piece.";
+export const PERSONALIZE_CONSENT_PHOTO =
+  "I agree that Thi Bút stores my photos privately and uses them only to make this piece.";
+
+/** The price line: "Fixed price: $149.00. Shipping and tax are added when you order." */
+export const PERSONALIZE_PRICE_NOTE = "Shipping and tax are added when you order.";
+
+/** The deposit rule for a fixed-price template, shown only when deposits are active. */
+export function personalizedDepositSentences(percent: number, amount: string): string[] {
+  return [
+    `We start on your preview after a ${percent}% deposit on the fixed price: ${amount}.`,
+    "The deposit counts toward your final price.",
+    "If you decide not to go ahead after work has started, the deposit is kept.",
+    DEPOSIT_REFUND_POLICY,
+  ];
+}
+
+/** What the form says about paying. Chosen from what the code will really do. */
+export function personalizedFormPaymentSentences(depositsActive: boolean, percent: number, amount: string): string[] {
+  return depositsActive
+    ? personalizedDepositSentences(percent, amount)
+    : [`${NO_PAYMENT_NOW} You confirm the price on your private page, then we make your preview.`];
+}
+
+/** The end of the Personalized form's terms tick box. */
+export function personalizedTermsText(depositsActive: boolean): string {
+  return depositsActive
+    ? "I agree to the fixed price for the size I chose, and to the deposit rule above."
+    : "I agree to the fixed price for the size I chose.";
+}
+
+/** The photo swap rule: how many swaps are free, and what a further one costs. */
+export function photoSwapRuleSentence(freeSwaps: number, percent: number, amount: string): string {
+  const free =
+    freeSwaps === 0
+      ? "Using a different photo is charged."
+      : freeSwaps === 1
+        ? "You can use a different photo once at no charge."
+        : `You can use a different photo ${freeSwaps} times at no charge.`;
+  return `${free} Each further photo costs ${percent}% of the fixed price: ${amount}, paid before we redo the preview.`;
+}
+
+/** How many free swaps this order still has. */
+export function photoSwapsLeftSentence(left: number): string {
+  if (left <= 0) return "This order has no free photo swaps left.";
+  return left === 1 ? "This order has 1 free photo swap left." : `This order has ${left} free photo swaps left.`;
+}
+
+export const PHOTO_SWAP_BUTTON = "Use a Different Photo";
+export const PHOTO_SWAP_HELP = "Add the photo you would like us to use instead, then send it. We make a new preview and write to you.";
+/** A further swap while deposits are switched off: nothing is charged for it. */
+export const PHOTO_SWAP_NOT_CHARGED_NOW = `Deposits are not being taken at the moment, so this photo swap is not charged. ${NO_PAYMENT_NOW}`;
+export const PERSONALIZED_APPROVE_NOTE =
+  "Approving means the photo and the preview are right. We make the piece from the approved preview.";
+export const PERSONALIZED_ACCEPT_BUTTON = "Accept and Start My Preview";
+
+/** Top-of-page sentences for a Personalized request, where the custom wording would mislead. */
+export function personalizedHeadline(status: DesignRequestStatus, depositsActive: boolean): string {
+  if (status === "AWAITING_DEPOSIT") {
+    return depositsActive
+      ? "We have your photo. We start on your preview once the deposit is paid."
+      : `We have your photo. Confirm the fixed price and we start on your preview. ${NO_PAYMENT_NOW}`;
+  }
+  if (status === "IN_DESIGN") return "We are placing your photo in the design. We will write when your preview is ready.";
+  if (status === "DESIGN_READY") return "Your preview is ready to review.";
+  if (status === "CHANGE_AWAITING_DEPOSIT" && !depositsActive) return "We have your new photo and are making a new preview.";
+  return customerHeadline(status, depositsActive);
+}
+
+export const PERSONALIZED_DONE_TEXT = {
+  "price-accepted": "Thank you. We are starting on your preview.",
+  "photo-swapped": "We have your new photo and are making a new preview.",
+} as const;
+
+export const PERSONALIZED_PROBLEM_TEXT = {
+  "photo-needed": "Please add the photo you would like us to use instead.",
+  "photo-expired": "Your photo could not be used. Please reload this page and add it again.",
+} as const;
+
+/** The confirmation page after the Personalized form. */
+export const PERSONALIZED_RECEIVED_INTRO =
+  "We have your photo. Open your private page to confirm the price; then we make your preview and write to you. Nothing is made before you approve the preview.";
+export const PERSONALIZED_RECEIVED_NO_RECEIPT =
+  "Your photo is with us. We will write to the email address you gave.";
+export const PERSONALIZED_RECEIVED_EMAILED =
+  "We have sent a private link to your email address. It opens your price, your preview and the status of your order, so please do not share or forward it.";
+export const PERSONALIZED_RECEIVED_SAVE_LINK =
+  "Save this link now: it is shown here once. It opens your price, your preview and the status of your order, so please do not share or forward it.";
+
+/** Emails for a Personalized request. */
+export const PERSONALIZED_EMAIL_TEXT = {
+  PERSONALIZED_RECEIVED: {
+    subject: "We received your Thi Bút personalized order request",
+    heading: "We have your photo",
+    body: "Open your private page to confirm the fixed price. We then place your photo in the design and send you a preview. Nothing is made before you approve it.",
+    button: "Open your request",
+  },
+  PHOTO_SWAP_RECEIVED: {
+    subject: "We received your new photo",
+    heading: "New photo received",
+    body: "We are making a new preview with the photo you sent and will write when it is ready.",
+    button: "Open your request",
+  },
+} as const;
+
+/** Refusals on the Personalized form. */
+export const PERSONALIZE_NOT_AVAILABLE = "This design is not available to personalize right now.";
+export const PERSONALIZE_SIZE_GONE = "That size is no longer available. Choose another.";
+export const PERSONALIZE_PHOTO_REQUIRED = "Add at least one photo.";
+
+/** Headings and buttons on the private page of a Personalized request. */
+export const PERSONALIZED_PRICE_HEADING = "Fixed Price";
+export const PERSONALIZED_PREVIEW_HEADING = "Your Preview";
+export const PERSONALIZED_APPROVE_BUTTON = "Approve";
+export const PHOTO_SWAP_SEND_BUTTON = "Send This Photo";
+export const PHOTO_SWAP_PHOTO_LABEL = "The photo to use instead";
