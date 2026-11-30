@@ -46,6 +46,9 @@ import {
   SAMPLE_TITLE_MAX,
 } from "@/lib/studio/sample/save-sample";
 import { adminPath } from "@/lib/admin-path";
+import { MAX_UPLOAD_FILE_BYTES } from "@/lib/custom-orders/upload-rules";
+import type { ToolRequestContext, ToolRequestFile } from "@/lib/custom-orders/tool-context";
+import { RequestContextPanel, fetchRequestFile } from "@/components/admin/RequestContextPanel";
 import { DownloadForPrintButton } from "@/components/catalog/DownloadForPrintButton";
 import { uploadPrintOriginal } from "@/lib/catalog/printOriginalClient";
 import { fallbackDrawnChars } from "./glyph-check";
@@ -104,6 +107,21 @@ export interface SampleStudioProps {
   /** Clears the text for the next sample; size, fonts and brush settings stay. */
   onStartAnother: () => void;
   stageRef: React.RefObject<SampleStageRef | null>;
+  /** The customer request the Studio was opened from (the Design button), if any. */
+  requestContext?: ToolRequestContext | null;
+}
+
+/** The request's piece as the stage's starting size; the standard first size otherwise. */
+function startingPiece(context: ToolRequestContext | null | undefined): { piece: PieceSize; sizeId: string } {
+  const fallback = {
+    piece: { wMm: KEEPSAKE_SIZES[0].wMm, hMm: KEEPSAKE_SIZES[0].hMm, marginMm: DEFAULT_MARGIN_MM },
+    sizeId: KEEPSAKE_SIZES[0].id as string,
+  };
+  if (!context?.pieceMm) return fallback;
+  const piece = { wMm: context.pieceMm.wMm, hMm: context.pieceMm.hMm, marginMm: DEFAULT_MARGIN_MM };
+  if (pieceSizeProblem(piece)) return fallback;
+  const preset = KEEPSAKE_SIZES.find((size) => size.wMm === piece.wMm && size.hMm === piece.hMm);
+  return { piece, sizeId: preset ? preset.id : "custom" };
 }
 
 type SavedSample = {
@@ -186,17 +204,16 @@ export function SampleStudio({
   catalog,
   onStartAnother,
   stageRef,
+  requestContext = null,
 }: SampleStudioProps) {
   const ids = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [sizeId, setSizeId] = useState<string>(KEEPSAKE_SIZES[0].id);
-  const [piece, setPiece] = useState<PieceSize>({
-    wMm: KEEPSAKE_SIZES[0].wMm,
-    hMm: KEEPSAKE_SIZES[0].hMm,
-    marginMm: DEFAULT_MARGIN_MM,
-  });
-  const [widthText, setWidthText] = useState(String(KEEPSAKE_SIZES[0].wMm));
-  const [heightText, setHeightText] = useState(String(KEEPSAKE_SIZES[0].hMm));
+  // Opened from a request: the stage starts in that piece's size. Read once, on first render.
+  const [start] = useState(() => startingPiece(requestContext));
+  const [sizeId, setSizeId] = useState<string>(start.sizeId);
+  const [piece, setPiece] = useState<PieceSize>(start.piece);
+  const [widthText, setWidthText] = useState(String(start.piece.wMm));
+  const [heightText, setHeightText] = useState(String(start.piece.hMm));
   const [sizeError, setSizeError] = useState<string | null>(null);
   const [background, setBackground] = useState<SampleBackground>("paper");
   const [status, setStatus] = useState<SampleStageStatus>({
@@ -213,7 +230,8 @@ export function SampleStudio({
   const [savedRequest, setSavedRequest] = useState<string | null>(null);
   const [message, setMessage] = useState<{ tone: "error" | "info"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [panel, setPanel] = useState<"none" | "size" | "save">("none");
+  const [panel, setPanel] = useState<"none" | "size" | "save" | "request">(requestContext ? "request" : "none");
+  const [proofSide, setProofSide] = useState<"front" | "back">("front");
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -299,6 +317,77 @@ export function SampleStudio({
       if (problem) setMessage({ tone: "error", text: problem });
     });
   };
+
+  const addRequestFile = (file: ToolRequestFile) =>
+    run(async () => {
+      if (!requestContext) return;
+      const stageApi = stageRef.current;
+      if (!stageApi) throw new Error("The stage is not ready yet.");
+      const loaded = await fetchRequestFile(requestContext, file);
+      const problem = await stageApi.addFiles([loaded]);
+      if (problem) throw new Error(problem);
+      setMessage({ tone: "info", text: `Added the ${file.kind} to the stage, under the brush text.` });
+    });
+
+  // Sends what is on the stage to the request as a design image. It is stored unsent: the
+  // request's status does not change and no email goes out until "Send design" is pressed there.
+  const attachProof = () =>
+    run(async () => {
+      if (!requestContext) return;
+      const stageApi = stageRef.current;
+      if (!stageApi) throw new Error("The stage is not ready yet.");
+      if (!hasContent) throw new Error("There is nothing on the stage yet. Type some text or add an image.");
+      await assertLetteringDrawable(artworkSvg, lettering);
+      const size = samplePixels(stage);
+      // The customer sees it on a page: a solid ground, never a clear one.
+      const ground: SampleBackground = background === "transparent" ? "paper" : background;
+      const limit = MAX_UPLOAD_FILE_BYTES - 100 * 1024;
+      let blob: Blob | null = null;
+      let fileName = "design.png";
+      const lossless = await stageApi.exportBlob({ width: size.width, height: size.height, part: "all", background: ground, type: "image/png" });
+      if (lossless.size <= limit) blob = lossless;
+      for (const [scale, quality] of blob ? [] : ([
+        [1, 0.9],
+        [1, 0.8],
+        [0.8, 0.8],
+        [0.6, 0.75],
+      ] as const)) {
+        const attempt = await stageApi.exportBlob({
+          width: Math.max(1, Math.round(size.width * scale)),
+          height: Math.max(1, Math.round(size.height * scale)),
+          part: "all",
+          background: ground,
+          type: "image/jpeg",
+          quality,
+        });
+        if (attempt.size <= limit) {
+          blob = attempt;
+          fileName = "design.jpg";
+          break;
+        }
+      }
+      if (!blob) throw new Error("The design image is too large to attach. Use smaller images and try again.");
+      const form = new FormData();
+      form.append("file", blob, fileName);
+      form.append("side", proofSide);
+      const response = await fetch(`/api/admin/custom-orders/${requestContext.requestId}/proofs`, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        body: form,
+      });
+      const body = (await response.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+      if (!response.ok || !body || body.ok !== true) {
+        throw new Error(
+          body && typeof body.message === "string" && body.message
+            ? body.message
+            : "The design image could not be attached. Check that you are still signed in and try again."
+        );
+      }
+      setMessage({
+        tone: "info",
+        text: `${body.message ?? "Design image attached."} Open the request and press Send design when you are ready; nothing was sent to the customer.`,
+      });
+    });
 
   const downloadProof = () =>
     run(async () => {
@@ -548,6 +637,16 @@ export function SampleStudio({
             <Maximize2 className="w-4 h-4" aria-hidden="true" />
             Piece size: {piece.wMm} × {piece.hMm} mm
           </button>
+          {requestContext && (
+            <button
+              type="button"
+              className={BUTTON}
+              aria-expanded={panel === "request"}
+              onClick={() => setPanel(panel === "request" ? "none" : "request")}
+            >
+              Request {requestContext.requestNumber}
+            </button>
+          )}
           <button type="button" className={BUTTON} disabled={busy} onClick={downloadProof}>
             <Download className="w-4 h-4" aria-hidden="true" />
             Download proof PNG
@@ -643,6 +742,56 @@ export function SampleStudio({
             </p>
           )}
         </div>
+
+        {panel === "request" && requestContext && (
+          <div className="max-h-[50vh] overflow-y-auto">
+            <RequestContextPanel
+              context={requestContext}
+              fileActions={(file) => (
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy || status.imageCount >= MAX_SAMPLE_IMAGES}
+                  onClick={() => void addRequestFile(file)}
+                >
+                  Add to stage
+                </button>
+              )}
+            >
+              <div className="flex flex-wrap items-end gap-2 border-t border-surface-variant pt-3">
+                {requestContext.sides === "double" && (
+                  <div>
+                    <label className={LABEL} htmlFor={`${ids}-proof-side`}>
+                      Side
+                    </label>
+                    <select
+                      id={`${ids}-proof-side`}
+                      className={`${FIELD} sm:w-32`}
+                      value={proofSide}
+                      onChange={(event) => setProofSide(event.target.value === "back" ? "back" : "front")}
+                    >
+                      <option value="front">Front</option>
+                      <option value="back">Back</option>
+                    </select>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className={PRIMARY_BUTTON}
+                  disabled={busy || !hasContent || !requestContext.canAttachProof}
+                  onClick={() => void attachProof()}
+                >
+                  Attach proof to this request
+                </button>
+                <p className="font-body-md text-xs text-on-surface-variant basis-full">
+                  {requestContext.canAttachProof
+                    ? "Stores the stage as this request's design image, not sent. It replaces an unsent image of the same side. The customer sees nothing until you press Send design on the request."
+                    : `A design image can be attached only while the request is in design. When this page opened it was: ${requestContext.statusLabel}.`}
+                </p>
+              </div>
+            </RequestContextPanel>
+          </div>
+        )}
 
         {panel === "size" && (
           <div className="rounded-lg border border-surface-variant bg-surface-container-low p-3 flex flex-col gap-2">

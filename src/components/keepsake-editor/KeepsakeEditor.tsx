@@ -17,7 +17,20 @@ import {
   type LayerId,
 } from "@/lib/keepsake-editor/scene";
 import { DEFAULT_MARGIN_MM, KEEPSAKE_SIZES } from "@/lib/keepsake-editor/sizes";
-import { resolveSheet, type SheetSpec } from "@/lib/keepsake-editor/units";
+import { MAX_PIECE_MM, MIN_PIECE_MM, resolveSheet, type SheetSpec } from "@/lib/keepsake-editor/units";
+import {
+  matchTemplateLayers,
+  templateFilesUrl,
+  type ToolRequestContext,
+  type ToolRequestFile,
+} from "@/lib/custom-orders/tool-context";
+import {
+  REQUEST_PANEL_BUTTON,
+  RequestContextPanel,
+  fetchPrivateImage,
+  fetchRequestFile,
+  fetchTemplateProjectText,
+} from "@/components/admin/RequestContextPanel";
 import { BlockPanel } from "./BlockPanel";
 import { ExportPanel } from "./ExportPanel";
 import { PreviewCanvas } from "./PreviewCanvas";
@@ -85,12 +98,30 @@ async function readImage(file: File): Promise<LoadedImage> {
   return { bitmap, w: bitmap.width, h: bitmap.height };
 }
 
-export function KeepsakeEditor({ fonts }: { fonts: EditorFont[] }) {
-  const [state, dispatch] = useReducer(
-    reduceEditor,
-    undefined,
-    () => initialEditorState(emptyScene(KEEPSAKE_SIZES[0].wMm, KEEPSAKE_SIZES[0].hMm, DEFAULT_MARGIN_MM))
+/** The scene the editor opens with: the request's piece size and number, when it came from one. */
+function startingScene(request: ToolRequestContext | null) {
+  const piece = request?.pieceMm;
+  const fits =
+    piece &&
+    [piece.wMm, piece.hMm].every((side) => Number.isFinite(side) && side >= MIN_PIECE_MM && side <= MAX_PIECE_MM);
+  const scene = emptyScene(
+    fits ? piece.wMm : KEEPSAKE_SIZES[0].wMm,
+    fits ? piece.hMm : KEEPSAKE_SIZES[0].hMm,
+    DEFAULT_MARGIN_MM
   );
+  // The request number only: never a customer's name (it is printed on the border label).
+  return request ? { ...scene, name: request.requestNumber } : scene;
+}
+
+export function KeepsakeEditor({
+  fonts,
+  request = null,
+}: {
+  fonts: EditorFont[];
+  /** The customer request the editor was opened from (Prepare Films), if any. */
+  request?: ToolRequestContext | null;
+}) {
+  const [state, dispatch] = useReducer(reduceEditor, undefined, () => initialEditorState(startingScene(request)));
   const scene = state.scene;
   const [images, setImages] = useState<ReadonlyMap<string, LoadedImage>>(() => new Map());
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -211,6 +242,101 @@ export function KeepsakeEditor({ fonts }: { fonts: EditorFont[] }) {
       if (replaced && replaced.bitmap !== image.bitmap) replaced.bitmap.close();
     } catch (error) {
       fail(error, "That image could not be attached.");
+    }
+  };
+
+  // ── Opened from a customer request (CO-16) ────────────────────────────────
+  // Its pictures are read through the admin-only file route into this tab's memory, exactly
+  // like a file chosen from the computer. The editor still stores nothing on the server.
+  const photoSlot = scene.blocks.find((block) => block.kind === "image" && block.isCustomerPhoto) ?? null;
+
+  const addRequestFile = async (file: ToolRequestFile) => {
+    if (!request || busy) return;
+    setBusy(true);
+    try {
+      await addImage(await fetchRequestFile(request, file), file.kind === "photo");
+    } catch (error) {
+      setMessage({ kind: "error", text: error instanceof Error ? error.message : "That image could not be added." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const placePhotoInSlot = async (file: ToolRequestFile) => {
+    if (!request || !photoSlot || busy) return;
+    setBusy(true);
+    try {
+      await attachImage(photoSlot.id, await fetchRequestFile(request, file));
+      setSelectedId(photoSlot.id);
+    } catch (error) {
+      setMessage({ kind: "error", text: error instanceof Error ? error.message : "That photo could not be placed." });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Personalized: opens the template's stored project and attaches its fixed layers by name. */
+  const loadTemplate = async () => {
+    const template = request?.template;
+    if (!request || !template || !template.hasProject || busy) return;
+    if (
+      (state.dirty || scene.blocks.length > 0) &&
+      !window.confirm("Load the template? It replaces the project that is open now. Save the project file first if you need it.")
+    ) {
+      return;
+    }
+    setBusy(true);
+    setMessage(null);
+    const read: LoadedImage[] = [];
+    try {
+      const base = templateFilesUrl(template.designId);
+      const text = await fetchTemplateProjectText(`${base}/project`, MAX_PROJECT_FILE_CHARS);
+      let loaded;
+      try {
+        loaded = parseProjectFile(text);
+      } catch {
+        throw new ExportError(PROJECT_FILE_ERROR);
+      }
+      const plan = matchTemplateLayers(loaded.blocks, template.layers);
+      const next = new Map<string, LoadedImage>();
+      for (const item of plan.attach) {
+        const file = await fetchPrivateImage(`${base}/files/${item.layerId}`, () => item.fileName);
+        const image = await readImage(file);
+        read.push(image);
+        next.set(item.blockId, image);
+      }
+      const old = Array.from(images.values());
+      dispatch({ type: "load", scene: loaded });
+      setImages(next);
+      setSelectedId(plan.photoSlotIds[0] ?? null);
+      setAcceptedKey(null);
+      setLastJob(null);
+      for (const image of old) image.bitmap.close();
+      const sizeDiffers =
+        request.pieceMm && (request.pieceMm.wMm !== loaded.pieceWmm || request.pieceMm.hMm !== loaded.pieceHmm);
+      setMessage({
+        kind: "ok",
+        text: [
+          `Template loaded with ${plan.attach.length} layer picture${plan.attach.length === 1 ? "" : "s"} attached.`,
+          plan.missing.length > 0 ? `Not found among the template's stored layers, attach by hand: ${plan.missing.join(", ")}.` : "",
+          plan.photoSlotIds.length > 0
+            ? "Now press “Use in the photo slot” on the customer's photo."
+            : "This project has no photo slot: add the customer's photo as an image.",
+          sizeDiffers
+            ? `The template is ${loaded.pieceWmm} × ${loaded.pieceHmm} mm and this order is ${request.pieceMm!.wMm} × ${request.pieceMm!.hMm} mm: set the size and scale the blocks yourself.`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      });
+    } catch (error) {
+      for (const image of read) image.bitmap.close();
+      setMessage({
+        kind: "error",
+        text: error instanceof Error && error.message ? error.message : "The template could not be loaded.",
+      });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -348,6 +474,45 @@ export function KeepsakeEditor({ fonts }: { fonts: EditorFont[] }) {
           </p>
         )}
       </div>
+      {request && (
+        <RequestContextPanel
+          context={request}
+          fileActions={(file) => (
+            <div className="flex flex-col gap-1.5">
+              {file.kind === "photo" && !file.replaced && photoSlot && (
+                <button type="button" className={REQUEST_PANEL_BUTTON} disabled={busy} onClick={() => void placePhotoInSlot(file)}>
+                  Use in the photo slot
+                </button>
+              )}
+              <button type="button" className={REQUEST_PANEL_BUTTON} disabled={busy} onClick={() => void addRequestFile(file)}>
+                {file.kind === "photo" ? "Add as the customer photo" : "Add as an image"}
+              </button>
+            </div>
+          )}
+        >
+          {request.template && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-surface-variant pt-3">
+              <button
+                type="button"
+                className={REQUEST_PANEL_BUTTON}
+                disabled={busy || !request.template.hasProject}
+                onClick={() => void loadTemplate()}
+              >
+                Load the template: {request.template.designTitle}
+              </button>
+              <p className={`${HELP} basis-full`}>
+                {request.template.hasProject
+                  ? "Opens the template's project with its layer pictures attached. Then place the customer's photo in the photo slot, export the preview, and upload it on the request."
+                  : "This template has no project file stored yet. Upload one on the template's page."}
+              </p>
+            </div>
+          )}
+          <p className={HELP}>
+            Pictures loaded here stay in this browser tab, like files chosen from this computer. The preview
+            is attached on the request page; this editor sends nothing to the customer.
+          </p>
+        </RequestContextPanel>
+      )}
       <p className={`${HELP} lg:hidden`}>
         This editor is made for a laptop screen. On a narrow screen the panels stack under the preview.
       </p>

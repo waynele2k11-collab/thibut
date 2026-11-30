@@ -126,11 +126,12 @@ test("the admin file route never caches, sniffs or trusts a stored type", () => 
   assert.match(upload, /origin/i);
 });
 
-test("the design tool buttons only open the tools with the request id, with the later-phase note", () => {
+test("the design tool buttons open the tools with the request id only", () => {
   const page = read(`${PANEL}/[id]/page.tsx`);
   assert.match(page, /adminPath\("\/studio"\)\}\?request=\$\{detail\.id\}/);
   assert.match(page, /adminPath\("\/keepsake-editor"\)\}\?request=\$\{detail\.id\}/);
-  assert.match(page, /Loading the request into the studio comes in a later phase\./);
+  // CO-16: the tools now read the request themselves; the address still carries the id only.
+  assert.match(page, /Nothing is sent to the customer from either tool\./);
   assert.match(page, /Inspiration only/);
   assert.match(page, /\/design\/\$\{reference\.design\.slug\}/);
 });

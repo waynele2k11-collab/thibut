@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { KeepsakeEditorLoader } from "@/components/keepsake-editor/KeepsakeEditorLoader";
+import { loadToolRequestContext } from "@/lib/custom-orders/tool-context.server";
 import { getEligibleFonts } from "@/lib/keepsake-editor/eligible-fonts.server";
 import { requireAdmin } from "@/utils/admin/auth";
 
@@ -10,8 +11,15 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminKeepsakeEditorPage() {
+export default async function AdminKeepsakeEditorPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ request?: string | string[] }>;
+}) {
   await requireAdmin();
+  // Prepare Films on a custom order: the id is checked and read here, behind the guard.
+  const { request } = await searchParams;
+  const loaded = await loadToolRequestContext(request);
   const fonts = (await getEligibleFonts()).map(({ id, name, covered, note }) => ({
     id,
     name,
@@ -56,7 +64,12 @@ export default async function AdminKeepsakeEditorPage() {
           film. Nothing is saved on the server; closing the page loses unsaved work.
         </p>
       </section>
-      <KeepsakeEditorLoader fonts={fonts} />
+      {loaded.notice && (
+        <p role="status" className="rounded border border-surface-variant bg-surface-container-low px-4 py-3 font-body-md text-body-md text-on-background">
+          {loaded.notice}
+        </p>
+      )}
+      <KeepsakeEditorLoader fonts={fonts} request={loaded.context} />
     </div>
   );
 }

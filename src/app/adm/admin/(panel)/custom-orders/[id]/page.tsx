@@ -248,7 +248,10 @@ export default async function AdminCustomOrderPage({
             Prepare Films
           </Link>
         </div>
-        <p className={MUTED}>Loading the request into the studio comes in a later phase.</p>
+        <p className={MUTED}>
+          Both open with this request: its size, wording and photos are there to use, and Design can
+          attach the finished image back here. Nothing is sent to the customer from either tool.
+        </p>
       </Card>
 
       {personalized && (

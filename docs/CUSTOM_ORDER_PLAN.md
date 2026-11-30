@@ -1159,3 +1159,62 @@ As above: nothing was run against the database, storage or a browser. New and un
 hand: the migration's clean-up and added columns, the "being updated" page, the checkout
 refusal, the swap cap and the admin's extra change, the swap session at the upload route,
 and the deletion of superseded photos.
+
+## As built: request context in the Studio and editor (CO-16)
+
+Branch: `feat/request-to-studio`. No migration. Nothing here changes checkout, pricing, the
+ledger, payments, the public Studio or any customer-facing page. The plan's rule holds: the
+address carries the request id only, read on the server behind the admin guard.
+
+(An earlier section of this file is also headed "CO-16"; it describes picture sizes. This
+section is the CO-16 of the task table: the Design and Prepare Films buttons.)
+
+### What was built
+
+| Part | What | Where |
+| --- | --- | --- |
+| Buttons | **Design** and **Prepare Films** on a custom order open the Admin Studio and the keepsake editor with `?request=<id>`. The "later phase" note is replaced | `custom-orders/[id]/page.tsx` |
+| Reading the request | The id must be one well-formed id. No id: the tool opens as before. A malformed or unknown id, or a database that cannot answer: the tool opens without a request and shows one sentence. Never an error page | `src/lib/custom-orders/tool-context.server.ts` (after `requireAdmin()` on both pages) |
+| What a tool is told | Request number, first name only, tier, status, size with real dimensions, sides, names, date, language, wording, the customer's notes, the stored files (id, kind, pixel size, replaced or not), and for Personalized the template (title, whether its project is usable, its layer file names). Not passed: email, phone, full name, link, prices, private notes, storage keys | `src/lib/custom-orders/tool-context.ts` |
+| Request panel | The same panel in both tools: the brief, "Copy the wording", thumbnails of photos and references, "Back to the request". Replaced photos are marked "do not use"; references are marked inspiration only | `src/components/admin/RequestContextPanel.tsx` |
+| Studio: size | The sample stage opens in the request's piece size (a catalog size with real dimensions, or the custom size). The size panel still changes it | `SampleStudio.tsx` |
+| Studio: wording | A wording of one line and at most 200 characters starts in the phrase box. A longer or multi-line wording is not cut: it is copied from the panel | `studio/page.tsx`, `studioStartingPhrase` |
+| Studio: pictures | "Add to stage" on a photo or reference loads it through the admin-only file route (`/api/admin/custom-orders/<id>/files/<fileId>`, no caching) and adds it like a file from the computer. The 3-image limit applies | `SampleStudio.tsx` |
+| Studio: proof | "Attach proof to this request" sends the stage (2000 px, PNG, or JPEG if the PNG is over the 4 MB upload limit) to the existing proof route, front or back. It goes through `addProofImage`: only while the request is In design, stored unsent, replacing an unsent image of the same side. No status changes and no email: **Send design** is still pressed on the request | `SampleStudio.tsx`, `api/admin/custom-orders/[id]/proofs/route.ts` (answers JSON when asked for it; the form post is unchanged) |
+| Editor: size and name | Prepare Films opens in the request's piece size, with the request number as the project name (never a customer name: it is printed on the border label) | `KeepsakeEditor.tsx` |
+| Editor: pictures | "Add as the customer photo" / "Add as an image" load a stored file into the tab's memory. When the project has a photo slot, "Use in the photo slot" puts the photo there | `KeepsakeEditor.tsx` |
+| Editor: Personalized | "Load the template" opens the template's stored project and attaches its fixed layer pictures by file name (asking first if a project is open). Then "Use in the photo slot" places the customer's photo | `KeepsakeEditor.tsx`, `matchTemplateLayers` |
+
+The editor still stores nothing on the server and makes no request of its own; the reads above
+are in the shared panel's helpers and are reads only. The Studio builder now makes three
+requests instead of two (the third is the proof attach).
+
+### Still done by hand
+
+- Design images from Prepare Films: download the preview there, then upload it under Design on
+  the request. Only the Studio attaches directly.
+- A Personalized template in a size other than the one it was drawn for: the editor says so
+  after loading; set the size and scale the blocks.
+- A template layer whose file name does not match a block in the project: the message names
+  it; attach it by hand.
+- A wording longer than one line or 200 characters is pasted into the Studio by hand.
+- The Studio panel shows the status as it was when the page opened. If the request left
+  In design since, the attach is refused with the workflow's own sentence; reload to see it.
+- Sending the design, moving the order status and every email: on the request page, as before.
+
+### Hand tests for the founder
+
+1. Open a Custom request that is In design. Press **Design**. The Studio shows "Request TB-…"
+   with the brief; the piece size button shows the request's size.
+2. Press "Add to stage" on the customer's photo. It appears under the brush text.
+3. Press "Attach proof to this request". Go back to the request: the image is under "Ready to
+   send", the status is unchanged, and no email was sent. Attach again: it replaces the first.
+4. Open a request that is not In design and press **Design**: the attach button is disabled
+   and says why.
+5. Press **Prepare Films**. The size and project name match the request. Add the photo as the
+   customer photo; download the preview.
+6. On a Personalized request, press **Prepare Films**, then "Load the template", then "Use in
+   the photo slot". Check the layers are attached and the photo is in the slot.
+7. Change the address to `?request=abc`, then to a well-formed id that does not exist: the
+   tool opens with the "could not be found" sentence, not an error page.
+8. Signed out, open `/api/admin/custom-orders/<id>/files/<fileId>`: Not found.

@@ -63,6 +63,7 @@ import {
 } from "./ProductSelectionModal";
 import type { SampleStageRef } from "./sample/SampleStage";
 import type { SampleCatalog, SampleStudioProps } from "./sample/SampleStudio";
+import type { ToolRequestContext } from "@/lib/custom-orders/tool-context";
 import { StudioInspector } from "./StudioInspector";
 import { StudioToolbar } from "./StudioToolbar";
 
@@ -94,6 +95,8 @@ export interface StudioWorkspaceProps {
   isAdmin?: boolean;
   /** Admin Studio only: divisions, subcategories and products for "Save as sample". */
   sampleCatalog?: SampleCatalog;
+  /** Admin Studio only: the customer request it was opened from. */
+  requestContext?: ToolRequestContext | null;
   products?: ProductMock[];
   availableFonts?: StudioFontOption[];
   galleryRemix?: GalleryRemixContext | null;
@@ -110,6 +113,7 @@ export interface StudioWorkspaceProps {
 function StudioWorkspaceContainer({
   isAdmin,
   sampleCatalog,
+  requestContext = null,
   products,
   availableFonts,
   galleryRemix,
@@ -123,6 +127,8 @@ function StudioWorkspaceContainer({
 }: {
   isAdmin: boolean;
   sampleCatalog?: SampleCatalog;
+  /** Admin Studio only: the customer request it was opened from. */
+  requestContext?: ToolRequestContext | null;
   products: ProductMock[];
   availableFonts: readonly StudioFontOption[];
   galleryRemix: GalleryRemixContext | null;
@@ -597,6 +603,7 @@ function StudioWorkspaceContainer({
                 sampleDirtyRef.current = dirty;
               }}
               catalog={sampleCatalog}
+              requestContext={isAdmin ? requestContext : null}
               stageRef={sampleStageRef}
               onStartAnother={() => setState({ inputText: "", selectedInterpretationId: null })}
             />
@@ -767,6 +774,7 @@ function StudioWorkspaceContainer({
 export function StudioWorkspace({
   isAdmin = false,
   sampleCatalog,
+  requestContext = null,
   products = [],
   availableFonts,
   galleryRemix = null,
@@ -867,6 +875,7 @@ export function StudioWorkspace({
       <StudioWorkspaceContainer
         isAdmin={isAdmin}
         sampleCatalog={isAdmin ? sampleCatalog : undefined}
+        requestContext={isAdmin ? requestContext : null}
         products={products}
         availableFonts={effectiveFonts}
         galleryRemix={galleryRemix}

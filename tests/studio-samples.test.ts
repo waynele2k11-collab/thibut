@@ -287,7 +287,7 @@ test("an export fails when any character would fall back, and says which", () =>
   assert.match(read("next.config.ts"), /"\/adm\/admin\/studio\/glyphs": \["\.\/assets\/fonts\/\*\*\/\*"\]/);
   // Proof, layers and save all check first; a font the registry cannot check is checked in the browser.
   const builder = withoutComments(read("src/components/studio/sample/SampleStudio.tsx"));
-  assert.equal((builder.match(/await assertLetteringDrawable\(artworkSvg, lettering\)/g) ?? []).length, 3);
+  assert.equal((builder.match(/await assertLetteringDrawable\(artworkSvg, lettering\)/g) ?? []).length, 4);
   assert.match(builder, /fallbackDrawnChars\(check\.fontFamily, check\.text\)/);
   assert.match(builder, /lettering\.sealOn && /);
 });
@@ -1026,8 +1026,9 @@ test("images stay in the browser until the admin saves or exports", () => {
   // Refused before a browser canvas is asked to hold more than it reliably can.
   assert.match(stage, /> MAX_LOCAL_IMAGE_PIXELS/);
   const builder = withoutComments(read("src/components/studio/sample/SampleStudio.tsx"));
-  // Two requests: the save, and the font check, which sends text and font names only.
-  assert.equal((builder.match(/fetch\(/g) ?? []).length, 2);
+  // Three requests: the save, the font check (text and font names only), and, when the Studio
+  // was opened from a customer request, "Attach proof to this request" (CO-16).
+  assert.equal((builder.match(/fetch\(/g) ?? []).length, 3);
   assert.match(builder, /body: JSON\.stringify\(\{ checks \}\)/);
 });
 

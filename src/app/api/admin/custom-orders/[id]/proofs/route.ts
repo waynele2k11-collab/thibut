@@ -30,7 +30,19 @@ function sameOrigin(request: Request): boolean {
   }
 }
 
+/** The Admin Studio's "Attach proof to this request" asks for JSON; the request page posts a form. */
+function wantsJson(request: Request): boolean {
+  return (request.headers.get("accept") ?? "").split(",").some((part) => part.trim().startsWith("application/json"));
+}
+
 function back(request: Request, id: string, kind: "notice" | "error", message: string): NextResponse {
+  if (wantsJson(request)) {
+    // The same sentence the page would show, answered to the tool that sent the image.
+    return NextResponse.json(
+      { ok: kind === "notice", message },
+      { status: kind === "notice" ? 200 : 400, headers: { "Cache-Control": "no-store" } }
+    );
+  }
   const path = adminPath(`/custom-orders/${id}`);
   const url = new URL(path, request.url);
   // Signed for this page, so only a sentence this server wrote is ever shown there.
