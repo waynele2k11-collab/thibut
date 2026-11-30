@@ -18,45 +18,45 @@ import { Card } from "@/components/ui/card";
 export const metadata: Metadata = {
   title: "Support & Help Center",
   description:
-    "Need help with your Thi Bút? Get assistance with design creation, language questions, orders, and licensing.",
+    "Help with Thi Bút orders: photos, verses, proofs, order status, shipping and business orders.",
 };
 
 export default function SupportPage() {
   const supportTopics = [
     {
-      title: "Creating a Design",
+      title: "Buy Now, Personalized and Custom",
       icon: Type,
-      desc: "Guidance on entering phrases, selecting calligraphy styles, choosing layouts, and configuring placements.",
+      desc: "Buy Now ships a design as shown. Personalized puts your photo into a ready design. Custom is designed for you and quoted first.",
     },
     {
-      title: "Language & Interpretation Questions",
-      icon: HelpCircle,
-      desc: "Questions about Vietnamese Thư Pháp, Japanese Shodō, Korean Hangul, or classical poetic nuances.",
-    },
-    {
-      title: "Uploaded Images & Backgrounds",
+      title: "Your Photos",
       icon: ImageIcon,
-      desc: "File formats (PNG/JPEG), high-resolution requirements, DPI guidelines, and AI background generation.",
+      desc: "Send JPEG, PNG or WebP files up to 4 MB each. The sharper and better lit the photo, the better the finished piece.",
     },
     {
-      title: "Orders & Customization",
-      icon: Package,
-      desc: "Order tracking, reviewing digital proofs, and billing questions.",
+      title: "Verses & Wording",
+      icon: HelpCircle,
+      desc: "Choose a verse from the Verse Library or send your own words. We check Vietnamese spelling and tone marks with you on the proof.",
     },
     {
-      title: "Shipping & Fulfillment",
-      icon: Truck,
-      desc: "Worldwide delivery estimates, carrier tracking numbers, packaging standards, and customs duties.",
-    },
-    {
-      title: "Artist & Licensing Questions",
-      icon: ShieldCheck,
-      desc: "Commercial license inquiries, artist partnership applications, royalty payouts, and attribution guidelines.",
-    },
-    {
-      title: "Account & Device Trust",
+      title: "Proofs & Approval",
       icon: UserCheck,
-      desc: "Password reset assistance, 6-digit device verification PIN delivery, and studio login security.",
+      desc: "For Personalized and Custom orders you see the design before we make it. Nothing is cast until you approve it.",
+    },
+    {
+      title: "Order Status",
+      icon: Package,
+      desc: "Each custom order has a private link, sent by email, that shows where your design and your order stand.",
+    },
+    {
+      title: "Shipping",
+      icon: Truck,
+      desc: "Every piece is made to order. Shipping cost is shown at checkout before you pay. Email us if you need a piece by a certain date.",
+    },
+    {
+      title: "Business Orders",
+      icon: ShieldCheck,
+      desc: "Recognition pieces and gifts in quantity, with your logo and wording. See Business Partners or email us for a quote.",
     },
   ];
 
@@ -75,7 +75,7 @@ export default function SupportPage() {
             Need help with your Thi Bút?
           </p>
           <p className="font-body-lg text-body-lg text-on-surface-variant">
-            Our team is here to assist you with every step of the creative and fulfillment process.
+            Questions about photos, wording, proofs or an order in progress? Start here, or email us.
           </p>
         </div>
 
@@ -110,7 +110,7 @@ export default function SupportPage() {
                 Contact Support
               </h2>
               <p className="font-body-md text-sm text-on-surface-variant mb-8">
-                Directly reach our studio artisans and customer care team for personalized order or design inquiries.
+                Email us about an order, a design or a date you need a piece by. Include your order link if you have one.
               </p>
             </div>
             <a
@@ -125,7 +125,7 @@ export default function SupportPage() {
 
         <div className="max-w-4xl mx-auto">
           <h2 className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-8 text-center">
-            Common Support Categories
+            Common Questions
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {supportTopics.map((topic) => {

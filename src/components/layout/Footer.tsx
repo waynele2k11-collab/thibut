@@ -5,14 +5,11 @@ export async function Footer() {
   // Division links follow the Category table, like the header.
   const tree = await loadCategoryTree();
   const links = [
-    { label: "Cultural Guide", href: "/cultural-guide" },
     ...tree.divisions.map((division) => ({ label: division.name, href: `/${division.slug}` })),
     { label: "Custom Design", href: "/custom" },
     { label: "Verse Library", href: "/verse-library" },
     { label: "How It Works", href: "/how-it-works" },
     { label: "Business Partners", href: "/business-partners" },
-    { label: "Licensing", href: "/licensing" },
-    { label: "Artists", href: "/artists" },
     { label: "Legal", href: "/legal" },
     { label: "Terms", href: "/terms" },
     { label: "Support", href: "/support" },
@@ -30,7 +27,7 @@ export async function Footer() {
               Thi Bút
             </Link>
             <p className="font-body-md text-body-md text-on-tertiary-container">
-              Preserving the art of the brush. Elevating modern expression.
+              Crystal-look keepsakes with Vietnamese verse and your own photos, made to order.
             </p>
           </div>
 
@@ -51,7 +48,7 @@ export async function Footer() {
         </div>
 
         <div className="pt-8 flex flex-col sm:flex-row justify-between items-center gap-4 font-label-caps text-label-caps text-on-tertiary-container">
-          <p>© 2026 Thi Bút Marketplace. All rights reserved.</p>
+          <p>© {new Date().getFullYear()} Thi Bút. All rights reserved.</p>
           <p className="uppercase tracking-widest opacity-80">
             Meaning Before Strokes · 詩筆
           </p>

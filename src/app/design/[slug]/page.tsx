@@ -75,8 +75,21 @@ export default async function DesignPage({ params }: Props) {
           {design.category?.name ?? design.division?.name ?? "Home"}
         </Link>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 mt-4 items-start">
-          <div className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 lg:grid-rows-[auto_1fr] gap-x-12 gap-y-5 lg:gap-y-4 mt-4 items-start">
+          {/* Title first on a phone; beside the picture on a wide screen. */}
+          <header className="lg:col-start-2 lg:row-start-1">
+            {design.categoryName && (
+              <p className="font-label-caps text-label-caps uppercase text-secondary mb-3">
+                {design.division ? `${design.division.name} · ` : ""}
+                {design.categoryName}
+              </p>
+            )}
+            <h1 className="font-headline-md text-headline-md text-primary">
+              {design.title}
+            </h1>
+          </header>
+
+          <div className="flex flex-col gap-3 lg:col-start-1 lg:row-start-1 lg:row-span-2">
             {design.imageUrls.map((url, index) => {
               // A stored image (a Studio sample) is shown whole, in its own proportions.
               const stored = storedCatalogImage(url);
@@ -104,23 +117,14 @@ export default async function DesignPage({ params }: Props) {
               );
             })}
             {design.imageKind === "CONCEPT_RENDER" && (
-              <p className="font-body-md text-body-md text-on-surface-variant">
-                Images are illustrative concept renders, not photographs of a finished
-                piece. Each piece is cast by hand, so the finished item will vary.
+              <p className="font-body-md text-sm text-on-surface-variant">
+                Concept render, not a photo of a finished piece. Each piece is cast by
+                hand, so yours will vary.
               </p>
             )}
           </div>
 
-          <div className="lg:sticky lg:top-28">
-            {design.categoryName && (
-              <p className="font-label-caps text-label-caps uppercase text-secondary mb-3">
-                {design.division ? `${design.division.name} · ` : ""}
-                {design.categoryName}
-              </p>
-            )}
-            <h1 className="font-display-lg-mobile text-display-lg-mobile md:font-headline-md md:text-headline-md text-primary mb-4">
-              {design.title}
-            </h1>
+          <div className="lg:col-start-2 lg:row-start-2 lg:sticky lg:top-28">
             {design.description && (
               <p className="font-body-md text-body-md text-on-surface-variant mb-6">
                 {design.description}

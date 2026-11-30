@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, useTransition } from "react";
+import { useEffect, useId, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2 } from "lucide-react";
@@ -34,6 +34,19 @@ export function DesignPurchasePanel({
   const [sides, setSides] = useState<Sides>("single");
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
+  // Phones: a bar with the price and Buy Now stays in reach until the main button scrolls into view.
+  const buyButtonRef = useRef<HTMLButtonElement>(null);
+  const [buttonBelowScreen, setButtonBelowScreen] = useState(false);
+  useEffect(() => {
+    const button = buyButtonRef.current;
+    if (!button || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry) return;
+      setButtonBelowScreen(!entry.isIntersecting && entry.boundingClientRect.top > 0);
+    });
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, []);
 
   const size =
     product.sizes.find((option) => option.variantId === variantId) ??
@@ -155,6 +168,7 @@ export function DesignPurchasePanel({
 
         <div className="mt-5 flex flex-col gap-3">
           <button
+            ref={buyButtonRef}
             type="button"
             onClick={handleBuyNow}
             disabled={isPending}
@@ -182,6 +196,26 @@ export function DesignPurchasePanel({
           names and wording, with a proof for your approval before production.
         </p>
       </div>
+
+      {buttonBelowScreen && (
+        <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 border-t border-surface-variant bg-background/95 backdrop-blur px-margin-mobile pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="font-headline-sm text-headline-sm text-primary">{priceLabel}</p>
+            <p className="font-body-md text-sm text-on-surface-variant truncate">
+              {size.size} · {sides === "double" ? "Double-sided" : "Single-sided"}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleBuyNow}
+            disabled={isPending}
+            className="inline-flex shrink-0 items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+          >
+            {isPending ? "Adding…" : "Buy Now"}
+            {!isPending && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -82,12 +82,6 @@ export default function LegalPage() {
             >
               Terms of Service →
             </Link>
-            <Link
-              href="/licensing"
-              className="text-primary hover:text-secondary transition-colors motion-reduce:transition-none underline"
-            >
-              Licensing Terms →
-            </Link>
           </div>
         </div>
       </div>

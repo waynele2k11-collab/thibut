@@ -38,6 +38,10 @@ const nextConfig: NextConfig = {
         "/korean-seoye",
         "/chinese-shufa",
       ].map((source) => ({ source, destination: "/custom", permanent: false })),
+      // Pages written for the old creator marketplace (artists, royalties, licence tiers).
+      { source: "/artists", destination: "/", permanent: false },
+      { source: "/licensing", destination: "/terms", permanent: false },
+      { source: "/cultural-guide", destination: "/verse-library", permanent: false },
     ];
   },
   async headers() {

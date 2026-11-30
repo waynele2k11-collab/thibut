@@ -39,6 +39,8 @@ export default async function DivisionPage({ params }: Props) {
   // A hidden division has no page.
   if (!division) notFound();
   const tagline = findTreeDivision(tree, divisionSlug)?.description ?? null;
+  // Shoppers see only categories that have a design; an empty one stays reachable by its link.
+  const stockedCategories = division.categories.filter((category) => category.designCount > 0);
 
   return (
     <main className="min-h-screen bg-background text-on-background pb-16 md:pb-24">
@@ -56,31 +58,33 @@ export default async function DivisionPage({ params }: Props) {
         )}
       </section>
 
-      <section
-        aria-labelledby="division-categories"
-        className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop mb-10 md:mb-16"
-      >
-        <h2 id="division-categories" className="sr-only">
-          Categories
-        </h2>
-        <ul className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-          {division.categories.map((category) => (
-            <li key={category.id}>
-              <Link
-                href={`/${division.slug}/${category.slug}`}
-                className="flex h-full min-h-16 items-center justify-between gap-2 rounded-lg border border-surface-variant bg-surface-container-lowest px-4 py-3 hover:border-outline transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
-              >
-                <span className="font-body-md text-body-md text-on-surface">
-                  {category.name}
-                </span>
-                <span className="font-label-caps text-label-caps text-on-surface-variant shrink-0">
-                  {category.designCount > 0 ? category.designCount : "Soon"}
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {stockedCategories.length > 1 && (
+        <section
+          aria-labelledby="division-categories"
+          className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop mb-10 md:mb-16"
+        >
+          <h2 id="division-categories" className="sr-only">
+            Categories
+          </h2>
+          <ul className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+            {stockedCategories.map((category) => (
+              <li key={category.id}>
+                <Link
+                  href={`/${division.slug}/${category.slug}`}
+                  className="flex h-full min-h-16 items-center justify-between gap-2 rounded-lg border border-surface-variant bg-surface-container-lowest px-4 py-3 hover:border-outline transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                >
+                  <span className="font-body-md text-body-md text-on-surface">
+                    {category.name}
+                  </span>
+                  <span className="font-label-caps text-label-caps text-on-surface-variant shrink-0">
+                    {category.designCount}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section
         aria-labelledby="division-designs"
