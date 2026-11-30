@@ -48,6 +48,8 @@ export const RESERVED_SEGMENTS: readonly string[] = [
   "support",
   "terms",
   "verse-library",
+  // The Vietnamese pages live under /vi (src/i18n/locale.ts).
+  "vi",
 ];
 
 export function isReservedSegment(segment: string): boolean {

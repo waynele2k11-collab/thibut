@@ -19,6 +19,16 @@ export async function generateMetadata(): Promise<Metadata> {
       canonical: locale === "vi" ? "/vi" : "/",
       languages: { en: "/", vi: "/vi", "x-default": "/" },
     },
+    // A shared link shows the card of its own language and names the other one.
+    openGraph: {
+      title: t.meta.homeTitle,
+      description: t.meta.homeDescription,
+      url: locale === "vi" ? "/vi" : "/",
+      siteName: "Thi Bút",
+      locale: locale === "vi" ? "vi_VN" : "en_US",
+      alternateLocale: locale === "vi" ? "en_US" : "vi_VN",
+      type: "website",
+    },
   };
 }
 

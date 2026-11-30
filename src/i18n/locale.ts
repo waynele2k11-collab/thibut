@@ -89,10 +89,23 @@ export function safeQuery(search: string): string {
   return text ? `?${text}` : "";
 }
 
-/** The same page in the other language, from the address the visitor is on. */
-export function switchHref(pathname: string, search = ""): { locale: Locale; href: string } {
+/**
+ * The same page in the other language, from the address the visitor is on. Null in an area
+ * that has one address only (admin, the private order link): there is nothing to switch to.
+ *
+ * `drawn` is the language the page was drawn in, when the caller knows it. It normally equals
+ * the address's language. It can differ after a form sent from a Vietnamese page lands on an
+ * English address without a full page load (the header is still Vietnamese): the switch then
+ * offers the other language than the one on screen, so the header and the globe always agree.
+ */
+export function switchHref(
+  pathname: string,
+  search = "",
+  drawn?: Locale
+): { locale: Locale; href: string } | null {
   const current = stripLocale(pathname);
-  const target = otherLocale(current.locale);
+  if (isUnprefixedArea(current.path)) return null;
+  const target = otherLocale(drawn ?? current.locale);
   return { locale: target, href: `${localePath(target, current.path)}${safeQuery(search)}` };
 }
 
@@ -130,13 +143,31 @@ export type ProxyDecision =
   /** /vi in front of admin, API, framework files or stored pictures: there is no such page. */
   | { kind: "notFound" };
 
-/** What the proxy does with a request path. */
+/** File endings the proxy's first matcher rule leaves out; none is a Vietnamese page. */
+const FILE_ENDING = /\.(?:svg|png|jpg|jpeg|gif|webp|ico|ttf|otf|woff|woff2|txt|xml|json|js|css|map)$/i;
+
+/**
+ * What the proxy does with a request path (as written in the request: still percent-encoded).
+ *
+ * A Vietnamese address is plain: lower-case letters, digits, "-" and "/" are all any customer
+ * route uses (slugs are [a-z0-9-]). So under /vi anything written with a percent sign or a
+ * backslash is refused outright, never decoded and compared: "/vi/%61dm/admin" must not be
+ * rewritten to a path a router could later read as the admin area. The area test also ignores
+ * letter case.
+ */
 export function decideProxy(pathname: string): ProxyDecision {
   const { locale, path } = stripLocale(pathname);
   if (locale === "en") return { kind: "pass", locale: "en", path };
+  if (path.includes("%") || path.includes("\\")) return { kind: "notFound" };
+  const lower = path.toLowerCase();
+  // Admin, API, framework files, stored pictures; "/vi/vi/..." is not an address either.
+  if (isUnprefixedArea(lower) && !inArea(lower, "/r")) return { kind: "notFound" };
+  if (lower === "/vi" || lower.startsWith("/vi/")) return { kind: "notFound" };
+  // The private order link has one address. "/R/..." is not it, and not a page.
   if (inArea(path, "/r")) return { kind: "redirect", path };
-  // "/vi/vi/..." is not an address either.
-  if (isUnprefixedArea(path) || path === "/vi" || path.startsWith("/vi/")) return { kind: "notFound" };
+  if (inArea(lower, "/r")) return { kind: "notFound" };
+  // Files and the robots / sitemap / icon routes exist once, at the root.
+  if (FILE_ENDING.test(lower)) return { kind: "notFound" };
   return { kind: "rewrite", locale: "vi", path };
 }
 

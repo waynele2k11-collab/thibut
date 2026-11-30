@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 import { usePathname } from "next/navigation";
 import { Globe } from "lucide-react";
 import { getDictionary } from "@/i18n/dictionaries";
+import { useLocale } from "@/i18n/LocaleProvider";
 import {
   LOCALE_COOKIE,
   LOCALE_COOKIE_MAX_AGE,
@@ -35,7 +36,10 @@ export function LanguageSwitch({ className = "" }: { className?: string }) {
     () => ""
   );
 
-  const target = switchHref(pathname, search);
+  // The language on screen (see switchHref: it can differ from the address after a form).
+  const target = switchHref(pathname, search, useLocale());
+  // Admin and the private order link have one address: no switch there.
+  if (!target) return null;
   const label = getDictionary(target.locale).language.switchLabel;
   return (
     <a
@@ -43,7 +47,6 @@ export function LanguageSwitch({ className = "" }: { className?: string }) {
       hrefLang={target.locale}
       lang={target.locale}
       aria-label={label}
-      title={label}
       onClick={() => rememberLocale(target.locale)}
       className={`inline-flex items-center gap-2 min-h-11 min-w-11 px-2 rounded font-label-caps text-label-caps uppercase text-primary hover:text-secondary transition-colors duration-300 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary ${className}`}
     >

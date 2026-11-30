@@ -14,6 +14,7 @@ export const vi: Dictionary = {
   language: {
     switchLabel: "Xem trang này bằng tiếng Việt",
     dismiss: "Đóng",
+    regionLabel: "Ngôn ngữ",
   },
   header: {
     verseLibrary: "Thư viện thơ",
@@ -42,7 +43,7 @@ export const vi: Dictionary = {
     legal: "Pháp lý",
     terms: "Điều khoản",
     support: "Hỗ trợ",
-    rights: "© {year} Thi Bút. Giữ mọi quyền.",
+    rights: "© {year} Thi Bút. Bảo lưu mọi quyền.",
     motto: "Ý tại bút tiên · 詩筆",
   },
   home: {
@@ -63,10 +64,10 @@ export const vi: Dictionary = {
       "Mua mẫu có sẵn đúng như hình, hoặc gửi ảnh, tên và lời muốn ghi để chúng tôi thiết kế riêng cho bạn.",
     step2Title: "2. Chúng tôi thiết kế",
     step2Body:
-      "Với đơn thiết kế riêng, họa sĩ của ThiBút dàn dựng bố cục và kiểm tra kỹ từng gương mặt, từng dấu chữ.",
+      "Với đơn thiết kế riêng, nhà thiết kế của ThiBút dàn dựng bố cục và kiểm tra kỹ từng gương mặt, từng chữ, từng dấu.",
     step3Title: "3. Bạn duyệt mẫu",
     step3Body:
-      "Bạn xem bản thiết kế trên màn hình. Chỉ khi bạn duyệt, chúng tôi mới sản xuất, kiểm tra chất lượng và gửi hàng.",
+      "Bạn xem bản thiết kế trên màn hình. Với sản phẩm có ảnh riêng hoặc thiết kế riêng, chỉ khi bạn duyệt chúng tôi mới sản xuất, kiểm tra chất lượng và gửi hàng.",
     fullProcess: "Xem toàn bộ quy trình",
   },
   card: {

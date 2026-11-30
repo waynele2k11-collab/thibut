@@ -78,6 +78,16 @@ test("links: an internal link takes the page's language; nothing else is touched
 });
 
 test("switch: the same page in the other language, with only the safe part of the query", () => {
+  // One address only: no switch on admin, API or the private order link (LV-M2).
+  for (const area of [ADMIN_BASE_PATH, `${ADMIN_BASE_PATH}/login`, "/r/abc", "/r/abc/files/1", "/api/x"]) {
+    assert.equal(switchHref(area), null, area);
+    assert.equal(switchHref(area, "?a=1", "vi"), null, area);
+  }
+  // The language on screen decides what is offered, so the header and the globe agree even
+  // when a form sent from a Vietnamese page has landed on an English address (review Q2).
+  assert.deepEqual(switchHref("/custom/request/received", "", "vi"), { locale: "en", href: "/custom/request/received" });
+  assert.deepEqual(switchHref("/vi/cart", "", "vi"), { locale: "en", href: "/cart" });
+  assert.deepEqual(switchHref("/cart", "", "en"), { locale: "vi", href: "/vi/cart" });
   assert.deepEqual(switchHref("/"), { locale: "vi", href: "/vi" });
   assert.deepEqual(switchHref("/vi"), { locale: "en", href: "/" });
   assert.deepEqual(switchHref("/design/a"), { locale: "vi", href: "/vi/design/a" });
@@ -130,6 +140,106 @@ test("proxy decisions: rewrite customer pages, refuse admin and API under /vi, o
   }
   assert.deepEqual(decideProxy("/vi/r/abc"), { kind: "redirect", path: "/r/abc" });
   assert.deepEqual(decideProxy("/vi/r/abc/files/1"), { kind: "redirect", path: "/r/abc/files/1" });
+  assert.deepEqual(decideProxy("/vi/r/abc/files/photo.png"), { kind: "redirect", path: "/r/abc/files/photo.png" });
+});
+
+test("LV-M1: an encoded, mixed-case or backslashed path under /vi is refused, never decoded and rewritten", () => {
+  const refused = [
+    "/vi/%61dm/admin", // "a" encoded
+    "/vi/%41dm/admin",
+    "/vi/%61pi/x",
+    "/vi/%61%70%69/x",
+    "/vi/%2561dm", // encoded twice: never decoded even once
+    "/vi/%2fadm",
+    "/vi/%2Fadm/admin",
+    "/vi/adm%2fadmin",
+    "/vi/adm%2Fadmin/login",
+    "/vi/%5cadm",
+    "/vi/x%5c..%5cadm",
+    "/vi/\\adm/admin",
+    "/vi/%2e%2e/adm/admin",
+    "/vi/_next%2fstatic/a.js",
+    "/vi/%72/abc", // "r" encoded: not redirected either
+    "/vi/%E0%A4%A", // cannot be decoded
+    "/vi/%",
+    // letter case
+    "/vi/ADM/admin",
+    "/vi/Adm/Admin/login",
+    "/vi/API/checkout",
+    "/vi/Api/x",
+    "/vi/_NEXT/static/a.js",
+    "/vi/Catalog-Image/a.webp",
+    "/vi/R/abc",
+    "/vi/VI/personal",
+    // a non-ASCII address arrives percent-encoded; no customer route has one (slugs are a-z, 0-9, "-")
+    "/vi/c%C3%A1-nh%C3%A2n",
+    "/vi/design/m%E1%BA%B9",
+  ];
+  for (const pathname of refused) {
+    assert.deepEqual(decideProxy(pathname), { kind: "notFound" }, pathname);
+  }
+  // The plain addresses still work, whatever their depth.
+  for (const [pathname, path] of [
+    ["/vi/personal", "/personal"],
+    ["/vi/personal/parents-family", "/personal/parents-family"],
+    ["/vi/design/parents-nghia-me-cong-cha", "/design/parents-nghia-me-cong-cha"],
+    ["/vi/custom/request", "/custom/request"],
+    ["/vi/Personal", "/Personal"], // not an area: passed on, and the router answers "not found"
+  ] as const) {
+    assert.deepEqual(decideProxy(pathname), { kind: "rewrite", locale: "vi", path }, pathname);
+  }
+  // An English address is not the proxy's to refuse: the router sees it exactly as before.
+  assert.equal(decideProxy("/%61dm/admin").kind, "pass");
+});
+
+test("LV-L1: files and the robots, sitemap and icon routes have no /vi address", () => {
+  for (const pathname of [
+    "/vi/robots.txt",
+    "/vi/sitemap.xml",
+    "/vi/favicon.ico",
+    "/vi/thibut-logo.png",
+    "/vi/a.PNG",
+    "/vi/keepsakes/parents-pair.webp",
+    "/vi/fonts/a.woff2",
+    "/vi/manifest.json",
+  ]) {
+    assert.deepEqual(decideProxy(pathname), { kind: "notFound" }, pathname);
+  }
+});
+
+test("LV-M1 and LV-L1 through the real proxy: 404, no rewrite, no cookie", async () => {
+  for (const pathname of ["/vi/%61dm/admin", "/vi/%61pi/x", "/vi/%2561dm", "/vi/%2fadm", "/vi/adm%2fadmin", "/vi/ADM/admin", "/vi/robots.txt", "/vi/sitemap.xml", "/vi/favicon.ico", "/vi/a.png"]) {
+    const response = await proxy(request(pathname));
+    assert.equal(response.status, 404, pathname);
+    assert.equal(response.headers.get("x-middleware-rewrite"), null, pathname);
+    assert.equal(response.headers.get("x-middleware-next"), null, pathname);
+    assert.equal(response.headers.get("set-cookie"), null, pathname);
+  }
+});
+
+test("LV-L4: Next's own compiled matcher runs the proxy where the comments say it does", async () => {
+  // Next exports this function at run time but not in its type declarations.
+  const analysis = (await import("next/dist/build/analysis/get-page-static-info")) as unknown as {
+    getMiddlewareMatchers: (matcher: unknown, nextConfig: unknown) => never;
+  };
+  const { getMiddlewareRouteMatcher } = await import("next/dist/shared/lib/router/utils/middleware-route-matcher");
+  const matchers = analysis.getMiddlewareMatchers(proxyConfig.matcher, { i18n: undefined, basePath: "", trailingSlash: false });
+  const matches = getMiddlewareRouteMatcher(matchers);
+  const runs = (pathname: string, headers: Record<string, string> = {}) =>
+    matches(pathname, { headers } as never, {});
+  const prefetch = { "next-router-prefetch": "1" };
+  assert.equal(runs("/"), true);
+  assert.equal(runs("/personal"), true);
+  assert.equal(runs("/", prefetch), false, "an English prefetch is left alone, as before");
+  assert.equal(runs("/vietnam", prefetch), false, "a word starting with vi is not the prefix");
+  assert.equal(runs("/vi", prefetch), true);
+  assert.equal(runs("/vi/personal", prefetch), true);
+  assert.equal(runs("/vi/thibut-logo.png"), true, "so that it can be refused");
+  // A forged mark makes the proxy run, which replaces it.
+  assert.equal(runs("/", { ...prefetch, [LOCALE_HEADER]: "vi" }), true);
+  assert.equal(runs("/personal", { ...prefetch, [SUGGEST_HEADER]: "1" }), true);
+  assert.equal(runs("/_next/static/a.js", { [LOCALE_HEADER]: "vi" }), true);
+  assert.equal(runs("/_next/static/a.js"), false);
 });
 
 test("proxy: a Vietnamese address shows the English route, marked Vietnamese, and remembers the choice", async () => {
@@ -310,6 +420,10 @@ test("globe switch: a plain link named in the other language, in the header and 
   const source = read("src/components/layout/LanguageSwitch.tsx");
   assert.match(source, /<Globe /);
   assert.match(source, /<a\s+href=\{target\.href\}\s+hrefLang=\{target\.locale\}\s+lang=\{target\.locale\}\s+aria-label=\{label\}/);
+  // LV-M2: nothing is drawn where there is one address only. LV-L5: no title repeating the name.
+  assert.match(source, /const target = switchHref\(pathname, search, useLocale\(\)\);/);
+  assert.match(source, /if \(!target\) return null;/);
+  assert.equal(/\btitle=/.test(source), false);
   assert.equal(/next\/link|i18n\/Link/.test(source), false, "changing language loads the page afresh");
   assert.match(source, /min-h-11 min-w-11/);
   assert.match(source, /LOCALE_NAMES\[target\.locale\]/);
@@ -318,12 +432,22 @@ test("globe switch: a plain link named in the other language, in the header and 
   const line = read("src/components/layout/LanguageSuggestion.tsx");
   assert.match(line, /SUGGEST_SEEN_COOKIE/);
   assert.match(line, /rememberLocale\("en"\)/);
+  assert.match(line, /if \(!target \|\| target\.locale !== "vi"\) return null;/);
+  // LV-L5: a named region; closing it hands the keyboard to the header.
+  assert.match(line, /<aside\s+lang="vi"\s+aria-label=\{t\.regionLabel\}/);
+  assert.match(line, /document\.querySelector<HTMLElement>\("header a"\)\?\.focus\(\)/);
+  assert.equal(vi.language.regionLabel, "Ngôn ngữ");
 });
 
 test("search engines: the home page names its twin; only the home pair is in the sitemap", async () => {
   const home = read("src/app/page.tsx");
   assert.match(home, /canonical: locale === "vi" \? "\/vi" : "\/"/);
   assert.match(home, /languages: \{ en: "\/", vi: "\/vi", "x-default": "\/" \}/);
+  // LV-L3: a shared link shows the card of its own language.
+  assert.match(home, /url: locale === "vi" \? "\/vi" : "\/",/);
+  assert.match(home, /locale: locale === "vi" \? "vi_VN" : "en_US",/);
+  assert.match(home, /alternateLocale: locale === "vi" \? "en_US" : "vi_VN",/);
+  assert.match(home, /openGraph: \{\s+title: t\.meta\.homeTitle,\s+description: t\.meta\.homeDescription,/);
   const sitemap = read("src/app/sitemap.ts");
   assert.equal((sitemap.match(/url: `\$\{baseUrl\}\/vi/g) ?? []).length, 1);
   assert.match(sitemap, /url: `\$\{baseUrl\}\/vi`,/);
@@ -339,4 +463,19 @@ test("paused pages redirect under /vi as well, and stay in /vi", async () => {
   assert.equal(find("/vi/studio/:path*")?.destination, "/vi/custom");
   assert.equal(rules.length % 2, 0);
   assert.equal(rules.every((rule) => rule.permanent === false), true);
+});
+
+test("LV-L6: no category can take the address of the Vietnamese pages", async () => {
+  const { RESERVED_SEGMENTS } = await import("../src/lib/catalog/categoryRules");
+  assert.equal(RESERVED_SEGMENTS.includes("vi"), true);
+});
+
+test("review wording: rights line, designer, and the approval promise limited to personalized and custom pieces", () => {
+  assert.match(vi.footer.rights, /Bảo lưu mọi quyền/);
+  assert.match(vi.home.step2Body, /nhà thiết kế/);
+  assert.equal(/họa sĩ/.test(vi.home.step2Body), false);
+  assert.match(vi.home.step3Body, /ảnh riêng hoặc thiết kế riêng/);
+  // The button on that page goes home, in both languages.
+  assert.match(en.globalError.body, /home page/);
+  assert.equal(/gallery/.test(en.globalError.body), false);
 });

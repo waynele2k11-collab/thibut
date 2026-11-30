@@ -11,7 +11,10 @@ export const en = {
   },
   language: {
     switchLabel: "View this page in English",
+    // The one-time line is always drawn from the Vietnamese sentences (it speaks to a
+    // Vietnamese reader on an English page), so the next two are not read in English today.
     dismiss: "Dismiss",
+    regionLabel: "Language",
   },
   header: {
     verseLibrary: "Verse Library",
@@ -89,7 +92,7 @@ export const en = {
     pageTitle: "Unexpected Error | Thi Bút",
     badge: "System Interruption",
     title: "Something interrupted the studio.",
-    body: "Your saved designs and orders remain intact. Please retry loading this view or return to the gallery.",
+    body: "Your saved designs and orders remain intact. Please retry loading this view or return to the home page.",
     reference: "Reference: {digest}",
     tryAgain: "Try Again",
     home: "Return Home",

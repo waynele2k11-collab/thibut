@@ -80,6 +80,9 @@ so the switch never leads to a broken page.
 - Upkeep. Every new sentence now needs two versions. The type check enforces it.
 - Vietnamese text runs longer than English in buttons and size tiles; phone layout is
   checked page by page.
+- Caching. To Next, `/x` and `/vi/x` are one route (the proxy shows the same page for both).
+  Every customer page is drawn per request today, so nothing is shared. No customer page may
+  be made static or cached unless the language is part of the cache key.
 
 ## Not in this plan
 
@@ -113,6 +116,26 @@ payments, the ledger, admin or the private order link changed.
 
 Changing language is a full page load on purpose: the header and `<html lang>` are drawn once
 per load. All other links stay inside the visitor's language.
+
+### Fixes after review (`docs/LANGUAGE_VERSIONS_L1_REVIEW.md`)
+
+Where this table and the rows above disagree, this table is the current state.
+
+| Finding | What changed |
+|---|---|
+| LV-M1 | Under `/vi`, a path written with a percent sign or a backslash answers 404 and is never decoded or rewritten (`/vi/%61dm/admin`, `/vi/%2561dm`, `/vi/%2fadm`, `/vi/adm%2fadmin`). The area test ignores letter case (`/vi/ADM/...`, `/vi/Api/...` answer 404). No customer address needs encoding: collection, category and design addresses are a to z, 0 to 9 and "-" only, so the strict rule costs nothing. An English address is passed on exactly as before. |
+| LV-M2 | No globe and no suggestion line on admin pages, the private order link or any other area with one address. Nothing there can set the language cookie. |
+| LV-L1 | `/vi/robots.txt`, `/vi/sitemap.xml`, `/vi/favicon.ico` and any file under `/vi` (pictures, fonts, `.txt`, `.xml`, `.json`, `.js`, `.css`) answer 404. Files under the private link are still redirected to their one address. |
+| LV-L2 | Left as it is: the 404 and the redirect answered by the proxy carry no page, so no Content-Security-Policy; the headers set in `next.config.ts` still apply. `/vi/adm/...` shows the browser's blank "not found", not the shop's page. |
+| LV-L3 | The home page sets its own shared-link card: Vietnamese title, description, `/vi` address and `vi_VN` on `/vi`; `en_US` on `/`; each names the other. |
+| LV-L4 | Tests for all of the above, through the real proxy. The matcher list is also compiled with Next's own matcher code and asked: an English prefetch is skipped, a Vietnamese one is handled, a forged language mark is always handled. |
+| LV-L5 | The suggestion line is a named region ("Ngôn ngữ"); closing it moves the keyboard to the first link of the header. The globe no longer repeats its name in a tooltip. |
+| LV-L6 | `en.language.dismiss` is commented (the line always speaks Vietnamese). "vi" is a reserved word for category addresses. |
+| Q2 | After a form sent from a Vietnamese page, the browser lands on the English "received" address without a full page load, so the header is still Vietnamese. The globe now offers the other language than the one on screen (it used to read the address, and offered "Tiếng Việt" beside a Vietnamese header). Pressing it loads the same address in English. Proper fix, L3: the form's redirect keeps `/vi`, which needs the one-time receipt to be valid on both addresses. |
+| Q3 | A caching rule added under Risks. |
+| Q4 | Wording: `footer.rights`, `home.step2Body`, `home.step3Body` changed; the English `globalError.body` now says "home page". Listed for the founder in `docs/LANGUAGE_VERSIONS_L1_TEXT.md`. |
+
+Q2 was decided by reading the code, not seen in a browser: sending the form needs storage.
 
 ### What is not built, or is still English
 

@@ -27,10 +27,15 @@ export function LanguageSuggestion() {
   if (!open) return null;
 
   const t = getDictionary("vi").language;
+  // Not on admin or the private order link (one address only), and never on a Vietnamese page.
   const target = switchHref(pathname);
-  if (target.locale !== "vi") return null;
+  if (!target || target.locale !== "vi") return null;
   return (
-    <div lang="vi" className="bg-surface-container-low border-b border-surface-variant">
+    <aside
+      lang="vi"
+      aria-label={t.regionLabel}
+      className="bg-surface-container-low border-b border-surface-variant"
+    >
       <div className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop flex items-center justify-between gap-3">
         <a
           href={target.href}
@@ -46,12 +51,14 @@ export function LanguageSuggestion() {
           onClick={() => {
             rememberLocale("en");
             setOpen(false);
+            // The button is about to go: hand the keyboard to the first link of the header.
+            document.querySelector<HTMLElement>("header a")?.focus();
           }}
           className="inline-flex items-center justify-center min-h-11 min-w-11 rounded text-on-surface-variant hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
-    </div>
+    </aside>
   );
 }
