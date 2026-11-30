@@ -23,7 +23,7 @@ const nextConfig: NextConfig = {
   // MVP: the calligraphy Studio and its gallery product pages are paused.
   // Temporary redirects keep every existing link working; remove to restore.
   async redirects() {
-    return [
+    const redirects = [
       { source: "/create", destination: "/custom", permanent: false },
       { source: "/create/:path*", destination: "/custom", permanent: false },
       { source: "/gallery", destination: "/personal", permanent: false },
@@ -42,6 +42,16 @@ const nextConfig: NextConfig = {
       { source: "/artists", destination: "/", permanent: false },
       { source: "/licensing", destination: "/terms", permanent: false },
       { source: "/cultural-guide", destination: "/verse-library", permanent: false },
+    ];
+    // The same pages under the Vietnamese address (/vi/...), keeping the visitor in /vi.
+    // next.config redirects run before src/proxy.ts, so they are listed here, not derived.
+    return [
+      ...redirects,
+      ...redirects.map((rule) => ({
+        ...rule,
+        source: `/vi${rule.source}`,
+        destination: rule.destination === "/" ? "/vi" : `/vi${rule.destination}`,
+      })),
     ];
   },
   async headers() {

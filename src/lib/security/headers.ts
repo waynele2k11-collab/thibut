@@ -54,19 +54,35 @@ export function applySecurityHeaders(
   return response;
 }
 
-/** Passes the request on with a fresh nonce and the security headers attached. */
-export function withSecurityHeaders(request: NextRequest): NextResponse {
+export interface PassOnOptions {
+  /** Show this address instead of the requested one (the browser's address does not change). */
+  rewriteTo?: URL;
+  /**
+   * Request headers the page will read. Each one replaces whatever the browser sent under
+   * that name, so a browser cannot supply them. An empty string removes the header.
+   */
+  requestHeaders?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Passes the request on with a fresh nonce and the security headers attached. With
+ * `rewriteTo` the request is shown another route (the Vietnamese addresses, src/proxy.ts).
+ */
+export function withSecurityHeaders(request: NextRequest, options: PassOnOptions = {}): NextResponse {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const cspHeaderValue = buildCspHeader(nonce);
 
   const requestHeaders = new Headers(request.headers);
+  for (const [name, value] of Object.entries(options.requestHeaders ?? {})) {
+    if (value === "") requestHeaders.delete(name);
+    else requestHeaders.set(name, value);
+  }
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", cspHeaderValue);
 
-  const response = NextResponse.next({
-    request: {
-      headers: requestHeaders,
-    },
-  });
+  const init = { request: { headers: requestHeaders } };
+  const response = options.rewriteTo
+    ? NextResponse.rewrite(options.rewriteTo, init)
+    : NextResponse.next(init);
   return applySecurityHeaders(response, cspHeaderValue);
 }

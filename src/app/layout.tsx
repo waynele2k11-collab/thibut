@@ -6,6 +6,9 @@ import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { ConditionalFooter } from "@/components/layout/ConditionalFooter";
 import { AntiScrapeProtection } from "@/components/security/AntiScrapeProtection";
+import { LanguageSuggestion } from "@/components/layout/LanguageSuggestion";
+import { LocaleProvider } from "@/i18n/LocaleProvider";
+import { getLocale, suggestVietnamese } from "@/i18n/server";
 import {
   fontInter,
   fontPlayfair,
@@ -42,10 +45,13 @@ export default async function RootLayout({
 }>) {
   await connection();
   const nonce = (await headers()).get("x-nonce") ?? undefined;
+  // English or Vietnamese, as marked by src/proxy.ts for a /vi address.
+  const locale = await getLocale();
+  const suggest = await suggestVietnamese();
 
   return (
     <html
-      lang="en"
+      lang={locale}
       className={`${fontInter.variable} ${fontPlayfair.variable} ${fontNotoSansJp.variable} ${fontNotoSerifJp.variable} h-full antialiased`}
     >
       <head>
@@ -81,11 +87,14 @@ export default async function RootLayout({
       </head>
       <body className="min-h-full flex flex-col selection:bg-secondary/30">
         <AntiScrapeProtection />
-        <Header />
-        <div className="flex-1 flex flex-col">{children}</div>
-        <ConditionalFooter>
-          <Footer />
-        </ConditionalFooter>
+        <LocaleProvider locale={locale}>
+          {suggest && <LanguageSuggestion />}
+          <Header />
+          <div className="flex-1 flex flex-col">{children}</div>
+          <ConditionalFooter>
+            <Footer />
+          </ConditionalFooter>
+        </LocaleProvider>
       </body>
     </html>
   );

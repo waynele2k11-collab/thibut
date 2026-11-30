@@ -350,3 +350,10 @@ body {
 .scrollbar-hide::-webkit-scrollbar {
   display: none;
 }
+
+/* Vietnamese pages (/vi): capital letters carry stacked tone marks (Ấ, Ễ, Ộ). The tight
+   line heights that suit English let wrapped lines touch, so they get a little more room. */
+html:lang(vi) .text-label-caps { line-height: 1.35; }
+html:lang(vi) .text-display-lg { line-height: 1.2; }
+html:lang(vi) .text-display-lg-mobile,
+html:lang(vi) .text-headline-md { line-height: 1.3; }

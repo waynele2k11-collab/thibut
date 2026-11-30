@@ -1,18 +1,20 @@
-import Link from "next/link";
+import Link from "@/i18n/Link";
+import { fill } from "@/i18n/dictionaries";
+import { getLocaleDictionary } from "@/i18n/server";
 import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 
 export async function Footer() {
   // Division links follow the Category table, like the header.
-  const tree = await loadCategoryTree();
+  const [tree, { t }] = await Promise.all([loadCategoryTree(), getLocaleDictionary()]);
   const links = [
     ...tree.divisions.map((division) => ({ label: division.name, href: `/${division.slug}` })),
-    { label: "Custom Design", href: "/custom" },
-    { label: "Verse Library", href: "/verse-library" },
-    { label: "How It Works", href: "/how-it-works" },
-    { label: "Business Partners", href: "/business-partners" },
-    { label: "Legal", href: "/legal" },
-    { label: "Terms", href: "/terms" },
-    { label: "Support", href: "/support" },
+    { label: t.footer.customDesign, href: "/custom" },
+    { label: t.footer.verseLibrary, href: "/verse-library" },
+    { label: t.footer.howItWorks, href: "/how-it-works" },
+    { label: t.footer.businessPartners, href: "/business-partners" },
+    { label: t.footer.legal, href: "/legal" },
+    { label: t.footer.terms, href: "/terms" },
+    { label: t.footer.support, href: "/support" },
   ];
 
   return (
@@ -27,12 +29,12 @@ export async function Footer() {
               Thi Bút
             </Link>
             <p className="font-body-md text-body-md text-on-tertiary-container">
-              Crystal-look keepsakes with Vietnamese verse and your own photos, made to order.
+              {t.footer.tagline}
             </p>
           </div>
 
           <nav
-            aria-label="Footer"
+            aria-label={t.footer.navLabel}
             className="flex flex-wrap gap-x-6 gap-y-3 font-label-caps text-label-caps uppercase text-on-tertiary-container"
           >
             {links.map((link) => (
@@ -48,9 +50,9 @@ export async function Footer() {
         </div>
 
         <div className="pt-8 flex flex-col sm:flex-row justify-between items-center gap-4 font-label-caps text-label-caps text-on-tertiary-container">
-          <p>© {new Date().getFullYear()} Thi Bút. All rights reserved.</p>
+          <p>{fill(t.footer.rights, { year: new Date().getFullYear() })}</p>
           <p className="uppercase tracking-widest opacity-80">
-            Meaning Before Strokes · 詩筆
+            {t.footer.motto}
           </p>
         </div>
       </div>

@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import Link from "next/link";
+import Link from "@/i18n/Link";
 import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
+import { useDictionary } from "@/i18n/LocaleProvider";
+import { stripLocale } from "@/i18n/locale";
+import { LanguageSwitch } from "./LanguageSwitch";
 
 export interface NavLinkItem {
   href: string;
@@ -28,7 +31,9 @@ export function HeaderNavClient({
   links = DEFAULT_NAV_LINKS,
   actions,
 }: HeaderNavClientProps) {
-  const pathname = usePathname();
+  // The address without its language, so "/vi/personal" lights up the "/personal" link.
+  const pathname = stripLocale(usePathname() ?? "/").path;
+  const t = useDictionary().header;
   const dialogId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const toggleButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -97,7 +102,7 @@ export function HeaderNavClient({
   return (
     <>
       <nav
-        aria-label="Primary"
+        aria-label={t.primaryNav}
         className="hidden xl:flex space-x-7 items-center grow justify-center whitespace-nowrap"
       >
         {links.map(({ href, label }) => {
@@ -125,7 +130,7 @@ export function HeaderNavClient({
           ref={toggleButtonRef}
           type="button"
           className="xl:hidden p-2 rounded text-primary hover:text-secondary hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
-          aria-label={mobileOpen ? "Close menu" : "Open menu"}
+          aria-label={mobileOpen ? t.closeMenu : t.openMenu}
           aria-expanded={mobileOpen}
           aria-controls={dialogId}
           onClick={handleToggle}
@@ -141,7 +146,7 @@ export function HeaderNavClient({
       <dialog
         ref={dialogRef}
         id={dialogId}
-        aria-label="Site navigation"
+        aria-label={t.siteNavigation}
         onClose={handleDialogClose}
         onClick={handleDialogClick}
         className="xl:hidden m-0 ml-auto h-dvh max-h-none w-72 max-w-[85vw] border-l border-surface-variant bg-background p-0 text-on-surface backdrop:bg-primary/40 backdrop:backdrop-blur-xs open:flex open:flex-col"
@@ -154,7 +159,7 @@ export function HeaderNavClient({
           <button
             type="button"
             onClick={closeDrawer}
-            aria-label="Close navigation menu"
+            aria-label={t.closeNavigation}
             className="p-2 rounded text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
           >
             <X className="w-5 h-5" aria-hidden="true" />
@@ -163,9 +168,9 @@ export function HeaderNavClient({
 
         <div className="flex flex-col flex-1 px-6 py-8">
           <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-4">
-            Navigation
+            {t.navigation}
           </p>
-          <nav aria-label="Mobile" className="flex flex-col gap-1">
+          <nav aria-label={t.mobileNav} className="flex flex-col gap-1">
             {links.map(({ href, label }) => {
               const active = isRouteActive(href);
               return (
@@ -192,8 +197,9 @@ export function HeaderNavClient({
               onClick={closeDrawer}
               className="flex items-center gap-3 py-3 px-4 rounded-lg font-label-caps text-label-caps uppercase text-on-surface hover:bg-surface-container-high transition-colors motion-reduce:transition-none"
             >
-              Orders &amp; Downloads
+              {t.orders}
             </Link>
+            <LanguageSwitch className="w-full px-4" />
           </div>
         </div>
       </dialog>

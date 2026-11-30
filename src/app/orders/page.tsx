@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Image from "next/image";
-import Link from "next/link";
+import Link from "@/i18n/Link";
 import {
   ArrowRight,
   Download,

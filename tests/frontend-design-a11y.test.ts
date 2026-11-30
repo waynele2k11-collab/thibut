@@ -426,14 +426,20 @@ test("R-500 & R-503 & R-510: error, not-found, 5 loading boundaries, Server Head
     true,
     "src/app/global-error.tsx must be a Client Component"
   );
-  assert.match(globalErrorSource, /<html lang="en"/);
+  // The page's language follows its address (/vi/... is Vietnamese): docs/LANGUAGE_VERSIONS_PLAN.md.
+  assert.match(globalErrorSource, /<html lang=\{locale\}/);
+  assert.match(globalErrorSource, /const locale = stripLocale\(usePathname\(\) \?\? "\/"\)\.locale;/);
   assert.match(globalErrorSource, /\breset\(\)/);
 
   const notFoundSource = fs.readFileSync(
     path.join(REPO_ROOT, "src/app/not-found.tsx"),
     "utf8"
   );
-  assert.match(notFoundSource, /Page Not Found/);
+  // The sentence now lives in the dictionaries, one per language.
+  assert.match(notFoundSource, /\{t\.title\}/);
+  const { getDictionary: dictionaryOf } = await import("@/i18n/dictionaries");
+  assert.equal(dictionaryOf("en").notFound.title, "Page Not Found");
+  assert.equal(dictionaryOf("vi").notFound.title, "Không tìm thấy trang");
 
   // Verify Header is a Server Component and HeaderNavClient uses native <dialog> + showModal()
   const headerSource = fs.readFileSync(

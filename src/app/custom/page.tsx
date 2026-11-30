@@ -1,6 +1,6 @@
 import { HOW_IT_WORKS_QUOTE_STEP, HOW_IT_WORKS_REVIEW_STEP } from "@/lib/custom-orders/customer-text";
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/i18n/Link";
 import {
   ArrowRight,
   Check,

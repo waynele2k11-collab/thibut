@@ -1,22 +1,22 @@
-import Link from "next/link";
+import Link from "@/i18n/Link";
 import { ScrollText, Search } from "lucide-react";
 import { CartBadge } from "./CartBadge";
 import { HeaderNavClient, type NavLinkItem } from "./HeaderNavClient";
+import { LanguageSwitch } from "./LanguageSwitch";
 import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
-
-const PAGE_LINKS: readonly NavLinkItem[] = [
-  { href: "/verse-library", label: "Verse Library" },
-  { href: "/how-it-works", label: "How It Works" },
-  { href: "/business-partners", label: "Business Partners" },
-];
+import { getLocaleDictionary } from "@/i18n/server";
 
 export async function Header() {
   // The division links follow the Category table: names, order and hidden divisions are
   // managed in admin (Catalog, Categories).
-  const tree = await loadCategoryTree();
+  const [tree, { t }] = await Promise.all([loadCategoryTree(), getLocaleDictionary()]);
+  // Division names come from the Category table and are English in both languages for now
+  // (Vietnamese names: phase L2 of docs/LANGUAGE_VERSIONS_PLAN.md).
   const navLinks: readonly NavLinkItem[] = [
     ...tree.divisions.map((division) => ({ href: `/${division.slug}`, label: division.name })),
-    ...PAGE_LINKS,
+    { href: "/verse-library", label: t.header.verseLibrary },
+    { href: "/how-it-works", label: t.header.howItWorks },
+    { href: "/business-partners", label: t.header.businessPartners },
   ];
   const browseHref = tree.divisions[0] ? `/${tree.divisions[0].slug}` : "/";
   return (
@@ -36,20 +36,21 @@ export async function Header() {
               <div className="hidden md:flex items-center space-x-4">
                 <Link
                   href={browseHref}
-                  aria-label="Browse designs"
+                  aria-label={t.header.browseDesigns}
                   className="p-1.5 rounded text-primary hover:text-secondary transition-colors duration-300 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
                 >
                   <Search className="w-5 h-5" aria-hidden="true" />
                 </Link>
                 <Link
                   href="/orders"
-                  aria-label="Orders and downloads"
-                  title="Orders & Downloads"
+                  aria-label={t.header.ordersAria}
+                  title={t.header.orders}
                   className="p-1.5 rounded text-primary hover:text-secondary transition-colors duration-300 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
                 >
                   <ScrollText className="w-5 h-5" aria-hidden="true" />
                 </Link>
                 <CartBadge className="p-1.5" />
+                <LanguageSwitch />
               </div>
               <CartBadge className="md:hidden p-2" />
             </>

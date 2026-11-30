@@ -1,6 +1,6 @@
 import Image from "next/image";
 import { CatalogThumb } from "@/components/catalog/CatalogThumb";
-import Link from "next/link";
+import Link from "@/i18n/Link";
 import {
   CheckCircle2,
   Download,

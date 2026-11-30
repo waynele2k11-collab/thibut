@@ -12,6 +12,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       lastModified: new Date(),
       changeFrequency: 'weekly',
       priority: 1.0,
+      alternates: { languages: { en: baseUrl, vi: `${baseUrl}/vi` } },
+    },
+    // Vietnamese pages are listed only once a page is fully translated. So far: the home page.
+    {
+      url: `${baseUrl}/vi`,
+      lastModified: new Date(),
+      changeFrequency: 'weekly',
+      priority: 0.9,
+      alternates: { languages: { en: baseUrl, vi: `${baseUrl}/vi` } },
     },
     {
       url: `${baseUrl}/custom`,

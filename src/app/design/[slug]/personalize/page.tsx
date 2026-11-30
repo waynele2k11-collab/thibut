@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/i18n/Link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { CatalogPicture } from "@/components/catalog/CatalogPicture";

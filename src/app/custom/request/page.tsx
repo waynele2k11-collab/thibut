@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import Link from "@/i18n/Link";
 import { Badge } from "@/components/ui/badge";
 import CustomRequestForm from "@/components/custom/CustomRequestForm";
 import { occasionIndex, occasionsStamp } from "@/lib/catalog/categoryTree";

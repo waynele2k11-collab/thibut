@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { storedCatalogImage } from "@/lib/catalog/catalogImages";
-import Link from "next/link";
+import Link from "@/i18n/Link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { CatalogPicture } from "@/components/catalog/CatalogPicture";

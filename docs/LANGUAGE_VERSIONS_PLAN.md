@@ -1,6 +1,6 @@
 # Plan: English and Vietnamese versions of the shop
 
-Date: 30 Nov 2026. Status: plan, nothing built. Founder's request: "plan on 2 versions,
+Date: 30 Nov 2026. Status: phase L1 built (see "As built: L1" at the end); L2 to L4 not started. Founder's request: "plan on 2 versions,
 English and Vietnamese; add an earth icon to switch the languages."
 
 ## Where we are
@@ -23,6 +23,9 @@ English and Vietnamese; add an earth icon to switch the languages."
   Vietnamese.
 
 ## Decisions for the founder
+
+Decided 30 Nov 2026: the founder answered "proceed 1-5", so D1 to D5 stand as recommended
+below. D6 and D7 were stated as fixed in the plan and were not questioned.
 
 | # | Question | Recommendation |
 |---|---|---|
@@ -83,3 +86,77 @@ so the switch never leads to a broken page.
 - A third language, prices in đồng, shipping to Vietnam.
 - Translating admin.
 - Automatic translation of what customers type.
+
+## As built: L1 (foundation, header, footer, home page)
+
+Branch `feat/language-versions`. No migration, no new package. Nothing in checkout, pricing,
+payments, the ledger, admin or the private order link changed.
+
+### What was built
+
+| Part | What | Where |
+|---|---|---|
+| Rules | The two languages, address rules, the proxy's decisions, the safe part of a query string, the browser-language test. Pure functions | `src/i18n/locale.ts` |
+| Sentences | English and Vietnamese with the same keys; a missing Vietnamese key fails the type check | `src/i18n/en.ts`, `src/i18n/vi.ts`, `src/i18n/dictionaries.ts` |
+| Reading the language | `getLocale()` and `getLocaleDictionary()` for server pages; `useLocale()`, `useDictionary()`, `useLocalePath()` for client components | `src/i18n/server.ts`, `src/i18n/LocaleProvider.tsx` |
+| Links | A link component that keeps the visitor's language. Every customer page imports it in place of `next/link`, translated or not | `src/i18n/Link.tsx` |
+| Addresses | `/vi` and `/vi/...` show the English route with the request marked Vietnamese. The mark is a request header the proxy always writes itself; a copy sent by a browser is replaced, and a request carrying one is always handled by the proxy, prefetch or not | `src/proxy.ts`, `src/lib/security/headers.ts` |
+| No second address | `/vi` in front of admin, `/api`, `/_next` or `/catalog-image` answers 404. `/vi/r/...` redirects to `/r/...` | `decideProxy` in `src/i18n/locale.ts` |
+| Paused pages | Every redirect in `next.config.ts` (for example `/artists`) also exists under `/vi` and stays in `/vi` | `next.config.ts` |
+| Remembered choice | Cookie `thibut_locale` ("en" or "vi", one year, SameSite=Lax, readable by the page). Set by pressing the globe, by arriving on a `/vi` address, or by closing the suggestion line. It never redirects | `src/proxy.ts`, `LanguageSwitch.tsx` |
+| One-time line | Above the header on English customer pages when the browser prefers Vietnamese and nothing is stored. Drawn by the server, so nothing moves on load. Showing it sets `thibut_locale_hint`, so it is offered once | `LanguageSuggestion.tsx` |
+| Globe | Globe icon and the other language's name, in the desktop header and the phone menu. A plain link to the same page in the other language (works without JavaScript); it carries `lang`, `hreflang` and a spoken name in the target language; 44 px tall. With JavaScript the query string is carried over, except keys that could hold a secret | `LanguageSwitch.tsx` |
+| `<html lang>` | Follows the language | `src/app/layout.tsx`, `src/app/global-error.tsx` |
+| Fonts | Inter now includes Vietnamese letters. On Vietnamese pages the tightest line heights get more room for stacked tone marks | `src/fonts/index.ts`, `src/app/globals.css` |
+| Translated | Header, phone menu, footer, home page (with its design cards and the "concept render" label), page-not-found, both error pages, the home page's title and description | see `docs/LANGUAGE_VERSIONS_L1_TEXT.md` |
+| Search engines | The home page names its twin (`canonical`, `hreflang` en / vi / x-default). The sitemap lists `/vi` and no other Vietnamese page | `src/app/page.tsx`, `src/app/sitemap.ts` |
+
+Changing language is a full page load on purpose: the header and `<html lang>` are drawn once
+per load. All other links stay inside the visitor's language.
+
+### What is not built, or is still English
+
+- Collection, category and design names come from the database and are English on Vietnamese
+  pages, including in the header, the footer and the home page (L2).
+- Every other customer page shows English text under `/vi`, with links that stay in `/vi`.
+  On those pages `<html lang>` says Vietnamese while the text is English, until the page is
+  translated. Their `canonical` already points to the English address where the page sets one.
+- These leave `/vi` (the page still works, in English):
+  - sending the custom request form or the Personalize form: the "received" page opens at
+    its English address. Its one-time receipt is tied to that address, so this needs care
+    and is left to L3;
+  - a category whose address was changed in admin (the redirect to the new address);
+  - checkout's return addresses from the payment page (L4, with payments);
+  - the private order link `/r/...`, which has one address by design (its language will come
+    from the request in L3).
+- Server actions (cart, forms) work the same under `/vi`: the browser posts to the address it
+  is on and the proxy passes it to the same route. Their own redirects are the ones listed above.
+- The old Studio pages (`/create`, `/studio`, `/gallery`) are paused and were not touched.
+- The root layout's default title, description and `canonical: "/"` are unchanged. Pages that
+  set none of their own inherit them in both languages; that was so before this work.
+
+### Checked, and not checked
+
+Checked in the founder's dev server (built-in browser): `/`, `/vi`, `/vi/personal`, a design
+page under `/vi`, `/vi/how-it-works`, `/vi/cart`, a missing page under `/vi`, the globe on a
+desktop and a phone width, the phone menu, the remembered cookie, the suggestion line (by
+request header), `/vi` in front of admin and API (404), `/vi/r/...` and `/vi/artists`
+(redirect), a forged language header (ignored, also on a prefetch).
+
+Not checked: a production build and Vercel; the site with JavaScript turned off; a real
+browser set to Vietnamese; a screen reader; the error pages in Vietnamese (they need a real
+failure); the font download for Vietnamese letters on a first production load.
+
+### Hand tests for the founder
+
+1. Open the home page. Press the globe ("Tiếng Việt"). The address becomes `/vi` and the
+   header, home page and footer are Vietnamese. Read them against
+   `docs/LANGUAGE_VERSIONS_L1_TEXT.md` and note corrections.
+2. On `/vi`, open a collection, then a design. The address keeps `/vi`; the page text is
+   still English (expected until L2).
+3. On that design page press the globe ("English"). The same design opens in English.
+4. On a phone (or a narrow window) open the menu: the globe is at the bottom.
+5. Set your browser's first language to Vietnamese, open the site in a private window: one
+   line "Xem trang này bằng tiếng Việt" shows above the header. Open another page: it is gone.
+6. Open `/vi/adm/admin`: "not found". Sign in at the usual admin address: admin is English.
+7. On `/vi`, add a design to the cart: the cart opens at `/vi/cart`.

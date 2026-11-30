@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { ShoppingCart } from "lucide-react";
-import Link from "next/link";
+import Link from "@/i18n/Link";
 import { usePathname } from "next/navigation";
 import { getCartCountAction } from "@/app/actions/cart";
+import { fill } from "@/i18n/dictionaries";
+import { useDictionary } from "@/i18n/LocaleProvider";
 
 interface CartRefreshDetail {
   count?: number;
@@ -13,6 +15,7 @@ interface CartRefreshDetail {
 export function CartBadge({ className }: { className?: string }) {
   const [count, setCount] = useState(0);
   const pathname = usePathname();
+  const t = useDictionary().header;
 
   useEffect(() => {
     let active = true;
@@ -52,7 +55,7 @@ export function CartBadge({ className }: { className?: string }) {
   return (
     <Link
       href="/cart"
-      aria-label={`Cart (${count} items)`}
+      aria-label={fill(t.cartAria, { count })}
       className={`relative ${className ?? ""}`}
     >
       <ShoppingCart className="w-5 h-5 text-primary hover:text-secondary transition-colors" />

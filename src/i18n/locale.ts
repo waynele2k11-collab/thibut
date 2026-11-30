@@ -1,0 +1,155 @@
+/**
+ * The two languages of the shop and every rule about addresses. Pure: no React, no Next.
+ *
+ * English pages keep their address (/personal). Vietnamese pages are the same address with
+ * /vi in front (/vi/personal). src/proxy.ts shows the English route for a /vi address and
+ * marks the request with LOCALE_HEADER; pages read it through src/i18n/server.ts.
+ *
+ * Plan: docs/LANGUAGE_VERSIONS_PLAN.md.
+ */
+
+import { ADMIN_BASE_PATH } from "@/lib/admin-path";
+
+export const LOCALES = ["en", "vi"] as const;
+export type Locale = (typeof LOCALES)[number];
+export const DEFAULT_LOCALE: Locale = "en";
+
+/** Request header set by the proxy on every request it handles. Never trusted from a client. */
+export const LOCALE_HEADER = "x-thibut-locale";
+/** Request header set by the proxy when the one-time "view in Vietnamese" line should show. */
+export const SUGGEST_HEADER = "x-thibut-suggest-vi";
+/** The visitor's remembered choice. Holds "en" or "vi" and nothing else. */
+export const LOCALE_COOKIE = "thibut_locale";
+/** Set once the suggestion line has been shown, so it is offered one time only. */
+export const SUGGEST_SEEN_COOKIE = "thibut_locale_hint";
+export const LOCALE_COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
+
+/** The name of each language, written in that language. */
+export const LOCALE_NAMES: Record<Locale, string> = { en: "English", vi: "Tiếng Việt" };
+
+export function isLocale(value: unknown): value is Locale {
+  return value === "en" || value === "vi";
+}
+
+export function otherLocale(locale: Locale): Locale {
+  return locale === "vi" ? "en" : "vi";
+}
+
+/**
+ * Areas that exist once, never under /vi: admin, API routes, framework files, stored
+ * pictures and the private order link with its files.
+ */
+const ADMIN_ROOT = `/${ADMIN_BASE_PATH.split("/")[1]}`;
+const UNPREFIXED_AREAS = [ADMIN_ROOT, "/api", "/_next", "/catalog-image", "/r"] as const;
+
+function inArea(path: string, area: string): boolean {
+  return path === area || path.startsWith(`${area}/`);
+}
+
+/** True for a path that must never carry a language prefix. */
+export function isUnprefixedArea(path: string): boolean {
+  return UNPREFIXED_AREAS.some((area) => inArea(path, area));
+}
+
+/** Splits a pathname into its language and the English address. "/vi/personal" -> vi, "/personal". */
+export function stripLocale(pathname: string): { locale: Locale; path: string } {
+  if (pathname === "/vi") return { locale: "vi", path: "/" };
+  if (pathname.startsWith("/vi/")) return { locale: "vi", path: pathname.slice(3) || "/" };
+  return { locale: "en", path: pathname || "/" };
+}
+
+/**
+ * The address of an internal link in the given language. Anything that is not a plain
+ * internal path (another site, mailto:, #anchor, a relative path) is returned unchanged, and
+ * so is a path in an area that has no Vietnamese address.
+ */
+export function localePath(locale: Locale, href: string): string {
+  if (!href.startsWith("/") || href.startsWith("//")) return href;
+  const cut = href.search(/[?#]/);
+  const pathname = cut === -1 ? href : href.slice(0, cut);
+  const rest = cut === -1 ? "" : href.slice(cut);
+  const { path } = stripLocale(pathname);
+  if (locale === "en" || isUnprefixedArea(path)) return `${path}${rest}`;
+  return `${path === "/" ? "/vi" : `/vi${path}`}${rest}`;
+}
+
+/** Query keys that may carry a secret; they are never copied onto the other language's link. */
+const PRIVATE_QUERY_KEY = /token|session|secret|password|signature|apikey|(^|[_-])(key|code|sig|auth)([_-]|$)/i;
+const MAX_QUERY_LENGTH = 512;
+
+/** The part of a query string that is safe to carry to the same page in the other language. */
+export function safeQuery(search: string): string {
+  const raw = search.startsWith("?") ? search.slice(1) : search;
+  if (!raw || raw.length > MAX_QUERY_LENGTH) return "";
+  const kept = new URLSearchParams();
+  for (const [key, value] of new URLSearchParams(raw)) {
+    if (!PRIVATE_QUERY_KEY.test(key)) kept.append(key, value);
+  }
+  const text = kept.toString();
+  return text ? `?${text}` : "";
+}
+
+/** The same page in the other language, from the address the visitor is on. */
+export function switchHref(pathname: string, search = ""): { locale: Locale; href: string } {
+  const current = stripLocale(pathname);
+  const target = otherLocale(current.locale);
+  return { locale: target, href: `${localePath(target, current.path)}${safeQuery(search)}` };
+}
+
+/**
+ * True when the browser's Accept-Language header puts Vietnamese ahead of English (or names
+ * Vietnamese and not English). Malformed input is treated as "no preference".
+ */
+export function prefersVietnamese(acceptLanguage: string | null | undefined): boolean {
+  if (!acceptLanguage || acceptLanguage.length > 400) return false;
+  let vi = -1;
+  let en = -1;
+  for (const part of acceptLanguage.split(",")) {
+    const [tag = "", ...params] = part.trim().toLowerCase().split(";");
+    const base = tag.trim().split("-")[0];
+    let q = 1;
+    for (const param of params) {
+      const match = /^\s*q\s*=(.*)$/.exec(param);
+      // A weight that is not a number counts as "not wanted".
+      if (match) q = /^\s*[0-9]+(\.[0-9]+)?\s*$/.test(match[1] ?? "") ? Number(match[1]) : 0;
+    }
+    if (!Number.isFinite(q) || q <= 0) continue;
+    if (base === "vi") vi = Math.max(vi, q);
+    if (base === "en") en = Math.max(en, q);
+  }
+  return vi > 0 && vi > en;
+}
+
+export type ProxyDecision =
+  /** An English address, or an area without languages: pass on, marked English. */
+  | { kind: "pass"; locale: "en"; path: string }
+  /** A Vietnamese address: show the English route, marked Vietnamese. */
+  | { kind: "rewrite"; locale: "vi"; path: string }
+  /** /vi in front of the private order link: send to the one real address. */
+  | { kind: "redirect"; path: string }
+  /** /vi in front of admin, API, framework files or stored pictures: there is no such page. */
+  | { kind: "notFound" };
+
+/** What the proxy does with a request path. */
+export function decideProxy(pathname: string): ProxyDecision {
+  const { locale, path } = stripLocale(pathname);
+  if (locale === "en") return { kind: "pass", locale: "en", path };
+  if (inArea(path, "/r")) return { kind: "redirect", path };
+  // "/vi/vi/..." is not an address either.
+  if (isUnprefixedArea(path) || path === "/vi" || path.startsWith("/vi/")) return { kind: "notFound" };
+  return { kind: "rewrite", locale: "vi", path };
+}
+
+/** Whether the one-time suggestion line is offered on this request. */
+export function shouldSuggestVietnamese(input: {
+  locale: Locale;
+  path: string;
+  acceptLanguage: string | null | undefined;
+  choiceCookie: string | null | undefined;
+  seenCookie: string | null | undefined;
+}): boolean {
+  if (input.locale !== "en") return false;
+  if (isUnprefixedArea(input.path)) return false;
+  if (input.choiceCookie || input.seenCookie) return false;
+  return prefersVietnamese(input.acceptLanguage);
+}

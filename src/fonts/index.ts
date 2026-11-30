@@ -23,7 +23,8 @@ import {
 
 // ── DESIGN.md Core UI & Editorial Fonts (Self-Hosted via next/font/google) ──
 export const fontInter = Inter({
-  subsets: ["latin"],
+  // "vietnamese" carries the tone-marked letters of the Vietnamese pages (/vi).
+  subsets: ["latin", "vietnamese"],
   weight: ["400", "500", "600"],
   variable: "--font-inter",
   display: "swap",

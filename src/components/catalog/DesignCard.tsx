@@ -1,4 +1,6 @@
-import Link from "next/link";
+import Link from "@/i18n/Link";
+import { fill, getDictionary } from "@/i18n/dictionaries";
+import type { Locale } from "@/i18n/locale";
 import { fillsLandscapeBox, storedCatalogImage } from "@/lib/catalog/catalogImages";
 import type { CatalogDesignSummary } from "@/lib/catalog/keepsakeCatalog";
 import { CatalogPicture } from "./CatalogPicture";
@@ -7,10 +9,14 @@ import { ConceptRenderBadge } from "./ConceptRenderBadge";
 export function DesignCard({
   design,
   preload = false,
+  locale = "en",
 }: {
   design: CatalogDesignSummary;
   preload?: boolean;
+  /** Language of the card's own words. A page passes it once all of that page is translated. */
+  locale?: Locale;
 }) {
+  const t = getDictionary(locale).card;
   // A stored image (a Studio sample) is film-shaped: square, portrait or landscape. The card
   // stays one shape, and a picture that is not 3:2 is shown whole on the card's neutral ground
   // rather than cropped. The shop's own 3:2 pictures look as they always did.
@@ -29,7 +35,7 @@ export function DesignCard({
           sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 33vw"
           className={`${whole ? "object-contain" : "object-cover"} transition-transform duration-700 group-hover:scale-105 motion-reduce:transition-none motion-reduce:transform-none`}
         />
-        <ConceptRenderBadge imageKind={design.imageKind} />
+        <ConceptRenderBadge imageKind={design.imageKind} locale={locale} />
       </div>
       <div className="flex flex-col gap-1 p-4 md:p-5">
         {design.categoryName && (
@@ -41,7 +47,7 @@ export function DesignCard({
           {design.title}
         </h3>
         <p className="font-body-md text-body-md text-on-surface-variant">
-          {design.fromLabel ? `From ${design.fromLabel}` : "By quotation"}
+          {design.fromLabel ? fill(t.from, { price: design.fromLabel }) : t.byQuotation}
         </p>
       </div>
     </Link>
