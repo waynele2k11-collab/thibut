@@ -7,9 +7,11 @@ import { useState } from "react";
 import Image from "next/image";
 import { adminPath } from "@/lib/admin-path";
 import {
+  REPLACED_PHOTO_NOTE,
   requestFileUrl,
   toolFileName,
   toolFileProblem,
+  toolFileUsable,
   type ToolRequestContext,
   type ToolRequestFile,
 } from "@/lib/custom-orders/tool-context";
@@ -24,6 +26,7 @@ export const REQUEST_PANEL_BUTTON =
  * own "add image" code accepts. Signed out, deleted or not an image: throws one sentence.
  */
 export async function fetchRequestFile(context: ToolRequestContext, file: ToolRequestFile): Promise<File> {
+  if (!toolFileUsable(file)) throw new Error(REPLACED_PHOTO_NOTE);
   return fetchPrivateImage(requestFileUrl(context.requestId, file.id), (type) => toolFileName(context, file, type));
 }
 
@@ -73,11 +76,14 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 export function RequestContextPanel({
   context,
   fileActions,
+  wordingAction,
   children,
 }: {
   context: ToolRequestContext;
   /** The tool's own buttons for one stored picture ("Add to stage", "Use as the photo"). */
   fileActions: (file: ToolRequestFile) => React.ReactNode;
+  /** The tool's own control beside the wording (the Studio's "Use this wording"), with its note. */
+  wordingAction?: React.ReactNode;
   /** Tool-specific actions shown under the brief (attach proof, load the template). */
   children?: React.ReactNode;
 }) {
@@ -102,12 +108,18 @@ export function RequestContextPanel({
         width={144}
         height={112}
         unoptimized
-        className="w-36 h-28 object-contain rounded border border-outline-variant bg-surface-container"
+        className={`w-36 h-28 object-contain rounded border border-outline-variant bg-surface-container ${
+          toolFileUsable(file) ? "" : "opacity-40 grayscale"
+        }`}
       />
       <p className="font-body-md text-xs text-on-surface-variant">
         {caption}, {file.width} × {file.height} px
       </p>
-      {fileActions(file)}
+      {toolFileUsable(file) ? (
+        fileActions(file)
+      ) : (
+        <p className="font-body-md text-xs text-on-surface-variant">{REPLACED_PHOTO_NOTE}</p>
+      )}
     </li>
   );
 
@@ -120,7 +132,7 @@ export function RequestContextPanel({
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="font-headline-sm text-base text-on-background">
           Request {context.requestNumber}
-          {context.firstName ? ` · ${context.firstName}` : ""}
+          {context.customerName ? ` · ${context.customerName}` : ""}
         </h2>
         <a
           href={adminPath(`/custom-orders/${context.requestId}`)}
@@ -154,6 +166,7 @@ export function RequestContextPanel({
         <p lang={context.language === "vi" ? "vi" : undefined} className={`${VALUE} select-text`}>
           {context.verseText || "None"}
         </p>
+        {wordingAction}
       </div>
       {context.notes && (
         <div>
@@ -169,7 +182,7 @@ export function RequestContextPanel({
         <>
           {photos.length > 0 && (
             <ul className="flex flex-wrap gap-3" aria-label="Customer's photos">
-              {photos.map((file) => figure(file, file.replaced ? "Replaced photo (do not use)" : "Customer's photo"))}
+              {photos.map((file) => figure(file, file.replaced ? "Replaced photo" : "Customer's photo"))}
             </ul>
           )}
           {references.length > 0 && (

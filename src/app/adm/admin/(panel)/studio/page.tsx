@@ -1,6 +1,5 @@
 import { StudioWorkspace } from "@/components/studio/StudioWorkspace";
 import { loadSampleCatalog, sweepOrphanCatalogImages } from "@/lib/catalog/catalogImageStore";
-import { studioStartingPhrase } from "@/lib/custom-orders/tool-context";
 import { loadToolRequestContext } from "@/lib/custom-orders/tool-context.server";
 import { loadStudioSharedCatalog } from "@/lib/studio/loadStudioEntryContext";
 import { requireAdmin } from "@/utils/admin/auth";
@@ -24,17 +23,15 @@ export default async function AdminStudioPage({
     // Tidies up after a "Save as sample" that never finished. A small batch; never throws.
     sweepOrphanCatalogImages(),
   ]);
-  // A one-line verse that fits the phrase box starts there; anything else is copied by hand.
-  const startingPhrase = loaded.context ? studioStartingPhrase(loaded.context.verseText) : null;
-
   const studio = (
     <StudioWorkspace
       // A different request is a different piece of work: start the Studio afresh for it.
       key={loaded.context?.requestId ?? "no-request"}
       isAdmin={true}
       sampleCatalog={sampleCatalog}
+      // The request's wording is NOT passed as `initialText`: the Studio would send it to its
+      // text check on opening. It is shown in the request panel, with "Use this wording".
       requestContext={loaded.context}
-      {...(startingPhrase ? { initialText: startingPhrase } : {})}
       products={products}
       availableFonts={availableFonts}
     />

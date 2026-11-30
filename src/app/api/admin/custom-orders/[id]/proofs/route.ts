@@ -7,7 +7,7 @@ import {
   MAX_UPLOAD_FILE_BYTES,
   MAX_UPLOAD_FILE_LABEL,
 } from "@/lib/custom-orders/upload-rules";
-import { addProofImage } from "@/lib/custom-orders/workflow";
+import { addProofImage, proofRefusalStatus } from "@/lib/custom-orders/workflow";
 import { AdminAuthError, assertAdminApi } from "@/utils/admin/auth";
 
 export const runtime = "nodejs";
@@ -35,12 +35,19 @@ function wantsJson(request: Request): boolean {
   return (request.headers.get("accept") ?? "").split(",").some((part) => part.trim().startsWith("application/json"));
 }
 
-function back(request: Request, id: string, kind: "notice" | "error", message: string): NextResponse {
+function back(
+  request: Request,
+  id: string,
+  kind: "notice" | "error",
+  message: string,
+  /** JSON answers only: 400 bad input, 409 wrong status, 413 too large, 503 storage down. */
+  errorStatus: 400 | 404 | 409 | 413 | 503 = 400
+): NextResponse {
   if (wantsJson(request)) {
     // The same sentence the page would show, answered to the tool that sent the image.
     return NextResponse.json(
       { ok: kind === "notice", message },
-      { status: kind === "notice" ? 200 : 400, headers: { "Cache-Control": "no-store" } }
+      { status: kind === "notice" ? 200 : errorStatus, headers: { "Cache-Control": "no-store" } }
     );
   }
   const path = adminPath(`/custom-orders/${id}`);
@@ -69,7 +76,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
 
   const declared = Number.parseInt(request.headers.get("content-length") ?? "", 10);
   if (Number.isFinite(declared) && declared > MAX_UPLOAD_BODY_BYTES) {
-    return back(request, id, "error", `That image is larger than ${MAX_UPLOAD_FILE_LABEL}. Export a smaller one.`);
+    return back(request, id, "error", `That image is larger than ${MAX_UPLOAD_FILE_LABEL}. Export a smaller one.`, 413);
   }
   // The body is counted while it is read; reading stops at the cap whatever was declared.
   const read = await readFormDataCapped(request, MAX_UPLOAD_BODY_BYTES);
@@ -78,7 +85,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       request,
       id,
       "error",
-      read.reason === "too-large" ? `That image is larger than ${MAX_UPLOAD_FILE_LABEL}. Export a smaller one.` : "The upload could not be read. Try again."
+      read.reason === "too-large" ? `That image is larger than ${MAX_UPLOAD_FILE_LABEL}. Export a smaller one.` : "The upload could not be read. Try again.",
+      read.reason === "too-large" ? 413 : 400
     );
   }
   const form = read.form;
@@ -87,10 +95,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return back(request, id, "error", "Choose an image to attach.");
   }
   if (file.size > MAX_UPLOAD_FILE_BYTES) {
-    return back(request, id, "error", `That image is larger than ${MAX_UPLOAD_FILE_LABEL}. Export a smaller one.`);
+    return back(request, id, "error", `That image is larger than ${MAX_UPLOAD_FILE_LABEL}. Export a smaller one.`, 413);
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
   const result = await addProofImage(workflowDeps(), id, bytes, form.get("side"));
-  if (!result.ok) return back(request, id, "error", result.message);
+  if (!result.ok) return back(request, id, "error", result.message, proofRefusalStatus(result.message));
   return back(request, id, "notice", `Design image attached to version ${result.version}. It is not sent yet.`);
 }

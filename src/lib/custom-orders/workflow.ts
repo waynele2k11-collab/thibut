@@ -115,6 +115,20 @@ const refuse = (message: string): Refusal => ({ ok: false, message });
 
 const NOT_FOUND = "That request was not found.";
 const MOVED = "The request changed while you were working. Reload the page and try again.";
+const PROOF_NOT_IN_DESIGN = "A design can be attached only while the request is in design.";
+const PROOF_STORAGE_DOWN = "Private storage is not available right now.";
+
+/**
+ * The HTTP status that fits a refusal from addProofImage, for a caller that asked for JSON:
+ * 404 no such request, 409 the request is not (or no longer) in design, 503 private storage
+ * is down, 400 anything wrong with what was sent. The sentence itself is unchanged.
+ */
+export function proofRefusalStatus(message: string): 400 | 404 | 409 | 503 {
+  if (message === NOT_FOUND) return 404;
+  if (message === PROOF_NOT_IN_DESIGN || message === MOVED) return 409;
+  if (message === PROOF_STORAGE_DOWN) return 503;
+  return 400;
+}
 
 function newLink(deps: WorkflowDeps): RotatedLink {
   return (deps.newLink ?? rotateLinkToken)();
@@ -964,7 +978,7 @@ export async function addProofImage(
   const detail = await deps.store.getRequest(requestId);
   if (!detail) return refuse(NOT_FOUND);
   if (detail.status !== "IN_DESIGN") {
-    return refuse("A design can be attached only while the request is in design.");
+    return refuse(PROOF_NOT_IN_DESIGN);
   }
   if (side === "back" && detail.sides !== "double") {
     return refuse("This piece is single-sided: it has no back.");
@@ -974,7 +988,7 @@ export async function addProofImage(
   const stored = await deps.storeProof(bytes);
   if (!stored.ok) {
     return refuse(
-      stored.reason === "invalid" ? "That image could not be read." : "Private storage is not available right now."
+      stored.reason === "invalid" ? "That image could not be read." : PROOF_STORAGE_DOWN
     );
   }
   let proof: Awaited<ReturnType<CustomOrderWorkflowStore["addProof"]>> = null;

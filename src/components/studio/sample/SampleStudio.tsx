@@ -47,7 +47,13 @@ import {
 } from "@/lib/studio/sample/save-sample";
 import { adminPath } from "@/lib/admin-path";
 import { MAX_UPLOAD_FILE_BYTES } from "@/lib/custom-orders/upload-rules";
-import type { ToolRequestContext, ToolRequestFile } from "@/lib/custom-orders/tool-context";
+import {
+  USE_WORDING_NOTE,
+  studioStartingPhrase,
+  toolFileUsable,
+  type ToolRequestContext,
+  type ToolRequestFile,
+} from "@/lib/custom-orders/tool-context";
 import { RequestContextPanel, fetchRequestFile } from "@/components/admin/RequestContextPanel";
 import { DownloadForPrintButton } from "@/components/catalog/DownloadForPrintButton";
 import { uploadPrintOriginal } from "@/lib/catalog/printOriginalClient";
@@ -109,6 +115,8 @@ export interface SampleStudioProps {
   stageRef: React.RefObject<SampleStageRef | null>;
   /** The customer request the Studio was opened from (the Design button), if any. */
   requestContext?: ToolRequestContext | null;
+  /** Puts the request's wording in the Studio's phrase box. Only ever called from a button press. */
+  onUseWording?: (text: string) => void;
 }
 
 /** The request's piece as the stage's starting size; the standard first size otherwise. */
@@ -205,6 +213,7 @@ export function SampleStudio({
   onStartAnother,
   stageRef,
   requestContext = null,
+  onUseWording,
 }: SampleStudioProps) {
   const ids = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -243,6 +252,7 @@ export function SampleStudio({
   const [published, setPublished] = useState(false);
   const [saved, setSaved] = useState<SavedSample | null>(null);
 
+  const usableWording = useMemo(() => studioStartingPhrase(requestContext?.verseText), [requestContext?.verseText]);
   const stage = useMemo(() => stageSizeFor(piece), [piece]);
   const seal = useMemo(
     () => ({ on: lettering.sealOn, fontFamily: lettering.sealFontFamily }),
@@ -320,7 +330,7 @@ export function SampleStudio({
 
   const addRequestFile = (file: ToolRequestFile) =>
     run(async () => {
-      if (!requestContext) return;
+      if (!requestContext || !toolFileUsable(file)) return;
       const stageApi = stageRef.current;
       if (!stageApi) throw new Error("The stage is not ready yet.");
       const loaded = await fetchRequestFile(requestContext, file);
@@ -747,6 +757,28 @@ export function SampleStudio({
           <div className="max-h-[50vh] overflow-y-auto">
             <RequestContextPanel
               context={requestContext}
+              wordingAction={
+                requestContext.verseText ? (
+                  usableWording && onUseWording ? (
+                    <div className="mt-2 flex flex-col gap-1.5">
+                      <button
+                        type="button"
+                        className={`${BUTTON} self-start`}
+                        disabled={busy || lettering.text.trim() === usableWording}
+                        onClick={() => onUseWording(usableWording)}
+                      >
+                        Use this wording
+                      </button>
+                      <p className="font-body-md text-xs text-on-surface-variant">{USE_WORDING_NOTE}</p>
+                    </div>
+                  ) : (
+                    <p className="mt-2 font-body-md text-xs text-on-surface-variant">
+                      This wording is longer than one line or 200 characters, so it does not fit the Studio&apos;s
+                      phrase box. Copy the part to draw, or set the whole wording in Prepare Films.
+                    </p>
+                  )
+                ) : null
+              }
               fileActions={(file) => (
                 <button
                   type="button"
@@ -785,8 +817,10 @@ export function SampleStudio({
                 </button>
                 <p className="font-body-md text-xs text-on-surface-variant basis-full">
                   {requestContext.canAttachProof
-                    ? "Stores the stage as this request's design image, not sent. It replaces an unsent image of the same side. The customer sees nothing until you press Send design on the request."
-                    : `A design image can be attached only while the request is in design. When this page opened it was: ${requestContext.statusLabel}.`}
+                    ? !hasContent
+                      ? "The stage is empty: add the wording or an image first. The Studio's sample phrase is not shown when it opens from a request."
+                      : "Stores the stage as this request's design image, not sent. It replaces an unsent image of the same side. The customer sees nothing until you press Send design on the request."
+                    : `A design image can be attached only while the request is in design. When this page opened it was: ${requestContext.statusLabel}. If the status has changed since, reload this page.`}
                 </p>
               </div>
             </RequestContextPanel>

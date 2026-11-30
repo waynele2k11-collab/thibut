@@ -10,6 +10,7 @@ import { initialEditorState, reduceEditor } from "@/lib/keepsake-editor/reducer"
 import {
   LAYER_IDS,
   LAYER_LABELS,
+  MAX_NAME_CHARS,
   MAX_PROJECT_FILE_CHARS,
   PROJECT_FILE_ERROR,
   emptyScene,
@@ -21,6 +22,8 @@ import { MAX_PIECE_MM, MIN_PIECE_MM, resolveSheet, type SheetSpec } from "@/lib/
 import {
   matchTemplateLayers,
   templateFilesUrl,
+  templateProjectName,
+  toolFileUsable,
   type ToolRequestContext,
   type ToolRequestFile,
 } from "@/lib/custom-orders/tool-context";
@@ -134,6 +137,8 @@ export function KeepsakeEditor({
   const [acceptedKey, setAcceptedKey] = useState<string | null>(null);
   /** The last download's job code and the state of the project it belongs to. */
   const [lastJob, setLastJob] = useState<{ hash: string; code: string } | null>(null);
+  /** True while a Personalized template is loading: the editor below the request panel is locked. */
+  const [templateLoading, setTemplateLoading] = useState(false);
   const imagesRef = useRef(images);
   const closedRef = useRef(new WeakSet<ImageBitmap>());
 
@@ -251,7 +256,7 @@ export function KeepsakeEditor({
   const photoSlot = scene.blocks.find((block) => block.kind === "image" && block.isCustomerPhoto) ?? null;
 
   const addRequestFile = async (file: ToolRequestFile) => {
-    if (!request || busy) return;
+    if (!request || busy || !toolFileUsable(file)) return;
     setBusy(true);
     try {
       await addImage(await fetchRequestFile(request, file), file.kind === "photo");
@@ -263,7 +268,7 @@ export function KeepsakeEditor({
   };
 
   const placePhotoInSlot = async (file: ToolRequestFile) => {
-    if (!request || !photoSlot || busy) return;
+    if (!request || !photoSlot || busy || !toolFileUsable(file)) return;
     setBusy(true);
     try {
       await attachImage(photoSlot.id, await fetchRequestFile(request, file));
@@ -285,7 +290,10 @@ export function KeepsakeEditor({
     ) {
       return;
     }
+    // The editor is locked (inert) until the load ends, so nothing can be added, attached or
+    // opened meanwhile and then silently replaced.
     setBusy(true);
+    setTemplateLoading(true);
     setMessage(null);
     const read: LoadedImage[] = [];
     try {
@@ -305,13 +313,23 @@ export function KeepsakeEditor({
         read.push(image);
         next.set(item.blockId, image);
       }
-      const old = Array.from(images.values());
-      dispatch({ type: "load", scene: loaded });
+      // What is attached now, not what was attached at the click: anything added meanwhile is
+      // freed too.
+      const old = Array.from(imagesRef.current.values());
+      // The request number stays in the project name (it is printed on the border label).
+      dispatch({
+        type: "load",
+        scene: { ...loaded, name: templateProjectName(request.requestNumber, loaded.name, MAX_NAME_CHARS) },
+      });
       setImages(next);
       setSelectedId(plan.photoSlotIds[0] ?? null);
       setAcceptedKey(null);
       setLastJob(null);
-      for (const image of old) image.bitmap.close();
+      for (const image of old) {
+        if (closedRef.current.has(image.bitmap)) continue;
+        image.bitmap.close();
+        closedRef.current.add(image.bitmap);
+      }
       const sizeDiffers =
         request.pieceMm && (request.pieceMm.wMm !== loaded.pieceWmm || request.pieceMm.hMm !== loaded.pieceHmm);
       setMessage({
@@ -337,6 +355,7 @@ export function KeepsakeEditor({
       });
     } finally {
       setBusy(false);
+      setTemplateLoading(false);
     }
   };
 
@@ -516,7 +535,11 @@ export function KeepsakeEditor({
       <p className={`${HELP} lg:hidden`}>
         This editor is made for a laptop screen. On a narrow screen the panels stack under the preview.
       </p>
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_24rem]">
+      <div
+        className={`grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] ${templateLoading ? "opacity-60" : ""}`}
+        inert={templateLoading}
+        aria-busy={templateLoading}
+      >
         <div className="space-y-4">
           <section aria-labelledby="ke-preview-title" className={PANEL}>
             <h2 id="ke-preview-title" className="font-headline-sm text-headline-sm text-on-background">

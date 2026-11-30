@@ -41,8 +41,12 @@ export interface ToolRequestTemplate {
 export interface ToolRequestContext {
   requestId: string;
   requestNumber: string;
-  /** First name only: the tools never show the full name, email or phone. */
-  firstName: string | null;
+  /**
+   * The name as the customer gave it, as the admin's request page already shows it. Not cut
+   * to a "first name": a Vietnamese name starts with the family name. Email and phone are
+   * never passed.
+   */
+  customerName: string | null;
   tier: "Custom" | "Personalized";
   statusLabel: string;
   sizeText: string;
@@ -65,10 +69,12 @@ export function parseRequestParam(raw: unknown): string | null {
   return typeof raw === "string" && UUID.test(raw) ? raw.toLowerCase() : null;
 }
 
-/** "Nguyễn Thị Lan" gives "Nguyễn": the first word of what the customer typed, shortened. */
-export function firstNameOf(name: string | null | undefined): string | null {
-  const first = (name ?? "").trim().split(/\s+/)[0] ?? "";
-  return first === "" ? null : first.slice(0, 40);
+export const TOOL_NAME_MAX = 80;
+
+/** The customer's name as given, trimmed and bounded; null when none was given. */
+export function toolCustomerName(name: string | null | undefined): string | null {
+  const text = (name ?? "").trim().replace(/\s+/g, " ");
+  return text === "" ? null : text.slice(0, TOOL_NAME_MAX);
 }
 
 export function toolPieceMm(
@@ -82,8 +88,11 @@ export function toolPieceMm(
 }
 
 /**
- * The verse as the Studio's phrase box can take it, or null to leave the box alone: the box
- * holds one line of at most 200 characters, and a verse is never cut or re-flowed to fit.
+ * The verse as the Studio's phrase box can take it, or null when it cannot: the box holds one
+ * line of at most 200 characters, and a verse is never cut or re-flowed to fit. The Studio
+ * never puts it there by itself (RS-M1): typing a phrase into the Studio runs its text check,
+ * which stores the phrase outside the custom-order tables, so the admin presses
+ * "Use this wording" himself.
  */
 export function studioStartingPhrase(verse: string | null | undefined): string | null {
   const text = (verse ?? "").trim();
@@ -119,7 +128,7 @@ export function buildToolRequestContext(
   return {
     requestId: detail.id,
     requestNumber: detail.requestNumber,
-    firstName: firstNameOf(detail.customerName),
+    customerName: toolCustomerName(detail.customerName),
     tier: detail.tier === "PERSONALIZED" ? "Personalized" : "Custom",
     statusLabel: ADMIN_STATUS_LABEL[detail.status],
     sizeText:
@@ -186,4 +195,26 @@ export function matchTemplateLayers(
     else missing.push(name || "an unnamed image");
   }
   return { attach, missing, photoSlotIds };
+}
+
+/** The sentence beside "Use this wording": what pressing it does with the customer's text. */
+export const USE_WORDING_NOTE =
+  "Pressing this puts the wording in the Studio's phrase box. The Studio's text check then stores the phrase outside this request, where the request's deletion rules do not reach it. Do not press it for wording the customer would want kept private; draw that in Prepare Films instead.";
+
+/** A photo the customer replaced is shown, greyed, and can never be added to a tool. */
+export const REPLACED_PHOTO_NOTE = "The customer replaced this photo. It cannot be added.";
+
+/** A file a tool may load: live, and not a photo the customer has replaced. */
+export function toolFileUsable(file: Pick<ToolRequestFile, "replaced">): boolean {
+  return !file.replaced;
+}
+
+/**
+ * The project name after a Personalized template is loaded: the request number stays first
+ * (it is printed on the border label), followed by the template's own name.
+ */
+export function templateProjectName(requestNumber: string, templateName: string, max: number): string {
+  const own = templateName.trim();
+  const joined = own === "" || own === requestNumber ? requestNumber : `${requestNumber} · ${own}`;
+  return joined.slice(0, Math.max(requestNumber.length, max));
 }

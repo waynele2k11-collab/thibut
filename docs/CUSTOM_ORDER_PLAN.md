@@ -1175,10 +1175,10 @@ section is the CO-16 of the task table: the Design and Prepare Films buttons.)
 | --- | --- | --- |
 | Buttons | **Design** and **Prepare Films** on a custom order open the Admin Studio and the keepsake editor with `?request=<id>`. The "later phase" note is replaced | `custom-orders/[id]/page.tsx` |
 | Reading the request | The id must be one well-formed id. No id: the tool opens as before. A malformed or unknown id, or a database that cannot answer: the tool opens without a request and shows one sentence. Never an error page | `src/lib/custom-orders/tool-context.server.ts` (after `requireAdmin()` on both pages) |
-| What a tool is told | Request number, first name only, tier, status, size with real dimensions, sides, names, date, language, wording, the customer's notes, the stored files (id, kind, pixel size, replaced or not), and for Personalized the template (title, whether its project is usable, its layer file names). Not passed: email, phone, full name, link, prices, private notes, storage keys | `src/lib/custom-orders/tool-context.ts` |
+| What a tool is told | Request number, the customer's name as given (as the request page shows it), tier, status, size with real dimensions, sides, names, date, language, wording, the customer's notes, the stored files (id, kind, pixel size, replaced or not), and for Personalized the template (title, whether its project is usable, its layer file names). Not passed: email, phone, link, prices, private notes, storage keys | `src/lib/custom-orders/tool-context.ts` |
 | Request panel | The same panel in both tools: the brief, "Copy the wording", thumbnails of photos and references, "Back to the request". Replaced photos are marked "do not use"; references are marked inspiration only | `src/components/admin/RequestContextPanel.tsx` |
 | Studio: size | The sample stage opens in the request's piece size (a catalog size with real dimensions, or the custom size). The size panel still changes it | `SampleStudio.tsx` |
-| Studio: wording | A wording of one line and at most 200 characters starts in the phrase box. A longer or multi-line wording is not cut: it is copied from the panel | `studio/page.tsx`, `studioStartingPhrase` |
+| Studio: wording | The phrase box starts **empty** (no sample phrase, and the customer's wording is never typed in for the admin). A wording of one line and at most 200 characters has a "Use this wording" button with a sentence saying what pressing it does; a longer or multi-line wording is copied by hand. See "Where the wording goes" below | `StudioWorkspace.tsx`, `SampleStudio.tsx`, `studioStartingPhrase` |
 | Studio: pictures | "Add to stage" on a photo or reference loads it through the admin-only file route (`/api/admin/custom-orders/<id>/files/<fileId>`, no caching) and adds it like a file from the computer. The 3-image limit applies | `SampleStudio.tsx` |
 | Studio: proof | "Attach proof to this request" sends the stage (2000 px, PNG, or JPEG if the PNG is over the 4 MB upload limit) to the existing proof route, front or back. It goes through `addProofImage`: only while the request is In design, stored unsent, replacing an unsent image of the same side. No status changes and no email: **Send design** is still pressed on the request | `SampleStudio.tsx`, `api/admin/custom-orders/[id]/proofs/route.ts` (answers JSON when asked for it; the form post is unchanged) |
 | Editor: size and name | Prepare Films opens in the request's piece size, with the request number as the project name (never a customer name: it is printed on the border label) | `KeepsakeEditor.tsx` |
@@ -1197,7 +1197,7 @@ requests instead of two (the third is the proof attach).
   after loading; set the size and scale the blocks.
 - A template layer whose file name does not match a block in the project: the message names
   it; attach it by hand.
-- A wording longer than one line or 200 characters is pasted into the Studio by hand.
+- The wording goes into the Studio only when "Use this wording" is pressed (or it is pasted by hand); a wording longer than one line or 200 characters is always pasted by hand.
 - The Studio panel shows the status as it was when the page opened. If the request left
   In design since, the attach is refused with the workflow's own sentence; reload to see it.
 - Sending the design, moving the order status and every email: on the request page, as before.
@@ -1205,7 +1205,8 @@ requests instead of two (the third is the proof attach).
 ### Hand tests for the founder
 
 1. Open a Custom request that is In design. Press **Design**. The Studio shows "Request TB-…"
-   with the brief; the piece size button shows the request's size.
+   with the brief; the piece size button shows the request's size; the stage has no text and
+   "Attach proof" is disabled. Press "Use this wording": the wording appears on the stage.
 2. Press "Add to stage" on the customer's photo. It appears under the brush text.
 3. Press "Attach proof to this request". Go back to the request: the image is under "Ready to
    send", the status is unchanged, and no email was sent. Attach again: it replaces the first.
@@ -1218,3 +1219,45 @@ requests instead of two (the third is the proof attach).
 7. Change the address to `?request=abc`, then to a well-formed id that does not exist: the
    tool opens with the "could not be found" sentence, not an error page.
 8. Signed out, open `/api/admin/custom-orders/<id>/files/<fileId>`: Not found.
+
+### Where the wording goes (RS-M1)
+
+The shared Studio does two things with whatever is in its phrase box, without being asked:
+it makes a `PersonalizationSession` row holding the text (`ensureStudioSessionAction`), and it
+posts the text to `/api/personalization/analyze`, which writes it to that session and to the
+phrase knowledge table (`CulturalKnowledgeService.storeGenerated`, table `PhraseKnowledge`).
+Neither is covered by the custom-order retention rules or limited to admins.
+
+That table **is read back for other visitors**: `CulturalKnowledgeService.lookup` matches on
+the normalized text, input type and target language only. It has no user or session column in
+the match, so anyone who types the same text later is answered from the stored row. They get
+back the text they typed and the stored interpretation, so nothing is revealed to someone who
+does not already know the wording; but the row, including `displayInput`, stays in a shared
+table with no link to the request and no deletion when the request's files are deleted.
+
+So, opened from a request, the Studio now starts with an empty phrase box and a session with
+no text; an empty box runs no text check. The wording enters the box only when the founder
+presses "Use this wording" (the sentence beside it says the phrase is then stored outside the
+request) or pastes it. That system itself is unchanged. Skipping the session and analyze calls
+for a request-opened Studio was not done: those calls live in hooks shared with the public
+Studio, the drawn text comes from the analysis result for every treatment other than "keep
+original", and nothing here could be tried in a browser to show the Studio still works
+without them.
+
+### Fixes after review (`docs/REQUEST_TO_STUDIO_REVIEW.md`)
+
+Where this table and the sections above disagree, this table is the current state.
+
+| Finding | What changed |
+| --- | --- |
+| RS-M1 | The wording is no longer passed as `initialText`. Phrase box empty on opening; "Use this wording" button with a plain sentence; see above |
+| RS-M2 | The "public Studio gets no request" test reads `src/app/create/page.tsx` and `src/app/create/[sessionId]/page.tsx`, checks that they render the Studio with `isAdmin={false}`, and fails if either names a request |
+| RS-M3 | The editor test is reworded to what is true (the editor's own files make no request) and pins the exact helpers it imports from the request panel. A new test holds the panel's helpers to two `fetch` calls with no method and no body, and the editor's addresses to `/api/admin/custom-orders/<id>/files/<fileId>` and `/api/admin/design-templates/<designId>/{project,files/<assetId>}` |
+| RS-L1 | A photo the customer replaced is shown greyed with "The customer replaced this photo. It cannot be added." No button; the handlers and the fetch helper refuse it too |
+| RS-L2 | After "Load the template" the project name is "<request number> · <template name>" |
+| RS-L3 | While a template loads the editor below the request panel is `inert`; at the end, whatever is attached then (not at the click) is freed |
+| RS-L4 | Opened from a request the stage has no sample phrase; "Attach proof" stays disabled until there is wording or an image, and says so |
+| RS-L5 | JSON answers from the proof route: 400 bad input, 404 no such request, 409 not (or no longer) in design, 413 too large, 503 private storage down. The form post still redirects with the same sentences |
+| RS-L6 | Not changed, known: each 144 px thumbnail loads the full stored picture, uncached, and "Add" downloads it again. A thumbnail size on the admin file route would need the image library on that route |
+| RS-L7 | The panel shows the name as the customer gave it, as the admin's request page already does (`Customer` field). It is not cut to a first word, which for a Vietnamese name is the family name |
+| RS-L8 | The disabled-attach hint ends "If the status has changed since, reload this page." |

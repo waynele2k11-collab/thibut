@@ -228,7 +228,8 @@ function StudioWorkspaceContainer({
     let cancelled = false;
     ensureStudioSessionAction({
       ...(initialSessionId ? { sessionId: initialSessionId } : {}),
-      inputText: resolvedStartingText.slice(0, 200),
+      // No phrase (opened from a customer request): the session is made without one.
+      ...(resolvedStartingText.trim() ? { inputText: resolvedStartingText.slice(0, 200) } : {}),
       culturalStyle: initialTradition,
     })
       .then((res) => {
@@ -604,6 +605,7 @@ function StudioWorkspaceContainer({
               }}
               catalog={sampleCatalog}
               requestContext={isAdmin ? requestContext : null}
+              onUseWording={(inputText) => setState({ inputText, selectedInterpretationId: null })}
               stageRef={sampleStageRef}
               onStartAnother={() => setState({ inputText: "", selectedInterpretationId: null })}
             />
@@ -805,11 +807,17 @@ export function StudioWorkspace({
   const resolvedTradition: ScriptCategory =
     initialTradition ?? galleryRemix?.tradition ?? "VIETNAMESE_THU_PHAP";
 
-  const resolvedStartingText =
-    initialCalLayer?.text ||
-    initialText?.trim() ||
-    galleryRemix?.sourceText ||
-    "Có Chí Thì Nên";
+  // Opened from a customer request (Admin Studio only): the phrase box starts empty. The
+  // sample phrase must not pass for the customer's wording, and the customer's wording is
+  // never typed in for the admin: a phrase in the box is sent to the text check, which stores
+  // it outside the custom-order tables. The admin presses "Use this wording" himself.
+  const openedFromRequest = isAdmin && requestContext !== null;
+  const resolvedStartingText = openedFromRequest
+    ? ""
+    : initialCalLayer?.text ||
+      initialText?.trim() ||
+      galleryRemix?.sourceText ||
+      "Có Chí Thì Nên";
 
   const resolvedInitialFont =
     initialCalLayer?.fontFamily ||

@@ -837,7 +837,12 @@ test("the page is admin-only and loads the editor in the browser only", () => {
   assert.match(config, /"\/adm\/admin\/keepsake-editor\/fonts\/\*": \["\.\/assets\/fonts\/\*\*\/\*"\]/);
 });
 
-test("nothing in the editor sends data anywhere: no fetch, upload, storage or server action", () => {
+// What this rule says since CO-16 (docs/REQUEST_TO_STUDIO_REVIEW.md, RS-M3): the editor's OWN
+// files make no request and send nothing. When it is opened from a customer request it reads
+// that request's pictures and a template's project through one named helper file,
+// src/components/admin/RequestContextPanel.tsx; tests/request-to-studio.test.ts holds that
+// file to reads (GET) of the listed admin routes and to no upload of any kind.
+test("the editor's own files send nothing and make no request: no fetch, upload, storage or server action", () => {
   assert.ok(EDITOR_FILES.length >= 15, String(EDITOR_FILES.length));
   const banned: [RegExp, string][] = [
     [/\bfetch\s*\(/, "fetch("],
@@ -862,6 +867,16 @@ test("nothing in the editor sends data anywhere: no fetch, upload, storage or se
   const urlUsers = EDITOR_FILES.filter((file) => /url\(|https?:\/\//.test(code(file)));
   assert.deepEqual(urlUsers, ["src/components/keepsake-editor/use-fonts.ts"]);
   assert.match(code("src/components/keepsake-editor/use-fonts.ts"), /FONT_ROUTE = adminPath\("\/keepsake-editor\/fonts"\)/);
+  // The only helpers the editor imports from outside its folders that can reach the network
+  // are the three read helpers of the request panel.
+  const editor = code("src/components/keepsake-editor/KeepsakeEditor.tsx");
+  const panelImport = editor.match(/import \{([^}]*)\} from "@\/components\/admin\/RequestContextPanel";/);
+  assert.ok(panelImport, "the editor imports the request panel");
+  assert.deepEqual(
+    panelImport![1]!.split(",").map((name) => name.trim()).filter(Boolean).sort(),
+    ["REQUEST_PANEL_BUTTON", "RequestContextPanel", "fetchPrivateImage", "fetchRequestFile", "fetchTemplateProjectText"]
+  );
+  assert.equal(/POST|PUT|PATCH|DELETE|method:/.test(editor), false, "the editor names no writing request");
   // Images are read from the file input into memory.
   assert.match(code("src/components/keepsake-editor/KeepsakeEditor.tsx"), /createImageBitmap\(file, \{ imageOrientation: "from-image" \}\)/);
 });
