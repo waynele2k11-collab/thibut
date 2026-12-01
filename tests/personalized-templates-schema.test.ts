@@ -366,7 +366,7 @@ test("the Personalized form, its action and the private link do their checking o
   assert.match(action, /honeypotTripped\(formData\)/);
   assert.match(action, /if \(!clientHash && process\.env\.NODE_ENV === "production"\) return refuse\(text\.FORM_REFUSED_FOR_NOW\)/);
   // (Batch B: the language of the form travels with the address hash; nothing else was added.)
-  assert.match(action, /submitPersonalizedRequest\(submitPersonalizedDeps\(\), raw, \{ clientHash, locale, siteLocale \}\)/);
+  assert.match(action, /submitPersonalizedRequest\(submitPersonalizedDeps\(\), raw, \{ clientHash, locale, siteLocale, consent \}\)/);
   // The number and the link travel in a sealed cookie, never in an address; nothing typed is logged
   assert.match(action, /sealReceipt\(/);
   assert.match(action, /httpOnly: true/);
@@ -493,9 +493,17 @@ test("every new customer sentence lives in customer-text.ts", () => {
   const text = customerText as Record<string, unknown>;
   for (const [file, names] of Object.entries(sources)) {
     const code = read(file);
-    // Batch B: pages take the sentences through customer-words.ts, which hands back
-    // customer-text.ts for English and its Vietnamese twin under the same names.
-    assert.match(code, /from "@\/lib\/custom-orders\/customer-(text|words)"/, file);
+    // Batch B: the customer's pages take the sentences through customer-words.ts, which
+    // hands back customer-text.ts for English and its Vietnamese twin under the same names.
+    // The cart action is as it was. One exact module per file, as before Batch B.
+    assert.match(
+      code,
+      file === "src/app/actions/cart.ts"
+        ? /from "@\/lib\/custom-orders\/customer-text"/
+        : /from "@\/lib\/custom-orders\/customer-words"/,
+      file
+    );
+    if (file !== "src/app/actions/cart.ts") assert.equal(/custom-orders\/customer-text"/.test(code), false, file);
     for (const name of names) {
       assert.ok(name in text, `${name} must be exported from customer-text.ts`);
       assert.ok(new RegExp(`\\b${name}\\b`).test(code), `${file} must use ${name}`);

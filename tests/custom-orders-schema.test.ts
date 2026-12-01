@@ -252,9 +252,11 @@ test("the form action decides everything on the server and logs nothing the cust
   // The receipt cookie cannot be read by scripts and goes only to the confirmation page
   assert.match(code, /httpOnly: true/);
   assert.match(code, /sameSite: "lax"/);
-  // Batch B: one cookie for each address of the confirmation page (English and /vi), each
-  // with that exact path and nothing wider (tests/language-versions-b.test.ts checks the paths).
-  assert.match(code, /for \(const path of receiptCookiePaths\(RECEIVED_PATH\)\) \{\s*cookieStore\.set\(RECEIPT_COOKIE, sealed, \{[^}]*\bpath,/);
+  // Batch B: one cookie, whose path is exactly the confirmation page of the address the
+  // form was sent from (English or /vi) and nothing wider.
+  assert.match(code, /const received = receivedAddress\(RECEIVED_PATH, siteLocale\);/);
+  assert.match(code, /cookieStore\.set\(RECEIPT_COOKIE, sealed, \{[^}]*\bpath: received,/);
+  assert.equal(code.split("cookieStore.set(").length, 2, "one cookie");
   assert.equal(/path: "\/"/.test(code), false, "never the whole site");
   // Money, status and tier are never read from the form
   assert.equal(/formData\.get\("(status|tier|price|total|totalMinor|deposit|depositPercent)"\)/.test(code), false);

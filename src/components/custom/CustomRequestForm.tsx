@@ -8,6 +8,8 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
   INITIAL_CUSTOM_REQUEST_FORM_STATE,
+  CONSENT_VERSION_FIELD,
+  SHOWN_LOCALE_FIELD,
   UPLOAD_ENDPOINT,
   type CustomRequestFormState,
   type EchoedField,
@@ -76,6 +78,7 @@ export default function CustomRequestForm({
   depositSentences,
   noPaymentNote,
   termsEnding,
+  shownWording,
 }: {
   /** The server action, passed in by the page. */
   action: FormAction;
@@ -95,6 +98,11 @@ export default function CustomRequestForm({
   depositSentences: string[];
   noPaymentNote: string;
   termsEnding: string;
+  /**
+   * The wording this form shows: its language and its version, as the server drew it. Sent
+   * back in two hidden fields so the request records what the customer actually ticked.
+   */
+  shownWording: { locale: string; version: string };
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_CUSTOM_REQUEST_FORM_STATE);
   // The form's own words, in the page's language while the "request" section is released.
@@ -179,6 +187,8 @@ export default function CustomRequestForm({
         <input id={id("hp")} name={HONEYPOT_FIELD} type="text" tabIndex={-1} autoComplete="off" />
       </div>
       <input type="hidden" name="uploadSession" value={uploadSession} />
+      <input type="hidden" name={SHOWN_LOCALE_FIELD} value={shownWording.locale} />
+      <input type="hidden" name={CONSENT_VERSION_FIELD} value={shownWording.version} />
       <input type="hidden" name="occasionsStamp" value={occasionsStamp} />
 
       <Card className="p-6 md:p-8 space-y-6">
@@ -703,6 +713,10 @@ export default function CustomRequestForm({
             })}
           </span>
         </label>
+        {/* The Terms page is in English only: a form in another language says so here. */}
+        {shownWording.locale !== "en" ? (
+          <p className="font-body-md text-body-md text-on-surface-variant">{t.termsLanguageNote}</p>
+        ) : null}
         <FieldError id={id("consent-terms-error")} message={errors.consentTerms} />
 
         <Button type="submit" size="lg" className="w-full" disabled={pending || uploading}>

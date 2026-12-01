@@ -11,6 +11,7 @@ import {
   type PersonalizeEchoedField,
   type PersonalizeFormState,
 } from "@/lib/custom-orders/personalize-form";
+import { CONSENT_VERSION_FIELD, SHOWN_LOCALE_FIELD } from "@/lib/custom-orders/form-state";
 import { HONEYPOT_FIELD, NAME_MAX, NOTES_MAX } from "@/lib/custom-orders/request-form";
 import { fill } from "@/i18n/dictionaries";
 import { useSectionDictionary } from "@/i18n/LocaleProvider";
@@ -62,6 +63,7 @@ export default function PersonalizeForm({
   uploadSession,
   customHref,
   text,
+  shownWording,
 }: {
   /** The server action, passed in by the page (already bound to the design). */
   action: FormAction;
@@ -71,6 +73,11 @@ export default function PersonalizeForm({
   uploadSession: string;
   customHref: string;
   text: PersonalizeFormText;
+  /**
+   * The wording this form shows: its language and its version, as the server drew it. Sent
+   * back in two hidden fields so the request records what the customer actually ticked.
+   */
+  shownWording: { locale: string; version: string };
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_PERSONALIZE_FORM_STATE);
   // The form's own words, in the page's language while the "request" section is released.
@@ -99,6 +106,8 @@ export default function PersonalizeForm({
         <input id={id("hp")} name={HONEYPOT_FIELD} type="text" tabIndex={-1} autoComplete="off" />
       </div>
       <input type="hidden" name="uploadSession" value={uploadSession} />
+      <input type="hidden" name={SHOWN_LOCALE_FIELD} value={shownWording.locale} />
+      <input type="hidden" name={CONSENT_VERSION_FIELD} value={shownWording.version} />
 
       <Card className="p-6 md:p-8 space-y-6">
         <h2 className="font-headline-sm text-headline-sm text-primary">{t.sizeHeading}</h2>
@@ -254,6 +263,10 @@ export default function PersonalizeForm({
             })}
           </span>
         </label>
+        {/* The Terms page is in English only: a form in another language says so here. */}
+        {shownWording.locale !== "en" ? (
+          <p className="font-body-md text-body-md text-on-surface-variant">{shared.termsLanguageNote}</p>
+        ) : null}
         <FieldError id={id("consent-terms-error")} message={errors.consentTerms} />
 
         <Button type="submit" size="lg" className="w-full" disabled={pending || uploading}>

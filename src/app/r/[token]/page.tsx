@@ -11,9 +11,10 @@ import { isReleased } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 import { localizedSizeLabel, sidesLabel } from "@/lib/catalog/sizeNames";
 import { customerText } from "@/lib/custom-orders/customer-words";
-import { langParam, privatePageRedirect } from "@/lib/custom-orders/request-locale";
+import { privatePageLanguage } from "@/lib/custom-orders/request-locale";
 import { loadRequestSiteLocale } from "@/lib/custom-orders/request-locale-store";
-import { issueSwapUploadSession, paymentsConfigured, workflowDeps } from "@/lib/custom-orders/runtime";
+import { issueSwapUploadSession, paymentsConfigured, viewPassKey, workflowDeps } from "@/lib/custom-orders/runtime";
+import { countPrivatePageView, issueViewPass } from "@/lib/custom-orders/view-pass";
 import { PERSONALIZED_MAX_PHOTOS } from "@/lib/custom-orders/template-rules";
 import { depositsActive } from "@/lib/custom-orders/settings";
 import { formatSizeMm } from "@/lib/custom-orders/size";
@@ -71,22 +72,42 @@ export default async function CustomerRequestPage({
   searchParams,
 }: {
   params: Promise<{ token: string }>;
-  searchParams: Promise<{ done?: string | string[]; problem?: string | string[]; lang?: string | string[] }>;
+  searchParams: Promise<{
+    done?: string | string[];
+    problem?: string | string[];
+    lang?: string | string[];
+    v?: string | string[];
+  }>;
 }) {
   const { token } = await params;
-  const { done, problem, lang } = await searchParams;
+  const { done, problem, lang, v: pass } = await searchParams;
 
-  try {
-    await enforceDistributedRateLimit({
-      bucket: "custom-request-link-view-ip",
-      key: getClientIpFromHeaders(await headers()),
-      limit: 120,
-      windowMs: 60 * 60_000,
-    });
-  } catch (error: unknown) {
-    if (error instanceof RateLimitError) notFound();
-    throw error;
-  }
+  // Counted before the database is asked, so a wrong guess always costs. The one request
+  // that is not counted against the connection is the second half of this page's own
+  // language redirect, once (src/lib/custom-orders/view-pass.ts, review B-L4).
+  const connection = getClientIpFromHeaders(await headers());
+  const passKey = viewPassKey();
+  const viewAt = new Date().getTime();
+  const allowed = await countPrivatePageView(
+    {
+      token,
+      connection,
+      pass,
+      key: passKey,
+      now: viewAt,
+      viewLimit: { bucket: "custom-request-link-view-ip", key: connection, limit: 120, windowMs: 60 * 60_000 },
+    },
+    async (limit) => {
+      try {
+        await enforceDistributedRateLimit(limit);
+        return true;
+      } catch (error: unknown) {
+        if (error instanceof RateLimitError) return false;
+        throw error;
+      }
+    }
+  );
+  if (!allowed) notFound();
 
   const deps = workflowDeps();
   const detail = await resolveCustomerRequest(deps, token);
@@ -94,21 +115,28 @@ export default async function CustomerRequestPage({
 
   // `drawn` is the language this document is drawn in (the proxy's mark, from `?lang=`);
   // `locale` is the same once the section is released, and English while it is held back.
-  const { requestLocale: drawn, locale, t: dictionary } = await getSectionDictionary("request");
+  const { requestLocale: drawn, t: dictionary } = await getSectionDictionary("request");
   const released = isReleased("request");
-  const asked = langParam(lang);
-  const move = privatePageRedirect({
-    stored: released ? await loadRequestSiteLocale(detail.id) : "en",
-    asked,
-    drawn,
+  const { locale, move, keptLang } = await privatePageLanguage({
     released,
+    drawn,
+    lang,
+    loadStored: () => loadRequestSiteLocale(detail.id),
   });
   // Only ever to this same address with `lang` added, and only when it had none: no loop.
-  if (move) redirect(privatePageAddress(token, { lang: move, done, problem }));
+  // The pass lets the request that follows count as the same view, once.
+  if (move) {
+    redirect(
+      privatePageAddress(token, {
+        lang: move,
+        done,
+        problem,
+        pass: passKey ? issueViewPass(token, connection, passKey, viewAt) : null,
+      })
+    );
+  }
   const t = dictionary.privatePage;
   const text = customerText(locale);
-  // Kept through the forms below, so an answer comes back in the language being read.
-  const keptLang = released && asked ? asked : "";
   const other = otherLocale(locale);
 
   // Held for review: one neutral sentence. Nothing about the request is shown and nothing

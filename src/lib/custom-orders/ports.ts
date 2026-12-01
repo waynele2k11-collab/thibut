@@ -123,7 +123,7 @@ export interface CustomRequestStore {
    */
   createRequest(record: NewRequestRecord): Promise<CreateRequestResult>;
   /**
-   * Remembers the language of the address a request was sent from (migration 0012). Its own
+   * Remembers a request's language: the wording its customer ticked (migration 0012). Its own
    * write, after the request is saved, and it must never throw: where the table does not
    * exist yet the request simply has no remembered language, which reads as English.
    * Optional so a store written before it still satisfies this interface.
@@ -232,8 +232,8 @@ export interface RequestReceivedNotice {
   /** Chooses the wording of the customer's email. Absent means a custom request. */
   tier?: RequestTier;
   /**
-   * The language of the address the form was sent from. The email follows it once the
-   * "request" section is released (src/i18n/release.ts). Absent: English.
+   * The request's language: the wording the customer ticked on the form. The email follows
+   * it once the "request" section is released (src/i18n/release.ts). Absent: English.
    */
   siteLocale?: "en" | "vi";
 }

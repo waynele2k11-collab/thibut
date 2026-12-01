@@ -6,6 +6,7 @@ import { PERSONALIZED_DONE_TEXT, PERSONALIZED_PROBLEM_TEXT } from "@/lib/custom-
 import type { CustomerText } from "@/lib/custom-orders/customer-words";
 import { langParam, type SiteLocale } from "@/lib/custom-orders/request-locale";
 import { customerLinkPath } from "@/lib/custom-orders/token";
+import { VIEW_PASS_PARAM } from "@/lib/custom-orders/view-pass";
 
 export {
   CUSTOMER_DONE_TEXT,
@@ -50,15 +51,17 @@ export function resultText(
 }
 
 const CODE = /^[a-z][a-z-]{0,30}$/;
+const PASS = /^[A-Za-z0-9_-]{32}$/;
 
 /**
  * The private page's one address with what may follow it: the language to read it in, and
  * the short code of what just happened. Only a language and a well-formed code are ever
- * written; nothing a customer typed.
+ * written; nothing a customer typed. `pass` is only ever the language redirect's own mark
+ * (src/lib/custom-orders/view-pass.ts), made by the server.
  */
 export function privatePageAddress(
   token: string,
-  extra: { lang?: unknown; done?: string | string[]; problem?: string | string[] } = {}
+  extra: { lang?: unknown; done?: string | string[]; problem?: string | string[]; pass?: string | null } = {}
 ): string {
   const query = new URLSearchParams();
   const lang: SiteLocale | null = langParam(extra.lang);
@@ -67,6 +70,7 @@ export function privatePageAddress(
   if (problem && CODE.test(problem)) query.set("problem", problem);
   else if (done && CODE.test(done)) query.set("done", done);
   if (lang) query.set("lang", lang);
+  if (lang && typeof extra.pass === "string" && PASS.test(extra.pass)) query.set(VIEW_PASS_PARAM, extra.pass);
   const text = query.toString();
   return text ? `${customerLinkPath(token)}?${text}` : customerLinkPath(token);
 }

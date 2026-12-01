@@ -39,13 +39,16 @@ const HOUR_MS = 60 * 60_000;
  * checked first (no database), then the limiter runs, and only then is the database asked:
  * a script guessing tokens is slowed before it costs a query.
  */
-async function validToken(formData: FormData): Promise<string> {
+async function validToken(formData: FormData): Promise<{ token: string; lang: unknown }> {
   const token = formData.get("token");
   if (!isWellFormedLinkToken(token)) notFound();
-  await limited(token);
+  // The language the page was being read in: read here once, for every answer below. Only
+  // "en" or "vi" is ever written to an address (privatePageAddress).
+  const lang = formData.get("lang");
+  await limited(token, lang);
   const detail = await resolveCustomerRequest(workflowDeps(), token);
   if (!detail) notFound();
-  return token;
+  return { token, lang };
 }
 
 /**
@@ -62,7 +65,7 @@ function back(
   redirect(privatePageAddress(token, { [kind]: code, lang }));
 }
 
-async function limited(token: string): Promise<void> {
+async function limited(token: string, lang: unknown): Promise<void> {
   try {
     await enforceDistributedRateLimit({
       bucket: "custom-request-link-action-ip",
@@ -73,8 +76,8 @@ async function limited(token: string): Promise<void> {
   } catch (error: unknown) {
     // Back to the page with a fixed sentence. This action asks the database nothing for a
     // limited connection (the page has its own limiter in front of its own lookup).
-    // No language is carried here: the page then opens in the request's own language.
-    if (error instanceof RateLimitError) back(token, "problem", "busy", null);
+    // The language being read is kept, like every other answer (review B-L3).
+    if (error instanceof RateLimitError) back(token, "problem", "busy", lang);
     throw error;
   }
 }
@@ -90,12 +93,11 @@ function problemCode(result: Extract<CustomerActionResult, { ok: false }>): Cust
 }
 
 export async function acceptQuoteAction(formData: FormData) {
-  const token = await validToken(formData);
+  const { token, lang } = await validToken(formData);
   const deps = workflowDeps();
   const before = await resolveCustomerRequest(deps, token);
   if (!before) notFound();
   const revised = quoteView(before).accepted !== null;
-  const lang = formData.get("lang");
   const result = await acceptQuote(deps, token);
   if (!result.ok) back(token, "problem", problemCode(result), lang);
   if (before.tier === "PERSONALIZED") back(token, "done", "price-accepted", lang);
@@ -103,16 +105,14 @@ export async function acceptQuoteAction(formData: FormData) {
 }
 
 export async function approveDesignAction(formData: FormData) {
-  const token = await validToken(formData);
-  const lang = formData.get("lang");
+  const { token, lang } = await validToken(formData);
   const result = await approveDesign(workflowDeps(), token);
   if (!result.ok) back(token, "problem", problemCode(result), lang);
   back(token, "done", "approved", lang);
 }
 
 export async function requestChangeAction(formData: FormData) {
-  const token = await validToken(formData);
-  const lang = formData.get("lang");
+  const { token, lang } = await validToken(formData);
   const result = await requestChange(workflowDeps(), token, formData.get("comment"));
   if (!result.ok) back(token, "problem", problemCode(result), lang);
   back(token, "done", "change", lang);

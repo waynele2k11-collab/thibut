@@ -7,7 +7,7 @@ import {
   SUGGEST_HEADER,
   SUGGEST_SEEN_COOKIE,
   decideProxy,
-  privatePageLocale,
+  markedLocale,
   shouldSuggestVietnamese,
 } from "@/i18n/locale";
 import { isReleased } from "@/i18n/release";
@@ -44,10 +44,7 @@ export async function proxy(request: NextRequest) {
     seenCookie: request.cookies.get(SUGGEST_SEEN_COOKIE)?.value,
   });
   // An English address is English, except the private order page read with "?lang=vi".
-  const locale =
-    decision.kind === "pass"
-      ? privatePageLocale(decision.path, request.nextUrl.searchParams.get("lang"), isReleased("request"))
-      : decision.locale;
+  const locale = markedLocale(decision, request.nextUrl.searchParams.get("lang"), isReleased("request"));
   const requestHeaders = {
     [LOCALE_HEADER]: locale,
     [SUGGEST_HEADER]: suggest ? "1" : "",

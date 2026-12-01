@@ -152,7 +152,7 @@ export const vi: Dictionary = {
   },
   purchase: {
     size: "Kích thước",
-    sides: "Số mặt in",
+    sides: "Số mặt có hình",
     singleSided: "Một mặt",
     doubleSided: "Hai mặt",
     shippingNote: "Phí vận chuyển và thuế được tính khi thanh toán.",
@@ -633,7 +633,7 @@ export const vi: Dictionary = {
     millimetres: "milimét",
     sizeLimits: "Chúng tôi làm được từ {limits}. Kích thước riêng có giá cao hơn và cần nhiều thời gian hơn.",
     limitsTo: "đến",
-    sides: "Số mặt in",
+    sides: "Số mặt có hình",
     sidesSingle: "Một mặt: một thiết kế ở mặt trước",
     sidesDouble: "Hai mặt: một thiết kế ở mặt trước và một thiết kế ở mặt sau",
     wordsHeading: "Lời chữ",
@@ -681,6 +681,7 @@ export const vi: Dictionary = {
       "Thi Bút chỉ được dùng ảnh của tôi để thiết kế và làm đơn hàng này. Ảnh không được dùng cho việc quảng bá.",
     termsSentence: "Tôi đồng ý với {terms}{ending}",
     termsLink: "các điều khoản (mở trong thẻ mới)",
+    termsLanguageNote: "Các điều khoản hiện chỉ có bằng tiếng Anh, và bản tiếng Anh là bản được áp dụng.",
     submit: "Gửi yêu cầu của tôi",
     tooManyPhotos: "Quý khách có thể gửi tối đa {max} tấm ảnh.",
     tooManyReferences: "Quý khách có thể đính kèm tối đa {max} hình tham khảo.",
@@ -688,6 +689,7 @@ export const vi: Dictionary = {
   formErrors: {
     fieldInvalid: "Xin quý khách kiểm tra lại ô này.",
     checkFields: "Xin quý khách kiểm tra các ô được đánh dấu.",
+    reloadAndSend: "Trang này đã thay đổi từ lúc quý khách mở. Xin quý khách tải lại trang và gửi lại.",
     notSaved: "Hiện chúng tôi chưa lưu được yêu cầu của quý khách. Xin thử lại.",
     division: "Xin chọn sản phẩm dùng cho việc gì.",
     occasion: "Xin chọn một dịp.",
@@ -794,7 +796,7 @@ export const vi: Dictionary = {
       "Chúng tôi đã gửi một đường dẫn riêng đến địa chỉ email của quý khách. Đường dẫn này mở báo giá, bản thiết kế và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp.",
     privateLink: "Đường dẫn riêng của quý khách",
     saveLink:
-      "Xin lưu đường dẫn này ngay: nó chỉ hiện ở đây một lần. Đường dẫn này mở báo giá, bản thiết kế và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp.",
+      "Xin lưu đường dẫn này ngay: nó chỉ hiện ở đây trong 15 phút tới. Đường dẫn này mở báo giá, bản thiết kế và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp.",
     willWrite: "Chúng tôi sẽ viết thư đến địa chỉ email quý khách đã cung cấp khi báo giá sẵn sàng.",
     noReceipt:
       "Chúng tôi đã nhận yêu cầu của quý khách. Chúng tôi sẽ viết thư đến địa chỉ email quý khách đã cung cấp khi báo giá sẵn sàng.",
@@ -809,7 +811,7 @@ export const vi: Dictionary = {
     orderStatus: "Tình trạng đơn hàng",
     notOrdered: "Chưa đặt hàng",
     size: "Kích thước",
-    sides: "Số mặt in",
+    sides: "Số mặt có hình",
     revisedQuote: "Báo giá điều chỉnh",
     yourQuote: "Báo giá của quý khách",
     total: "Tổng cộng",

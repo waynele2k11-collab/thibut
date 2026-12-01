@@ -696,6 +696,12 @@ export const en = {
     /** {terms} is the link below; {ending} comes from customer-text (formTermsEnding). */
     termsSentence: "I agree to the {terms}{ending}",
     termsLink: "terms (opens in a new tab)",
+    /**
+     * Under the terms tick box of a form whose wording is not English (the Terms page is in
+     * English only). An English form does not show it; this is the sentence the Vietnamese
+     * one says.
+     */
+    termsLanguageNote: "The terms are in English only, and the English text is the one that applies.",
     submit: "Send my request",
     tooManyPhotos: "You can send at most {max} photos.",
     tooManyReferences: "You can attach at most {max} references.",
@@ -705,6 +711,8 @@ export const en = {
     /** For a check that has no sentence of its own (shown on a Vietnamese page only). */
     fieldInvalid: "Please check this field.",
     checkFields: "Please check the marked fields.",
+    /** The form's wording is not the one the server draws now (consent-text.ts). */
+    reloadAndSend: "This page has changed since you opened it. Please reload the page and send again.",
     notSaved: "We could not save your request just now. Please try again.",
     division: "Choose what the piece is for.",
     occasion: "Choose an occasion.",
@@ -814,7 +822,7 @@ export const en = {
       "We have sent a private link to your email address. It opens your quote, your design and the status of your order, so please do not share or forward it.",
     privateLink: "Your private link",
     saveLink:
-      "Save this link now: it is shown here once. It opens your quote, your design and the status of your order, so please do not share or forward it.",
+      "Save this link now: it is shown here only for the next 15 minutes. It opens your quote, your design and the status of your order, so please do not share or forward it.",
     willWrite: "We will write to the email address you gave when your quote is ready.",
     noReceipt: "Your request is with us. We will write to the email address you gave when your quote is ready.",
     back: "Back to Thi Bút",

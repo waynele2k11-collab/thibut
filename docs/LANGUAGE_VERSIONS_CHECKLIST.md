@@ -45,10 +45,10 @@ that reach the screen. Nothing was looked at in a browser (the dev server was no
 | 24 | "Personalize received" page | `/design/<slug>/personalize/received` | Built, held back | B |
 | 25 | Photo upload and photo swap messages | forms, private page | Built, held back | B |
 | 26 | Validation messages | forms | Built, held back | B |
-| 27 | Private order page and its actions | `/r/<token>` | Built, held back. Quote line names and a decline reason are typed by the founder and shown as typed | B |
+| 27 | Private order page and its actions | `/r/<token>` | Built, held back. Still English after release: quote line names and a decline reason (typed by the founder, shown as typed; admin now tells the founder when the customer reads Vietnamese); a Personalized order's price line ("<design title>, <size label>", stored in English when the request is made and shown as stored); the Terms page behind the forms' consent link (English only; a Vietnamese form says so beside the tick box) | B |
 | 28 | Status, quote, deposit and consent sentences | forms, private page, emails | Built, held back. **Founder reads `docs/LANGUAGE_VERSIONS_B_TEXT.md` line by line before release** | B |
 | 29 | Custom-order emails to the customer | email | Built, held back | B |
-| 30 | The request remembering its language; `/vi` kept through form redirects | (data) | Done and live (not held): migration 0012; a form sent from `/vi` lands on `/vi/.../received` | B |
+| 30 | The request remembering its language; `/vi` kept through form redirects | (data) | Done and live (not held): migration 0012; the language is the wording the customer ticked (English while held), with the version of that wording in the request's event; a form sent from `/vi` lands on `/vi/.../received`; admin shows the customer language | B |
 | 31 | Shop order emails (confirmation, shipped, download) | email | English | C |
 | 32 | Checkout answers from the payment route | `/checkout` button | English from the route; a Vietnamese page says the reason in Vietnamese by status. The route's exact sentence is not shown | C |
 | 33 | Shared-link card (Open Graph) on L1, L2 and Batch A pages | shared links | Done (review A-M2). No picture on any card yet | A |
@@ -136,10 +136,13 @@ as before, on `/vi` addresses too. Releasing it is one word, after the founder h
   Personalized kinds in customer-text): subject, HTML and a plain-text part, in the request's
   language. Emails to the founder stay English.
 - [x] **30 Language of a request.** Table `DesignRequestLocale` (migration 0012) holds the
-  language of the address a request was sent from; the "submitted" event records it too,
-  with the date of the wording the customer ticked. A form sent from `/vi` lands on the
-  `/vi` "received" page and the receipt cookie is set for both addresses. This part is live
-  whether or not the wording is released.
+  request's language: the wording its customer was shown and ticked, never the address
+  alone (English for every request while the section is held, and those stay English). The
+  "submitted" event records the address, the language and the exact version of the wording
+  (a fingerprint of the sentences and a date). A form sent from `/vi` lands on the `/vi`
+  "received" page, and the receipt is readable at that one address for 15 minutes. Admin
+  shows the customer language on the list, the request and the tools. This part is live
+  whether or not the wording is released. (Review fixes: plan, "Fixes after review".)
 
 Still English on these surfaces after release, and why:
 - Quote line names and the decline reason: typed by the founder in admin, shown as typed.

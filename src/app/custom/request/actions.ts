@@ -3,13 +3,13 @@
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { actionLocale } from "@/i18n/actionLocale";
+import { decideConsent, readShownWording, reloadAndSendMessage } from "@/lib/custom-orders/consent-text";
 import { sectionLocale } from "@/i18n/release";
 import {
   INITIAL_CUSTOM_REQUEST_FORM_STATE,
   RECEIPT_COOKIE,
   RECEIVED_PATH,
   echoValues,
-  receiptCookiePaths,
   receivedAddress,
   type CustomRequestFormState,
 } from "@/lib/custom-orders/form-state";
@@ -53,8 +53,8 @@ export async function submitCustomRequestAction(
   });
 
   // The language of the address the form was sent from (the proxy's mark on this POST), and
-  // the language its sentences were shown in: the same once the "request" section is
-  // released, English while it is held back.
+  // the language the server draws that address in now: the same once the "request" section
+  // is released, English while it is held back.
   const siteLocale = await actionLocale();
   const locale = sectionLocale("request", siteLocale);
   const text = customerText(locale);
@@ -81,6 +81,13 @@ export async function submitCustomRequestAction(
     redirect(received);
   }
 
+  // Which wording was this customer shown? The form says (two hidden fields the server wrote
+  // when it drew the page) and the server checks it against what it would draw now. On any
+  // disagreement nothing is stored and the customer is asked to reload: the record of what
+  // was agreed to is never a guess (consent-text.ts).
+  const consent = decideConsent({ ...readShownWording(formData), serverLocale: locale });
+  if (!consent.ok) return refuse(reloadAndSendMessage(siteLocale));
+
   const raw = readCustomRequestFormData(formData);
   // The occasions are the visible categories as they are in admin right now (the same tree
   // the form page drew). A category added in admin is accepted; a hidden or deleted one is
@@ -101,7 +108,7 @@ export async function submitCustomRequestAction(
 
   let result: Awaited<ReturnType<typeof submitCustomRequest>>;
   try {
-    result = await submitCustomRequest(submitRequestDeps(), raw, { clientHash, locale, siteLocale });
+    result = await submitCustomRequest(submitRequestDeps(), raw, { clientHash, locale, siteLocale, consent });
   } catch (error: unknown) {
     console.error(
       "[CustomRequest] Submission failed:",
@@ -128,17 +135,16 @@ export async function submitCustomRequestAction(
       },
       key
     );
-    // One cookie for each address of the "received" page (English and /vi), each with that
-    // exact path: the page can be read in either language and no other page is sent it.
-    for (const path of receiptCookiePaths(RECEIVED_PATH)) {
-      cookieStore.set(RECEIPT_COOKIE, sealed, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        path,
-        maxAge: Math.floor(RECEIPT_TTL_MS / 1000),
-      });
-    }
+    // One cookie, for the "received" page of the address the form was sent from and no
+    // other: the link is shown there only, for the next 15 minutes, and no other page is
+    // ever sent it (review B-L5).
+    cookieStore.set(RECEIPT_COOKIE, sealed, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: received,
+      maxAge: Math.floor(RECEIPT_TTL_MS / 1000),
+    });
   }
   redirect(received);
 }

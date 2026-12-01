@@ -235,6 +235,19 @@ export function privatePageLocale(path: string, lang: string | null | undefined,
   return released && lang === "vi" && isPrivatePagePath(path) ? "vi" : "en";
 }
 
+/**
+ * The language the proxy marks a request with, from what `decideProxy` answered. An English
+ * address is English, except the private order page read with "?lang=vi" once its section
+ * is released. `released` is a value so the released path can be tested while it is held.
+ */
+export function markedLocale(
+  decision: Extract<ProxyDecision, { locale: Locale }>,
+  lang: string | null | undefined,
+  released: boolean
+): Locale {
+  return decision.kind === "pass" ? privatePageLocale(decision.path, lang, released) : decision.locale;
+}
+
 /** Whether the one-time suggestion line is offered on this request. */
 export function shouldSuggestVietnamese(input: {
   locale: Locale;

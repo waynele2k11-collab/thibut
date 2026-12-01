@@ -14,7 +14,7 @@ import "server-only";
  */
 import { Resend } from "resend";
 import { fill, getDictionary } from "@/i18n/dictionaries";
-import { isReleased, sectionLocale } from "@/i18n/release";
+import { isReleased } from "@/i18n/release";
 import { escapeXml } from "@/lib/security/xml";
 import { PERSONALIZED_EMAIL_TEXT } from "./customer-text";
 import { customerText, type SiteLocale } from "./customer-words";
@@ -170,17 +170,26 @@ export function customerEmailPlain(
  * released, English until then. The language comes with the notice when the sender knows it
  * (a form just sent); otherwise it is looked up by the request number. Never throws.
  */
-async function emailLocale(notice: { requestNumber: string; siteLocale?: SiteLocale }): Promise<SiteLocale> {
-  if (!isReleased("request")) return "en";
-  if (notice.siteLocale) return sectionLocale("request", notice.siteLocale);
+export async function emailLocale(
+  notice: { requestNumber: string; siteLocale?: SiteLocale },
+  // The two below are replaceable so a test can run the released path while it is held.
+  released: boolean = isReleased("request"),
+  lookUp: (requestNumber: string) => Promise<SiteLocale> = storedLocaleByNumber
+): Promise<SiteLocale> {
+  if (!released) return "en";
+  if (notice.siteLocale) return notice.siteLocale === "vi" ? "vi" : "en";
   try {
-    // Loaded only here, so this module does not pull the database client in for callers
-    // (and tests) that only build an email's text.
-    const { loadRequestSiteLocaleByNumber } = await import("./request-locale-store");
-    return sectionLocale("request", await loadRequestSiteLocaleByNumber(notice.requestNumber));
+    return (await lookUp(notice.requestNumber)) === "vi" ? "vi" : "en";
   } catch {
     return "en";
   }
+}
+
+async function storedLocaleByNumber(requestNumber: string): Promise<SiteLocale> {
+  // Loaded only here, so this module does not pull the database client in for callers
+  // (and tests) that only build an email's text.
+  const { loadRequestSiteLocaleByNumber } = await import("./request-locale-store");
+  return loadRequestSiteLocaleByNumber(requestNumber);
 }
 
 async function sendCustomer(

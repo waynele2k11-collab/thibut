@@ -22,6 +22,8 @@ import {
   workflowDeps,
 } from "@/lib/custom-orders/runtime";
 import { checkStoredTemplateScene } from "@/lib/custom-orders/template-rules";
+import { VIETNAMESE_CUSTOMER_NOTE, customerLanguageLabel } from "@/lib/custom-orders/request-locale";
+import { findRequestSiteLocale } from "@/lib/custom-orders/request-locale-store";
 import { depositStateText } from "@/lib/custom-orders/settings";
 import { formatSizeMm } from "@/lib/custom-orders/size";
 import { ADMIN_STATUS_LABEL, isClosedStatus } from "@/lib/custom-orders/status";
@@ -103,6 +105,9 @@ export default async function AdminCustomOrderPage({
   const detail = await deps.store.getRequest(id);
   if (!detail) notFound();
   const sizeOptions = await customRequestStore.listCustomSizeOptions();
+  // The language of the wording this customer ticked on the form, from the stored record.
+  // Never throws; null when none is recorded.
+  const customerLocale = await findRequestSiteLocale(detail.id);
 
   // A fresh customer link, shown once when no email could carry it.
   const cookieStore = await cookies();
@@ -316,6 +321,7 @@ export default async function AdminCustomOrderPage({
         <dl className="grid gap-4 md:grid-cols-2">
           <Field label="Customer">{detail.customerName || "No name given"}</Field>
           <Field label="Email">{detail.email}</Field>
+          <Field label="Customer language">{customerLanguageLabel(customerLocale)}</Field>
           <Field label="Phone">{detail.phone || "None"}</Field>
           <Field label="Received">{dateTime.format(detail.createdAt)}</Field>
           <Field label="Tier">{detail.tier === "CUSTOM" ? "Custom" : "Personalized"}</Field>
@@ -562,6 +568,11 @@ export default async function AdminCustomOrderPage({
         {quoteEditable && (
           <form action={saveQuoteAction} className="grid gap-4 md:grid-cols-2">
             <input type="hidden" name="requestId" value={detail.id} />
+            {customerLocale === "vi" && (
+              <p role="note" className="md:col-span-2 font-body-md text-body-md font-medium">
+                {VIETNAMESE_CUSTOMER_NOTE}
+              </p>
+            )}
             <p className={`${MUTED} md:col-span-2`}>
               Amounts in dollars. A sent quote is never changed: saving after sending makes a
               new version.{" "}

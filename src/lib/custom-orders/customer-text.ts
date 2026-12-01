@@ -273,7 +273,7 @@ export const PERSONALIZED_RECEIVED_NO_RECEIPT =
 export const PERSONALIZED_RECEIVED_EMAILED =
   "We have sent a private link to your email address. It opens your price, your preview and the status of your order, so please do not share or forward it.";
 export const PERSONALIZED_RECEIVED_SAVE_LINK =
-  "Save this link now: it is shown here once. It opens your price, your preview and the status of your order, so please do not share or forward it.";
+  "Save this link now: it is shown here only for the next 15 minutes. It opens your price, your preview and the status of your order, so please do not share or forward it.";
 
 /** Emails for a Personalized request. */
 export const PERSONALIZED_EMAIL_TEXT = {

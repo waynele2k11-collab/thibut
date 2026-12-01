@@ -1,3 +1,4 @@
+import { consentTextVersion } from "@/lib/custom-orders/consent-text";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { notFound } from "next/navigation";
@@ -113,6 +114,8 @@ export default async function PersonalizePage({ params }: Props) {
           maxPhotos={PERSONALIZED_MAX_PHOTOS}
           uploadsAvailable={uploadsAvailable(uploadFileDeps())}
           uploadSession={issueUploadSession()}
+          // What this page shows and the customer ticks: sent back with the form.
+          shownWording={{ locale, version: consentTextVersion(locale) }}
           customHref={`/custom/request?design=${encodeURIComponent(design.slug)}`}
           text={{
             noTextNote: text.PERSONALIZE_NO_TEXT_NOTE,

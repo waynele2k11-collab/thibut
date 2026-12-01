@@ -138,7 +138,7 @@ The panel with the size tiles, and the bar at the bottom of a phone screen.
 | Key | English | Vietnamese | Correction |
 |---|---|---|---|
 | `purchase.size` | Size | Kích thước |  |
-| `purchase.sides` | Artwork sides | Số mặt in |  |
+| `purchase.sides` | Artwork sides | Số mặt có hình | Changed with the Batch B review fixes (was "Số mặt in"): founder to confirm |
 | `purchase.singleSided` | Single-Sided | Một mặt |  |
 | `purchase.doubleSided` | Double-Sided | Hai mặt |  |
 | `purchase.shippingNote` | Shipping and tax are calculated at checkout. | Phí vận chuyển và thuế được tính khi thanh toán. |  |

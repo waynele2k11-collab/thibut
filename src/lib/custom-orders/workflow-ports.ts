@@ -389,7 +389,7 @@ export interface CustomerNotice {
   /** The private link token: goes into the email and nowhere else. */
   token: string;
   /**
-   * The request's site language, when the caller already knows it. Absent: the notifier
+   * The request's language (the wording its customer ticked), when the caller knows it. Absent: the notifier
    * looks it up by the request number (request-locale-store.ts), and English if none is stored.
    */
   siteLocale?: "en" | "vi";

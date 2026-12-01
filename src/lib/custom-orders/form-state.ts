@@ -39,6 +39,13 @@ export const INITIAL_CUSTOM_REQUEST_FORM_STATE: CustomRequestFormState = {
   values: null,
 };
 
+/**
+ * The two hidden fields of both request forms: the language of the wording the server drew,
+ * and that wording's version (consent-text.ts reads and checks them).
+ */
+export const SHOWN_LOCALE_FIELD = "shownLocale";
+export const CONSENT_VERSION_FIELD = "consentVersion";
+
 export const RECEIPT_COOKIE = "tb_request_receipt";
 export const RECEIVED_PATH = "/custom/request/received";
 export const REQUEST_FORM_PATH = "/custom/request";
@@ -55,17 +62,11 @@ export function echoValues(formData: FormData): Partial<Record<EchoedField, stri
 }
 
 /**
- * The addresses a "received" page has: its English one and the same one under /vi. The
- * receipt cookie is set once for each, with that exact path, so the page can read it in
- * either language and nothing else on the site is ever sent it. (A cookie's path is matched
- * against the address the browser shows, and a Vietnamese address is the English one with
- * /vi in front: one cookie on the English path alone would never reach /vi/....)
+ * Where a form sent from a page in `siteLocale` lands: the "received" page of that address.
+ * The receipt cookie is set with exactly this path, so the private link is shown on that one
+ * address and nowhere else. (A cookie's path is matched against the address the browser
+ * shows, and a Vietnamese address is the English one with /vi in front.)
  */
-export function receiptCookiePaths(receivedPath: string): string[] {
-  return [localePath("en", receivedPath), localePath("vi", receivedPath)];
-}
-
-/** Where a form sent from a page in `siteLocale` lands: the "received" page in that language. */
 export function receivedAddress(receivedPath: string, siteLocale: Locale): string {
   return localePath(siteLocale, receivedPath);
 }

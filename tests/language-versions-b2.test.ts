@@ -92,12 +92,17 @@ test("private page: one address; its language is the request's, changed for a vi
   const page = withoutComments(read("src/app/r/[token]/page.tsx"));
   // The request is found before anything about language is decided, and a redirect only
   // ever goes to this same address.
-  assert.ok(page.indexOf("if (!detail) notFound();") < page.indexOf("privatePageRedirect("));
-  assert.match(page, /stored: released \? await loadRequestSiteLocale\(detail\.id\) : "en",/);
-  assert.match(page, /if \(move\) redirect\(privatePageAddress\(token, \{ lang: move, done, problem \}\)\);/);
+  assert.ok(page.indexOf("if (!detail) notFound();") < page.indexOf("privatePageLanguage("));
+  assert.match(page, /privatePageLanguage\(\{\s*released,\s*drawn,\s*lang,\s*loadStored: \(\) => loadRequestSiteLocale\(detail\.id\),\s*\}\);/);
+  assert.match(page, /const released = isReleased\("request"\);/);
+  assert.match(
+    page,
+    /if \(move\) \{\s*redirect\(\s*privatePageAddress\(token, \{\s*lang: move,\s*done,\s*problem,\s*pass: passKey \? issueViewPass\(token, connection, passKey, viewAt\) : null,\s*\}\)\s*\);\s*\}/
+  );
   assert.equal([...page.matchAll(/\bredirect\(/g)].length, 1);
   // What is shown is the document's language: <main lang> and the sentences agree.
-  assert.match(page, /const \{ requestLocale: drawn, locale, t: dictionary \} = await getSectionDictionary\("request"\);/);
+  assert.match(page, /const \{ requestLocale: drawn, t: dictionary \} = await getSectionDictionary\("request"\);/);
+  assert.match(page, /const \{ locale, move, keptLang \} = await privatePageLanguage\(/);
   assert.equal([...page.matchAll(/<main lang=\{locale\}/g)].length, 2);
   assert.match(page, /const text = customerText\(locale\);/);
   assert.match(page, /customerPageModel\(detail, settings, payments, text\)/);
@@ -188,9 +193,10 @@ test("release: the private page, the emails and the proxy all ask the same switc
   assert.equal(isReleased("request"), false);
   assert.match(read("src/app/r/[token]/page.tsx"), /getSectionDictionary\("request"\)/);
   const emails = withoutComments(read("src/lib/custom-orders/emails.ts"));
-  assert.match(emails, /if \(!isReleased\("request"\)\) return "en";/);
+  assert.match(emails, /released: boolean = isReleased\("request"\),/);
+  assert.match(emails, /if \(!released\) return "en";/);
   // The proxy asks too, so the private page cannot be drawn Vietnamese while held.
-  assert.match(read("src/proxy.ts"), /privatePageLocale\(decision\.path, request\.nextUrl\.searchParams\.get\("lang"\), isReleased\("request"\)\)/);
+  assert.match(read("src/proxy.ts"), /markedLocale\(decision, request\.nextUrl\.searchParams\.get\("lang"\), isReleased\("request"\)\)/);
 });
 
 test("the result codes of the private page resolve in the page's language, by a table's own entries only", () => {

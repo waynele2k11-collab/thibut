@@ -25,6 +25,55 @@ Marks such as `{max}` are filled in by the site and must stay as they are. In th
 10% and $14.90 are examples: the real figures come from your settings and the price.
 "Quý khách" is used throughout this batch.
 
+## For counsel
+
+Raised by the independent review (`docs/LANGUAGE_VERSIONS_B_REVIEW.md`). Please have these
+answered before the section is released. None is a translation question.
+
+1. **"Đặt cọc" and the Civil Code.** "Đặt cọc" is a defined security in the Vietnamese Civil
+   Code (2015, Article 328), with a default consequence when the party that received it does
+   not perform. Does using that word, together with "if we cannot deliver a design, your
+   deposit is refunded", create a larger obligation than the English "deposit" under the
+   law that governs these sales? Would "tiền trả trước" or an explicit sentence be safer?
+2. **Vietnamese consent, English-only Terms.** The Vietnamese consent box links to Terms
+   that exist in English only. Is consent to English-only terms, given on a
+   Vietnamese-language form, adequate where these customers live? (After the review, a
+   Vietnamese form says under the tick box that the Terms are in English only and that the
+   English text applies. Is that sentence right, and is it enough?)
+3. **"The English text prevails."** The plan says the English prevails where the two
+   differ. Before the review the customer was told this on the Terms page only. It is now
+   also said under the terms tick box of the Vietnamese forms. It is still not said on the
+   private page or in the emails. Should it be?
+4. **Is the consent record sufficient?** Each request records the language of the wording
+   its customer was shown and ticked, and a version of that wording: a fingerprint (a hash)
+   of the exact consent, deposit and terms sentences, with a date. The sentences themselves
+   are not stored with the request; they can be recovered from the code's history. The
+   record cannot show that the customer read them, and it does not cover the Terms page
+   behind the link. (`docs/LANGUAGE_VERSIONS_PLAN.md`, "What the record proves, and what it
+   does not".) Is that sufficient evidence of which wording was agreed to, or should the
+   exact sentences be stored with each request?
+5. **No retention sentence for photos.** The photo consent says nothing about how long
+   photos are kept. Does the Vietnamese version need a retention sentence before it goes
+   live? (And does the English?)
+
+## Changed after the review
+
+These lines changed in the fix commit. Each is marked in its table below. The two English
+sentences changed too.
+
+| Key | Was | Now |
+|---|---|---|
+| `received.saveLink`, `PERSONALIZED_RECEIVED_SAVE_LINK` (English) | Save this link now: it is shown here once. ... | Save this link now: it is shown here only for the next 15 minutes. ... |
+| The same two (Vietnamese) | ... nó chỉ hiện ở đây một lần. ... | ... nó chỉ hiện ở đây trong 15 phút tới. ... |
+| `depositRuleSentences(...)`, sentence 6 (Vietnamese) | ... cho đến khi số tiền còn phải trả xuống dưới 10% giá trị báo giá. | ... cho đến khi số tiền còn phải trả sẽ xuống dưới 10% giá trị báo giá. (keeps "would fall under" as a condition, in the words of the sentence shown beside a change) |
+| `purchase.sides` (design page, phase L2), `requestForm.sides`, `privatePage.sides` | Số mặt in | Số mặt có hình (the piece is engraved or cast, not printed; one word in all three places) |
+| `requestForm.termsLanguageNote` | (new) | Các điều khoản hiện chỉ có bằng tiếng Anh, và bản tiếng Anh là bản được áp dụng. |
+| `formErrors.reloadAndSend` | (new) | English: This page has changed since you opened it. Please reload the page and send again. Vietnamese: Trang này đã thay đổi từ lúc quý khách mở. Xin quý khách tải lại trang và gửi lại. |
+
+Any change to a consent, deposit or terms sentence from here on makes one test fail until
+the wording's recorded version is updated (`CONSENT_TEXT_RECORD`). Tell Claude the key and
+the new sentence and that is handled.
+
 ## Founder to decide
 
 | # | Question | Now | An alternative |
@@ -39,6 +88,11 @@ Marks such as `{max}` are filled in by the site and must stay as they are. In th
 | 8 | **Units on the "Other size" form.** | "inch", "milimét" | "in", "mm" |
 | 9 | **The Vietnamese line of a verse leads the verse picker in both languages** (it is the line that goes on the piece); the occasion before it is translated. | "Cưới hỏi & Tình yêu: Trăm năm tình nghĩa vẹn toàn," | Show the English meaning after it too |
 | 10 | **Design status words** on the private page. | "Đang thực hiện" / "Đã xong"; order: "Đã thanh toán", "Đang sản xuất", "Đã gửi hàng", "Đã giao hàng" | Your wording |
+| 11 | **"No payment is taken at this step."** (`NO_PAYMENT_NOW`; raised by the review, left as it was). | "Ở bước này chưa thu khoản tiền nào." "Chưa" says "not yet": no money is collected yet at this step. The English has no "yet". | "Ở bước này không thu khoản tiền nào." |
+| 12 | **"Marketing"** in the photo consent (your question 6; the review asked it again, left as it was). | "quảng bá" | "tiếp thị" |
+| 13 | **"Sides"** (changed after the review, see above). | "Số mặt có hình" | "Số mặt" alone; "Số mặt khắc" |
+| 14 | **The sentence under the terms tick box of the Vietnamese forms** (new, and counsel's question 2). | "Các điều khoản hiện chỉ có bằng tiếng Anh, và bản tiếng Anh là bản được áp dụng." | Your wording, or counsel's |
+| 15 | **Quote lines and messages for a Vietnamese customer.** They are shown as you type them. Admin now says "Customer language: Vietnamese" and reminds you on the quote editor. A Personalized order's price line ("Wedding Blessing, Medium") stays English. | Acceptable for launch? | Translate the stored price line |
 
 ## Where the English can be read two ways
 
@@ -79,7 +133,7 @@ English promise itself, for you and your counsel, not a translation choice.
 | `depositRuleSentences(10)[3]` | If you decide not to go ahead after work has started, the deposit is kept. | Nếu quý khách quyết định không tiếp tục sau khi công việc đã bắt đầu, tiền đặt cọc không được hoàn lại. |  |
 | `depositRuleSentences(10)[4]` | If we cannot deliver a design, your deposit is refunded. | Nếu chúng tôi không thể giao bản thiết kế, tiền đặt cọc của quý khách được hoàn lại. |  |
 | `depositRuleSentences(10)[5]` | Each change after the first design costs a further 10% of the quote, paid before we redo it. | Mỗi lần chỉnh sửa sau bản thiết kế đầu tiên tốn thêm 10% giá trị báo giá, thanh toán trước khi chúng tôi làm lại. |  |
-| `depositRuleSentences(10)[6]` | Change deposits count toward your final price until the amount left to pay would fall under 10% of the quote. After that, a change is charged on top of the price. | Các khoản đặt cọc cho việc chỉnh sửa được tính vào giá cuối cùng của quý khách cho đến khi số tiền còn phải trả xuống dưới 10% giá trị báo giá. Sau mức đó, mỗi lần chỉnh sửa được tính thêm ngoài giá. |  |
+| `depositRuleSentences(10)[6]` | Change deposits count toward your final price until the amount left to pay would fall under 10% of the quote. After that, a change is charged on top of the price. | Các khoản đặt cọc cho việc chỉnh sửa được tính vào giá cuối cùng của quý khách cho đến khi số tiền còn phải trả sẽ xuống dưới 10% giá trị báo giá. Sau mức đó, mỗi lần chỉnh sửa được tính thêm ngoài giá. | Changed after the review: founder to confirm |
 | `FORM_NO_DEPOSIT_NOTE` | We reply with a quote. No payment is taken at this step. | Chúng tôi phản hồi kèm báo giá. Ở bước này chưa thu khoản tiền nào. |  |
 | `formTermsEnding(true)` | , including the deposit rule above. | , kể cả quy định đặt cọc nêu trên. |  |
 | `changeDepositSentence(10, "$14.90", true)` | A change costs a further 10% of your quote: $14.90, paid before we redo the design. It counts toward your final price. | Một lần chỉnh sửa tốn thêm 10% báo giá của quý khách: $14.90, thanh toán trước khi chúng tôi làm lại bản thiết kế. Khoản này được tính vào giá cuối cùng của quý khách. |  |
@@ -114,10 +168,11 @@ English promise itself, for you and your counsel, not a translation choice.
 | `requestForm.consentPhoto` | Thi Bút may use my photos to design and make this order only. They are not used for marketing. | Thi Bút chỉ được dùng ảnh của tôi để thiết kế và làm đơn hàng này. Ảnh không được dùng cho việc quảng bá. |  |
 | `requestForm.termsSentence` | I agree to the {terms}{ending} | Tôi đồng ý với {terms}{ending} |  |
 | `requestForm.termsLink` | terms (opens in a new tab) | các điều khoản (mở trong thẻ mới) |  |
+| `requestForm.termsLanguageNote` (under the terms tick box of both Vietnamese forms; an English form does not show it) | The terms are in English only, and the English text is the one that applies. | Các điều khoản hiện chỉ có bằng tiếng Anh, và bản tiếng Anh là bản được áp dụng. | New after the review: founder to confirm |
 | `personalizeForm.termsSentence` | {price} I agree to the {terms}. | {price} Tôi đồng ý với {terms}. |  |
 | `received.requestLead` | We read every request ourselves and reply with a quote. No design work starts, and nothing is charged, before you agree to the quote. | Chúng tôi tự đọc từng yêu cầu và phản hồi kèm báo giá. Không có việc thiết kế nào bắt đầu, và không có khoản nào bị tính, trước khi quý khách đồng ý với báo giá. |  |
 | `received.emailed` | We have sent a private link to your email address. It opens your quote, your design and the status of your order, so please do not share or forward it. | Chúng tôi đã gửi một đường dẫn riêng đến địa chỉ email của quý khách. Đường dẫn này mở báo giá, bản thiết kế và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp. |  |
-| `received.saveLink` | Save this link now: it is shown here once. It opens your quote, your design and the status of your order, so please do not share or forward it. | Xin lưu đường dẫn này ngay: nó chỉ hiện ở đây một lần. Đường dẫn này mở báo giá, bản thiết kế và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp. |  |
+| `received.saveLink` | Save this link now: it is shown here only for the next 15 minutes. It opens your quote, your design and the status of your order, so please do not share or forward it. | Xin lưu đường dẫn này ngay: nó chỉ hiện ở đây trong 15 phút tới. Đường dẫn này mở báo giá, bản thiết kế và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp. | Changed after the review: founder to confirm |
 | `received.willWrite` | We will write to the email address you gave when your quote is ready. | Chúng tôi sẽ viết thư đến địa chỉ email quý khách đã cung cấp khi báo giá sẵn sàng. |  |
 | `received.noReceipt` | Your request is with us. We will write to the email address you gave when your quote is ready. | Chúng tôi đã nhận yêu cầu của quý khách. Chúng tôi sẽ viết thư đến địa chỉ email quý khách đã cung cấp khi báo giá sẵn sàng. |  |
 | `privatePage.shippingTax` | Shipping and tax are added when you order. | Phí vận chuyển và thuế được cộng thêm khi quý khách đặt hàng. |  |
@@ -216,7 +271,7 @@ A sentence is listed once, under the first status and condition that shows it.
 | `PERSONALIZED_PROBLEM_TEXT.photo-expired` | Your photo could not be used. Please reload this page and add it again. | Không dùng được ảnh của quý khách. Xin tải lại trang này và thêm ảnh lần nữa. |  |
 | `PERSONALIZED_RECEIVED_EMAILED` | We have sent a private link to your email address. It opens your price, your preview and the status of your order, so please do not share or forward it. | Chúng tôi đã gửi một đường dẫn riêng đến địa chỉ email của quý khách. Đường dẫn này mở giá, bản xem trước và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp. |  |
 | `PERSONALIZED_RECEIVED_NO_RECEIPT` | Your photo is with us. We will write to the email address you gave. | Chúng tôi đã nhận ảnh của quý khách. Chúng tôi sẽ viết thư đến địa chỉ email quý khách đã cung cấp. |  |
-| `PERSONALIZED_RECEIVED_SAVE_LINK` | Save this link now: it is shown here once. It opens your price, your preview and the status of your order, so please do not share or forward it. | Xin lưu đường dẫn này ngay: nó chỉ hiện ở đây một lần. Đường dẫn này mở giá, bản xem trước và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp. |  |
+| `PERSONALIZED_RECEIVED_SAVE_LINK` | Save this link now: it is shown here only for the next 15 minutes. It opens your price, your preview and the status of your order, so please do not share or forward it. | Xin lưu đường dẫn này ngay: nó chỉ hiện ở đây trong 15 phút tới. Đường dẫn này mở giá, bản xem trước và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp. | Changed after the review: founder to confirm |
 | `PERSONALIZE_CHECK_FIELDS` | Please check the marked fields. | Xin quý khách kiểm tra các ô được đánh dấu. |  |
 | `PERSONALIZE_CONSENT_RIGHTS_NEEDED` | Please confirm you have the right to use what you send. | Xin quý khách xác nhận mình có quyền sử dụng những gì đã gửi. |  |
 | `PERSONALIZE_NOT_AVAILABLE` | This design is not available to personalize right now. | Mẫu này hiện chưa thể cá nhân hóa. |  |
@@ -283,7 +338,7 @@ These read "bạn" where the shopping pages do; they are not shown on the reques
 | `requestForm.millimetres` | millimetres | milimét |  |
 | `requestForm.sizeLimits` | We make {limits}. Custom sizes cost more and take longer. | Chúng tôi làm được từ {limits}. Kích thước riêng có giá cao hơn và cần nhiều thời gian hơn. |  |
 | `requestForm.limitsTo` | to | đến |  |
-| `requestForm.sides` | Sides | Số mặt in |  |
+| `requestForm.sides` | Sides | Số mặt có hình | Changed after the review: founder to confirm |
 | `requestForm.sidesSingle` | Single-sided: one design on the front | Một mặt: một thiết kế ở mặt trước |  |
 | `requestForm.sidesDouble` | Double-sided: a design on the front and on the back | Hai mặt: một thiết kế ở mặt trước và một thiết kế ở mặt sau |  |
 | `requestForm.wordsHeading` | Words | Lời chữ |  |
@@ -326,6 +381,7 @@ These read "bạn" where the shopping pages do; they are not shown on the reques
 | `requestForm.consentPhoto` | Thi Bút may use my photos to design and make this order only. They are not used for marketing. | Thi Bút chỉ được dùng ảnh của tôi để thiết kế và làm đơn hàng này. Ảnh không được dùng cho việc quảng bá. |  |
 | `requestForm.termsSentence` | I agree to the {terms}{ending} | Tôi đồng ý với {terms}{ending} |  |
 | `requestForm.termsLink` | terms (opens in a new tab) | các điều khoản (mở trong thẻ mới) |  |
+| `requestForm.termsLanguageNote` (under the terms tick box of both Vietnamese forms; an English form does not show it) | The terms are in English only, and the English text is the one that applies. | Các điều khoản hiện chỉ có bằng tiếng Anh, và bản tiếng Anh là bản được áp dụng. | New after the review: founder to confirm |
 | `requestForm.submit` | Send my request | Gửi yêu cầu của tôi |  |
 | `requestForm.tooManyPhotos` | You can send at most {max} photos. | Quý khách có thể gửi tối đa {max} tấm ảnh. |  |
 | `requestForm.tooManyReferences` | You can attach at most {max} references. | Quý khách có thể đính kèm tối đa {max} hình tham khảo. |  |
@@ -336,6 +392,7 @@ These read "bạn" where the shopping pages do; they are not shown on the reques
 |---|---|---|---|
 | `formErrors.fieldInvalid` | Please check this field. | Xin quý khách kiểm tra lại ô này. |  |
 | `formErrors.checkFields` | Please check the marked fields. | Xin quý khách kiểm tra các ô được đánh dấu. |  |
+| `formErrors.reloadAndSend` (the form's wording is not the one the site shows now; on a `/vi` address both sentences are shown, English first) | This page has changed since you opened it. Please reload the page and send again. | Trang này đã thay đổi từ lúc quý khách mở. Xin quý khách tải lại trang và gửi lại. | New after the review: founder to confirm |
 | `formErrors.notSaved` | We could not save your request just now. Please try again. | Hiện chúng tôi chưa lưu được yêu cầu của quý khách. Xin thử lại. |  |
 | `formErrors.division` | Choose what the piece is for. | Xin chọn sản phẩm dùng cho việc gì. |  |
 | `formErrors.occasion` | Choose an occasion. | Xin chọn một dịp. |  |
@@ -447,7 +504,7 @@ These read "bạn" where the shopping pages do; they are not shown on the reques
 | `received.referenceNumber` | Your reference number | Số tham chiếu của quý khách |  |
 | `received.emailed` | We have sent a private link to your email address. It opens your quote, your design and the status of your order, so please do not share or forward it. | Chúng tôi đã gửi một đường dẫn riêng đến địa chỉ email của quý khách. Đường dẫn này mở báo giá, bản thiết kế và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp. |  |
 | `received.privateLink` | Your private link | Đường dẫn riêng của quý khách |  |
-| `received.saveLink` | Save this link now: it is shown here once. It opens your quote, your design and the status of your order, so please do not share or forward it. | Xin lưu đường dẫn này ngay: nó chỉ hiện ở đây một lần. Đường dẫn này mở báo giá, bản thiết kế và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp. |  |
+| `received.saveLink` | Save this link now: it is shown here only for the next 15 minutes. It opens your quote, your design and the status of your order, so please do not share or forward it. | Xin lưu đường dẫn này ngay: nó chỉ hiện ở đây trong 15 phút tới. Đường dẫn này mở báo giá, bản thiết kế và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp. | Changed after the review: founder to confirm |
 | `received.willWrite` | We will write to the email address you gave when your quote is ready. | Chúng tôi sẽ viết thư đến địa chỉ email quý khách đã cung cấp khi báo giá sẵn sàng. |  |
 | `received.noReceipt` | Your request is with us. We will write to the email address you gave when your quote is ready. | Chúng tôi đã nhận yêu cầu của quý khách. Chúng tôi sẽ viết thư đến địa chỉ email quý khách đã cung cấp khi báo giá sẵn sàng. |  |
 | `received.back` | Back to Thi Bút | Về trang Thi Bút |  |
@@ -464,7 +521,7 @@ These read "bạn" where the shopping pages do; they are not shown on the reques
 | `privatePage.orderStatus` | Order status | Tình trạng đơn hàng |  |
 | `privatePage.notOrdered` | Not ordered yet | Chưa đặt hàng |  |
 | `privatePage.size` | Size | Kích thước |  |
-| `privatePage.sides` | Sides | Số mặt in |  |
+| `privatePage.sides` | Sides | Số mặt có hình | Changed after the review: founder to confirm |
 | `privatePage.revisedQuote` | Revised quote | Báo giá điều chỉnh |  |
 | `privatePage.yourQuote` | Your quote | Báo giá của quý khách |  |
 | `privatePage.total` | Total | Tổng cộng |  |

@@ -10,7 +10,7 @@
  */
 import crypto from "node:crypto";
 import { customerText } from "./customer-words";
-import { consentRecord } from "./request-locale";
+import { consentRecord } from "./consent-text";
 import type { SubmitContext } from "./submit-request";
 import { depositAmountMinor } from "./deposit";
 import type { CustomOrderNotifier, CustomRequestStore, NewRequestFile } from "./ports";
@@ -80,6 +80,8 @@ export async function submitPersonalizedRequest(
   context: SubmitContext = { clientHash: null }
 ): Promise<SubmitPersonalizedResult> {
   const locale = context.locale ?? "en";
+  // The request's language: the wording the customer ticked (see submit-request.ts).
+  const language = context.consent?.locale;
   const text = customerText(locale);
   const CHECK_FIELDS = text.PERSONALIZE_CHECK_FIELDS;
   const parsed = parsePersonalizeForm(rawForm, locale);
@@ -197,7 +199,7 @@ export async function submitPersonalizedRequest(
           freePhotoSwaps: settings.freePhotoSwaps,
           maxPhotoSwaps: settings.maxPhotoSwapsPerOrder,
           held,
-          ...consentRecord(context.siteLocale, locale),
+          ...consentRecord(context.siteLocale, context.consent),
         },
       },
     });
@@ -205,8 +207,16 @@ export async function submitPersonalizedRequest(
       return fail({ photoTickets: text.PERSONALIZE_PHOTO_REUSED }, CHECK_FIELDS);
     }
     if (!created.ok) continue;
-    // Never part of the write above (see submit-request.ts).
-    if (context.siteLocale) await deps.store.saveSiteLocale?.(created.id, context.siteLocale);
+    // After the request is safely written, and never part of that write: a database without
+    // migration 0012 keeps the request and simply remembers no language (English). The store
+    // promises not to throw; this does not rely on the promise (review B-L1).
+    if (language) {
+      try {
+        await deps.store.saveSiteLocale?.(created.id, language);
+      } catch {
+        // The request is saved. Its language is still in the event written with it.
+      }
+    }
 
     const sent = await deps.notifier.requestReceived({
       requestNumber,
@@ -215,8 +225,8 @@ export async function submitPersonalizedRequest(
       token: held ? null : token,
       notifyFounder: settings.notifyFounder,
       tier: "PERSONALIZED",
-      // Named only when known, so the email can follow the language of the form.
-      ...(context.siteLocale ? { siteLocale: context.siteLocale } : {}),
+      // Named only when known, so the email follows the wording the customer ticked.
+      ...(language ? { siteLocale: language } : {}),
     });
     return {
       ok: true,

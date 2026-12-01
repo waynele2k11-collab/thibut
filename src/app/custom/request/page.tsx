@@ -1,3 +1,4 @@
+import { consentTextVersion } from "@/lib/custom-orders/consent-text";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { Badge } from "@/components/ui/badge";
@@ -118,6 +119,8 @@ export default async function CustomRequestPage({
           maxReferences={settings.maxReferences}
           uploadsAvailable={uploadsAvailable(uploadFileDeps())}
           uploadSession={issueUploadSession()}
+          // What this page shows and the customer ticks: sent back with the form.
+          shownWording={{ locale, version: consentTextVersion(locale) }}
           // Chosen from what will really happen: deposits must be switched on AND payments set up.
           depositSentences={text.formPaymentSentences(active, settings.depositPercent)}
           noPaymentNote={text.FORM_NO_DEPOSIT_NOTE}

@@ -32,7 +32,7 @@ export function depositRuleSentences(percent: number): string[] {
     "Nếu quý khách quyết định không tiếp tục sau khi công việc đã bắt đầu, tiền đặt cọc không được hoàn lại.",
     DEPOSIT_REFUND_POLICY,
     `Mỗi lần chỉnh sửa sau bản thiết kế đầu tiên tốn thêm ${percent}% giá trị báo giá, thanh toán trước khi chúng tôi làm lại.`,
-    `Các khoản đặt cọc cho việc chỉnh sửa được tính vào giá cuối cùng của quý khách cho đến khi số tiền còn phải trả xuống dưới ${BALANCE_FLOOR_PERCENT}% giá trị báo giá. Sau mức đó, mỗi lần chỉnh sửa được tính thêm ngoài giá.`,
+    `Các khoản đặt cọc cho việc chỉnh sửa được tính vào giá cuối cùng của quý khách cho đến khi số tiền còn phải trả sẽ xuống dưới ${BALANCE_FLOOR_PERCENT}% giá trị báo giá. Sau mức đó, mỗi lần chỉnh sửa được tính thêm ngoài giá.`,
   ];
 }
 
@@ -46,8 +46,13 @@ export function formTermsEnding(depositsActive: boolean): string {
   return depositsActive ? ", kể cả quy định đặt cọc nêu trên." : ".";
 }
 
-/** The plain sentence of each status (status.ts, customerView), in Vietnamese. */
-const STATUS_HEADLINE: Record<DesignRequestStatus, string> = {
+/**
+ * The plain sentence of each status (status.ts, customerView), in Vietnamese. A copy, so
+ * tests/language-versions-b3.test.ts holds the English each line was translated from and
+ * fails when status.ts changes one. APPROVED has no entry: `customerHeadline` below answers
+ * it before this table is read, in both languages.
+ */
+const STATUS_HEADLINE: Record<Exclude<DesignRequestStatus, "APPROVED">, string> = {
   SUBMITTED: "Đã nhận yêu cầu. Chúng tôi đang chuẩn bị báo giá cho quý khách.",
   AWAITING_DEPOSIT:
     "Báo giá của quý khách đã sẵn sàng. Việc thiết kế bắt đầu khi tiền đặt cọc được thanh toán.",
@@ -55,7 +60,6 @@ const STATUS_HEADLINE: Record<DesignRequestStatus, string> = {
   DESIGN_READY: "Bản thiết kế của quý khách đã sẵn sàng để xem.",
   CHANGE_AWAITING_DEPOSIT:
     "Đã nhận yêu cầu chỉnh sửa. Chúng tôi bắt đầu chỉnh sửa khi khoản đặt cọc cho lần chỉnh sửa được thanh toán.",
-  APPROVED: "Bản thiết kế đã được duyệt. Xin quý khách thanh toán số tiền còn lại để bắt đầu sản xuất.",
   PAID: "Đã nhận thanh toán.",
   IN_PRODUCTION: "Sản phẩm của quý khách đang được làm.",
   SHIPPED: "Sản phẩm của quý khách đang trên đường giao.",
@@ -264,7 +268,7 @@ export const PERSONALIZED_RECEIVED_NO_RECEIPT =
 export const PERSONALIZED_RECEIVED_EMAILED =
   "Chúng tôi đã gửi một đường dẫn riêng đến địa chỉ email của quý khách. Đường dẫn này mở giá, bản xem trước và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp.";
 export const PERSONALIZED_RECEIVED_SAVE_LINK =
-  "Xin lưu đường dẫn này ngay: nó chỉ hiện ở đây một lần. Đường dẫn này mở giá, bản xem trước và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp.";
+  "Xin lưu đường dẫn này ngay: nó chỉ hiện ở đây trong 15 phút tới. Đường dẫn này mở giá, bản xem trước và tình trạng đơn của quý khách, vì vậy xin đừng chia sẻ hay chuyển tiếp.";
 
 export const PERSONALIZED_EMAIL_TEXT = {
   PERSONALIZED_RECEIVED: {

@@ -146,7 +146,14 @@ test("the customer's page: token re-checked, same not-found for every failure, p
   assert.match(page, /export const dynamic = "force-dynamic"/);
   assert.match(page, /enforceDistributedRateLimit\(/);
   assert.match(page, /const detail = await resolveCustomerRequest\(deps, token\);\n\s*if \(!detail\) notFound\(\);/);
-  assert.match(page, /if \(error instanceof RateLimitError\) notFound\(\);/);
+  // A limited connection gets the same not-found page, decided before the database is asked.
+  // (Review B-L4: the count goes through countPrivatePageView, which lets the second half
+  // of the page's own language redirect through once; tests/language-versions-b3.test.ts.)
+  assert.match(page, /if \(error instanceof RateLimitError\) return false;/);
+  assert.match(page, /if \(!allowed\) notFound\(\);/);
+  assert.match(page, /viewLimit: \{ bucket: "custom-request-link-view-ip", key: connection, limit: 120, windowMs: 60 \* 60_000 \},/);
+  assert.ok(page.indexOf("if (!allowed) notFound();") < page.indexOf("await resolveCustomerRequest(deps, token)"));
+  assert.equal(page.split("enforceDistributedRateLimit(").length, 2, "one way to count");
   assert.equal(page.includes("@/utils/admin/auth"), false);
   assert.equal(/internalNotes|\.email\b|\.phone\b/.test(page), false, "nothing private to the admin is shown");
   assert.equal(/style=\{\{|\[#|dangerouslySetInnerHTML/.test(page), false);
@@ -182,18 +189,21 @@ test("every customer action re-validates the token and is rate limited; none is 
   assert.match(actions, /const detail = await resolveCustomerRequest\(workflowDeps\(\), token\);\n\s*if \(!detail\) notFound\(\);/);
   // CO-L7: the shape check, then the limiter, and only then the database
   const shapeAt = actions.indexOf("if (!isWellFormedLinkToken(token)) notFound();");
-  const limiterAt = actions.indexOf("await limited(token);");
+  const limiterAt = actions.indexOf("await limited(token, lang);");
   const lookupAt = actions.indexOf("await resolveCustomerRequest(workflowDeps(), token)");
   assert.ok(shapeAt > 0 && shapeAt < limiterAt && limiterAt < lookupAt, "the limiter runs before the token is looked up");
-  assert.equal(actions.split("await limited(token);").length, 2, "the limiter is called in one place: validToken");
+  assert.equal(actions.split("await limited(token, lang);").length, 2, "the limiter is called in one place: validToken");
   const exported = [...actions.matchAll(/export async function (\w+)\(formData: FormData\) \{\n([\s\S]*?)\n\}/g)];
   assert.deepEqual(exported.map((m) => m[1]).sort(), ["acceptQuoteAction", "approveDesignAction", "requestChangeAction"]);
   for (const [, name, body] of exported) {
-    assert.match(body.trimStart(), /^const token = await validToken\(formData\);/, name);
+    assert.match(body.trimStart(), /^const \{ token, lang \} = await validToken\(formData\);/, name);
   }
   // Nothing about money or status is read from the form
-  // (Batch B: "lang" is the language the page was being read in; it is "en" or "vi" or ignored.)
-  assert.deepEqual([...new Set([...actions.matchAll(/formData\.get\("(\w+)"\)/g)].map((m) => m[1]))].sort(), ["comment", "lang", "token"]);
+  // (Batch B: "lang" is the language the page was being read in; it is "en" or "vi" or
+  // ignored. Each field is read in exactly one place: the list is not de-duplicated.)
+  assert.deepEqual([...actions.matchAll(/formData\.get\("(\w+)"\)/g)].map((m) => m[1]).sort(), ["comment", "lang", "token"]);
+  // A limited connection is answered in the language being read too (review B-L3).
+  assert.match(actions, /if \(error instanceof RateLimitError\) back\(token, "problem", "busy", lang\);/);
   // The address after an action carries a fixed code only, and at most a language
   assert.match(actions, /redirect\(privatePageAddress\(token, \{ \[kind\]: code, lang \}\)\)/);
   assert.equal(privatePageAddress("tok", { done: "accepted", lang: "vi" }), "/r/tok?done=accepted&lang=vi");
@@ -348,7 +358,7 @@ test("CO-H2 and CO-M1: the request caps live in the use case and the database, n
   // Only the loose per-try limiter remains here; it may fall back to memory
   assert.deepEqual([...action.matchAll(/bucket: "([^"]+)"/g)].map((m) => m[1]), ["custom-request-try-ip"]);
   // (Batch B: the language of the form travels with the address hash; nothing else was added.)
-  assert.match(action, /submitCustomRequest\(submitRequestDeps\(\), raw, \{ clientHash, locale, siteLocale \}\)/);
+  assert.match(action, /submitCustomRequest\(submitRequestDeps\(\), raw, \{ clientHash, locale, siteLocale, consent \}\)/);
   const useCase = withoutComments(read("src/lib/custom-orders/submit-request.ts"));
   const validated = useCase.indexOf("if (Object.keys(fieldErrors).length > 0)");
   for (const count of ["countRequestsForClientSince(", "countRecentRequestsForEmail(", "countRequestsSince("]) {

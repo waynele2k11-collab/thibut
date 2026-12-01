@@ -11,7 +11,8 @@ import { customerText } from "./customer-words";
 import type { CustomOrderNotifier, CustomRequestStore, NewRequestFile, NewRequestReference } from "./ports";
 import type { OccasionIndex } from "../catalog/categoryTree";
 import { formWords, parseCustomRequestForm, type FieldErrors } from "./request-form";
-import { consentRecord, type SiteLocale } from "./request-locale";
+import { consentRecord, type ConsentChoice } from "./consent-text";
+import type { SiteLocale } from "./request-locale";
 import { termsSnapshot } from "./settings";
 import { checkCustomSize, formatLimits, type SizeProblem } from "./size";
 import { generateLinkToken, generateRequestNumber, hashLinkToken } from "./token";
@@ -74,14 +75,19 @@ function fail(fieldErrors: FieldErrors, formError?: string): SubmitRequestResult
 
 /**
  * Who is sending, and in which language.
- *  - `locale`: the language the form was SHOWN in; every refusal below is in it.
- *  - `siteLocale`: the language of the address it was sent from; stored with the request so
- *    the private page and the emails can follow it. Absent: nothing about language is stored.
+ *  - `locale`: the language the server draws this form in now; every refusal below is in it.
+ *  - `siteLocale`: the language of the address it was sent from. Written into the event as
+ *    a fact about the address, and nothing else follows from it.
+ *  - `consent`: which wording the customer was shown and ticked, as decided by
+ *    `decideConsent` (consent-text.ts). Its language is the request's language: it is
+ *    stored with the request, and the private page and the emails follow it. Absent:
+ *    nothing about language is stored or recorded.
  */
 export interface SubmitContext {
   clientHash: string | null;
   locale?: SiteLocale;
   siteLocale?: SiteLocale;
+  consent?: ConsentChoice;
 }
 
 const SIZE_PROBLEM_KEY: Record<SizeProblem, "sizeNotANumber" | "sizeTooSmall" | "sizeTooLarge"> = {
@@ -96,6 +102,8 @@ export async function submitCustomRequest(
   context: SubmitContext = { clientHash: null }
 ): Promise<SubmitRequestResult> {
   const locale = context.locale ?? "en";
+  // The request's language: the wording the customer ticked, never the address alone.
+  const language = context.consent?.locale;
   const m = formWords(locale);
   const text = customerText(locale);
   const occasions = deps.loadOccasions ? await deps.loadOccasions() : undefined;
@@ -260,7 +268,7 @@ export async function submitCustomRequest(
           hiddenCharsRemoved: input.hiddenCharsRemoved,
           held,
           // Which address the form was sent from and which wording the customer ticked.
-          ...consentRecord(context.siteLocale, locale),
+          ...consentRecord(context.siteLocale, context.consent),
         },
       },
     });
@@ -269,8 +277,15 @@ export async function submitCustomRequest(
     }
     if (!created.ok) continue;
     // After the request is safely written, and never part of that write: a database without
-    // migration 0012 keeps the request and simply remembers no language (English).
-    if (context.siteLocale) await deps.store.saveSiteLocale?.(created.id, context.siteLocale);
+    // migration 0012 keeps the request and simply remembers no language (English). The store
+    // promises not to throw; this does not rely on the promise (review B-L1).
+    if (language) {
+      try {
+        await deps.store.saveSiteLocale?.(created.id, language);
+      } catch {
+        // The request is saved. Its language is still in the event written with it.
+      }
+    }
 
     const sent = await deps.notifier.requestReceived({
       requestNumber,
@@ -278,8 +293,8 @@ export async function submitCustomRequest(
       customerName: input.customerName,
       token: held ? null : token,
       notifyFounder: settings.notifyFounder,
-      // Named only when known, so the email can follow the language of the form.
-      ...(context.siteLocale ? { siteLocale: context.siteLocale } : {}),
+      // Named only when known, so the email follows the wording the customer ticked.
+      ...(language ? { siteLocale: language } : {}),
     });
     return {
       ok: true,

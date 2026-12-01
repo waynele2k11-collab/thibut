@@ -3,6 +3,8 @@ import { ADMIN_BUTTON, ADMIN_TAB, AdminNotice } from "@/components/admin/AdminNo
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { adminPath } from "@/lib/admin-path";
+import { customerLanguageLabel } from "@/lib/custom-orders/request-locale";
+import { findRequestSiteLocales } from "@/lib/custom-orders/request-locale-store";
 import { customRequestStore, readAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
 import { depositStateText } from "@/lib/custom-orders/settings";
 import { sweepOrphanUploads } from "@/lib/custom-orders/workflow";
@@ -54,6 +56,9 @@ export default async function AdminCustomOrdersPage({
     customRequestStore.uploadTotalsSince(new Date(now.getTime() - 24 * 60 * 60 * 1000)),
     customRequestStore.countRequestsSince(new Date(now.getTime() - 24 * 60 * 60 * 1000)),
   ]);
+  // The language of the wording each customer ticked, from the stored rows. Read only; a
+  // request without a row shows "Not recorded".
+  const languages = await findRequestSiteLocales(rows.map((row) => row.id));
   const uploadMb = Math.round(uploads.bytes / (1024 * 1024));
   const uploadsCapped = uploads.count >= settings.maxUploadsPerDay || uploadMb >= settings.maxUploadMbPerDay;
   const formStopped = requestsToday >= settings.emergencyStopPerDay;
@@ -147,7 +152,7 @@ export default async function AdminCustomOrdersPage({
           <caption className="sr-only">Custom order requests</caption>
           <thead>
             <tr className="border-b border-surface-variant">
-              {["Reference", "Customer", "Tier", "Size", "Date", "Status"].map((heading) => (
+              {["Reference", "Customer", "Customer language", "Tier", "Size", "Date", "Status"].map((heading) => (
                 <th
                   key={heading}
                   scope="col"
@@ -161,7 +166,7 @@ export default async function AdminCustomOrdersPage({
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-8 font-body-md text-body-md text-on-surface-variant">
+                <td colSpan={7} className="px-4 py-8 font-body-md text-body-md text-on-surface-variant">
                   No requests here yet.
                 </td>
               </tr>
@@ -177,6 +182,9 @@ export default async function AdminCustomOrdersPage({
                   </Link>
                 </td>
                 <td className="px-4 py-3 font-body-md text-body-md">{row.customerName || row.email}</td>
+                <td className="px-4 py-3 font-body-md text-body-md">
+                  {customerLanguageLabel(languages.get(row.id) ?? null)}
+                </td>
                 <td className="px-4 py-3 font-body-md text-body-md">{TIER_LABEL[row.tier] ?? row.tier}</td>
                 <td className="px-4 py-3 font-body-md text-body-md">
                   {row.sizeLabel ??

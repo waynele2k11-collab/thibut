@@ -17,15 +17,11 @@ import { vi } from "@/i18n/vi";
 import * as englishText from "@/lib/custom-orders/customer-text";
 import * as vietnameseText from "@/lib/custom-orders/customer-text.vi";
 import { customerText, customerTextNames } from "@/lib/custom-orders/customer-words";
-import { RECEIVED_PATH, receiptCookiePaths, receivedAddress } from "@/lib/custom-orders/form-state";
+import { consentRecord, consentTextVersion, type ConsentChoice } from "@/lib/custom-orders/consent-text";
+import { RECEIVED_PATH, receivedAddress } from "@/lib/custom-orders/form-state";
 import { parsePersonalizeForm } from "@/lib/custom-orders/personalize-form";
 import { NOTES_MAX, formWords, parseCustomRequestForm } from "@/lib/custom-orders/request-form";
-import {
-  CONSENT_TEXT_DATE,
-  consentRecord,
-  consentTextVersion,
-  siteLocaleOr,
-} from "@/lib/custom-orders/request-locale";
+import { siteLocaleOr } from "@/lib/custom-orders/request-locale";
 import {
   REQUEST_LOCALE_MISSING_LOG,
   requestLocaleAccess,
@@ -356,6 +352,8 @@ test("validation: no refusal is written into the form code any more; it is read 
 // ───────────────────────────────────────────────── sending a request: language and consent
 
 const START = new Date("2026-12-01T12:00:00Z");
+/** What `decideConsent` hands the use case for a form that showed this wording. */
+const ticked = (locale: "en" | "vi"): ConsentChoice => ({ locale, version: consentTextVersion(locale), basis: "form" });
 
 function world() {
   const store = new FakeCustomRequestStore();
@@ -373,6 +371,7 @@ test("submit: a form sent from /vi is refused in Vietnamese, and stores nothing 
     clientHash: null,
     locale: "vi",
     siteLocale: "vi",
+    consent: ticked("vi"),
   });
   assert.deepEqual(refused, {
     ok: false,
@@ -382,7 +381,7 @@ test("submit: a form sent from /vi is refused in Vietnamese, and stores nothing 
   const tooSmall = await submitCustomRequest(
     w.deps,
     validForm({ sizeChoice: "other", otherWidth: "0.1", otherHeight: "0.1" }),
-    { clientHash: null, locale: "vi", siteLocale: "vi" }
+    { clientHash: null, locale: "vi", siteLocale: "vi", consent: ticked("vi") }
   );
   assert.equal(tooSmall.ok, false);
   if (!tooSmall.ok) {
@@ -398,51 +397,89 @@ test("submit: a form sent from /vi is refused in Vietnamese, and stores nothing 
   assert.deepEqual(w.savedLocales, []);
 });
 
-test("submit: the request remembers the site's language, and the event says which wording was ticked", async () => {
+test("submit: the request's language is the wording that was ticked, never the address alone, and the event says so", async () => {
   // Released: the form was shown in Vietnamese on a /vi address.
   const w = world();
-  const sent = await submitCustomRequest(w.deps, validForm({ language: "en" }), { clientHash: null, locale: "vi", siteLocale: "vi" });
+  const sent = await submitCustomRequest(w.deps, validForm({ language: "en" }), {
+    clientHash: null,
+    locale: "vi",
+    siteLocale: "vi",
+    consent: ticked("vi"),
+  });
   assert.equal(sent.ok, true);
   if (!sent.ok) return;
   assert.deepEqual(w.savedLocales, [[sent.requestId, "vi"]]);
   const saved = w.store.requests[0]!;
-  // The language on the piece is the customer's own choice and is not the site's language.
+  // The language on the piece is the customer's own choice and is not the request's language.
   assert.equal(saved.language, "en");
-  assert.equal((saved.event.detail as Record<string, unknown>).siteLocale, "vi");
-  assert.equal((saved.event.detail as Record<string, unknown>).consentText, `vi@${CONSENT_TEXT_DATE}`);
+  const detail = saved.event.detail as Record<string, unknown>;
+  assert.equal(detail.formAddressLocale, "vi");
+  assert.equal(detail.consentLocale, "vi");
+  assert.equal(detail.consentText, consentTextVersion("vi"));
+  assert.equal(detail.consentBasis, "form");
+  assert.equal("siteLocale" in detail, false, "the event names the address for what it is");
   assert.equal(w.notifier.sent[0]!.siteLocale, "vi");
 
-  // Held back (as shipped): a /vi address, but the form was shown in English. The site's
-  // language is still remembered; the consent record says English wording.
+  // Held back (as shipped): a /vi address, but the form showed English wording. The request
+  // is an English request, stored as English, and its email is English (review B-M2).
   const held = world();
-  const heldSent = await submitCustomRequest(held.deps, validForm(), { clientHash: null, locale: "en", siteLocale: "vi" });
+  const heldSent = await submitCustomRequest(held.deps, validForm(), {
+    clientHash: null,
+    locale: "en",
+    siteLocale: "vi",
+    consent: ticked("en"),
+  });
   assert.equal(heldSent.ok, true);
   if (!heldSent.ok) return;
-  assert.deepEqual(held.savedLocales, [[heldSent.requestId, "vi"]]);
-  assert.equal((held.store.requests[0]!.event.detail as Record<string, unknown>).consentText, `en@${CONSENT_TEXT_DATE}`);
+  assert.deepEqual(held.savedLocales, [[heldSent.requestId, "en"]]);
+  const heldDetail = held.store.requests[0]!.event.detail as Record<string, unknown>;
+  assert.equal(heldDetail.formAddressLocale, "vi");
+  assert.equal(heldDetail.consentLocale, "en");
+  assert.equal(heldDetail.consentText, consentTextVersion("en"));
+  assert.equal(held.notifier.sent[0]!.siteLocale, "en");
 
-  // A caller that says nothing about language stores nothing about it (the older tests' case).
-  const plain = world();
-  const plainSent = await submitCustomRequest(plain.deps, validForm());
-  assert.equal(plainSent.ok, true);
-  assert.deepEqual(plain.savedLocales, []);
-  assert.equal("siteLocale" in (plain.store.requests[0]!.event.detail as object), false);
-  assert.equal("siteLocale" in plain.notifier.sent[0]!, false);
+  // A caller that gives no consent decision stores and records nothing about language, even
+  // when it names an address (the older tests' case, and nothing is ever guessed).
+  for (const context of [undefined, { clientHash: null, locale: "vi" as const, siteLocale: "vi" as const }]) {
+    const plain = world();
+    const plainSent = await submitCustomRequest(plain.deps, validForm(), context);
+    assert.equal(plainSent.ok, true);
+    assert.deepEqual(plain.savedLocales, []);
+    const plainDetail = plain.store.requests[0]!.event.detail as object;
+    for (const key of ["siteLocale", "formAddressLocale", "consentLocale", "consentText", "consentBasis"]) {
+      assert.equal(key in plainDetail, false, key);
+    }
+    assert.equal("siteLocale" in plain.notifier.sent[0]!, false);
+  }
 
   // A store without the method (written before it) still takes the request.
   const old = world();
   delete (old.store as { saveSiteLocale?: unknown }).saveSiteLocale;
-  const oldSent = await submitCustomRequest(old.deps, validForm(), { clientHash: null, locale: "vi", siteLocale: "vi" });
+  const oldSent = await submitCustomRequest(old.deps, validForm(), { clientHash: null, locale: "vi", siteLocale: "vi", consent: ticked("vi") });
   assert.equal(oldSent.ok, true);
 
-  assert.equal(consentTextVersion("vi"), `vi@${CONSENT_TEXT_DATE}`);
-  assert.deepEqual(consentRecord(undefined, "en"), {});
-  assert.match(CONSENT_TEXT_DATE, /^\d{4}-\d{2}-\d{2}$/);
-  // The language is stored after the request is written, never inside that write.
-  const useCase = withoutComments(read("src/lib/custom-orders/submit-request.ts"));
-  assert.ok(useCase.indexOf("deps.store.saveSiteLocale?.(") > useCase.indexOf("if (!created.ok) continue;"));
-  const personalized = withoutComments(read("src/lib/custom-orders/submit-personalized.ts"));
-  assert.ok(personalized.indexOf("deps.store.saveSiteLocale?.(") > personalized.indexOf("if (!created.ok) continue;"));
+  // A store that breaks its promise and throws (review B-L1): the request is kept, the
+  // customer gets their answer, and the language is still in the event.
+  const throwing = world();
+  (throwing.store as { saveSiteLocale?: unknown }).saveSiteLocale = async () => {
+    throw new Error("database says no");
+  };
+  const kept = await submitCustomRequest(throwing.deps, validForm(), { clientHash: null, locale: "vi", siteLocale: "vi", consent: ticked("vi") });
+  assert.equal(kept.ok, true);
+  assert.equal(throwing.store.requests.length, 1);
+  assert.equal((throwing.store.requests[0]!.event.detail as Record<string, unknown>).consentLocale, "vi");
+  assert.equal(throwing.notifier.sent.length, 1);
+
+  assert.deepEqual(consentRecord("vi", undefined), {});
+  // The language is stored after the request is written, never inside that write, and the
+  // call is guarded in both use cases.
+  for (const file of ["submit-request.ts", "submit-personalized.ts"]) {
+    const useCase = withoutComments(read(`src/lib/custom-orders/${file}`));
+    assert.ok(useCase.indexOf("deps.store.saveSiteLocale?.(") > useCase.indexOf("if (!created.ok) continue;"), file);
+    assert.match(useCase, /if \(language\) \{\s*try \{\s*await deps\.store\.saveSiteLocale\?\.\(created\.id, language\);\s*\} catch \{/, file);
+    assert.equal(useCase.split("saveSiteLocale").length, file === "submit-request.ts" ? 2 : 3, `${file}: one call`);
+    assert.match(useCase, /\.\.\.consentRecord\(context\.siteLocale, context\.consent\),/, file);
+  }
 });
 
 // ───────────────────────────────────────────────── the request's language in the database
@@ -592,23 +629,25 @@ test("release: the request path is held back as shipped, and one word releases i
 
 // ───────────────────────────────────────────────── the "received" pages and their receipt
 
-test("received: a form sent from /vi lands on /vi, and the receipt is readable at both addresses and nowhere else", () => {
+test("received: a form sent from /vi lands on /vi, and the receipt is readable at that one address only", () => {
   assert.equal(receivedAddress(RECEIVED_PATH, "en"), "/custom/request/received");
   assert.equal(receivedAddress(RECEIVED_PATH, "vi"), "/vi/custom/request/received");
-  assert.deepEqual(receiptCookiePaths(RECEIVED_PATH), ["/custom/request/received", "/vi/custom/request/received"]);
   const personalize = personalizeReceivedPath("wedding-blessing");
-  assert.deepEqual(receiptCookiePaths(personalize), [personalize, `/vi${personalize}`]);
   assert.equal(receivedAddress(personalize, "vi"), `/vi${personalize}`);
-  // Exact paths: a cookie path is a prefix match, and neither is a prefix of another page.
-  for (const cookiePath of receiptCookiePaths(RECEIVED_PATH)) assert.match(cookiePath, /\/custom\/request\/received$/);
 
   for (const [file, cookie, received] of [
     ["src/app/custom/request/actions.ts", "RECEIPT_COOKIE", "RECEIVED_PATH"],
     ["src/app/design/[slug]/personalize/actions.ts", "PERSONALIZE_RECEIPT_COOKIE", "receivedPath"],
   ] as const) {
     const action = withoutComments(read(file));
-    assert.match(action, new RegExp(`for \\(const path of receiptCookiePaths\\(${received}\\)\\) \\{\\s*cookieStore\\.set\\(${cookie}, sealed, \\{`), file);
-    assert.match(action, /httpOnly: true,\s*secure: process\.env\.NODE_ENV === "production",\s*sameSite: "lax",\s*path,/, file);
+    // One cookie, whose path is exactly the address the visitor is sent to (review B-L5): a
+    // cookie path is a prefix match, and that address is a prefix of no other page.
+    assert.match(
+      action,
+      new RegExp(`cookieStore\\.set\\(${cookie}, sealed, \\{\\s*httpOnly: true,\\s*secure: process\\.env\\.NODE_ENV === "production",\\s*sameSite: "lax",\\s*path: received,\\s*maxAge: Math\\.floor\\(RECEIPT_TTL_MS / 1000\\),\\s*\\}\\);`),
+      file
+    );
+    assert.equal(action.split("cookieStore.set(").length, 2, `${file}: one cookie`);
     // The address the visitor lands on keeps the language of the address they sent from,
     // whether or not the wording is released; the honeypot answer does the same.
     assert.match(action, new RegExp(`const received = receivedAddress\\(${received}, siteLocale\\);`), file);
