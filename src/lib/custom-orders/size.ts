@@ -106,9 +106,9 @@ export function formatSizeMm(size: SizeMm): string {
   return `${size.widthMm} x ${size.heightMm} mm (${mmToInchesLabel(size.widthMm)} x ${mmToInchesLabel(size.heightMm)} in)`;
 }
 
-/** "3 x 3 in to 8 x 10 in" for the form's hint. */
-export function formatLimits(limits: SizeLimits): string {
-  return `${mmToInchesLabel(limits.minWidthMm)} x ${mmToInchesLabel(limits.minHeightMm)} in to ${mmToInchesLabel(limits.maxWidthMm)} x ${mmToInchesLabel(limits.maxHeightMm)} in`;
+/** "3 x 3 in to 8 x 10 in" for the form's hint. `to` is that word in the page's language. */
+export function formatLimits(limits: SizeLimits, to = "to"): string {
+  return `${mmToInchesLabel(limits.minWidthMm)} x ${mmToInchesLabel(limits.minHeightMm)} in ${to} ${mmToInchesLabel(limits.maxWidthMm)} x ${mmToInchesLabel(limits.maxHeightMm)} in`;
 }
 
 export const SIZE_PROBLEM_TEXT: Record<SizeProblem, string> = {

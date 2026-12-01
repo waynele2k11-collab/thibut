@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { uploadCode } from "@/i18n/uploadText";
 import { readFormDataCapped } from "@/lib/custom-orders/read-body";
 import { clientHashFor, uploadFileDeps } from "@/lib/custom-orders/runtime";
 import { uploadRequestFile } from "@/lib/custom-orders/upload-file";
@@ -19,7 +20,10 @@ const TOO_LARGE = `Each image must be ${MAX_UPLOAD_FILE_LABEL} or smaller.`;
 const NO_STORE = { "Cache-Control": "private, no-store" } as const;
 
 function answer(status: number, body: Record<string, unknown>, extra: Record<string, string> = {}) {
-  return NextResponse.json(body, { status, headers: { ...NO_STORE, ...extra } });
+  // A refusal also carries a short code. This route has one address for both languages, so
+  // the browser, which knows the page's language, chooses the sentence (src/i18n/uploadText.ts).
+  const code = typeof body.error === "string" ? uploadCode(body.error) : null;
+  return NextResponse.json(code ? { ...body, code } : body, { status, headers: { ...NO_STORE, ...extra } });
 }
 
 /** A browser on another site must not be able to post here on a visitor's behalf. */

@@ -394,8 +394,8 @@ test("the storefront's own queries never name the new table; English pages never
 
 test("migration 0011 adds one table and changes nothing else; the hand-typed names match the schema", () => {
   const migrations = fs.readdirSync(path.join(ROOT, "prisma/migrations")).filter((name) => /^\d{4}_/.test(name)).sort();
-  assert.equal(migrations[migrations.length - 1], "0011_vietnamese_text");
-  assert.equal(migrations[migrations.length - 2], "0010_design_templates");
+  // 0011 follows 0010. (Batch B added 0012 after it: tests/language-versions-b.test.ts.)
+  assert.equal(migrations[migrations.indexOf("0011_vietnamese_text") - 1], "0010_design_templates");
   const sql = read("prisma/migrations/0011_vietnamese_text/migration.sql").replace(/^\s*--.*$/gm, "");
   assert.deepEqual([...sql.matchAll(/CREATE TABLE "(\w+)"/g)].map((m) => m[1]), ["CatalogTextVi"]);
   assert.equal(/ALTER TABLE|DROP |UPDATE |INSERT |DELETE /i.test(sql), false);
@@ -973,7 +973,9 @@ test("Q1: one line holds a section's Vietnamese back; its /vi pages then behave 
   // As shipped: every section is released (the founder reads the text on the preview).
   // "info" is Batch A (tests/language-versions-a.test.ts).
   assert.deepEqual([...RELEASED_VI_SECTIONS], ["foundation", "shopping", "info"]);
-  assert.deepEqual([...VI_SECTIONS], ["foundation", "shopping", "info"]);
+  // "request" is Batch B: it exists and is held back until the founder has read its text
+  // (tests/language-versions-b.test.ts), so the released list above is unchanged.
+  assert.deepEqual([...VI_SECTIONS], ["foundation", "shopping", "info", "request"]);
   assert.match(read("src/i18n/release.ts"), /^export const RELEASED_VI_SECTIONS: readonly ViSection\[\] = \["foundation", "shopping", "info"\];$/m, "one line to change");
   assert.equal(sectionLocale("shopping", "vi"), "vi");
   assert.equal(sectionLocale("shopping", "en"), "en");

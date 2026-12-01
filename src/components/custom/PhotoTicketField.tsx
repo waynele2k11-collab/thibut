@@ -2,6 +2,10 @@
 
 import { useRef, useState } from "react";
 import { X } from "lucide-react";
+import { fill } from "@/i18n/dictionaries";
+import { useLocale, useSectionDictionary } from "@/i18n/LocaleProvider";
+import { sectionLocale } from "@/i18n/release";
+import { uploadWords } from "@/i18n/uploadText";
 import { UPLOAD_ENDPOINT } from "@/lib/custom-orders/form-state";
 import { uploadOne, type UploadedImage } from "./upload-image";
 
@@ -11,7 +15,8 @@ const FIELD =
 /**
  * A photo picker that uploads each photo on its own, ahead of the form, and carries the
  * sealed tickets in hidden `photoTicket` fields. Used by the Personalized form and by the
- * photo swap on the private page. Every sentence it shows is passed in.
+ * photo swap on the private page. The label and the help are passed in; its own few words
+ * come from the dictionaries, in the page's language while the "request" section is released.
  */
 export function PhotoTicketField({
   inputId,
@@ -35,6 +40,8 @@ export function PhotoTicketField({
   onBusyChange?: (busy: boolean) => void;
   onCountChange?: (count: number) => void;
 }) {
+  const t = useSectionDictionary("request");
+  const words = uploadWords(sectionLocale("request", useLocale()));
   const [photos, setPhotos] = useState<UploadedImage[]>([]);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -54,17 +61,17 @@ export function PhotoTicketField({
     let current = photos;
     for (const file of Array.from(files)) {
       if (room <= 0) {
-        setUploadError(`You can send at most ${maxPhotos} photos.`);
+        setUploadError(fill(t.requestForm.tooManyPhotos, { max: maxPhotos }));
         break;
       }
-      const result = await uploadOne(file, "PHOTO", uploadSession, UPLOAD_ENDPOINT);
+      const result = await uploadOne(file, "PHOTO", uploadSession, UPLOAD_ENDPOINT, words);
       if (typeof result === "string") {
         setUploadError(result);
         continue;
       }
       room -= 1;
       counter.current += 1;
-      const photoLabel = `Photo ${counter.current}`;
+      const photoLabel = fill(t.requestForm.photoLabel, { n: counter.current });
       current = [...current, { ...result, label: photoLabel }];
       change(current);
     }
@@ -96,12 +103,12 @@ export function PhotoTicketField({
         {help}
       </p>
       <p aria-live="polite" className="font-body-md text-body-md text-on-surface-variant">
-        {uploading ? "Sending your photo…" : ""}
+        {uploading ? words.sending : ""}
       </p>
       <ul className="space-y-2">
         {photos.map((photo) => (
           <li key={photo.ticket} className="flex items-center justify-between gap-3 font-body-md text-body-md text-on-surface">
-            <span>{photo.label}: added</span>
+            <span>{fill(t.requestForm.added, { label: photo.label })}</span>
             <input type="hidden" name="photoTicket" value={photo.ticket} />
             <button
               type="button"
@@ -109,7 +116,8 @@ export function PhotoTicketField({
               className="inline-flex items-center gap-1 min-h-11 px-2 text-on-surface-variant hover:text-primary"
             >
               <X className="w-4 h-4" aria-hidden="true" />
-              Remove<span className="sr-only"> {photo.label}</span>
+              {t.requestForm.remove}
+              <span className="sr-only"> {photo.label}</span>
             </button>
           </li>
         ))}

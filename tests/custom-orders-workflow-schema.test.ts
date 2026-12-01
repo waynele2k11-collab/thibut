@@ -335,7 +335,8 @@ test("CO-H2 and CO-M1: the request caps live in the use case and the database, n
   const action = withoutComments(read("src/app/custom/request/actions.ts"));
   // Only the loose per-try limiter remains here; it may fall back to memory
   assert.deepEqual([...action.matchAll(/bucket: "([^"]+)"/g)].map((m) => m[1]), ["custom-request-try-ip"]);
-  assert.match(action, /submitCustomRequest\(submitRequestDeps\(\), raw, \{ clientHash \}\)/);
+  // (Batch B: the language of the form travels with the address hash; nothing else was added.)
+  assert.match(action, /submitCustomRequest\(submitRequestDeps\(\), raw, \{ clientHash, locale, siteLocale \}\)/);
   const useCase = withoutComments(read("src/lib/custom-orders/submit-request.ts"));
   const validated = useCase.indexOf("if (Object.keys(fieldErrors).length > 0)");
   for (const count of ["countRequestsForClientSince(", "countRecentRequestsForEmail(", "countRequestsSince("]) {
@@ -348,7 +349,9 @@ test("CO-H2 and CO-M1: the request caps live in the use case and the database, n
 
 test("CO-M6: customer-facing payment sentences live in one module", () => {
   for (const file of [`${LINK}/page.tsx`, "src/app/custom/request/page.tsx", "src/app/custom/request/received/page.tsx"]) {
-    assert.match(read(file), /@\/lib\/custom-orders\/customer-text"/, file);
+    // Batch B: the request pages take the sentences through customer-words.ts, which hands
+    // back customer-text.ts for English and its Vietnamese twin, name for name.
+    assert.match(read(file), /@\/lib\/custom-orders\/customer-(text|words)"/, file);
   }
   // The "how a custom order works" page has a Vietnamese version (phase L2), so it reads its
   // steps from the dictionaries. The English Quote and Review steps there must say exactly

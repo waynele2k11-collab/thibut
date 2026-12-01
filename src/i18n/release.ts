@@ -15,14 +15,23 @@
  *  - "info"       (Batch A of docs/LANGUAGE_VERSIONS_CHECKLIST.md): Support, About,
  *    Business Partners, Orders, checkout and its result page, the site's default title and
  *    shared-link card, and the Vietnamese note on Terms and Legal.
+ *  - "request"    (Batch B): the custom request form, the Personalize form, their "received"
+ *    pages, every refusal and upload message, the customer's private order page with its
+ *    status, quote, deposit and consent sentences, and the emails to the customer.
+ *    HELD BACK FOR NOW. These are promises (deposit, refund, approval, photo use): the founder
+ *    reads docs/LANGUAGE_VERSIONS_B_TEXT.md line by line first. While it is held, all of
+ *    these stay English exactly as before; a request still remembers the language of the
+ *    address it was sent from, so its page and emails turn Vietnamese on release.
  *
+ * TO RELEASE THE REQUEST PATH: add "request" to RELEASED_VI_SECTIONS below. That is the whole
+ * change. (tests/language-versions-b.test.ts checks both settings.)
  * TO HOLD THE INFORMATION PAGES BACK: remove "info" from the list below.
  * TO HOLD THE SHOPPING PAGES BACK: remove "shopping" from the list below. That is the whole
  * change. (tests/language-versions-l2.test.ts checks both settings.)
  */
 import { localePath, pageAlternates, pageCard, type Locale } from "./locale";
 
-export const VI_SECTIONS = ["foundation", "shopping", "info"] as const;
+export const VI_SECTIONS = ["foundation", "shopping", "info", "request"] as const;
 export type ViSection = (typeof VI_SECTIONS)[number];
 
 export const RELEASED_VI_SECTIONS: readonly ViSection[] = ["foundation", "shopping", "info"];

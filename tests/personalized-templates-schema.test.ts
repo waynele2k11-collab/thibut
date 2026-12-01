@@ -364,8 +364,9 @@ test("the Personalized form, its action and the private link do their checking o
   // The same limiter bucket, honeypot and per-address rule as the custom form
   assert.match(action, /bucket: "custom-request-try-ip"/);
   assert.match(action, /honeypotTripped\(formData\)/);
-  assert.match(action, /if \(!clientHash && process\.env\.NODE_ENV === "production"\) return refuse\(FORM_REFUSED_FOR_NOW\)/);
-  assert.match(action, /submitPersonalizedRequest\(submitPersonalizedDeps\(\), raw, \{ clientHash \}\)/);
+  assert.match(action, /if \(!clientHash && process\.env\.NODE_ENV === "production"\) return refuse\(text\.FORM_REFUSED_FOR_NOW\)/);
+  // (Batch B: the language of the form travels with the address hash; nothing else was added.)
+  assert.match(action, /submitPersonalizedRequest\(submitPersonalizedDeps\(\), raw, \{ clientHash, locale, siteLocale \}\)/);
   // The number and the link travel in a sealed cookie, never in an address; nothing typed is logged
   assert.match(action, /sealReceipt\(/);
   assert.match(action, /httpOnly: true/);
@@ -375,7 +376,9 @@ test("the Personalized form, its action and the private link do their checking o
   // The use case never reads a price, a total, a deposit or a template id from the form
   const form = read("src/lib/custom-orders/personalize-form.ts");
   assert.match(form, /z\.strictObject\(/);
-  const fields = [.../const rawSchema = z\.strictObject\(\{([\s\S]*?)\n\}\);/.exec(form)![1].matchAll(/^  (\w+):/gm)].map((m) => m[1]);
+  // (Batch B: the same object, now built once per language so a refusal can be said in
+  // Vietnamese; the fields are unchanged.)
+  const fields = [.../return z\.strictObject\(\{([\s\S]*?)\n  \}\);/.exec(form)![1].matchAll(/^    (\w+):/gm)].map((m) => m[1]);
   assert.deepEqual(fields.sort(), [
     "consentPhoto",
     "consentRights",
@@ -489,7 +492,9 @@ test("every new customer sentence lives in customer-text.ts", () => {
   const text = customerText as Record<string, unknown>;
   for (const [file, names] of Object.entries(sources)) {
     const code = read(file);
-    assert.match(code, /from "@\/lib\/custom-orders\/customer-text"/, file);
+    // Batch B: pages take the sentences through customer-words.ts, which hands back
+    // customer-text.ts for English and its Vietnamese twin under the same names.
+    assert.match(code, /from "@\/lib\/custom-orders\/customer-(text|words)"/, file);
     for (const name of names) {
       assert.ok(name in text, `${name} must be exported from customer-text.ts`);
       assert.ok(new RegExp(`\\b${name}\\b`).test(code), `${file} must use ${name}`);

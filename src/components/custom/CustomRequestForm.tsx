@@ -27,7 +27,11 @@ import {
   MAX_UPLOAD_FILE_LABEL,
   type UploadPurpose,
 } from "@/lib/custom-orders/upload-rules";
-import { SIZE_ORIENTATION_NOTE } from "@/lib/catalog/sizeLabel";
+import { fill } from "@/i18n/dictionaries";
+import { useLocale, useSectionDictionary } from "@/i18n/LocaleProvider";
+import { sectionLocale } from "@/i18n/release";
+import { fillRich } from "@/i18n/rich";
+import { uploadWords } from "@/i18n/uploadText";
 import { uploadOne, type UploadedImage } from "./upload-image";
 
 type FormAction = (
@@ -93,6 +97,9 @@ export default function CustomRequestForm({
   termsEnding: string;
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_CUSTOM_REQUEST_FORM_STATE);
+  // The form's own words, in the page's language while the "request" section is released.
+  const t = useSectionDictionary("request").requestForm;
+  const words = uploadWords(sectionLocale("request", useLocale()));
   const uid = useId();
   const id = (name: string) => `${uid}-${name}`;
   const errors = state.fieldErrors;
@@ -125,12 +132,12 @@ export default function CustomRequestForm({
       if (room <= 0) {
         setUploadError(
           purpose === "PHOTO"
-            ? `You can send at most ${MAX_PHOTOS} photos.`
-            : `You can attach at most ${maxReferences} references.`
+            ? fill(t.tooManyPhotos, { max: MAX_PHOTOS })
+            : fill(t.tooManyReferences, { max: maxReferences })
         );
         break;
       }
-      const result = await uploadOne(file, purpose, uploadSession, UPLOAD_ENDPOINT);
+      const result = await uploadOne(file, purpose, uploadSession, UPLOAD_ENDPOINT, words);
       if (typeof result === "string") {
         setUploadError(result);
         continue;
@@ -138,11 +145,11 @@ export default function CustomRequestForm({
       room -= 1;
       if (purpose === "PHOTO") {
         photoCounter.current += 1;
-        const label = `Photo ${photoCounter.current}`;
+        const label = fill(t.photoLabel, { n: photoCounter.current });
         setPhotos((current) => [...current, { ...result, label }]);
       } else {
         referenceCounter.current += 1;
-        const label = `Reference image ${referenceCounter.current}`;
+        const label = fill(t.referenceLabel, { n: referenceCounter.current });
         setReferences((current) => [...current, { ...result, label }]);
       }
     }
@@ -168,19 +175,19 @@ export default function CustomRequestForm({
 
       {/* People never see this field. A script that fills it in is ignored. */}
       <div className="hidden" aria-hidden="true">
-        <label htmlFor={id("hp")}>Website</label>
+        <label htmlFor={id("hp")}>{t.honeypot}</label>
         <input id={id("hp")} name={HONEYPOT_FIELD} type="text" tabIndex={-1} autoComplete="off" />
       </div>
       <input type="hidden" name="uploadSession" value={uploadSession} />
       <input type="hidden" name="occasionsStamp" value={occasionsStamp} />
 
       <Card className="p-6 md:p-8 space-y-6">
-        <h2 className="font-headline-sm text-headline-sm text-primary">The piece</h2>
+        <h2 className="font-headline-sm text-headline-sm text-primary">{t.pieceHeading}</h2>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="space-y-2">
             <label htmlFor={id("division")} className={LABEL}>
-              What is it for?
+              {t.division}
             </label>
             <select
               id={id("division")}
@@ -202,7 +209,7 @@ export default function CustomRequestForm({
           </div>
           <div className="space-y-2">
             <label htmlFor={id("occasion")} className={LABEL}>
-              Occasion
+              {t.occasion}
             </label>
             <select
               key={division}
@@ -219,15 +226,15 @@ export default function CustomRequestForm({
                   {option.name}
                 </option>
               ))}
-              <option value={OTHER_OCCASION}>Something else</option>
+              <option value={OTHER_OCCASION}>{t.occasionOther}</option>
             </select>
             <FieldError id={id("occasion-error")} message={errors.occasion} />
           </div>
         </div>
 
         <fieldset className="space-y-2">
-          <legend className={LABEL}>Size</legend>
-          <p className={HINT}>{SIZE_ORIENTATION_NOTE}</p>
+          <legend className={LABEL}>{t.size}</legend>
+          <p className={HINT}>{t.sizeOrientationNote}</p>
           {sizes.map((size) => (
             <label key={size.variantId} className={CHOICE}>
               <input
@@ -250,7 +257,7 @@ export default function CustomRequestForm({
               onChange={() => setSizeChoice(OTHER_SIZE)}
               className="mt-1"
             />
-            Other size
+            {t.sizeOther}
           </label>
           <FieldError id={id("size-error")} message={errors.sizeChoice} />
           {sizeChoice === OTHER_SIZE && (
@@ -258,7 +265,7 @@ export default function CustomRequestForm({
               <div className="grid grid-cols-3 gap-3">
                 <div className="space-y-2">
                   <label htmlFor={id("width")} className={LABEL}>
-                    Width
+                    {t.width}
                   </label>
                   <Input
                     id={id("width")}
@@ -272,7 +279,7 @@ export default function CustomRequestForm({
                 </div>
                 <div className="space-y-2">
                   <label htmlFor={id("height")} className={LABEL}>
-                    Height
+                    {t.height}
                   </label>
                   <Input
                     id={id("height")}
@@ -286,7 +293,7 @@ export default function CustomRequestForm({
                 </div>
                 <div className="space-y-2">
                   <label htmlFor={id("unit")} className={LABEL}>
-                    Unit
+                    {t.unit}
                   </label>
                   <select
                     id={id("unit")}
@@ -294,13 +301,13 @@ export default function CustomRequestForm({
                     className={FIELD}
                     defaultValue={echoed("otherUnit", "in")}
                   >
-                    <option value="in">inches</option>
-                    <option value="mm">millimetres</option>
+                    <option value="in">{t.inches}</option>
+                    <option value="mm">{t.millimetres}</option>
                   </select>
                 </div>
               </div>
               <p id={id("size-hint")} className={HINT}>
-                We make {limitsLabel}. Custom sizes cost more and take longer.
+                {fill(t.sizeLimits, { limits: limitsLabel })}
               </p>
               <FieldError id={id("other-size-error")} message={errors.otherWidth ?? errors.otherUnit} />
             </div>
@@ -308,7 +315,7 @@ export default function CustomRequestForm({
         </fieldset>
 
         <fieldset className="space-y-1">
-          <legend className={LABEL}>Sides</legend>
+          <legend className={LABEL}>{t.sides}</legend>
           <label className={CHOICE}>
             <input
               type="radio"
@@ -317,7 +324,7 @@ export default function CustomRequestForm({
               defaultChecked={echoed("sides", "single") !== "double"}
               className="mt-1"
             />
-            Single-sided: one design on the front
+            {t.sidesSingle}
           </label>
           <label className={CHOICE}>
             <input
@@ -327,19 +334,19 @@ export default function CustomRequestForm({
               defaultChecked={echoed("sides") === "double"}
               className="mt-1"
             />
-            Double-sided: a design on the front and on the back
+            {t.sidesDouble}
           </label>
           <FieldError id={id("sides-error")} message={errors.sides} />
         </fieldset>
       </Card>
 
       <Card className="p-6 md:p-8 space-y-6">
-        <h2 className="font-headline-sm text-headline-sm text-primary">Words</h2>
+        <h2 className="font-headline-sm text-headline-sm text-primary">{t.wordsHeading}</h2>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="space-y-2">
             <label htmlFor={id("names")} className={LABEL}>
-              Names (optional)
+              {t.names}
             </label>
             <Input
               id={id("names")}
@@ -352,7 +359,7 @@ export default function CustomRequestForm({
           </div>
           <div className="space-y-2">
             <label htmlFor={id("date")} className={LABEL}>
-              Date to show (optional)
+              {t.date}
             </label>
             <Input
               id={id("date")}
@@ -366,11 +373,11 @@ export default function CustomRequestForm({
         </div>
 
         <fieldset className="space-y-1">
-          <legend className={LABEL}>Verse or message</legend>
+          <legend className={LABEL}>{t.verseLegend}</legend>
           {[
-            { value: "none", label: "No text" },
-            { value: "library", label: "Choose from our verse library" },
-            { value: "typed", label: "Write my own" },
+            { value: "none", label: t.verseNone },
+            { value: "library", label: t.verseLibrary },
+            { value: "typed", label: t.verseTyped },
           ].map((option) => (
             <label key={option.value} className={CHOICE}>
               <input
@@ -387,7 +394,7 @@ export default function CustomRequestForm({
           {verseChoice === "library" && (
             <div className="space-y-2 pl-7">
               <label htmlFor={id("verse")} className={LABEL}>
-                Verse
+                {t.verse}
               </label>
               <select
                 id={id("verse")}
@@ -408,7 +415,7 @@ export default function CustomRequestForm({
           {verseChoice === "typed" && (
             <div className="space-y-2 pl-7">
               <label htmlFor={id("verse-text")} className={LABEL}>
-                Your wording
+                {t.wording}
               </label>
               <textarea
                 id={id("verse-text")}
@@ -420,7 +427,7 @@ export default function CustomRequestForm({
                 aria-invalid={errors.verseText ? true : undefined}
               />
               <p className={HINT}>
-                Line breaks are kept as you type them. Up to {VERSE_MAX} characters.
+                {fill(t.wordingHint, { max: VERSE_MAX })}
               </p>
               <FieldError id={id("verse-text-error")} message={errors.verseText} />
             </div>
@@ -429,7 +436,7 @@ export default function CustomRequestForm({
 
         <div className="space-y-2">
           <label htmlFor={id("language")} className={LABEL}>
-            Language on the piece
+            {t.language}
           </label>
           <select
             id={id("language")}
@@ -437,27 +444,26 @@ export default function CustomRequestForm({
             className={FIELD}
             defaultValue={echoed("language", "en")}
           >
-            <option value="en">English</option>
-            <option value="vi">Vietnamese</option>
-            <option value="both">Both</option>
+            <option value="en">{t.languageEn}</option>
+            <option value="vi">{t.languageVi}</option>
+            <option value="both">{t.languageBoth}</option>
           </select>
           <FieldError id={id("language-error")} message={errors.language} />
         </div>
       </Card>
 
       <Card className="p-6 md:p-8 space-y-6">
-        <h2 className="font-headline-sm text-headline-sm text-primary">Photos and references</h2>
+        <h2 className="font-headline-sm text-headline-sm text-primary">{t.photosHeading}</h2>
 
         {!uploadsAvailable && (
           <p role="status" className="p-3.5 rounded border border-surface-variant bg-surface-container font-body-md text-body-md text-on-surface">
-            Photo upload is not available right now. You can still send your request, and we
-            will ask for your photos by email.
+            {t.uploadsUnavailable}
           </p>
         )}
 
         <div className="space-y-2">
           <label htmlFor={id("photos")} className={LABEL}>
-            Photos to appear in the piece (up to {MAX_PHOTOS})
+            {fill(t.photos, { max: MAX_PHOTOS })}
           </label>
           <input
             id={id("photos")}
@@ -472,13 +478,12 @@ export default function CustomRequestForm({
             className={FIELD}
           />
           <p className={HINT}>
-            JPEG, PNG or WebP, up to {MAX_UPLOAD_FILE_LABEL} each. Larger photos are made
-            smaller in your browser before they are sent.
+            {fill(t.photosHint, { size: MAX_UPLOAD_FILE_LABEL })}
           </p>
           <ul className="space-y-2">
             {photos.map((photo) => (
               <li key={photo.ticket} className="flex items-center justify-between gap-3 font-body-md text-body-md text-on-surface">
-                <span>{photo.label}: added</span>
+                <span>{fill(t.added, { label: photo.label })}</span>
                 <input type="hidden" name="photoTicket" value={photo.ticket} />
                 <button
                   type="button"
@@ -486,7 +491,8 @@ export default function CustomRequestForm({
                   className="inline-flex items-center gap-1 min-h-11 px-2 text-on-surface-variant hover:text-primary"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
-                  Remove<span className="sr-only"> {photo.label}</span>
+                  {t.remove}
+                  <span className="sr-only"> {photo.label}</span>
                 </button>
               </li>
             ))}
@@ -496,9 +502,9 @@ export default function CustomRequestForm({
 
         {maxReferences > 0 && (
           <fieldset className="space-y-3">
-            <legend className={LABEL}>References (up to {maxReferences} in total)</legend>
+            <legend className={LABEL}>{fill(t.referencesLegend, { max: maxReferences })}</legend>
             <p className={HINT}>
-              Show us what you like: one of our designs, or an image of your own.
+              {t.referencesHint}
             </p>
             {referenceDesigns.length > 0 && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-x-5">
@@ -523,7 +529,7 @@ export default function CustomRequestForm({
             )}
             <div className="space-y-2">
               <label htmlFor={id("reference-upload")} className={LABEL}>
-                Upload a reference image
+                {t.referenceUpload}
               </label>
               <input
                 id={id("reference-upload")}
@@ -538,13 +544,12 @@ export default function CustomRequestForm({
                 className={FIELD}
               />
               <p className={HINT}>
-                We create an original design inspired by your reference. It will not be an
-                exact copy.
+                {t.referenceNote}
               </p>
               <ul className="space-y-2">
                 {references.map((reference) => (
                   <li key={reference.ticket} className="flex items-center justify-between gap-3 font-body-md text-body-md text-on-surface">
-                    <span>{reference.label}: added (inspiration only)</span>
+                    <span>{fill(t.addedReference, { label: reference.label })}</span>
                     <input type="hidden" name="referenceTicket" value={reference.ticket} />
                     <button
                       type="button"
@@ -554,7 +559,8 @@ export default function CustomRequestForm({
                       className="inline-flex items-center gap-1 min-h-11 px-2 text-on-surface-variant hover:text-primary"
                     >
                       <X className="w-4 h-4" aria-hidden="true" />
-                      Remove<span className="sr-only"> {reference.label}</span>
+                      {t.remove}
+                      <span className="sr-only"> {reference.label}</span>
                     </button>
                   </li>
                 ))}
@@ -571,7 +577,7 @@ export default function CustomRequestForm({
           {uploading && (
             <p className="inline-flex items-center gap-2 font-body-md text-body-md text-on-surface-variant">
               <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
-              Uploading…
+              {t.uploading}
             </p>
           )}
           {uploadError && (
@@ -583,7 +589,7 @@ export default function CustomRequestForm({
 
         <div className="space-y-2">
           <label htmlFor={id("notes")} className={LABEL}>
-            Anything else we should know (optional)
+            {t.notes}
           </label>
           <textarea
             id={id("notes")}
@@ -594,16 +600,16 @@ export default function CustomRequestForm({
             defaultValue={echoed("notes")}
             aria-invalid={errors.notes ? true : undefined}
           />
-          <p className={HINT}>What you want, and what to change in a reference.</p>
+          <p className={HINT}>{t.notesHint}</p>
           <FieldError id={id("notes-error")} message={errors.notes} />
         </div>
       </Card>
 
       <Card className="p-6 md:p-8 space-y-6">
-        <h2 className="font-headline-sm text-headline-sm text-primary">About you</h2>
+        <h2 className="font-headline-sm text-headline-sm text-primary">{t.aboutHeading}</h2>
         <div className="space-y-2">
           <label htmlFor={id("customer-name")} className={LABEL}>
-            Your name
+            {t.customerName}
           </label>
           <Input
             id={id("customer-name")}
@@ -619,7 +625,7 @@ export default function CustomRequestForm({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="space-y-2">
             <label htmlFor={id("email")} className={LABEL}>
-              Email address
+              {t.email}
             </label>
             <Input
               id={id("email")}
@@ -636,7 +642,7 @@ export default function CustomRequestForm({
           </div>
           <div className="space-y-2">
             <label htmlFor={id("phone")} className={LABEL}>
-              Phone (optional)
+              {t.phone}
             </label>
             <Input
               id={id("phone")}
@@ -654,10 +660,10 @@ export default function CustomRequestForm({
       </Card>
 
       <Card className="p-6 md:p-8 space-y-5">
-        <h2 className="font-headline-sm text-headline-sm text-primary">Before you send</h2>
+        <h2 className="font-headline-sm text-headline-sm text-primary">{t.beforeHeading}</h2>
         {depositSentences.length > 0 ? (
           <div className="space-y-2">
-            <p className={LABEL}>How the deposit works</p>
+            <p className={LABEL}>{t.depositHeading}</p>
             <ul className="list-disc pl-5 space-y-1 font-body-md text-body-md text-on-surface">
               {depositSentences.map((sentence) => (
                 <li key={sentence}>{sentence}</li>
@@ -671,33 +677,30 @@ export default function CustomRequestForm({
 
         <label className={CHOICE}>
           <input type="checkbox" name="consentRights" required className="mt-1" />
-          <span>
-            I have the right to use the photos, logos, words and reference images I send.
-            Thi Bút may decline a request.
-          </span>
+          <span>{t.consentRights}</span>
         </label>
         <FieldError id={id("consent-rights-error")} message={errors.consentRights} />
         <label className={CHOICE}>
           <input type="checkbox" name="consentPhoto" required className="mt-1" />
-          <span>
-            Thi Bút may use my photos to design and make this order only. They are not used
-            for marketing.
-          </span>
+          <span>{t.consentPhoto}</span>
         </label>
         <FieldError id={id("consent-photo-error")} message={errors.consentPhoto} />
         <label className={CHOICE}>
           <input type="checkbox" name="consentTerms" required className="mt-1" />
           <span>
-            I agree to the{" "}
-            <Link
-              href="/terms"
-              target="_blank"
-              rel="noopener"
-              className="underline underline-offset-4 hover:text-secondary"
-            >
-              terms (opens in a new tab)
-            </Link>
-            {termsEnding}
+            {fillRich(t.termsSentence, {
+              terms: (
+                <Link
+                  href="/terms"
+                  target="_blank"
+                  rel="noopener"
+                  className="underline underline-offset-4 hover:text-secondary"
+                >
+                  {t.termsLink}
+                </Link>
+              ),
+              ending: termsEnding,
+            })}
           </span>
         </label>
         <FieldError id={id("consent-terms-error")} message={errors.consentTerms} />
@@ -706,7 +709,7 @@ export default function CustomRequestForm({
           {pending ? (
             <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
           ) : (
-            "Send my request"
+            t.submit
           )}
         </Button>
       </Card>

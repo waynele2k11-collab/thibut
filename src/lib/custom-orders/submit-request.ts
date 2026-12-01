@@ -6,12 +6,14 @@
  * Nothing in this file logs what the customer typed.
  */
 import crypto from "node:crypto";
-import { FORM_BUSY, FORM_REFUSED_FOR_NOW, FORM_TOO_MANY_TRIES } from "./customer-text";
+import { fill, getDictionary } from "../../i18n/dictionaries";
+import { customerText } from "./customer-words";
 import type { CustomOrderNotifier, CustomRequestStore, NewRequestFile, NewRequestReference } from "./ports";
 import type { OccasionIndex } from "../catalog/categoryTree";
-import { parseCustomRequestForm, type FieldErrors } from "./request-form";
+import { formWords, parseCustomRequestForm, type FieldErrors } from "./request-form";
+import { consentRecord, type SiteLocale } from "./request-locale";
 import { termsSnapshot } from "./settings";
-import { SIZE_PROBLEM_TEXT, checkCustomSize, formatLimits } from "./size";
+import { checkCustomSize, formatLimits, type SizeProblem } from "./size";
 import { generateLinkToken, generateRequestNumber, hashLinkToken } from "./token";
 import { MAX_UPLOAD_TOTAL_BYTES } from "./upload-rules";
 import { openFormUploadSession, openUploadTicket, type UploadTicketPayload } from "./upload-ticket";
@@ -70,14 +72,35 @@ function fail(fieldErrors: FieldErrors, formError?: string): SubmitRequestResult
   return { ok: false, fieldErrors, formError };
 }
 
+/**
+ * Who is sending, and in which language.
+ *  - `locale`: the language the form was SHOWN in; every refusal below is in it.
+ *  - `siteLocale`: the language of the address it was sent from; stored with the request so
+ *    the private page and the emails can follow it. Absent: nothing about language is stored.
+ */
+export interface SubmitContext {
+  clientHash: string | null;
+  locale?: SiteLocale;
+  siteLocale?: SiteLocale;
+}
+
+const SIZE_PROBLEM_KEY: Record<SizeProblem, "sizeNotANumber" | "sizeTooSmall" | "sizeTooLarge"> = {
+  "not-a-number": "sizeNotANumber",
+  "too-small": "sizeTooSmall",
+  "too-large": "sizeTooLarge",
+};
+
 export async function submitCustomRequest(
   deps: SubmitRequestDeps,
   rawForm: unknown,
-  context: { clientHash: string | null } = { clientHash: null }
+  context: SubmitContext = { clientHash: null }
 ): Promise<SubmitRequestResult> {
+  const locale = context.locale ?? "en";
+  const m = formWords(locale);
+  const text = customerText(locale);
   const occasions = deps.loadOccasions ? await deps.loadOccasions() : undefined;
-  const parsed = parseCustomRequestForm(rawForm, occasions);
-  if (!parsed.ok) return fail(parsed.fieldErrors, "Please check the marked fields.");
+  const parsed = parseCustomRequestForm(rawForm, occasions, locale);
+  if (!parsed.ok) return fail(parsed.fieldErrors, m.checkFields);
   const input = parsed.input;
   const now = deps.now();
   const settings = await deps.store.getSettings();
@@ -89,12 +112,15 @@ export async function submitCustomRequest(
   let customHeightMm: number | null = null;
   if (input.size.kind === "catalog") {
     const option = await deps.store.findCustomSizeOption(input.size.variantId);
-    if (!option) fieldErrors.sizeChoice = "That size is not available. Choose another.";
+    if (!option) fieldErrors.sizeChoice = m.sizeUnavailable;
     else catalogVariantId = option.variantId;
   } else {
     const checked = checkCustomSize(input.size.rawWidth, input.size.rawHeight, input.size.unit, settings);
     if (!checked.ok) {
-      fieldErrors.otherWidth = `${SIZE_PROBLEM_TEXT[checked.problem]} We make ${formatLimits(settings)}.`;
+      fieldErrors.otherWidth = fill(m.sizeProblemWithLimits, {
+        problem: m[SIZE_PROBLEM_KEY[checked.problem]],
+        limits: formatLimits(settings, getDictionary(locale).requestForm.limitsTo),
+      });
     } else {
       customWidthMm = checked.size.widthMm;
       customHeightMm = checked.size.heightMm;
@@ -106,12 +132,12 @@ export async function submitCustomRequest(
   if (referenceCount > settings.maxReferences) {
     fieldErrors.references =
       settings.maxReferences === 0
-        ? "References are not accepted at the moment."
-        : `You can attach at most ${settings.maxReferences} references.`;
+        ? m.referencesOff
+        : fill(m.referencesAtMost, { max: settings.maxReferences });
   }
   const designs = await deps.store.findPublicDesignsBySlugs(input.referenceDesignSlugs);
   if (designs.length !== input.referenceDesignSlugs.length) {
-    fieldErrors.referenceDesigns = "One of the reference designs is no longer available.";
+    fieldErrors.referenceDesigns = m.referenceDesignGone;
   }
 
   // Uploaded files arrive as sealed tickets. A ticket that does not open is refused.
@@ -121,7 +147,7 @@ export async function submitCustomRequest(
     ...input.referenceTickets.map((t): [string, "REFERENCE", string] => [t, "REFERENCE", "referenceTickets"]),
   ];
   if (allTickets.length > 0 && !deps.ticketKey) {
-    fieldErrors.photoTickets = "Photo upload is not available right now";
+    fieldErrors.photoTickets = m.uploadOff;
   } else {
     // Tickets count only with the upload session of the form they were uploaded from.
     const session =
@@ -131,22 +157,22 @@ export async function submitCustomRequest(
     for (const [ticket, purpose, field] of allTickets) {
       const opened = openUploadTicket(ticket, deps.ticketKey as Uint8Array, now, purpose);
       if (!opened || !session || opened.sessionId !== session.sessionId) {
-        fieldErrors[field] = "One of your images has expired. Please add it again.";
+        fieldErrors[field] = m.imageExpired;
         continue;
       }
       tickets.push(opened);
     }
   }
   if (new Set(tickets.map((t) => t.objectKey)).size !== tickets.length) {
-    fieldErrors.photoTickets = "The same image was added twice.";
+    fieldErrors.photoTickets = m.imageTwice;
   }
   const totalBytes = tickets.reduce((sum, t) => sum + t.sizeBytes, 0);
   if (totalBytes > MAX_UPLOAD_TOTAL_BYTES) {
-    fieldErrors.photoTickets = "Your images are larger than 30 MB in total. Remove one and try again.";
+    fieldErrors.photoTickets = m.imagesTooLarge;
   }
 
   if (Object.keys(fieldErrors).length > 0) {
-    return fail(fieldErrors, "Please check the marked fields.");
+    return fail(fieldErrors, m.checkFields);
   }
 
   // The form is complete and valid. Only now do the caps apply, and they count requests that
@@ -155,13 +181,13 @@ export async function submitCustomRequest(
   const dayAgo = new Date(now.getTime() - DAY_MS);
   if (context.clientHash) {
     const fromAddress = await deps.store.countRequestsForClientSince(context.clientHash, hourAgo);
-    if (fromAddress >= MAX_REQUESTS_PER_ADDRESS_PER_HOUR) return fail({}, FORM_TOO_MANY_TRIES);
+    if (fromAddress >= MAX_REQUESTS_PER_ADDRESS_PER_HOUR) return fail({}, text.FORM_TOO_MANY_TRIES);
   }
   const forEmail = await deps.store.countRecentRequestsForEmail(input.email, dayAgo);
-  if (forEmail >= MAX_REQUESTS_PER_EMAIL_PER_DAY) return fail({}, FORM_REFUSED_FOR_NOW);
+  if (forEmail >= MAX_REQUESTS_PER_EMAIL_PER_DAY) return fail({}, text.FORM_REFUSED_FOR_NOW);
   const today = await deps.store.countRequestsSince(dayAgo);
   // Above the emergency ceiling nothing more is taken; the form points to email instead.
-  if (today >= settings.emergencyStopPerDay) return fail({}, FORM_BUSY);
+  if (today >= settings.emergencyStopPerDay) return fail({}, text.FORM_BUSY);
   // Above the review threshold the request is saved but held: no link goes out until the
   // admin has looked at it.
   const held = today >= settings.reviewHoldPerDay;
@@ -233,16 +259,18 @@ export async function submitCustomRequest(
           customSize: catalogVariantId === null,
           hiddenCharsRemoved: input.hiddenCharsRemoved,
           held,
+          // Which address the form was sent from and which wording the customer ticked.
+          ...consentRecord(context.siteLocale, locale),
         },
       },
     });
     if (!created.ok && created.reason === "file-reused") {
-      return fail(
-        { photoTickets: "One of your images was already sent with another request. Please add it again." },
-        "Please check the marked fields."
-      );
+      return fail({ photoTickets: m.imageReused }, m.checkFields);
     }
     if (!created.ok) continue;
+    // After the request is safely written, and never part of that write: a database without
+    // migration 0012 keeps the request and simply remembers no language (English).
+    if (context.siteLocale) await deps.store.saveSiteLocale?.(created.id, context.siteLocale);
 
     const sent = await deps.notifier.requestReceived({
       requestNumber,
@@ -250,6 +278,8 @@ export async function submitCustomRequest(
       customerName: input.customerName,
       token: held ? null : token,
       notifyFounder: settings.notifyFounder,
+      // Named only when known, so the email can follow the language of the form.
+      ...(context.siteLocale ? { siteLocale: context.siteLocale } : {}),
     });
     return {
       ok: true,
@@ -260,5 +290,5 @@ export async function submitCustomRequest(
       held,
     };
   }
-  return fail({}, "We could not save your request just now. Please try again.");
+  return fail({}, m.notSaved);
 }

@@ -3,11 +3,8 @@
  * photo swap on the private page). Browser only. The server checks the size and the image
  * itself whatever the browser did.
  */
-import {
-  MAX_UPLOAD_FILE_BYTES,
-  MAX_UPLOAD_FILE_LABEL,
-  type UploadPurpose,
-} from "@/lib/custom-orders/upload-rules";
+import { uploadRefusalText, type UploadWords } from "@/i18n/uploadText";
+import { MAX_UPLOAD_FILE_BYTES, type UploadPurpose } from "@/lib/custom-orders/upload-rules";
 
 export interface UploadedImage {
   ticket: string;
@@ -60,11 +57,13 @@ export async function uploadOne(
   purpose: UploadPurpose,
   session: string,
   /** The upload route (UPLOAD_ENDPOINT in form-state.ts). */
-  endpoint: string
+  endpoint: string,
+  /** Every sentence this can answer with, in the page's language (src/i18n/uploadText.ts). */
+  words: UploadWords
 ): Promise<UploadedImage | string> {
   const prepared = await shrinkIfLarge(file);
   if (prepared.size > MAX_UPLOAD_FILE_BYTES) {
-    return `That image is larger than ${MAX_UPLOAD_FILE_LABEL} and could not be made smaller here. Save a smaller copy and try again.`;
+    return words.tooLargeToShrink;
   }
   const body = new FormData();
   body.set("purpose", purpose);
@@ -73,14 +72,12 @@ export async function uploadOne(
   try {
     const response = await fetch(endpoint, { method: "POST", body });
     const payload: unknown = await response.json().catch(() => null);
-    const record = (payload ?? {}) as { ticket?: unknown; error?: unknown };
+    const record = (payload ?? {}) as { ticket?: unknown; error?: unknown; code?: unknown };
     if (response.ok && typeof record.ticket === "string") {
       return { ticket: record.ticket, label: "" };
     }
-    return typeof record.error === "string"
-      ? record.error
-      : "That image could not be uploaded. Please try again.";
+    return uploadRefusalText(record, words);
   } catch {
-    return "That image could not be uploaded. Check your connection and try again.";
+    return words.connection;
   }
 }

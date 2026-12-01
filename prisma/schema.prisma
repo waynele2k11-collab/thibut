@@ -1803,12 +1803,29 @@ model DesignRequest {
   changes    DesignRequestChange[]
   proofs     DesignProof[]
   events     DesignRequestEvent[]
+  /// The language of the address the request was sent from (migration 0012). A relation only:
+  /// it adds no column to this table.
+  siteLocale DesignRequestLocale?
 
   @@index([status, createdAt])
   @@index([tier, status])
   @@index([email])
   @@index([createdAt])
   @@index([clientHash, createdAt])
+}
+
+/// The language of the address a request was sent from: "vi" for a form sent from /vi/...,
+/// "en" otherwise (migration 0012, docs/LANGUAGE_VERSIONS_PLAN.md Batch B). The private order
+/// page and the customer's emails follow it. No row means English.
+/// A table of its own so that nothing which reads DesignRequest breaks before the migration
+/// is applied. The database also holds CHECK ("locale" IN ('en', 'vi')), written in the
+/// migration (Prisma has no syntax for it).
+model DesignRequestLocale {
+  requestId String        @id
+  request   DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  /// "en" | "vi"
+  locale    String        @default("en")
+  createdAt DateTime      @default(now())
 }
 
 /// A customer photo or an uploaded reference image, stored privately.

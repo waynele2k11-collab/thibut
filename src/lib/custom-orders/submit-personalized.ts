@@ -9,20 +9,9 @@
  * The caps are the custom form's caps, counted over all requests of both kinds.
  */
 import crypto from "node:crypto";
-import {
-  FORM_BUSY,
-  FORM_REFUSED_FOR_NOW,
-  FORM_TOO_MANY_TRIES,
-  PERSONALIZE_CHECK_FIELDS,
-  PERSONALIZE_NOT_AVAILABLE,
-  PERSONALIZE_NOT_SAVED,
-  PERSONALIZE_PHOTOS_TOO_LARGE,
-  PERSONALIZE_PHOTO_EXPIRED,
-  PERSONALIZE_PHOTO_REUSED,
-  PERSONALIZE_PHOTO_TWICE,
-  PERSONALIZE_SIZE_GONE,
-  PERSONALIZE_UPLOAD_OFF,
-} from "./customer-text";
+import { customerText } from "./customer-words";
+import { consentRecord } from "./request-locale";
+import type { SubmitContext } from "./submit-request";
 import { depositAmountMinor } from "./deposit";
 import type { CustomOrderNotifier, CustomRequestStore, NewRequestFile } from "./ports";
 import { parsePersonalizeForm } from "./personalize-form";
@@ -51,6 +40,7 @@ export interface SubmitPersonalizedDeps {
     | "countRequestsSince"
     | "countRequestsForClientSince"
     | "createRequest"
+    | "saveSiteLocale"
   >;
   templates: TemplateStore;
   notifier: CustomOrderNotifier;
@@ -84,50 +74,51 @@ function fail(fieldErrors: FieldErrors, formError?: string): SubmitPersonalizedR
   return { ok: false, fieldErrors, formError };
 }
 
-const CHECK_FIELDS = PERSONALIZE_CHECK_FIELDS;
-
 export async function submitPersonalizedRequest(
   deps: SubmitPersonalizedDeps,
   rawForm: unknown,
-  context: { clientHash: string | null } = { clientHash: null }
+  context: SubmitContext = { clientHash: null }
 ): Promise<SubmitPersonalizedResult> {
-  const parsed = parsePersonalizeForm(rawForm);
+  const locale = context.locale ?? "en";
+  const text = customerText(locale);
+  const CHECK_FIELDS = text.PERSONALIZE_CHECK_FIELDS;
+  const parsed = parsePersonalizeForm(rawForm, locale);
   if (!parsed.ok) return fail(parsed.fieldErrors, CHECK_FIELDS);
   const input = parsed.input;
   const now = deps.now();
 
   // An unknown, hidden or unpublished design, and a template that is off, all answer the same.
   const offer = await templateOfferBySlug({ store: deps.templates }, input.designSlug);
-  if (!offer) return fail({}, PERSONALIZE_NOT_AVAILABLE);
+  if (!offer) return fail({}, text.PERSONALIZE_NOT_AVAILABLE);
   const size = offer.sizes.find((candidate) => candidate.variantId === input.variantId);
-  if (!size) return fail({ sizeChoice: PERSONALIZE_SIZE_GONE }, CHECK_FIELDS);
+  if (!size) return fail({ sizeChoice: text.PERSONALIZE_SIZE_GONE }, CHECK_FIELDS);
 
   const price = computeQuote([
     { kind: "BASE", label: `${offer.design.title}, ${size.label}`.slice(0, 120), amountMinor: size.priceMinor },
   ]);
-  if (!price.ok) return fail({}, PERSONALIZE_NOT_AVAILABLE);
+  if (!price.ok) return fail({}, text.PERSONALIZE_NOT_AVAILABLE);
 
   // Photos arrive as sealed tickets from this form's own upload session.
   const fieldErrors: FieldErrors = {};
   const tickets: UploadTicketPayload[] = [];
   if (!deps.ticketKey) {
-    fieldErrors.photoTickets = PERSONALIZE_UPLOAD_OFF;
+    fieldErrors.photoTickets = text.PERSONALIZE_UPLOAD_OFF;
   } else {
     const session = openFormUploadSession(input.uploadSession, deps.ticketKey, now);
     for (const ticket of input.photoTickets) {
       const opened = openUploadTicket(ticket, deps.ticketKey, now, "PHOTO");
       if (!opened || !session || opened.sessionId !== session.sessionId) {
-        fieldErrors.photoTickets = PERSONALIZE_PHOTO_EXPIRED;
+        fieldErrors.photoTickets = text.PERSONALIZE_PHOTO_EXPIRED;
         continue;
       }
       tickets.push(opened);
     }
   }
   if (new Set(tickets.map((t) => t.objectKey)).size !== tickets.length) {
-    fieldErrors.photoTickets = PERSONALIZE_PHOTO_TWICE;
+    fieldErrors.photoTickets = text.PERSONALIZE_PHOTO_TWICE;
   }
   if (tickets.reduce((sum, t) => sum + t.sizeBytes, 0) > MAX_UPLOAD_TOTAL_BYTES) {
-    fieldErrors.photoTickets = PERSONALIZE_PHOTOS_TOO_LARGE;
+    fieldErrors.photoTickets = text.PERSONALIZE_PHOTOS_TOO_LARGE;
   }
   if (Object.keys(fieldErrors).length > 0) return fail(fieldErrors, CHECK_FIELDS);
 
@@ -138,12 +129,12 @@ export async function submitPersonalizedRequest(
   const dayAgo = new Date(now.getTime() - DAY_MS);
   if (context.clientHash) {
     const fromAddress = await deps.store.countRequestsForClientSince(context.clientHash, hourAgo);
-    if (fromAddress >= MAX_REQUESTS_PER_ADDRESS_PER_HOUR) return fail({}, FORM_TOO_MANY_TRIES);
+    if (fromAddress >= MAX_REQUESTS_PER_ADDRESS_PER_HOUR) return fail({}, text.FORM_TOO_MANY_TRIES);
   }
   const forEmail = await deps.store.countRecentRequestsForEmail(input.email, dayAgo);
-  if (forEmail >= MAX_REQUESTS_PER_EMAIL_PER_DAY) return fail({}, FORM_REFUSED_FOR_NOW);
+  if (forEmail >= MAX_REQUESTS_PER_EMAIL_PER_DAY) return fail({}, text.FORM_REFUSED_FOR_NOW);
   const today = await deps.store.countRequestsSince(dayAgo);
-  if (today >= settings.emergencyStopPerDay) return fail({}, FORM_BUSY);
+  if (today >= settings.emergencyStopPerDay) return fail({}, text.FORM_BUSY);
   const held = today >= settings.reviewHoldPerDay;
 
   const active = depositsActive(settings, deps.paymentsConfigured);
@@ -206,13 +197,16 @@ export async function submitPersonalizedRequest(
           freePhotoSwaps: settings.freePhotoSwaps,
           maxPhotoSwaps: settings.maxPhotoSwapsPerOrder,
           held,
+          ...consentRecord(context.siteLocale, locale),
         },
       },
     });
     if (!created.ok && created.reason === "file-reused") {
-      return fail({ photoTickets: PERSONALIZE_PHOTO_REUSED }, CHECK_FIELDS);
+      return fail({ photoTickets: text.PERSONALIZE_PHOTO_REUSED }, CHECK_FIELDS);
     }
     if (!created.ok) continue;
+    // Never part of the write above (see submit-request.ts).
+    if (context.siteLocale) await deps.store.saveSiteLocale?.(created.id, context.siteLocale);
 
     const sent = await deps.notifier.requestReceived({
       requestNumber,
@@ -221,6 +215,8 @@ export async function submitPersonalizedRequest(
       token: held ? null : token,
       notifyFounder: settings.notifyFounder,
       tier: "PERSONALIZED",
+      // Named only when known, so the email can follow the language of the form.
+      ...(context.siteLocale ? { siteLocale: context.siteLocale } : {}),
     });
     return {
       ok: true,
@@ -233,5 +229,5 @@ export async function submitPersonalizedRequest(
       depositMinor,
     };
   }
-  return fail({}, PERSONALIZE_NOT_SAVED);
+  return fail({}, text.PERSONALIZE_NOT_SAVED);
 }

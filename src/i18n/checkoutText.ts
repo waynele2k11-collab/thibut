@@ -8,7 +8,7 @@
  * "checkout is not available" in Vietnamese, so a Vietnamese page never shows an English
  * sentence it cannot stand behind.
  */
-import { localizedSizeName } from "@/lib/catalog/sizeNames";
+import { localizedSizeLabel } from "@/lib/catalog/sizeNames";
 import { getDictionary, type Dictionary } from "./dictionaries";
 import type { Locale } from "./locale";
 
@@ -55,14 +55,7 @@ export function checkoutSidesLabel(english: string, locale: Locale): string {
 
 /** "Medium · 4 × 6 in (10 × 15 cm)" with the size's name in the page's language. */
 export function checkoutSizeBadge(english: string, locale: Locale): string {
-  if (locale === "en") return english;
-  const en = getDictionary("en").sizes;
-  // Longest first, so "Extra Large" is not read as "Large".
-  const names = [en.extraLarge, en.small, en.medium, en.large, en.oneSize];
-  const name = names.find(
-    (candidate) => english === candidate || english.startsWith(`${candidate} `)
-  );
-  return name ? `${localizedSizeName(name, locale)}${english.slice(name.length)}` : english;
+  return localizedSizeLabel(english, locale);
 }
 
 /** An order's or a shipment's state from the code the database stores. */
