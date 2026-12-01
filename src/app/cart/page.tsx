@@ -32,13 +32,22 @@ import {
   updateCartItemQuantityFormAction,
 } from "@/app/actions/cart";
 import { sizeLabel } from "@/lib/catalog/sizeLabel";
+import { localizedSizeName, sidesLabel } from "@/lib/catalog/sizeNames";
 import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
+import { DESIGN_REFERENCE, PRODUCT_REFERENCE } from "@/lib/catalog/vietnameseReference";
+import { localizedName, type VietnameseText } from "@/lib/catalog/vietnameseText";
+import { loadVietnameseText } from "@/lib/catalog/vietnameseTextStore";
+import { fill } from "@/i18n/dictionaries";
+import { getLocaleDictionary } from "@/i18n/server";
 
-export const metadata: Metadata = {
-  title: "Your Cart",
-  description: "Review your personalized calligraphy art before checkout.",
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getLocaleDictionary();
+  return {
+    title: t.pageMeta.cartTitle,
+    description: t.pageMeta.cartDescription,
+    robots: { index: false, follow: false },
+  };
+}
 
 const CART_ID_COOKIE = "tb_cart_id";
 
@@ -127,6 +136,8 @@ type ActiveCartWithItems = Prisma.CartGetPayload<{
 
 export default async function CartPage() {
   const { userId, anonId, cookieCartId } = await resolveCallerIds();
+  const { locale, t } = await getLocaleDictionary();
+  const c = t.cart;
 
   let activeCart: ActiveCartWithItems | null = null;
 
@@ -197,30 +208,29 @@ export default async function CartPage() {
           <ShoppingBag className="w-8 h-8 text-on-surface-variant" aria-hidden="true" />
         </div>
         <h1 className="font-headline-md text-headline-md text-primary mb-2">
-          Your cart is empty
+          {c.emptyTitle}
         </h1>
         <p className="font-body-md text-body-md text-on-surface-variant mb-8 text-center max-w-md">
-          Browse ready-made designs to buy now, or commission a custom design
-          from your own photos.
+          {c.emptyBody}
         </p>
         <Link
           href="/personal"
           className="inline-flex items-center gap-2 bg-primary text-on-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors duration-300 motion-reduce:transition-none"
         >
-          Browse Designs <ArrowRight className="w-4 h-4" aria-hidden="true" />
+          {c.browse} <ArrowRight className="w-4 h-4" aria-hidden="true" />
         </Link>
         <div className="mt-5 flex items-center gap-6">
           <Link
             href="/custom"
             className="font-label-caps text-label-caps uppercase text-on-surface-variant hover:text-primary underline underline-offset-4"
           >
-            Custom Design
+            {c.customDesign}
           </Link>
           <Link
             href="/orders"
             className="font-label-caps text-label-caps uppercase text-on-surface-variant hover:text-primary underline underline-offset-4"
           >
-            View Past Orders
+            {c.pastOrders}
           </Link>
         </div>
       </div>
@@ -251,6 +261,16 @@ export default async function CartPage() {
   const variantDimensions = await loadVariantDimensions(
     cartItems.map((item) => item.catalogVariant.id)
   );
+  // Vietnamese wording for the rows, also read on its own and only on a Vietnamese page.
+  // What is stored in the cart and on the order stays as it is.
+  const noText: ReadonlyMap<string, VietnameseText> = new Map();
+  const [designText, productText] =
+    locale === "vi"
+      ? await Promise.all([
+          loadVietnameseText("DESIGN", cartItems.map((item) => item.design.id)),
+          loadVietnameseText("PRODUCT", cartItems.map((item) => item.catalogVariant.product.id)),
+        ])
+      : [noText, noText];
 
   const estimatedUsShippingMinor = calculateFlatShippingMinor({
     countryCode: "US",
@@ -264,17 +284,17 @@ export default async function CartPage() {
         <header className="border-b border-surface-variant pb-6 mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
             <h1 className="font-display-lg-mobile md:font-headline-md text-display-lg-mobile md:text-headline-md text-primary">
-              Your Cart
+              {c.title}
             </h1>
             <p className="font-body-md text-body-md text-on-surface-variant mt-1">
-              {totalUnits} {totalUnits === 1 ? "item" : "items"}, made to order
+              {fill(totalUnits === 1 ? c.countOne : c.countMany, { count: totalUnits })}
             </p>
           </div>
           <Link
             href="/personal"
             className="font-label-caps text-label-caps uppercase text-secondary hover:underline"
           >
-            + Add Another Design
+            {c.addAnother}
           </Link>
         </header>
 
@@ -288,9 +308,20 @@ export default async function CartPage() {
             const customPhrase = extractInputPhrase(
               item.personalizationVersion?.inputSnapshot
             );
-            const itemTitle = customPhrase
-              ? `“${customPhrase}”`
-              : item.design.title;
+            const designTitle = localizedName(
+              locale,
+              item.design.title,
+              designText.get(item.design.id),
+              DESIGN_REFERENCE.get(item.design.slug)
+            );
+            const product = item.catalogVariant.product;
+            const productName = localizedName(
+              locale,
+              product.name,
+              productText.get(product.id),
+              PRODUCT_REFERENCE.get(product.slug)
+            );
+            const itemTitle = customPhrase ? `“${customPhrase}”` : designTitle;
             // Buy Now catalog items carry unchanged artwork and no personalization version.
             const catalogImageUrl = item.personalizationVersion
               ? null
@@ -298,10 +329,8 @@ export default async function CartPage() {
             const isSideMultiplier =
               item.catalogVariant.product.sidePricing === "MULTIPLIER";
             const optionLabel = isSideMultiplier
-              ? item.placement === "both"
-                ? "Double-sided"
-                : "Single-sided"
-              : `Placement: ${item.placement.replace(/_/g, " ")}`;
+              ? sidesLabel(item.placement === "both" ? "double" : "single", locale)
+              : fill(c.placement, { placement: item.placement.replace(/_/g, " ") });
             const previewSvgUri =
               catalogImageUrl ??
               renderCartPreviewUri(
@@ -310,13 +339,15 @@ export default async function CartPage() {
               );
             const studioSessionId = item.personalizationVersion?.sessionId;
             const variantParts = [
-              item.catalogVariant.product.name,
+              productName,
               item.catalogVariant.color,
               item.catalogVariant.size
-                ? `Size ${sizeLabel(
-                    item.catalogVariant.size,
-                    variantDimensions.get(item.catalogVariant.id)
-                  )}`
+                ? fill(c.sizePrefix, {
+                    size: sizeLabel(
+                      localizedSizeName(item.catalogVariant.size, locale),
+                      variantDimensions.get(item.catalogVariant.id)
+                    ),
+                  })
                 : null,
             ].filter((part): part is string => Boolean(part));
 
@@ -356,8 +387,7 @@ export default async function CartPage() {
                         {variantParts.join(" · ")}
                       </p>
                       <p className="font-label-caps text-[11px] uppercase text-on-surface-variant mt-1.5">
-                        {optionLabel} · Unit:{" "}
-                        {formatUsdMinor(unitMinor)}
+                        {fill(c.unit, { option: optionLabel, price: formatUsdMinor(unitMinor) })}
                       </p>
                     </div>
                     <p className="font-headline-sm text-lg text-primary shrink-0">
@@ -376,7 +406,7 @@ export default async function CartPage() {
                         />
                         <button
                           type="submit"
-                          aria-label={`Decrease quantity of ${itemTitle}`}
+                          aria-label={fill(c.decrease, { title: itemTitle })}
                           className="min-h-9 min-w-9 flex items-center justify-center text-on-surface-variant hover:text-primary cursor-pointer"
                         >
                           <Minus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -396,7 +426,7 @@ export default async function CartPage() {
                         />
                         <button
                           type="submit"
-                          aria-label={`Increase quantity of ${itemTitle}`}
+                          aria-label={fill(c.increase, { title: itemTitle })}
                           className="min-h-9 min-w-9 flex items-center justify-center text-on-surface-variant hover:text-primary cursor-pointer"
                         >
                           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -411,7 +441,7 @@ export default async function CartPage() {
                           className="inline-flex items-center gap-1.5 font-label-caps text-[11px] uppercase text-on-surface-variant hover:text-primary"
                         >
                           <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Edit in Studio</span>
+                          <span>{c.editInStudio}</span>
                         </Link>
                       )}
 
@@ -420,10 +450,10 @@ export default async function CartPage() {
                         <button
                           type="submit"
                           className="inline-flex items-center gap-1 font-label-caps text-[11px] uppercase text-on-surface-variant hover:text-secondary transition-colors cursor-pointer"
-                          aria-label={`Remove ${itemTitle} from cart`}
+                          aria-label={fill(c.removeAria, { title: itemTitle })}
                         >
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Remove</span>
+                          <span>{c.remove}</span>
                         </button>
                       </form>
                     </div>
@@ -439,7 +469,7 @@ export default async function CartPage() {
             <>
             <div className="flex justify-between items-center text-sm">
               <span className="text-on-surface-variant">
-                Product Blanks &amp; Placement
+                {c.productBlanks}
               </span>
               <span className="text-on-background">
                 {formatUsdMinor(productTotalMinor)}
@@ -447,7 +477,7 @@ export default async function CartPage() {
             </div>
             <div className="flex justify-between items-center text-sm">
               <span className="text-on-surface-variant">
-                Calligraphy Personalization
+                {c.personalization}
               </span>
               <span className="text-on-background">
                 {formatUsdMinor(personalizationTotalMinor)}
@@ -455,7 +485,7 @@ export default async function CartPage() {
             </div>
             <div className="flex justify-between items-center text-sm">
               <span className="text-on-surface-variant">
-                Artist &amp; Font License
+                {c.licence}
               </span>
               <span className="text-on-background">
                 {formatUsdMinor(artworkTotalMinor)}
@@ -464,14 +494,14 @@ export default async function CartPage() {
             </>
           )}
           <div className="flex justify-between items-center text-sm pt-2 border-t border-surface-variant">
-            <span className="text-on-surface-variant">Subtotal</span>
+            <span className="text-on-surface-variant">{c.subtotal}</span>
             <span className="font-medium text-primary">
               {formatUsdMinor(subtotalMinor)}
             </span>
           </div>
           <div className="flex justify-between items-center text-sm">
             <span className="text-on-surface-variant">
-              Estimated US Flat Shipping
+              {c.shipping}
             </span>
             <span className="text-on-surface-variant">
               {formatUsdMinor(estimatedUsShippingMinor)}
@@ -480,7 +510,7 @@ export default async function CartPage() {
           <div className="h-px bg-surface-variant my-1" />
           <div className="flex justify-between items-center">
             <span className="font-headline-sm text-headline-sm text-primary">
-              Estimated Total
+              {c.total}
             </span>
             <span className="font-headline-sm text-headline-sm text-secondary">
               {formatUsdMinor(estimatedGrandTotalMinor)}
@@ -492,13 +522,13 @@ export default async function CartPage() {
           href={`/checkout?cartId=${encodeURIComponent(activeCart.id)}`}
           className="w-full bg-secondary text-on-secondary py-4 rounded-lg font-label-caps text-label-caps uppercase hover:opacity-95 transition-opacity motion-reduce:transition-none flex items-center justify-center gap-2"
         >
-          Proceed to Secure Checkout{" "}
+          {c.checkout}{" "}
           <ArrowRight className="w-4 h-4" aria-hidden="true" />
         </Link>
         <div className="flex items-center justify-center gap-2 text-on-surface-variant mt-4">
           <ShieldCheck className="w-4 h-4 text-primary" aria-hidden="true" />
           <span className="font-label-caps text-label-caps uppercase">
-            Encrypted Checkout · Made to Order
+            {c.secure}
           </span>
         </div>
       </div>

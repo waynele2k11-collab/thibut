@@ -472,6 +472,26 @@ model CategoryChange {
   @@index([categoryId])
 }
 
+/// Vietnamese wording for text that lives in the catalog: a category's name and description,
+/// a design's title and description, a product's name and description. A table of its own,
+/// so no existing query reads a new column and the shop works before migration 0011 is
+/// applied. An absent row or an empty field means "show the English text".
+model CatalogTextVi {
+  id          String   @id @default(uuid())
+  /// "CATEGORY" | "DESIGN" | "PRODUCT"
+  kind        String
+  /// The id of the Category, Design or CatalogProduct row. Not a foreign key (three tables).
+  rowId       String
+  /// A category's or product's name, or a design's title.
+  name        String?
+  /// Kept for a second line (a design's subtitle); not used by any screen yet.
+  subtitle    String?
+  description String?
+  updatedAt   DateTime @default(now()) @updatedAt
+
+  @@unique([kind, rowId])
+}
+
 // Tags (§19)
 model Tag {
   id      String      @id @default(uuid())

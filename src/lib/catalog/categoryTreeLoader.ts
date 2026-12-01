@@ -14,6 +14,9 @@ import {
   loadCategoryTreeRowsLegacy,
 } from "@/lib/catalog/categoryAdminStore";
 import type { CategoryTree } from "@/lib/catalog/categoryTree";
+import { localizeCategoryTree, treeCategoryIds } from "@/lib/catalog/categoryTreeVi";
+import { loadVietnameseText } from "@/lib/catalog/vietnameseTextStore";
+import type { Locale } from "@/i18n/locale";
 import {
   CATEGORY_TREE_FALLBACK_LOG,
   newTreeReadState,
@@ -36,6 +39,20 @@ export const loadCategoryTree = cache(
       logLine
     )
 );
+
+/**
+ * A tree in the page's language: `inLocale(await loadCategoryTree(), locale)`. English returns
+ * the tree as it is and reads nothing. Vietnamese reads the stored Vietnamese text once per
+ * request and never fails (see vietnameseTextStore.ts).
+ */
+const loadTreeVietnamese = cache(async (tree: CategoryTree) =>
+  loadVietnameseText("CATEGORY", treeCategoryIds(tree))
+);
+
+export async function inLocale(tree: CategoryTree, locale: Locale): Promise<CategoryTree> {
+  if (locale !== "vi") return tree;
+  return localizeCategoryTree(tree, locale, await loadTreeVietnamese(tree));
+}
 
 /** The current address for an old one, as a site path, or null. Never throws. */
 export async function findCategoryRedirectPath(

@@ -63,6 +63,8 @@ export async function createSubcategoryFormAction(formData: FormData) {
       division: text(formData, "division"),
       name: text(formData, "name"),
       description: text(formData, "description"),
+      nameVi: text(formData, "nameVi"),
+      descriptionVi: text(formData, "descriptionVi"),
       address: text(formData, "address"),
       active: formData.get("active") === "on",
       position: text(formData, "position"),
@@ -78,6 +80,8 @@ export async function updateSubcategoryFormAction(formData: FormData) {
       version: text(formData, "version"),
       name: text(formData, "name"),
       description: text(formData, "description"),
+      nameVi: text(formData, "nameVi"),
+      descriptionVi: text(formData, "descriptionVi"),
       active: formData.get("active") === "on",
     })
   );
@@ -158,6 +162,8 @@ export async function updateDivisionFormAction(formData: FormData) {
       version: text(formData, "version"),
       name: text(formData, "name"),
       description: text(formData, "description"),
+      nameVi: text(formData, "nameVi"),
+      descriptionVi: text(formData, "descriptionVi"),
       active: formData.get("active") === "on",
     })
   );

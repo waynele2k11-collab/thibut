@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { addCatalogItemToCartAction } from "@/app/actions/cart";
 import type { CatalogProductOption } from "@/lib/catalog/keepsakeCatalog";
-import { useLocalePath } from "@/i18n/LocaleProvider";
+import { fill } from "@/i18n/dictionaries";
+import { useDictionary, useLocalePath } from "@/i18n/LocaleProvider";
 
 const OPTION_BASE =
   "min-h-11 px-3 py-2 rounded border font-label-caps text-label-caps uppercase leading-normal transition-colors motion-reduce:transition-none cursor-pointer flex flex-col items-center justify-center text-center gap-1 peer-focus-visible:ring-2 peer-focus-visible:ring-secondary";
@@ -29,6 +30,8 @@ export function DesignPurchasePanel({
 }) {
   const groupId = useId();
   const router = useRouter();
+  const t = useDictionary();
+  const p = t.purchase;
   const toLocalePath = useLocalePath();
   const [variantId, setVariantId] = useState(
     product.sizes[Math.min(1, product.sizes.length - 1)]?.variantId ?? ""
@@ -66,7 +69,8 @@ export function DesignPurchasePanel({
         quantity: 1,
       });
       if (!result.success) {
-        setError(result.error ?? "Unable to add this item to your cart.");
+        // The server answers in the page's language (src/i18n/cartErrors.ts).
+        setError(result.error ?? p.addFailed);
         return;
       }
       window.dispatchEvent(
@@ -80,7 +84,7 @@ export function DesignPurchasePanel({
     <div className="flex flex-col gap-6">
       <fieldset>
         <legend className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">
-          Size
+          {p.size}
         </legend>
         <div className="grid grid-cols-2 gap-2">
           {product.sizes.map((option) => (
@@ -115,13 +119,13 @@ export function DesignPurchasePanel({
 
       <fieldset>
         <legend className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">
-          Artwork sides
+          {p.sides}
         </legend>
         <div className="grid grid-cols-2 gap-2">
           {(
             [
-              ["single", "Single-Sided"],
-              ["double", "Double-Sided"],
+              ["single", p.singleSided],
+              ["double", p.doubleSided],
             ] as const
           ).map(([value, label]) => (
             <label key={value} className="relative">
@@ -149,14 +153,14 @@ export function DesignPurchasePanel({
           className="flex items-baseline justify-between gap-3"
         >
           <span className="font-body-md text-body-md text-on-surface-variant">
-            {size.label} · {sides === "double" ? "Double-sided" : "Single-sided"}
+            {size.label} · {sides === "double" ? t.sizes.doubleSided : t.sizes.singleSided}
           </span>
           <span className="font-headline-md text-headline-md text-primary">
             {priceLabel}
           </span>
         </div>
         <p className="font-body-md text-body-md text-on-surface-variant mt-1">
-          Shipping and tax are calculated at checkout.
+          {p.shippingNote}
         </p>
 
         {error && (
@@ -174,7 +178,7 @@ export function DesignPurchasePanel({
             type="button"
             onClick={handleBuyNow}
             disabled={isPending}
-            aria-label={`Buy ${designTitle} now for ${priceLabel}`}
+            aria-label={fill(p.buyAria, { title: designTitle, price: priceLabel })}
             className="inline-flex w-full items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary disabled:opacity-60 disabled:cursor-not-allowed transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
           >
             {isPending ? (
@@ -183,19 +187,18 @@ export function DesignPurchasePanel({
                 aria-hidden="true"
               />
             ) : null}
-            {isPending ? "Adding…" : "Buy Now"}
+            {isPending ? p.adding : p.buyNow}
             {!isPending && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
           </button>
           <Link
             href={customHref}
             className="inline-flex w-full items-center justify-center min-h-12 border border-outline text-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
           >
-            Custom Design With Your Photos
+            {p.customWithPhotos}
           </Link>
         </div>
         <p className="font-body-md text-body-md text-on-surface-variant mt-4">
-          Buy Now ships this artwork exactly as shown. Custom Design adds your own photos,
-          names and wording, with a proof for your approval before production.
+          {p.note}
         </p>
       </div>
 
@@ -204,7 +207,7 @@ export function DesignPurchasePanel({
           <div className="min-w-0">
             <p className="font-headline-sm text-headline-sm text-primary">{priceLabel}</p>
             <p className="font-body-md text-sm text-on-surface-variant truncate">
-              {size.size} · {sides === "double" ? "Double-sided" : "Single-sided"}
+              {size.size} · {sides === "double" ? t.sizes.doubleSided : t.sizes.singleSided}
             </p>
           </div>
           <button
@@ -213,7 +216,7 @@ export function DesignPurchasePanel({
             disabled={isPending}
             className="inline-flex shrink-0 items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
           >
-            {isPending ? "Adding…" : "Buy Now"}
+            {isPending ? p.adding : p.buyNow}
             {!isPending && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
           </button>
         </div>

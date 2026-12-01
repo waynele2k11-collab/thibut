@@ -6,8 +6,12 @@ import { DesignCard } from "@/components/catalog/DesignCard";
 import { findTreeSubcategory } from "@/lib/catalog/categoryTree";
 import {
   findCategoryRedirectPath,
+  inLocale,
   loadCategoryTree,
 } from "@/lib/catalog/categoryTreeLoader";
+import { fill } from "@/i18n/dictionaries";
+import { localePath, pageAlternates } from "@/i18n/locale";
+import { getLocaleDictionary } from "@/i18n/server";
 import { isDivisionSlug } from "@/lib/catalog/divisions";
 import {
   getCatalogDivision,
@@ -20,16 +24,17 @@ interface Props {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { division, category } = await params;
+  const { locale, t } = await getLocaleDictionary();
   if (!isDivisionSlug(division)) {
-    return { title: "Not Found", robots: { index: false } };
+    return { title: t.pageMeta.notFound, robots: { index: false } };
   }
-  const found = (await getCatalogDivision(division))?.categories.find(
+  const found = (await getCatalogDivision(division, locale))?.categories.find(
     (c) => c.slug === category
   );
-  if (!found) return { title: "Not Found", robots: { index: false } };
+  if (!found) return { title: t.pageMeta.notFound, robots: { index: false } };
   return {
     title: `${found.name} — ThiBút`,
-    alternates: { canonical: `/${division}/${category}` },
+    alternates: pageAlternates(locale, `/${division}/${category}`),
   };
 }
 
@@ -37,20 +42,26 @@ export default async function CategoryPage({ params }: Props) {
   const { division: divisionSlug, category: categorySlug } = await params;
   if (!isDivisionSlug(divisionSlug)) notFound();
 
-  const division = await getCatalogDivision(divisionSlug);
+  const { locale, t } = await getLocaleDictionary();
+  const c = t.collection;
+  const division = await getCatalogDivision(divisionSlug, locale);
   const category = division?.categories.find((c) => c.slug === categorySlug);
   if (!division || !category) {
     // An address a category used to have (changed or moved in admin) redirects for good.
     const movedTo = await findCategoryRedirectPath(divisionSlug, categorySlug);
-    if (movedTo && movedTo !== `/${divisionSlug}/${categorySlug}`) permanentRedirect(movedTo);
+    // The visitor stays in their language: a Vietnamese address moves to a Vietnamese address.
+    if (movedTo && movedTo !== `/${divisionSlug}/${categorySlug}`) {
+      permanentRedirect(localePath(locale, movedTo));
+    }
     // Hidden, deleted or never existed.
     notFound();
   }
 
-  const [designs, tree] = await Promise.all([
-    listDivisionDesigns(divisionSlug, categorySlug),
+  const [designs, englishTree] = await Promise.all([
+    listDivisionDesigns(divisionSlug, categorySlug, locale),
     loadCategoryTree(),
   ]);
+  const tree = await inLocale(englishTree, locale);
   const inputs = findTreeSubcategory(tree, divisionSlug, categorySlug)?.description ?? null;
 
   return (
@@ -68,8 +79,7 @@ export default async function CategoryPage({ params }: Props) {
         </h1>
         {inputs && (
           <p className="font-body-lg text-body-lg text-on-surface-variant mt-3 max-w-2xl">
-            For a custom design we work from: {inputs.charAt(0).toLowerCase()}
-            {inputs.slice(1)}
+            {fill(c.workFrom, { inputs: `${inputs.charAt(0).toLowerCase()}${inputs.slice(1)}` })}
           </p>
         )}
       </section>
@@ -78,21 +88,20 @@ export default async function CategoryPage({ params }: Props) {
         {designs.length === 0 ? (
           <div className="rounded-lg border border-surface-variant bg-surface-container-lowest p-8 md:p-12 text-center flex flex-col items-center gap-4">
             <p className="font-body-lg text-body-lg text-on-surface-variant max-w-md">
-              Ready-made {category.name} designs are coming soon. You can commission a
-              custom piece today.
+              {fill(c.emptyCategory, { name: category.name })}
             </p>
             <Link
               href="/custom"
               className="inline-flex items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-8 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none"
             >
-              Start a Custom Design
+              {c.startCustom}
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </Link>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-gutter">
             {designs.map((design, index) => (
-              <DesignCard key={design.id} design={design} preload={index === 0} />
+              <DesignCard key={design.id} design={design} preload={index === 0} locale={locale} />
             ))}
           </div>
         )}

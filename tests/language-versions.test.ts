@@ -439,7 +439,7 @@ test("globe switch: a plain link named in the other language, in the header and 
   assert.equal(vi.language.regionLabel, "Ngôn ngữ");
 });
 
-test("search engines: the home page names its twin; only the home pair is in the sitemap", async () => {
+test("search engines: the home page names its twin; the sitemap lists a /vi twin for translated pages only", async () => {
   const home = read("src/app/page.tsx");
   assert.match(home, /canonical: locale === "vi" \? "\/vi" : "\/"/);
   assert.match(home, /languages: \{ en: "\/", vi: "\/vi", "x-default": "\/" \}/);
@@ -449,8 +449,12 @@ test("search engines: the home page names its twin; only the home pair is in the
   assert.match(home, /alternateLocale: locale === "vi" \? "en_US" : "vi_VN",/);
   assert.match(home, /openGraph: \{\s+title: t\.meta\.homeTitle,\s+description: t\.meta\.homeDescription,/);
   const sitemap = read("src/app/sitemap.ts");
-  assert.equal((sitemap.match(/url: `\$\{baseUrl\}\/vi/g) ?? []).length, 1);
-  assert.match(sitemap, /url: `\$\{baseUrl\}\/vi`,/);
+  // L1 listed the home pair only. Since L2 every fully translated page is listed at both
+  // addresses through one helper, and a page that is still English is listed once
+  // (tests/language-versions-l2.test.ts checks the list itself).
+  assert.match(sitemap, /\.\.\.inBothLanguages\('\/', 'weekly', 1\.0\),/);
+  assert.match(sitemap, /const languages = \{ en: at\(path\), vi: at\(localePath\('vi', path\)\) \};/);
+  assert.match(sitemap, /englishOnly\('\/business-partners'/);
 });
 
 test("paused pages redirect under /vi as well, and stay in /vi", async () => {

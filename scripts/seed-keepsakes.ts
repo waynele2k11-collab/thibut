@@ -24,6 +24,8 @@ import {
   referenceSeedDecision,
 } from "../src/lib/catalog/referenceSeed";
 import { STANDARD_KEEPSAKE_SIZES } from "../src/lib/catalog/sizeLabel";
+import { fillCatalogVietnamese } from "../src/lib/catalog/vietnameseFill";
+import { vietnameseFillDb } from "./vietnamese-fill-db";
 
 const prisma = new PrismaClient();
 
@@ -413,6 +415,15 @@ async function main() {
   const creator = await ensurePlatformCreator();
   await seedDesigns(keepsake.id, creator.id);
   await seedCustomOrderSettings();
+  // Vietnamese names and descriptions for the rows above (table CatalogTextVi, migration
+  // 0011). Fills empty fields only, never replaces a stored text, and is skipped with one
+  // line when that table is not there yet: the shop then shows the same wording built in.
+  try {
+    const filled = await fillCatalogVietnamese(vietnameseFillDb(prisma), { apply: true });
+    console.log(`Vietnamese catalog text: ${filled.length} rows filled.`);
+  } catch {
+    console.log("Vietnamese catalog text was not stored (is migration 0011 applied?). Run scripts/fill-vietnamese-text.ts later.");
+  }
   console.log(
     `Keepsake catalog seeded: ${DIVISIONS.length} divisions, ${SIZE_VARIANTS.length} size variants, ${DESIGNS.length} designs (product status on first create: ${INITIAL_PRODUCT_STATUS}).`
   );

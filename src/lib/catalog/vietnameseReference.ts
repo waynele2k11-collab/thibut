@@ -1,0 +1,158 @@
+/**
+ * The reviewed Vietnamese wording for the catalog's starting content: the three collections,
+ * their reference categories (divisions.ts), the seeded products and the two seeded designs.
+ * Pure data, written beside the English it translates.
+ *
+ * It is used in two ways:
+ *  - as the fallback on Vietnamese pages while a row has no Vietnamese text of its own, and
+ *    only while the row's English still reads exactly as written here (a category the
+ *    founder renamed in English is not given a Vietnamese name that no longer fits);
+ *  - by scripts/fill-vietnamese-text.ts and the keepsake seed, to store these as each row's
+ *    Vietnamese text so they show, and can be edited, in admin.
+ *
+ * For the founder to read and correct: docs/LANGUAGE_VERSIONS_L2_TEXT.md.
+ */
+import { DIVISIONS, RESIN_KEEPSAKE_PRODUCT_SLUG, RESIN_TABLETOP_PRODUCT_SLUG, CUSTOM_KEEPSAKE_PRODUCT_SLUG } from "./divisions";
+
+export interface ReferencePair {
+  english: string;
+  vietnamese: string;
+}
+
+export interface ReferenceText {
+  name: ReferencePair;
+  description: ReferencePair | null;
+}
+
+/** Keyed by the address: a division slug, or "<division>/<subcategory>". */
+const CATEGORY_VI: Readonly<Record<string, readonly [name: string, description: string]>> = {
+  personal: ["Cá nhân", "Cưới hỏi, tình yêu, gia đình, những cột mốc và tưởng nhớ."],
+  "personal/wedding-engagement": ["Cưới hỏi & Đính hôn", "Ảnh cô dâu chú rể, tên, ngày cưới, câu thơ."],
+  "personal/anniversary": ["Kỷ niệm ngày cưới", "Ảnh chân dung, số năm bên nhau, lời nhắn yêu thương."],
+  "personal/parents-family": ["Cha mẹ & Gia đình", "Ảnh gia đình, câu thơ tri ân."],
+  "personal/birthday-friendship": ["Sinh nhật & Tình bạn", "Ảnh chân dung, tuổi, lời chúc hoặc câu nói về tình bạn."],
+  "personal/graduation": ["Tốt nghiệp", "Ảnh tân khoa, trường, bằng cấp, năm tốt nghiệp."],
+  "personal/memorial": ["Tưởng niệm & Tưởng nhớ thú cưng", "Ảnh chân dung, tên, ngày tháng tưởng nhớ, lời tưởng niệm."],
+  "personal/new-baby": ["Chào đón em bé", "Ảnh em bé, tên, thông tin ngày sinh."],
+  "personal/religious-spiritual": ["Tôn giáo & Tâm linh", "Lời nguyện, kinh văn hoặc hình ảnh tâm linh."],
+
+  business: ["Doanh nghiệp", "Khai trương, giải thưởng, quà tặng bất động sản, vinh danh và sản phẩm mang thương hiệu."],
+  "business/grand-opening": ["Khai trương", "Tên doanh nghiệp, logo, ảnh mặt tiền, ngày khai trương, câu chúc phát đạt."],
+  "business/awards-trophies": ["Giải thưởng & Cúp", "Người nhận, thành tích, tên giải thưởng, ngày trao."],
+  "business/real-estate-closing": ["Quà mừng nhận nhà", "Ảnh ngôi nhà, chìa khóa trang trí, tên gia đình, ngày nhận nhà."],
+  "business/corporate-gifts": ["Quà tặng doanh nghiệp", "Logo, người nhận, lời tri ân."],
+  "business/employee-recognition": ["Vinh danh nhân viên & Nghỉ hưu", "Ảnh, thành tích, số năm cống hiến."],
+  "business/company-anniversary": ["Kỷ niệm thành lập công ty", "Nhận diện thương hiệu, cột mốc, số năm hoạt động."],
+  "business/sports-awards": ["Giải thưởng thể thao", "Logo đội, vận động viên, thành tích."],
+  "business/professional-appreciation": ["Tri ân nghề nghiệp", "Nghề nghiệp, người nhận, đóng góp."],
+  "business/business-signage": ["Bảng hiệu doanh nghiệp", "Logo, thông điệp thương hiệu, tranh trang trí quầy lễ tân."],
+
+  living: ["Không gian sống", "Tranh treo tường, mặt bàn, khay trang trí và nội thất thương mại."],
+  "living/wall-art": ["Tranh treo tường", "Kích thước, chủ đề, màu sắc, khung, số lớp."],
+  "living/tabletops": ["Mặt bàn", "Hình dáng, kích thước, họa tiết, độ dày, chân đỡ."],
+  "living/feng-shui": ["Phong thủy", "Cá chép, bát mã, rồng, cây tài lộc."],
+  "living/nature-landscape": ["Thiên nhiên & Phong cảnh", "Biển, núi, rừng, thác nước."],
+  "living/botanical": ["Hoa lá", "Hoa lan, hoa sen, mộc lan, hoa anh đào."],
+  "living/poetry-calligraphy": ["Thơ & Thư pháp", "Câu thơ, kiểu chữ, ngôn ngữ, bố cục."],
+  "living/abstract-seasonal": ["Trừu tượng & Theo mùa", "Bảng màu, hoa văn, hiệu ứng ánh kim, chủ đề lễ tết."],
+  "living/decorative-trays": ["Khay trang trí", "Hình dáng, họa tiết, chi tiết trang trí."],
+  "living/commercial-interiors": ["Nội thất thương mại", "Logo, vách lễ tân, bề mặt trang trí."],
+  "living/faith-blessings": ["Tín ngưỡng & Phước lành", "Chủ đề hoặc biểu tượng tín ngưỡng, câu kinh, lời nguyện hoặc lời chúc phước."],
+};
+
+function buildCategoryReference(): Map<string, ReferenceText> {
+  const map = new Map<string, ReferenceText>();
+  for (const division of DIVISIONS) {
+    const root = CATEGORY_VI[division.slug];
+    if (root) {
+      map.set(division.slug, {
+        name: { english: division.name, vietnamese: root[0] },
+        description: { english: division.tagline, vietnamese: root[1] },
+      });
+    }
+    for (const sub of division.subcategories) {
+      const text = CATEGORY_VI[`${division.slug}/${sub.slug}`];
+      if (!text) continue;
+      // Stored slugs are "<division>-<subcategory>".
+      map.set(`${division.slug}-${sub.slug}`, {
+        name: { english: sub.name, vietnamese: text[0] },
+        description: { english: sub.inputs, vietnamese: text[1] },
+      });
+    }
+  }
+  return map;
+}
+
+/** By stored category slug: "living", "living-wall-art". */
+export const CATEGORY_REFERENCE: ReadonlyMap<string, ReferenceText> = buildCategoryReference();
+
+/** By product slug. The English is what scripts/seed-keepsakes.ts installs. */
+export const PRODUCT_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
+  [
+    RESIN_KEEPSAKE_PRODUCT_SLUG,
+    {
+      name: {
+        english: "Crystal-Look Resin Keepsake — Rectangle",
+        vietnamese: "Kỷ vật resin trong như pha lê — Hình chữ nhật",
+      },
+      description: {
+        english: "Clear cast resin block with artwork printed on transparent film. Made to order.",
+        vietnamese: "Khối nhựa resin đúc trong suốt, hình in trên phim trong. Làm riêng theo đơn.",
+      },
+    },
+  ],
+  [
+    RESIN_TABLETOP_PRODUCT_SLUG,
+    {
+      name: { english: "Resin Tabletop", vietnamese: "Mặt bàn resin" },
+      description: {
+        english: "Custom dimensions by quotation.",
+        vietnamese: "Kích thước theo yêu cầu, giá theo báo giá.",
+      },
+    },
+  ],
+  [
+    CUSTOM_KEEPSAKE_PRODUCT_SLUG,
+    {
+      name: { english: "Custom Keepsake", vietnamese: "Kỷ vật thiết kế riêng" },
+      description: {
+        english: "Made to a customer's own size and design. Priced by quotation.",
+        vietnamese: "Làm theo kích thước và thiết kế riêng của khách. Giá theo báo giá.",
+      },
+    },
+  ],
+]);
+
+/** By design slug. The English is what scripts/seed-keepsakes.ts installs. */
+export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
+  [
+    "wedding-tram-nam-hanh-phuc",
+    {
+      name: {
+        english: "Trăm Năm Hạnh Phúc — Wedding Blessing",
+        vietnamese: "Trăm Năm Hạnh Phúc — Lời chúc ngày cưới",
+      },
+      description: {
+        english:
+          "A wedding couple in red áo dài with a blessing verse, apricot blossom, lotus and a double-happiness seal. The second image shows a matching reverse-side composition for double-sided pieces.",
+        vietnamese:
+          "Cô dâu chú rể trong áo dài đỏ cùng câu thơ chúc phúc, hoa mai, hoa sen và dấu song hỷ. Hình thứ hai là bố cục mặt sau đi kèm, dành cho sản phẩm hai mặt.",
+      },
+    },
+  ],
+  [
+    "parents-nghia-me-cong-cha",
+    {
+      name: {
+        english: "Nghĩa Mẹ · Công Cha — Parents Tribute",
+        vietnamese: "Nghĩa Mẹ · Công Cha — Tri ân cha mẹ",
+      },
+      description: {
+        english:
+          "Matching mother and father portraits with the folk verse honouring a mother's devotion and a father's labour, framed in orchid and blossom. Sold per piece; the image shows two.",
+        vietnamese:
+          "Cặp chân dung mẹ và cha cùng câu ca dao ghi nhớ nghĩa mẹ, công cha, viền hoa lan và hoa mai. Bán theo từng chiếc; hình minh họa gồm hai chiếc.",
+      },
+    },
+  ],
+]);

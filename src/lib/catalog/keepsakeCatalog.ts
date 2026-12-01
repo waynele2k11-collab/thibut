@@ -3,14 +3,39 @@ import { formatMinor } from "@/lib/money";
 import { resolveSideSurchargeMinor } from "@/lib/pricing/quote";
 import { type DivisionSlug, isDivisionSlug } from "./divisions";
 import { LISTED_CATEGORY_WHERE, categoryIsListed } from "./listedDesigns";
+import type { Locale } from "@/i18n/locale";
 import { dimensionsText, sizeLabel } from "./sizeLabel";
+import { localizedSizeName } from "./sizeNames";
 import { loadVariantDimensions } from "./variantDimensions";
+import { CATEGORY_REFERENCE, DESIGN_REFERENCE, PRODUCT_REFERENCE } from "./vietnameseReference";
+import {
+  localizedName,
+  localizedText,
+  type VietnameseText,
+  type VietnameseTextKind,
+} from "./vietnameseText";
+import { loadVietnameseText } from "./vietnameseTextStore";
 
 /**
  * Read model for the made-to-order storefront (BRD v1.0 Milestone 1).
  * Everything returned is plain, serialisable data: BigInt prices are pre-formatted to
  * display strings on the server so pages and client components never do money arithmetic.
+ *
+ * Every reader takes the page's language (English when left out). The queries themselves are
+ * the same in both languages; on a Vietnamese page the names and descriptions are then
+ * replaced by their Vietnamese wording where there is one (vietnameseText.ts), read apart
+ * from the main query so that a database without migration 0011 still shows every page.
  */
+
+const NO_TEXT: ReadonlyMap<string, VietnameseText> = new Map();
+
+function storedVietnamese(
+  locale: Locale,
+  kind: VietnameseTextKind,
+  ids: ReadonlyArray<string | null | undefined>
+): Promise<ReadonlyMap<string, VietnameseText>> {
+  return locale === "vi" ? loadVietnameseText(kind, ids) : Promise.resolve(NO_TEXT);
+}
 
 export type ImageKind = "CONCEPT_RENDER" | "PRODUCT_PHOTO";
 
@@ -74,7 +99,8 @@ const PUBLIC_DESIGN_WHERE = {
 };
 
 const DESIGN_SUMMARY_INCLUDE = {
-  category: { select: { name: true } },
+  // Named columns only, all older than category management (migration 0008).
+  category: { select: { id: true, slug: true, name: true } },
   products: {
     where: { active: true },
     select: {
@@ -121,7 +147,7 @@ type SummaryRow = {
   description: string | null;
   imageKind: string;
   catalogImageUrls: string[];
-  category: { name: string } | null;
+  category: { id: string; slug: string; name: string } | null;
   products: {
     catalogProduct: {
       status: string;
@@ -130,7 +156,35 @@ type SummaryRow = {
   }[];
 };
 
-function toSummary(row: SummaryRow): CatalogDesignSummary {
+interface SummaryText {
+  locale: Locale;
+  designs: ReadonlyMap<string, VietnameseText>;
+  categories: ReadonlyMap<string, VietnameseText>;
+}
+
+async function summaryText(locale: Locale, rows: readonly SummaryRow[]): Promise<SummaryText> {
+  const [designs, categories] = await Promise.all([
+    storedVietnamese(locale, "DESIGN", rows.map((row) => row.id)),
+    storedVietnamese(locale, "CATEGORY", rows.map((row) => row.category?.id)),
+  ]);
+  return { locale, designs, categories };
+}
+
+function toSummary(row: SummaryRow, text: SummaryText): CatalogDesignSummary {
+  const design = localizedText(
+    text.locale,
+    { name: row.title, description: row.description },
+    text.designs.get(row.id),
+    DESIGN_REFERENCE.get(row.slug)
+  );
+  const categoryName = row.category
+    ? localizedName(
+        text.locale,
+        row.category.name,
+        text.categories.get(row.category.id),
+        CATEGORY_REFERENCE.get(row.category.slug)
+      )
+    : null;
   const prices = row.products
     .filter((link) => link.catalogProduct.status === "ACTIVE")
     .flatMap((link) => link.catalogProduct.variants.map((v) => v.baseRetailMinor));
@@ -141,17 +195,18 @@ function toSummary(row: SummaryRow): CatalogDesignSummary {
   return {
     id: row.id,
     slug: row.slug,
-    title: row.title,
-    description: row.description,
+    title: design.name,
+    description: design.description,
     imageUrl: row.catalogImageUrls[0],
     imageKind: toImageKind(row.imageKind),
-    categoryName: row.category?.name ?? null,
+    categoryName,
     fromLabel: lowest === null ? null : formatMinor(lowest),
   };
 }
 
 export async function getCatalogDivision(
-  divisionSlug: string
+  divisionSlug: string,
+  locale: Locale = "en"
 ): Promise<CatalogDivision | null> {
   if (!isDivisionSlug(divisionSlug)) return null;
   // Named columns only, all of them older than category management (migration 0008), so
@@ -159,6 +214,7 @@ export async function getCatalogDivision(
   const root = await prisma.category.findUnique({
     where: { slug: divisionSlug },
     select: {
+      id: true,
       name: true,
       active: true,
       parentId: true,
@@ -175,13 +231,19 @@ export async function getCatalogDivision(
     },
   });
   if (!root || !root.active || root.parentId !== null) return null;
+  const stored = await storedVietnamese(locale, "CATEGORY", [
+    root.id,
+    ...root.children.map((child) => child.id),
+  ]);
+  const nameOf = (row: { id: string; slug: string; name: string }) =>
+    localizedName(locale, row.name, stored.get(row.id), CATEGORY_REFERENCE.get(row.slug));
   return {
     slug: divisionSlug,
-    name: root.name,
+    name: nameOf({ id: root.id, slug: divisionSlug, name: root.name }),
     categories: root.children.map((child) => ({
       id: child.id,
       slug: subSlug(divisionSlug, child.slug),
-      name: child.name,
+      name: nameOf(child),
       designCount: child._count.designs,
     })),
   };
@@ -189,7 +251,8 @@ export async function getCatalogDivision(
 
 export async function listDivisionDesigns(
   divisionSlug: string,
-  categorySubSlug?: string
+  categorySubSlug?: string,
+  locale: Locale = "en"
 ): Promise<CatalogDesignSummary[]> {
   if (!isDivisionSlug(divisionSlug)) return [];
   const rows = await prisma.design.findMany({
@@ -205,10 +268,14 @@ export async function listDivisionDesigns(
     orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
     include: DESIGN_SUMMARY_INCLUDE,
   });
-  return rows.map(toSummary);
+  const text = await summaryText(locale, rows);
+  return rows.map((row) => toSummary(row, text));
 }
 
-export async function listFeaturedDesigns(limit = 6): Promise<CatalogDesignSummary[]> {
+export async function listFeaturedDesigns(
+  limit = 6,
+  locale: Locale = "en"
+): Promise<CatalogDesignSummary[]> {
   const rows = await prisma.design.findMany({
     // A design in a hidden category or collection is not featured (see listedDesigns.ts).
     where: { ...PUBLIC_DESIGN_WHERE, ...LISTED_CATEGORY_WHERE },
@@ -216,11 +283,13 @@ export async function listFeaturedDesigns(limit = 6): Promise<CatalogDesignSumma
     take: limit,
     include: DESIGN_SUMMARY_INCLUDE,
   });
-  return rows.map(toSummary);
+  const text = await summaryText(locale, rows);
+  return rows.map((row) => toSummary(row, text));
 }
 
 export async function getCatalogDesign(
-  slug: string
+  slug: string,
+  locale: Locale = "en"
 ): Promise<CatalogDesignDetail | null> {
   const row = await prisma.design.findFirst({
     where: { slug, ...PUBLIC_DESIGN_WHERE },
@@ -228,10 +297,11 @@ export async function getCatalogDesign(
       // Named columns only (all older than migration 0008).
       category: {
         select: {
+          id: true,
           slug: true,
           name: true,
           active: true,
-          parent: { select: { slug: true, name: true, active: true } },
+          parent: { select: { id: true, slug: true, name: true, active: true } },
         },
       },
       products: {
@@ -252,9 +322,21 @@ export async function getCatalogDesign(
   });
   if (!row) return null;
 
-  const dimensions = await loadVariantDimensions(
-    row.products.flatMap((link) => link.catalogProduct.variants.map((variant) => variant.id))
-  );
+  const [dimensions, designText, categoryText, productText] = await Promise.all([
+    loadVariantDimensions(
+      row.products.flatMap((link) => link.catalogProduct.variants.map((variant) => variant.id))
+    ),
+    storedVietnamese(locale, "DESIGN", [row.id]),
+    storedVietnamese(locale, "CATEGORY", [row.category?.id, row.category?.parent?.id]),
+    storedVietnamese(locale, "PRODUCT", row.products.map((link) => link.catalogProduct.id)),
+  ]);
+  const categoryName = (category: { id: string; slug: string; name: string }) =>
+    localizedName(
+      locale,
+      category.name,
+      categoryText.get(category.id),
+      CATEGORY_REFERENCE.get(category.slug)
+    );
   const products: CatalogProductOption[] = [];
   for (const link of row.products) {
     const product = link.catalogProduct;
@@ -272,7 +354,7 @@ export async function getCatalogDesign(
             const double =
               single +
               resolveSideSurchargeMinor(quoteVariant, "both", single);
-            const name = variant.size ?? "One size";
+            const name = localizedSizeName(variant.size ?? "One size", locale);
             return {
               variantId: variant.id,
               size: name,
@@ -286,8 +368,12 @@ export async function getCatalogDesign(
     if (product.status === "ACTIVE" && sizes.length === 0) continue;
     products.push({
       productId: product.id,
-      name: product.name,
-      description: product.description,
+      ...localizedText(
+        locale,
+        { name: product.name, description: product.description },
+        productText.get(product.id),
+        PRODUCT_REFERENCE.get(product.slug)
+      ),
       status: product.status,
       sizes,
     });
@@ -300,24 +386,31 @@ export async function getCatalogDesign(
   const parent = listed ? (row.category?.parent ?? null) : null;
   const division =
     parent && isDivisionSlug(parent.slug)
-      ? { slug: parent.slug, name: parent.name }
+      ? { slug: parent.slug, name: categoryName(parent) }
       : null;
+  const design = localizedText(
+    locale,
+    { name: row.title, description: row.description },
+    designText.get(row.id),
+    DESIGN_REFERENCE.get(row.slug)
+  );
+  const ownCategoryName = listed && row.category ? categoryName(row.category) : null;
 
   const firstActive = products.find((p) => p.status === "ACTIVE");
   return {
     id: row.id,
     slug: row.slug,
-    title: row.title,
-    description: row.description,
+    title: design.name,
+    description: design.description,
     imageUrl: row.catalogImageUrls[0],
     imageUrls: row.catalogImageUrls,
     imageKind: toImageKind(row.imageKind),
-    categoryName: listed ? (row.category?.name ?? null) : null,
+    categoryName: ownCategoryName,
     fromLabel: firstActive?.sizes[0]?.singleLabel ?? null,
     division,
     category:
-      listed && row.category && division
-        ? { slug: subSlug(division.slug, row.category.slug), name: row.category.name }
+      listed && row.category && division && ownCategoryName
+        ? { slug: subSlug(division.slug, row.category.slug), name: ownCategoryName }
         : null,
     products,
   };
@@ -325,7 +418,8 @@ export async function getCatalogDesign(
 
 /** Price table for the default keepsake product, shown on the Custom Design page. */
 export async function getKeepsakePriceTable(
-  productSlug: string
+  productSlug: string,
+  locale: Locale = "en"
 ): Promise<{ multiplierLabel: string; sizes: CatalogSizeOption[] } | null> {
   const product = await prisma.catalogProduct.findUnique({
     where: { slug: productSlug },
@@ -353,7 +447,7 @@ export async function getKeepsakePriceTable(
           "both",
           single
         );
-      const name = variant.size ?? "One size";
+      const name = localizedSizeName(variant.size ?? "One size", locale);
       return {
         variantId: variant.id,
         size: name,

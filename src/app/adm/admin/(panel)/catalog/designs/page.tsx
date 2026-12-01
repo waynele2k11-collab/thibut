@@ -15,6 +15,13 @@ import { prismaTemplateStore } from "@/lib/custom-orders/template-store";
 import { activeTemplateWarnings } from "@/lib/custom-orders/templates";
 import prisma from "@/lib/prisma";
 import { requireAdmin } from "@/utils/admin/auth";
+import { DESIGN_REFERENCE } from "@/lib/catalog/vietnameseReference";
+import {
+  VIETNAMESE_DESCRIPTION_MAX,
+  VIETNAMESE_NAME_MAX,
+  referenceVietnamese,
+} from "@/lib/catalog/vietnameseText";
+import { loadVietnameseText } from "@/lib/catalog/vietnameseTextStore";
 import { CatalogTabs } from "../CatalogTabs";
 
 interface CategoryOption {
@@ -31,6 +38,9 @@ interface DesignFormValues {
   slug: string;
   title: string;
   description: string;
+  /** Vietnamese wording shown on /vi pages; empty shows the English text there. */
+  titleVi: string;
+  descriptionVi: string;
   categoryId: string | null;
   imageKind: string;
   images: string[];
@@ -98,6 +108,38 @@ function DesignForm({
           rows={3}
           className={`${ADMIN_FIELD} h-auto py-2`}
         />
+      </div>
+      <div className="md:col-span-2">
+        <label htmlFor={`title-vi-${key}`} className={ADMIN_LABEL}>
+          Vietnamese title (optional)
+        </label>
+        <input
+          id={`title-vi-${key}`}
+          name="titleVi"
+          lang="vi"
+          defaultValue={design?.titleVi ?? ""}
+          maxLength={VIETNAMESE_NAME_MAX}
+          aria-describedby={`vi-hint-${key}`}
+          className={ADMIN_FIELD}
+        />
+      </div>
+      <div className="md:col-span-2">
+        <label htmlFor={`description-vi-${key}`} className={ADMIN_LABEL}>
+          Vietnamese description (optional)
+        </label>
+        <textarea
+          id={`description-vi-${key}`}
+          name="descriptionVi"
+          lang="vi"
+          defaultValue={design?.descriptionVi ?? ""}
+          maxLength={VIETNAMESE_DESCRIPTION_MAX}
+          rows={3}
+          aria-describedby={`vi-hint-${key}`}
+          className={`${ADMIN_FIELD} h-auto py-2`}
+        />
+        <p id={`vi-hint-${key}`} className="font-body-md text-body-md text-on-surface-variant mt-1">
+          Shown on the Vietnamese pages (/vi). Leave empty to show the English text there.
+        </p>
       </div>
       <div>
         <label htmlFor={`images-${key}`} className={ADMIN_LABEL}>
@@ -204,6 +246,20 @@ export default async function AdminCatalogDesignsPage({
       },
     }),
   ]);
+
+  // Vietnamese titles and descriptions (migration 0011). Read on its own; never fails.
+  const vietnamese = await loadVietnameseText("DESIGN", designs.map((design) => design.id));
+  const vietnameseValues = (design: { id: string; slug: string; title: string; description: string | null }) => {
+    const stored = vietnamese.get(design.id);
+    const reference = DESIGN_REFERENCE.get(design.slug);
+    // The stored text; else the built-in wording while the English still matches it (that
+    // is what the shop shows, so saving keeps it); else empty.
+    return {
+      titleVi: stored?.name ?? referenceVietnamese(design.title, reference?.name) ?? "",
+      descriptionVi:
+        stored?.description ?? referenceVietnamese(design.description, reference?.description) ?? "",
+    };
+  };
 
   // Templates that are switched on while something about them cannot be sold. A failed read
   // (the template tables are not there yet) shows no warnings and never breaks this page.
@@ -313,6 +369,7 @@ export default async function AdminCatalogDesignsPage({
                   slug: design.slug,
                   title: design.title,
                   description: design.description ?? "",
+                  ...vietnameseValues(design),
                   categoryId: design.categoryId,
                   imageKind: design.imageKind,
                   images: design.catalogImageUrls,

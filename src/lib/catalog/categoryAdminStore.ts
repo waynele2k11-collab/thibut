@@ -12,6 +12,7 @@ import type {
   CategoryRecord,
 } from "@/lib/catalog/categoryAdmin";
 import type { CategoryTreeRow } from "@/lib/catalog/categoryTree";
+import { saveVietnameseText } from "@/lib/catalog/vietnameseTextStore";
 
 /** The columns of Category this file reads and writes. */
 export const CATEGORY_COLUMNS = [
@@ -281,6 +282,10 @@ export const prismaCategoryAdminStore: CategoryAdminStore = {
       });
       return ids;
     });
+  },
+  // The Vietnamese text lives in its own table (migration 0011); see vietnameseTextStore.ts.
+  saveVietnamese(id, text) {
+    return saveVietnameseText("CATEGORY", id, text);
   },
   async remove(id, version, requests) {
     // The checks and the delete run in one serializable transaction: a design saved into

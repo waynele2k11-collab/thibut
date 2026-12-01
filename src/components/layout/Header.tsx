@@ -3,15 +3,16 @@ import { ScrollText, Search } from "lucide-react";
 import { CartBadge } from "./CartBadge";
 import { HeaderNavClient, type NavLinkItem } from "./HeaderNavClient";
 import { LanguageSwitch } from "./LanguageSwitch";
-import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
+import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { getLocaleDictionary } from "@/i18n/server";
 
 export async function Header() {
   // The division links follow the Category table: names, order and hidden divisions are
   // managed in admin (Catalog, Categories).
-  const [tree, { t }] = await Promise.all([loadCategoryTree(), getLocaleDictionary()]);
-  // Division names come from the Category table and are English in both languages for now
-  // (Vietnamese names: phase L2 of docs/LANGUAGE_VERSIONS_PLAN.md).
+  const [englishTree, { locale, t }] = await Promise.all([loadCategoryTree(), getLocaleDictionary()]);
+  // Division names come from the Category table; on a Vietnamese page each shows its
+  // Vietnamese name when it has one (src/lib/catalog/vietnameseText.ts).
+  const tree = await inLocale(englishTree, locale);
   const navLinks: readonly NavLinkItem[] = [
     ...tree.divisions.map((division) => ({ href: `/${division.slug}`, label: division.name })),
     { href: "/verse-library", label: t.header.verseLibrary },

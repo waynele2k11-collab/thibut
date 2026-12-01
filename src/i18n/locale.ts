@@ -73,6 +73,22 @@ export function localePath(locale: Locale, href: string): string {
   return `${path === "/" ? "/vi" : `/vi${path}`}${rest}`;
 }
 
+/**
+ * What a fully translated page tells search engines: its own address in its own language as
+ * the canonical one, and its twin in the other language. `path` is the English address.
+ * Used only by pages whose every sentence exists in both languages.
+ */
+export function pageAlternates(
+  locale: Locale,
+  path: string
+): { canonical: string; languages: { en: string; vi: string; "x-default": string } } {
+  const english = localePath("en", path);
+  return {
+    canonical: localePath(locale, path),
+    languages: { en: english, vi: localePath("vi", path), "x-default": english },
+  };
+}
+
 /** Query keys that may carry a secret; they are never copied onto the other language's link. */
 const PRIVATE_QUERY_KEY = /token|session|secret|password|signature|apikey|(^|[_-])(key|code|sig|auth)([_-]|$)/i;
 const MAX_QUERY_LENGTH = 512;

@@ -4,7 +4,10 @@ import { notFound } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { DesignCard } from "@/components/catalog/DesignCard";
 import { findTreeDivision } from "@/lib/catalog/categoryTree";
-import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
+import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
+import { fill } from "@/i18n/dictionaries";
+import { pageAlternates } from "@/i18n/locale";
+import { getLocaleDictionary } from "@/i18n/server";
 import { isDivisionSlug } from "@/lib/catalog/divisions";
 import {
   getCatalogDivision,
@@ -18,12 +21,13 @@ interface Props {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { division } = await params;
   // Names and taglines come from the Category table (edited in admin, Catalog, Categories).
-  const found = findTreeDivision(await loadCategoryTree(), division);
-  if (!found) return { title: "Not Found", robots: { index: false } };
+  const { locale, t } = await getLocaleDictionary();
+  const found = findTreeDivision(await inLocale(await loadCategoryTree(), locale), division);
+  if (!found) return { title: t.pageMeta.notFound, robots: { index: false } };
   return {
-    title: `ThiBút ${found.name} — Crystal-Look Resin Art`,
+    title: fill(t.pageMeta.divisionTitle, { name: found.name }),
     ...(found.description ? { description: found.description } : {}),
-    alternates: { canonical: `/${found.slug}` },
+    alternates: pageAlternates(locale, `/${found.slug}`),
   };
 }
 
@@ -31,11 +35,14 @@ export default async function DivisionPage({ params }: Props) {
   const { division: divisionSlug } = await params;
   if (!isDivisionSlug(divisionSlug)) notFound();
 
-  const [division, designs, tree] = await Promise.all([
-    getCatalogDivision(divisionSlug),
-    listDivisionDesigns(divisionSlug),
+  const { locale, t } = await getLocaleDictionary();
+  const c = t.collection;
+  const [division, designs, englishTree] = await Promise.all([
+    getCatalogDivision(divisionSlug, locale),
+    listDivisionDesigns(divisionSlug, undefined, locale),
     loadCategoryTree(),
   ]);
+  const tree = await inLocale(englishTree, locale);
   // A hidden division has no page.
   if (!division) notFound();
   const tagline = findTreeDivision(tree, divisionSlug)?.description ?? null;
@@ -64,7 +71,7 @@ export default async function DivisionPage({ params }: Props) {
           className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop mb-10 md:mb-16"
         >
           <h2 id="division-categories" className="sr-only">
-            Categories
+            {c.categoriesHeading}
           </h2>
           <ul className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
             {stockedCategories.map((category) => (
@@ -94,26 +101,25 @@ export default async function DivisionPage({ params }: Props) {
           id="division-designs"
           className="font-headline-md text-headline-md text-primary mb-6"
         >
-          Designs
+          {c.designsHeading}
         </h2>
         {designs.length === 0 ? (
           <div className="rounded-lg border border-surface-variant bg-surface-container-lowest p-8 md:p-12 text-center flex flex-col items-center gap-4">
             <p className="font-body-lg text-body-lg text-on-surface-variant max-w-md">
-              The first {division.name} designs are being prepared. You can commission a
-              custom piece today.
+              {fill(c.emptyDivision, { name: division.name })}
             </p>
             <Link
               href="/custom"
               className="inline-flex items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-8 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none"
             >
-              Start a Custom Design
+              {c.startCustom}
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </Link>
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-gutter">
             {designs.map((design, index) => (
-              <DesignCard key={design.id} design={design} preload={index === 0} />
+              <DesignCard key={design.id} design={design} preload={index === 0} locale={locale} />
             ))}
           </div>
         )}

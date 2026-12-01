@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { customOrderNotifier } from "@/lib/custom-orders/emails";
+import { HOW_IT_WORKS_QUOTE_STEP, HOW_IT_WORKS_REVIEW_STEP } from "@/lib/custom-orders/customer-text";
+import { en } from "@/i18n/en";
 
 const ROOT = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -345,9 +347,16 @@ test("CO-H2 and CO-M1: the request caps live in the use case and the database, n
 });
 
 test("CO-M6: customer-facing payment sentences live in one module", () => {
-  for (const file of [`${LINK}/page.tsx`, "src/app/custom/request/page.tsx", "src/app/custom/page.tsx", "src/app/custom/request/received/page.tsx"]) {
+  for (const file of [`${LINK}/page.tsx`, "src/app/custom/request/page.tsx", "src/app/custom/request/received/page.tsx"]) {
     assert.match(read(file), /@\/lib\/custom-orders\/customer-text"/, file);
   }
+  // The "how a custom order works" page has a Vietnamese version (phase L2), so it reads its
+  // steps from the dictionaries. The English Quote and Review steps there must say exactly
+  // what customer-text.ts says: still one English wording of each promise.
+  const steps = en.custom.steps;
+  assert.deepEqual(steps[2], [HOW_IT_WORKS_QUOTE_STEP.title, HOW_IT_WORKS_QUOTE_STEP.description]);
+  assert.equal(steps[4]?.[1], HOW_IT_WORKS_REVIEW_STEP);
+  assert.match(read("src/app/custom/page.tsx"), /const STEPS = c\.steps\.map\(/);
   const page = read(`${LINK}/page.tsx`);
   assert.match(page, /model\.noPaymentNow && <p className=\{BODY\}>\{NO_PAYMENT_NOW\}<\/p>/);
   assert.match(page, /changeDepositSentence\(/);

@@ -1,4 +1,3 @@
-import { HOW_IT_WORKS_QUOTE_STEP, HOW_IT_WORKS_REVIEW_STEP } from "@/lib/custom-orders/customer-text";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import {
@@ -18,89 +17,23 @@ import {
   getCatalogDesign,
   getKeepsakePriceTable,
 } from "@/lib/catalog/keepsakeCatalog";
+import { fill } from "@/i18n/dictionaries";
+import { pageAlternates } from "@/i18n/locale";
+import { getLocaleDictionary } from "@/i18n/server";
 
-export const metadata: Metadata = {
-  title: "Custom Design — Your Photo, Our Design, Your Approval",
-  description:
-    "Send your photos and wording. A ThiBút designer composes a personalized crystal-look resin keepsake, you approve the proof, then we produce and ship it.",
-  alternates: { canonical: "/custom" },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { locale, t } = await getLocaleDictionary();
+  return {
+    title: t.pageMeta.customTitle,
+    description: t.pageMeta.customDescription,
+    alternates: pageAlternates(locale, "/custom"),
+  };
+}
 
-const FORMATS: {
-  name: string;
-  price: string | null;
-  priceNote: string;
-  summary: string;
-  points: string[];
-}[] = [
-  {
-    name: "Single-Sided",
-    price: "1×",
-    priceNote: "Base price for your chosen size",
-    summary: "One custom design on the front.",
-    points: [
-      "One composed artwork",
-      "Your photo, names, date and wording",
-      "Digital proof before production",
-    ],
-  },
-  {
-    name: "Double-Sided",
-    price: null,
-    priceNote: "Of the single-sided price for the same size",
-    summary: "Two custom designs, front and back.",
-    points: [
-      "Two composed artworks",
-      "A different photo or message on each side",
-      "Digital proof of both sides before production",
-    ],
-  },
-];
-
-const OCCASIONS = ["Wedding", "Family", "Memorial", "Another occasion"] as const;
-
-const STEPS = [
-  {
-    num: "01",
-    title: "Choose product and size",
-    icon: Gem,
-    description:
-      "Pick single-sided or double-sided, a size, and the occasion: wedding, family, memorial, or something else.",
-  },
-  {
-    num: "02",
-    title: "Upload photos and personalization",
-    icon: ImageUp,
-    description:
-      "Send your portraits with the names, dates and wording you would like, and tell us whether the text should be in English or Vietnamese.",
-  },
-  {
-    num: "03",
-    title: HOW_IT_WORKS_QUOTE_STEP.title,
-    icon: CreditCard,
-    description: HOW_IT_WORKS_QUOTE_STEP.description,
-  },
-  {
-    num: "04",
-    title: "We design your artwork",
-    icon: PenTool,
-    description:
-      "A Thi Bút designer composes the piece by hand, checks faces and spelling, and prepares a realistic preview.",
-  },
-  {
-    num: "05",
-    title: "Review and approve",
-    icon: ScanEye,
-    description: HOW_IT_WORKS_REVIEW_STEP,
-  },
-  {
-    num: "06",
-    title: "Production and shipping",
-    icon: PackageCheck,
-    description:
-      "Only approved artwork goes to film printing and resin casting. Every piece is quality-checked before it ships.",
-  },
-] as const;
+// One icon per step of t.custom.steps, in order. The Quote and the Review step say what
+// src/lib/custom-orders/customer-text.ts promises (tests/language-versions-l2.test.ts holds
+// the English sentences to those constants).
+const STEP_ICONS = [Gem, ImageUp, CreditCard, PenTool, ScanEye, PackageCheck] as const;
 
 export default async function CustomKeepsakePage({
   searchParams,
@@ -108,10 +41,34 @@ export default async function CustomKeepsakePage({
   searchParams: Promise<{ design?: string }>;
 }) {
   const { design: designSlug } = await searchParams;
+  const { locale, t } = await getLocaleDictionary();
+  const c = t.custom;
   const [priceTable, inspiration] = await Promise.all([
-    getKeepsakePriceTable(RESIN_KEEPSAKE_PRODUCT_SLUG),
-    designSlug ? getCatalogDesign(designSlug) : Promise.resolve(null),
+    getKeepsakePriceTable(RESIN_KEEPSAKE_PRODUCT_SLUG, locale),
+    designSlug ? getCatalogDesign(designSlug, locale) : Promise.resolve(null),
   ]);
+  const FORMATS = [
+    {
+      name: c.singleName,
+      price: "1×" as string | null,
+      priceNote: c.singlePriceNote,
+      summary: c.singleSummary,
+      points: c.singlePoints,
+    },
+    {
+      name: c.doubleName,
+      price: null,
+      priceNote: c.doublePriceNote,
+      summary: c.doubleSummary,
+      points: c.doublePoints,
+    },
+  ];
+  const STEPS = c.steps.map(([title, description], index) => ({
+    num: String(index + 1).padStart(2, "0"),
+    title,
+    description,
+    icon: STEP_ICONS[index] ?? Gem,
+  }));
   // The form looks the reference up again on the server; only its public slug travels.
   const requestHref = inspiration
     ? `/custom/request?ref=${encodeURIComponent(inspiration.slug)}`
@@ -123,22 +80,22 @@ export default async function CustomKeepsakePage({
       <div className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop py-16 md:py-28">
         <header className="text-center max-w-3xl mx-auto mb-16 md:mb-20">
           <Badge variant="seal" className="mb-6">
-            Made to Order
+            {t.how.badge}
           </Badge>
           <h1 className="font-display-lg-mobile text-display-lg-mobile md:font-display-lg md:text-display-lg text-primary mb-5">
-            Custom Design
+            {c.title}
           </h1>
           <p className="font-headline-sm text-headline-sm text-secondary italic mb-6">
-            Your photo. Our design. Your approval.
+            {c.tagline}
           </p>
           {fromLabel && (
             <p className="font-label-caps text-label-caps uppercase text-on-surface mb-6">
-              From {fromLabel}
+              {fill(t.card.from, { price: fromLabel })}
             </p>
           )}
           {inspiration && (
             <p className="font-body-md text-body-md text-on-surface mb-6">
-              Starting from:{" "}
+              {c.startingFrom}{" "}
               <Link
                 href={`/design/${inspiration.slug}`}
                 className="underline underline-offset-4 hover:text-secondary"
@@ -148,15 +105,13 @@ export default async function CustomKeepsakePage({
             </p>
           )}
           <p className="font-body-lg text-body-lg text-on-surface-variant mb-8">
-            Send us your photos and your words. A ThiBút designer composes the artwork
-            for a crystal-look resin keepsake, and nothing is produced until you approve
-            the proof.
+            {c.lead}
           </p>
           <Link
             href={requestHref}
             className="inline-flex items-center justify-center gap-2 min-h-12 w-full sm:w-auto bg-primary text-on-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
           >
-            Start a Custom Order
+            {c.startOrder}
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </Link>
           <p className="mt-4">
@@ -164,7 +119,7 @@ export default async function CustomKeepsakePage({
               href="/personal"
               className="inline-flex items-center justify-center min-h-11 px-4 font-label-caps text-label-caps uppercase text-secondary hover:text-primary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary rounded"
             >
-              See sample designs
+              {c.seeSamples}
             </Link>
           </p>
         </header>
@@ -177,7 +132,7 @@ export default async function CustomKeepsakePage({
             id="custom-formats"
             className="font-headline-md text-headline-md text-primary text-center mb-8"
           >
-            Choose Your Format
+            {c.formatsTitle}
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter">
             {FORMATS.map((format) => (
@@ -218,9 +173,9 @@ export default async function CustomKeepsakePage({
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-2">
             <span className="font-label-caps text-label-caps uppercase text-on-surface-variant w-full sm:w-auto text-center sm:mr-2">
-              Made for
+              {c.madeFor}
             </span>
-            {OCCASIONS.map((occasion) => (
+            {c.occasions.map((occasion) => (
               <Badge key={occasion} variant="outline">
                 {occasion}
               </Badge>
@@ -237,7 +192,7 @@ export default async function CustomKeepsakePage({
             id="custom-pricing"
             className="font-headline-md text-headline-md text-primary text-center mb-8"
           >
-            Sizes &amp; Pricing
+            {c.pricingTitle}
           </h2>
           <Card className="p-0 overflow-hidden">
             <table className="w-full text-left border-collapse">
@@ -247,19 +202,19 @@ export default async function CustomKeepsakePage({
                     scope="col"
                     className="px-4 md:px-8 py-4 font-label-caps text-label-caps uppercase text-on-surface-variant"
                   >
-                    Size
+                    {c.colSize}
                   </th>
                   <th
                     scope="col"
                     className="px-4 md:px-8 py-4 font-label-caps text-label-caps uppercase text-on-surface-variant text-right leading-normal"
                   >
-                    Single-Sided
+                    {c.singleName}
                   </th>
                   <th
                     scope="col"
                     className="px-4 md:px-8 py-4 font-label-caps text-label-caps uppercase text-on-surface-variant text-right leading-normal"
                   >
-                    Double-Sided
+                    {c.doubleName}
                   </th>
                 </tr>
               </thead>
@@ -290,8 +245,7 @@ export default async function CustomKeepsakePage({
             </table>
           </Card>
           <p className="font-body-md text-body-md text-on-surface-variant text-center mt-4">
-            Illustrative launch prices. Custom Design is quoted for your piece and
-            includes a digital proof; other sizes are possible and cost more.
+            {c.pricingNote}
           </p>
         </section>
         )}
@@ -304,7 +258,7 @@ export default async function CustomKeepsakePage({
             id="custom-steps"
             className="font-headline-md text-headline-md text-primary text-center mb-8"
           >
-            How a Custom Order Works
+            {c.stepsTitle}
           </h2>
           <ol className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter">
             {STEPS.map((step) => {
@@ -335,25 +289,24 @@ export default async function CustomKeepsakePage({
 
         <section className="text-center pt-10 border-t border-surface-variant max-w-xl mx-auto">
           <h2 className="font-headline-sm text-headline-sm text-primary mb-4">
-            Ready to Begin?
+            {c.readyTitle}
           </h2>
           <p className="font-body-md text-body-md text-on-surface-variant mb-8">
-            Tell us your format, size and occasion and add your photos. We reply
-            with a quote.
+            {c.readyBody}
           </p>
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
             <Link
               href={requestHref}
               className="inline-flex items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
             >
-              Start a Custom Order
+              {c.startOrder}
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </Link>
             <Link
               href="/support"
               className="inline-flex items-center justify-center min-h-12 border border-outline text-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
             >
-              Ask a Question
+              {c.ask}
             </Link>
           </div>
         </section>

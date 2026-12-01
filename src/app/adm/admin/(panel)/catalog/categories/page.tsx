@@ -25,6 +25,9 @@ import {
 } from "@/lib/catalog/categoryRules";
 import { referenceDescription, subcategorySegment } from "@/lib/catalog/categoryTree";
 import { isDivisionSlug } from "@/lib/catalog/divisions";
+import { CATEGORY_REFERENCE } from "@/lib/catalog/vietnameseReference";
+import { referenceVietnamese } from "@/lib/catalog/vietnameseText";
+import { loadVietnameseText } from "@/lib/catalog/vietnameseTextStore";
 import { requireAdmin } from "@/utils/admin/auth";
 import { CatalogTabs } from "../CatalogTabs";
 
@@ -54,6 +57,24 @@ export default async function AdminCatalogCategoriesPage({
     isDivisionSlug,
     subcategorySegment
   );
+  // Vietnamese names and descriptions (migration 0011). Read on its own and never fails: on
+  // a database without that table the fields simply start from the built-in wording.
+  const vietnamese = await loadVietnameseText(
+    "CATEGORY",
+    divisions.flatMap((division) => [division.id, ...division.subcategories.map((sub) => sub.id)])
+  );
+  // What a Vietnamese field starts with: the stored text; else the built-in wording while the
+  // English still reads as the built-in list has it (that is what the shop shows, so saving
+  // keeps it); else empty, which shows the English text.
+  const vietnameseValues = (row: { id: string; slug: string; name: string }, shownDescription: string) => {
+    const stored = vietnamese.get(row.id);
+    const reference = CATEGORY_REFERENCE.get(row.slug);
+    return {
+      name: stored?.name ?? referenceVietnamese(row.name, reference?.name) ?? "",
+      description:
+        stored?.description ?? referenceVietnamese(shownDescription, reference?.description) ?? "",
+    };
+  };
   const allSubcategories = divisions.flatMap((division) =>
     division.subcategories.map((sub) => ({
       id: sub.id,
@@ -187,6 +208,34 @@ export default async function AdminCatalogCategoriesPage({
             </p>
           </div>
           <div>
+            <label htmlFor="new-category-name-vi" className={ADMIN_LABEL}>
+              Vietnamese name (optional)
+            </label>
+            <input
+              id="new-category-name-vi"
+              name="nameVi"
+              lang="vi"
+              maxLength={CATEGORY_NAME_MAX}
+              className={ADMIN_FIELD}
+            />
+          </div>
+          <div>
+            <label htmlFor="new-category-description-vi" className={ADMIN_LABEL}>
+              Vietnamese description (optional)
+            </label>
+            <input
+              id="new-category-description-vi"
+              name="descriptionVi"
+              lang="vi"
+              maxLength={CATEGORY_DESCRIPTION_MAX}
+              aria-describedby="new-category-vi-hint"
+              className={ADMIN_FIELD}
+            />
+          </div>
+          <p id="new-category-vi-hint" className={`${HINT} sm:col-span-2`}>
+            Shown on the Vietnamese pages (/vi). Leave empty to show the English text there.
+          </p>
+          <div>
             <label htmlFor="new-category-address" className={ADMIN_LABEL}>
               Web address (optional)
             </label>
@@ -292,6 +341,32 @@ export default async function AdminCatalogCategoriesPage({
                 className={ADMIN_FIELD}
               />
             </div>
+            <div className="sm:col-start-1 sm:row-start-2">
+              <label htmlFor={`division-name-vi-${division.id}`} className={ADMIN_LABEL}>
+                Vietnamese name (optional)
+              </label>
+              <input
+                id={`division-name-vi-${division.id}`}
+                name="nameVi"
+                lang="vi"
+                defaultValue={vietnameseValues(division, division.description ?? referenceDescription(division.slug, null) ?? "").name}
+                maxLength={CATEGORY_NAME_MAX}
+                className={ADMIN_FIELD}
+              />
+            </div>
+            <div className="sm:col-start-2 sm:row-start-2">
+              <label htmlFor={`division-description-vi-${division.id}`} className={ADMIN_LABEL}>
+                Vietnamese tagline (optional)
+              </label>
+              <input
+                id={`division-description-vi-${division.id}`}
+                name="descriptionVi"
+                lang="vi"
+                defaultValue={vietnameseValues(division, division.description ?? referenceDescription(division.slug, null) ?? "").description}
+                maxLength={CATEGORY_DESCRIPTION_MAX}
+                className={ADMIN_FIELD}
+              />
+            </div>
             <label className={CHECK_LABEL}>
               <input
                 type="checkbox"
@@ -312,6 +387,10 @@ export default async function AdminCatalogCategoriesPage({
           <ul className="divide-y divide-surface-variant">
             {division.subcategories.map((category, index) => {
               const segment = subcategorySegment(division.slug, category.slug);
+              const categoryVi = vietnameseValues(
+                category,
+                category.description ?? referenceDescription(division.slug, segment) ?? ""
+              );
               const total = category.published + category.drafts;
               const blocked = total > 0 || category.requests > 0;
               const otherDivisions = divisions.filter((d) => d.id !== division.id);
@@ -381,6 +460,32 @@ export default async function AdminCatalogCategoriesPage({
                         name="description"
                         // Same rule as the tagline above: never-set shows the built-in text.
                         defaultValue={category.description ?? referenceDescription(division.slug, segment) ?? ""}
+                        maxLength={CATEGORY_DESCRIPTION_MAX}
+                        className={ADMIN_FIELD}
+                      />
+                    </div>
+                    <div className="sm:col-start-1 sm:row-start-2">
+                      <label htmlFor={`name-vi-${category.id}`} className={ADMIN_LABEL}>
+                        Vietnamese name (optional)
+                      </label>
+                      <input
+                        id={`name-vi-${category.id}`}
+                        name="nameVi"
+                        lang="vi"
+                        defaultValue={categoryVi.name}
+                        maxLength={CATEGORY_NAME_MAX}
+                        className={ADMIN_FIELD}
+                      />
+                    </div>
+                    <div className="sm:col-start-2 sm:row-start-2">
+                      <label htmlFor={`description-vi-${category.id}`} className={ADMIN_LABEL}>
+                        Vietnamese description (optional)
+                      </label>
+                      <input
+                        id={`description-vi-${category.id}`}
+                        name="descriptionVi"
+                        lang="vi"
+                        defaultValue={categoryVi.description}
                         maxLength={CATEGORY_DESCRIPTION_MAX}
                         className={ADMIN_FIELD}
                       />

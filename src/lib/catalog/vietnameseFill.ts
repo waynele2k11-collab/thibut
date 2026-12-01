@@ -1,0 +1,98 @@
+/**
+ * Stores the reviewed Vietnamese wording (vietnameseReference.ts) for the catalog rows that
+ * still read as that list has them in English. Used by scripts/fill-vietnamese-text.ts and
+ * by the keepsake seed. No framework here; the database is passed in, so the choice of what
+ * to write is tested with fakes.
+ *
+ * It only ever fills an empty field. A Vietnamese text somebody has stored is never replaced,
+ * and a row whose English was changed is left alone (its Vietnamese is for a person to write).
+ */
+import { DIVISIONS } from "./divisions";
+import { CATEGORY_REFERENCE, DESIGN_REFERENCE, PRODUCT_REFERENCE } from "./vietnameseReference";
+import {
+  planVietnameseFill,
+  type FillCandidate,
+  type FillWrite,
+  type VietnameseText,
+  type VietnameseTextKind,
+} from "./vietnameseText";
+
+/** What the fill needs from a database. The scripts adapt a PrismaClient to it. */
+export interface VietnameseFillDb {
+  categories(): Promise<{ id: string; slug: string; name: string; description: string | null }[]>;
+  designs(slugs: readonly string[]): Promise<{ id: string; slug: string; title: string; description: string | null }[]>;
+  products(slugs: readonly string[]): Promise<{ id: string; slug: string; name: string; description: string | null }[]>;
+  /** Stored Vietnamese text of one kind, for these rows. */
+  stored(kind: VietnameseTextKind, ids: readonly string[]): Promise<{ rowId: string; name: string | null; description: string | null }[]>;
+  save(kind: VietnameseTextKind, rowId: string, text: VietnameseText): Promise<void>;
+}
+
+/** The English description the shop shows for a category that never had one set. */
+function shownCategoryDescription(slug: string, stored: string | null): string | null {
+  if (stored !== null) return stored;
+  for (const division of DIVISIONS) {
+    if (division.slug === slug) return division.tagline;
+    const sub = division.subcategories.find((s) => `${division.slug}-${s.slug}` === slug);
+    if (sub) return sub.inputs;
+  }
+  return null;
+}
+
+/** Reads the rows and answers what would be written. Writes nothing. */
+export async function planCatalogVietnameseFill(db: VietnameseFillDb): Promise<FillWrite[]> {
+  const [categories, designs, products] = await Promise.all([
+    db.categories(),
+    db.designs([...DESIGN_REFERENCE.keys()]),
+    db.products([...PRODUCT_REFERENCE.keys()]),
+  ]);
+  const [categoryText, designText, productText] = await Promise.all([
+    db.stored("CATEGORY", categories.map((row) => row.id)),
+    db.stored("DESIGN", designs.map((row) => row.id)),
+    db.stored("PRODUCT", products.map((row) => row.id)),
+  ]);
+  const byRow = (rows: { rowId: string; name: string | null; description: string | null }[]) =>
+    new Map(rows.map((row) => [row.rowId, { name: row.name, description: row.description }]));
+  const storedCategories = byRow(categoryText);
+  const storedDesigns = byRow(designText);
+  const storedProducts = byRow(productText);
+
+  const candidates: FillCandidate[] = [
+    ...categories.map((row) => ({
+      kind: "CATEGORY" as const,
+      rowId: row.id,
+      label: `category ${row.slug}`,
+      english: { name: row.name, description: shownCategoryDescription(row.slug, row.description) },
+      stored: storedCategories.get(row.id) ?? null,
+      reference: CATEGORY_REFERENCE.get(row.slug) ?? null,
+    })),
+    ...designs.map((row) => ({
+      kind: "DESIGN" as const,
+      rowId: row.id,
+      label: `design ${row.slug}`,
+      english: { name: row.title, description: row.description },
+      stored: storedDesigns.get(row.id) ?? null,
+      reference: DESIGN_REFERENCE.get(row.slug) ?? null,
+    })),
+    ...products.map((row) => ({
+      kind: "PRODUCT" as const,
+      rowId: row.id,
+      label: `product ${row.slug}`,
+      english: { name: row.name, description: row.description },
+      stored: storedProducts.get(row.id) ?? null,
+      reference: PRODUCT_REFERENCE.get(row.slug) ?? null,
+    })),
+  ];
+  return planVietnameseFill(candidates);
+}
+
+/** Plans, and stores when `apply` is true. Returns what was (or would be) written. */
+export async function fillCatalogVietnamese(
+  db: VietnameseFillDb,
+  options: { apply: boolean }
+): Promise<FillWrite[]> {
+  const writes = await planCatalogVietnameseFill(db);
+  if (options.apply) {
+    for (const write of writes) await db.save(write.kind, write.rowId, write.text);
+  }
+  return writes;
+}

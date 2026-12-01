@@ -13,6 +13,11 @@ import { saveCatalogDesign } from "@/lib/catalog/saveCatalogDesign";
 import { VARIANT_DIMENSIONS_PROBLEM_TEXT, parseVariantDimensions } from "@/lib/catalog/sizeLabel";
 import { saveVariantDimensions } from "@/lib/catalog/variantDimensions";
 import {
+  VIETNAMESE_NOT_SAVED_NOTE,
+  checkVietnameseInput,
+} from "@/lib/catalog/vietnameseText";
+import { saveVietnameseText } from "@/lib/catalog/vietnameseTextStore";
+import {
   FAILED_ORDER_CONFIRM_ERROR,
   FAILED_ORDER_CONFIRM_FIELD,
   mayMoveOrder,
@@ -49,6 +54,9 @@ export async function updateProductSettingsFormAction(formData: FormData) {
   if (bps === null) {
     finish(path, "error", "Multiplier must be between 1.0 and 3.0, for example 1.6.");
   }
+  // Optional Vietnamese name and description, checked before anything is written.
+  const vietnamese = checkVietnameseInput(formData.get("nameVi"), formData.get("descriptionVi"));
+  if (!vietnamese.ok) finish(path, "error", vietnamese.message);
 
   const product = await prisma.catalogProduct.findUnique({
     where: { id: productId.data },
@@ -65,6 +73,14 @@ export async function updateProductSettingsFormAction(formData: FormData) {
     where: { id: product.id },
     data: { status: status.data, doubleSidedMultiplierBps: bps },
   });
+  // Stored on its own (table CatalogTextVi, migration 0011), so the product's settings are
+  // saved even on a database that does not have that table yet.
+  try {
+    await saveVietnameseText("PRODUCT", product.id, vietnamese.value);
+  } catch {
+    console.error("[catalog] Vietnamese product text could not be saved (is migration 0011 applied?).");
+    finish(path, "error", `${product.name} was saved, but its Vietnamese text was not. ${VIETNAMESE_NOT_SAVED_NOTE}`);
+  }
   finish(path, "notice", `${product.name} updated.`);
 }
 
@@ -131,6 +147,9 @@ export async function updateVariantFormAction(formData: FormData) {
 export async function saveCatalogDesignFormAction(formData: FormData) {
   await requireAdmin();
   const path = adminPath("/catalog/designs");
+  // Optional Vietnamese title and description, checked before anything is written.
+  const vietnamese = checkVietnameseInput(formData.get("titleVi"), formData.get("descriptionVi"));
+  if (!vietnamese.ok) finish(path, "error", vietnamese.message.replace("name", "title"));
   // The rules live in one place, shared with "Save as sample" in the Admin Studio.
   const result = await saveCatalogDesign({
     designId: String(formData.get("designId") ?? ""),
@@ -144,6 +163,13 @@ export async function saveCatalogDesignFormAction(formData: FormData) {
     slug: String(formData.get("slug") ?? ""),
   });
   if (!result.ok) finish(path, "error", result.message);
+  // Stored on its own (table CatalogTextVi, migration 0011), after the design itself.
+  try {
+    await saveVietnameseText("DESIGN", result.designId, vietnamese.value);
+  } catch {
+    console.error("[catalog] Vietnamese design text could not be saved (is migration 0011 applied?).");
+    finish(path, "error", `${result.title} was saved, but its Vietnamese text was not. ${VIETNAMESE_NOT_SAVED_NOTE}`);
+  }
   finish(path, "notice", `${result.title} saved.`);
 }
 

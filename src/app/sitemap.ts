@@ -1,53 +1,53 @@
 import { MetadataRoute } from 'next';
 import { loadCategoryTree } from '@/lib/catalog/categoryTreeLoader';
+import { localePath } from '@/i18n/locale';
+
+type Entry = MetadataRoute.Sitemap[number];
+type Frequency = NonNullable<Entry['changeFrequency']>;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = 'https://thibut.com';
   // Visible divisions and subcategories, as managed in the catalog's Categories page.
   const tree = await loadCategoryTree();
+  const lastModified = new Date();
+  const at = (path: string) => `${baseUrl}${path === '/' ? '' : path}`;
+
+  // A page whose every sentence exists in both languages: listed at both addresses, each
+  // naming the other. The Vietnamese address is the English one with /vi in front.
+  const inBothLanguages = (path: string, changeFrequency: Frequency, priority: number): Entry[] => {
+    const languages = { en: at(path), vi: at(localePath('vi', path)) };
+    return [
+      { url: languages.en, lastModified, changeFrequency, priority, alternates: { languages } },
+      {
+        url: languages.vi,
+        lastModified,
+        changeFrequency,
+        priority: Math.round((priority - 0.1) * 10) / 10,
+        alternates: { languages },
+      },
+    ];
+  };
+  // A page that is still English only: listed once. It joins the list above when translated.
+  const englishOnly = (path: string, changeFrequency: Frequency, priority: number): Entry => ({
+    url: at(path),
+    lastModified,
+    changeFrequency,
+    priority,
+  });
 
   return [
-    {
-      url: baseUrl,
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 1.0,
-      alternates: { languages: { en: baseUrl, vi: `${baseUrl}/vi` } },
-    },
-    // Vietnamese pages are listed only once a page is fully translated. So far: the home page.
-    {
-      url: `${baseUrl}/vi`,
-      lastModified: new Date(),
-      changeFrequency: 'weekly',
-      priority: 0.9,
-      alternates: { languages: { en: baseUrl, vi: `${baseUrl}/vi` } },
-    },
-    {
-      url: `${baseUrl}/custom`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly',
-      priority: 0.8,
-    },
-    ...tree.divisions.map((division) => ({
-      url: `${baseUrl}/${division.slug}`,
-      lastModified: new Date(),
-      changeFrequency: 'weekly' as const,
-      priority: 0.9,
-    })),
+    ...inBothLanguages('/', 'weekly', 1.0),
+    ...inBothLanguages('/custom', 'monthly', 0.8),
+    ...tree.divisions.flatMap((division) => inBothLanguages(`/${division.slug}`, 'weekly', 0.9)),
     ...tree.divisions.flatMap((division) =>
-      division.subcategories.map((sub) => ({
-        url: `${baseUrl}/${division.slug}/${sub.slug}`,
-        lastModified: new Date(),
-        changeFrequency: 'weekly' as const,
-        priority: 0.7,
-      }))
+      division.subcategories.flatMap((sub) =>
+        inBothLanguages(`/${division.slug}/${sub.slug}`, 'weekly', 0.7)
+      )
     ),
-    ...['how-it-works', 'verse-library', 'business-partners'].map((page) => ({
-      url: `${baseUrl}/${page}`,
-      lastModified: new Date(),
-      changeFrequency: 'monthly' as const,
-      priority: 0.6,
-    })),
+    ...inBothLanguages('/how-it-works', 'monthly', 0.6),
+    ...inBothLanguages('/verse-library', 'monthly', 0.6),
+    // Still English only (phase L4 of docs/LANGUAGE_VERSIONS_PLAN.md).
+    englishOnly('/business-partners', 'monthly', 0.6),
     // Add dynamically generated product URLs or blog posts here in the future
   ];
 }
