@@ -324,13 +324,15 @@ export const en = {
   // ── Batch A: information pages (docs/LANGUAGE_VERSIONS_A_TEXT.md) ─────────────────────
   /** The site's default title, description and shared-link card (src/app/layout.tsx). */
   site: {
-    titleDefault: "Thi Bút | Crystal-Look Keepsakes with Vietnamese Verse",
+    titleDefault: "Thi Bút | Crystal-Look Resin Keepsakes with Vietnamese Verse",
     description:
       "Thi Bút makes crystal-look resin keepsakes to order, with Vietnamese verse, calligraphy and your own photos: gifts for family, weddings and remembrance, recognition pieces and décor.",
     cardDescription: "Made-to-order resin keepsakes with Vietnamese verse and your own photos.",
     organization:
       "Thi Bút makes crystal-look resin keepsakes to order, with Vietnamese verse, calligraphy and customers' own photos.",
   },
+  /** Spoken text of a cart or checkout picture that can no longer be shown. Read with the
+   *  foundation's sentences, because the cart and checkout belong to different sections. */
   thumb: {
     unavailable: "{alt} (picture no longer available)",
   },
@@ -348,7 +350,7 @@ export const en = {
     processLink: "See the Process",
     contactTitle: "Contact Support",
     contactBody:
-      "Email us about an order, a design or a date you need a piece by. Include your order link if you have one.",
+      "Email us about an order, a design or a date you need a piece by. Include your request number and the email address you used. Keep your order link private: anyone who has it can open your order.",
     contactButton: "Contact Thi Bút Support",
     commonTitle: "Common Questions",
     topics: [
@@ -370,7 +372,7 @@ export const en = {
       },
       {
         title: "Order Status",
-        body: "Each custom order has a private link, sent by email, that shows where your design and your order stand.",
+        body: "Each Personalized or Custom order has a private link, sent by email, that shows where your design and your order stand.",
       },
       {
         title: "Shipping",
@@ -385,15 +387,16 @@ export const en = {
   about: {
     metaTitle: "About Thi Bút — Meaning Before Style",
     metaDescription:
-      "What the name Thi Bút means, and how we turn names, verses and family photos into made-to-order keepsakes.",
+      "What the name Thi Bút means, and how we turn names, verses and family photos into made-to-order crystal-look resin keepsakes.",
     eyebrow: "About Thi Bút",
     headingLine1: "Words carry meaning.",
     headingLine2: "Strokes give them character.",
-    lead: "Thi Bút turns names, verses and family photos into crystal-look keepsakes, made to order.",
-    nameQuestion: "What does Thi Bút mean?",
+    lead: "Thi Bút turns names, verses and family photos into crystal-look resin keepsakes, made to order.",
+    // {name} is the brand name, drawn with its language marked for screen readers.
+    nameQuestion: "What does {name} mean?",
     thi: "Poetry",
     but: "Pen · Brush",
-    together: "Together, Thi Bút evokes the poetic brush: words expressed through artistic strokes.",
+    together: "Together, {name} evokes the poetic brush: words expressed through artistic strokes.",
     wordsBecomeArt: "Words Become Art.",
     wordsBody:
       "A name can carry identity. A phrase can carry conviction. A family name can carry history. Thi Bút gives those words a visual form.",
@@ -405,14 +408,18 @@ export const en = {
         title: "Approve the Design",
         body: "For personalized and custom pieces, you see the design before we make it.",
       },
-      { title: "Made by Hand", body: "Each piece is cast to order and checked before it ships." },
+      { title: "Made by Hand", body: "Each piece is cast by hand, to order." },
     ],
     principleTitle: "Meaning Before Style.",
     principleLead: "Beautiful lettering means little if the words are wrong.",
     principleBody:
-      "So the words come first. On every personalized or custom piece we check the wording with you on the proof before anything is made.",
-    checksTitle: "What we check with you",
-    checks: ["Vietnamese spelling and tone marks", "Names and dates", "How a verse is broken into lines"],
+      "So the words come first. On personalized and custom pieces, you see the design and approve it before we make it.",
+    checksTitle: "How each piece is made",
+    checks: [
+      "Made to order",
+      "Cast by hand",
+      "Personalized and custom pieces are made only after you approve the design",
+    ],
     closing: "What will your words become?",
     startCustom: "Start a Custom Order",
     browse: "Browse Designs",
@@ -455,7 +462,7 @@ export const en = {
     lead: "Orders you placed from this browser, with their production and shipping status.",
     emptyTitle: "No orders here yet",
     emptyBody:
-      "Orders you place appear here with their production and shipping status. A custom order has its own private link, sent by email.",
+      "Orders you place appear here with their production and shipping status. A Personalized or Custom order has its own private link, sent by email.",
     browse: "Browse Designs",
     customDesign: "Custom Design",
     placed: "Placed {date}",
@@ -528,7 +535,19 @@ export const en = {
     returnToStudio: "Return to Studio",
     // Shown on a Vietnamese page for a refusal that has no wording of its own below.
     emptyGenericTitle: "Checkout Is Not Available",
-    emptyGenericBody: "We could not prepare this checkout. Please return to your cart and try again.",
+    emptyGenericBody: "We could not prepare this checkout. Please try again later, or reach us through the Support page.",
+    /**
+     * What the Pay button says on a Vietnamese page when the payment route refuses. The
+     * route answers in English only, so the page chooses by the answer's status and, for the
+     * route's fixed sentences, by exact match (src/i18n/checkoutText.ts). An English page
+     * shows the route's own sentence; these English lines are the same reasons in plain words.
+     */
+    refusals: {
+      itemUnavailable: "One item in your cart is not available right now",
+      tooMany: "Too many checkout attempts. Please wait a moment, then try again.",
+      notOpen:
+        "Online payment is not open yet. Please email support@thibut.com and we will help you place your order.",
+    },
     /**
      * Why checkout cannot start. The English title and message are exactly the ones
      * src/app/checkout/checkoutLoader.ts returns (tests/language-versions-a.test.ts checks).

@@ -4,7 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { LIBRARY_VERSES } from "@/lib/custom-orders/verses";
-import { sectionAlternates } from "@/i18n/release";
+import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -13,6 +13,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title: t.pageMeta.verseTitle,
     description: t.pageMeta.verseDescription,
     alternates: sectionAlternates("shopping", requestLocale, "/verse-library"),
+    openGraph: sectionCard("shopping", requestLocale, "/verse-library", t.pageMeta.verseTitle, t.pageMeta.verseDescription),
   };
 }
 

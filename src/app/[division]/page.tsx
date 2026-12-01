@@ -6,7 +6,7 @@ import { DesignCard } from "@/components/catalog/DesignCard";
 import { findTreeDivision } from "@/lib/catalog/categoryTree";
 import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { fill } from "@/i18n/dictionaries";
-import { sectionAlternates } from "@/i18n/release";
+import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 import { isDivisionSlug } from "@/lib/catalog/divisions";
 import {
@@ -28,6 +28,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: fill(t.pageMeta.divisionTitle, { name: found.name }),
     ...(found.description ? { description: found.description } : {}),
     alternates: sectionAlternates("shopping", requestLocale, `/${found.slug}`),
+    openGraph: sectionCard("shopping", requestLocale, `/${found.slug}`, fill(t.pageMeta.divisionTitle, { name: found.name }), found.description),
   };
 }
 

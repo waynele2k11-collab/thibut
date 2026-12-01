@@ -406,14 +406,16 @@ Nothing was looked at in a browser: the dev server was not running.
 ### Still English on these pages, and why
 
 - Item titles on `/orders` and `/checkout/success`: they are the titles the order stored.
-- The sentence under the Pay button when the payment route refuses: the route has no `/vi`
-  address and answers in English, so a Vietnamese page shows "Chưa thể bắt đầu thanh toán.
-  Xin quý khách thử lại." in its place and the specific reason is lost (checklist row 32).
+- The exact sentence under the Pay button when the payment route refuses: the route has no
+  `/vi` address and answers in English. A Vietnamese page says the reason in Vietnamese,
+  chosen from the route's answer (see "Fixes after review"); a rarer reason reads as the
+  general sentence (checklist row 32).
 - A pricing check's own sentence on the "Item Unavailable" page: the Vietnamese page shows
   the standing sentence for that title.
 - Old Studio rows: placement words, colour names, the licence card and licence codes.
 - The body of Terms and Legal, on purpose.
-- A buyer returning from Stripe lands on the English address (checklist row 35).
+- A buyer returning from Stripe lands on an English address, after paying and after
+  cancelling (checklist row 35).
 
 ### English that was changed
 
@@ -423,13 +425,13 @@ in `docs/LANGUAGE_VERSIONS_A_TEXT.md`.
 
 ### Tests
 
-`tests/language-versions-a.test.ts` (10 tests): keys, list lengths and marks match and no
-English is left in the Vietnamese; Support's facts are in both languages; the checkout lookup
-matches the loader's own strings; every order state code has wording; the release switch; a
-guard that fails if an English sentence is written into one of the eight translated files
-again. The guard finds text between tags with two or more words and quoted text of three or
-more words starting with a capital letter. It cannot find a single word, a sentence built
-from pieces, or text that arrives from another file or the database.
+`tests/language-versions-a.test.ts` (14 tests after the review): keys, list lengths and marks
+match and no English is left in the Vietnamese; Support's facts are in both languages; About
+promises nothing new; the checkout lookup matches the loader both ways; the Pay button's
+sentence for every status; every order state code has wording; dates; shared-link cards; the
+release switch; and the guard described under A-M3 below. The guard cannot find a single
+quoted word, a sentence built from pieces at run time, or text that arrives from another file
+or the database.
 
 Changed on purpose: `tests/language-versions-l2.test.ts` (the release lists now include
 `info`; the sitemap list gains the two pages and no page is "English only" by name) and
@@ -445,5 +447,35 @@ Changed on purpose: `tests/language-versions-l2.test.ts` (the release lists now 
    note under the total are Vietnamese; prices are unchanged.
 5. Open `/vi/checkout` with an empty cart: "Giỏ hàng của quý khách đang trống".
 6. Open `/vi/terms`: the Vietnamese note at the top, the rest English.
-7. Share `/vi/support` in a chat app: the card's description is Vietnamese.
+7. Share `/vi/support` in a chat app: the card shows the Support page's own Vietnamese title
+   and description and links to `/vi/support`. (A chat app keeps an old card for a while;
+   use a link it has not seen.) Share `/vi/terms`: the card is English.
+8. While payments are not set up, press Pay on `/vi/checkout`: "Thanh toán trực tuyến chưa
+   mở..." with the support address, not "try again".
+
+### Fixes after review (`docs/LANGUAGE_VERSIONS_A_REVIEW.md`)
+
+Verdict: approve with fixes; the money and order path was confirmed unchanged. The payment
+route, `CheckoutService`, pricing and everything stored are untouched by the fixes too.
+
+| Finding | What changed |
+|---|---|
+| A-M1 | On a Vietnamese page the Pay button says why, chosen by `payRefusalText` (`src/i18n/checkoutText.ts`) from the route's answer: the route's two fixed "cannot be bought" sentences by exact match (item not available; design now Personalized, with the way forward), then the status: 429 "wait a moment", 503 "online payment is not open yet" with the support address and no "try again", and the general sentence for the rest. An English page is unchanged. |
+| A-M2, A-L7 | The default shared-link card names no address and is English. Every translated page sets its own card through `pageCard` / `sectionCard` (address, title, description, language, twin). Terms and Legal carry an English card. Closes checklist row 33. |
+| A-M3 | The guard reads files with the TypeScript parser (`tests/written-english.ts`): text between tags (beside expressions, with punctuation or entities, one word or more), `aria-label` / `title` / `alt` / `placeholder` of any length, and quoted wording in any kind of quotes. It ignores comments, `console.*`, class lists, import paths and object keys, and has a four-entry allow-list. It now covers the 33 files the checklist marks Done. The test's title says what it can see. The unused English menu default in `HeaderNavClient.tsx` was removed (the menu is always passed in). |
+| A-M4 | Support asks for the request number and the e-mail address used, never the order link, and says to keep the link private. Founder to confirm. |
+| A-M5 | The lookup test reads every refusal out of the loader and requires each title to be worded or named as one of the paused Studio's three; a message that is not a fixed sentence is allowed only under "Item Unavailable" and "Pricing Unavailable". |
+| A-L1 | Left. A pricing check's own sentence reads as the title's standing message on a Vietnamese page; the test above keeps the case visible and row 32 says so. |
+| A-L2 | The general "cannot check out" sentence no longer sends anyone to a cart: "try again later, or reach us through the Support page". |
+| A-L3 | An order's date is formatted in one place (`orderDateText`): the business's time zone (America/Chicago) for everyone, "1 tháng 12, 2026" in Vietnamese. Time zone: founder to confirm. |
+| A-L4 | FULFILLED is "Đã hoàn tất", PARTIALLY_FULFILLED "Đã hoàn tất một phần", COMPLETED "Hoàn thành"; only DELIVERED says "delivered". |
+| A-L5 | A state code is looked up among the wording's own entries only. |
+| A-L6 | The thumbnail's spoken label follows the foundation section, which is released whenever the cart or checkout is. |
+| A-L8 | "Thi Bút" is drawn with `lang="vi"` in the two About sentences that name it. |
+| A-L9 | "Each Personalized or Custom order has a private link", in both languages, on Support and the Orders empty state. |
+| A-L10 | Left; checklist row 35 now names the cancel address too. |
+| A-L11 | The organisation data points at `thibut-logo.png`, a file that exists. |
+| About | Softened to what the site already promises elsewhere (made to order; cast by hand; personalized and custom pieces made only after approval). The sentences changed are listed in `docs/LANGUAGE_VERSIONS_A_TEXT.md`. "Resin" is in the site title, the About lead and the descriptions. |
+| Register | "Quý khách" on Support, Orders, checkout and Business Partners; "bạn" on About, home and browsing pages; no "quý vị" (a test checks). |
+| Checklist | Added `/api/download` answers (row 36), the order date's time zone, the unreachable Hero / creator / gallery components; rows 17, 32, 33 and 35 corrected. |
 

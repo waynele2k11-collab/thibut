@@ -3,7 +3,7 @@ import Link from "@/i18n/Link";
 import { ArrowRight, Check } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { sectionAlternates } from "@/i18n/release";
+import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 import { orderMailto } from "@/lib/catalog/contact";
 
@@ -13,6 +13,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title: t.partners.metaTitle,
     description: t.partners.metaDescription,
     alternates: sectionAlternates("info", requestLocale, "/business-partners"),
+    openGraph: sectionCard("info", requestLocale, "/business-partners", t.partners.metaTitle, t.partners.metaDescription),
   };
 }
 

@@ -323,7 +323,7 @@ export const vi: Dictionary = {
   },
   // ── Batch A: các trang thông tin (docs/LANGUAGE_VERSIONS_A_TEXT.md) ───────────────────
   site: {
-    titleDefault: "Thi Bút | Kỷ vật trong như pha lê với thơ Việt",
+    titleDefault: "Thi Bút | Kỷ vật nhựa resin trong như pha lê với thơ Việt",
     description:
       "Thi Bút làm kỷ vật nhựa resin trong như pha lê theo đơn, với thơ Việt, thư pháp và ảnh của chính bạn: quà tặng gia đình, cưới hỏi và tưởng nhớ, kỷ niệm chương và vật trang trí.",
     cardDescription: "Kỷ vật resin làm theo đơn, với thơ Việt và ảnh của chính bạn.",
@@ -348,7 +348,7 @@ export const vi: Dictionary = {
     processLink: "Xem quy trình",
     contactTitle: "Liên hệ hỗ trợ",
     contactBody:
-      "Xin gửi email cho chúng tôi về đơn hàng, mẫu thiết kế hoặc ngày quý khách cần nhận sản phẩm. Nếu đã có đường dẫn đơn hàng, xin gửi kèm.",
+      "Xin gửi email cho chúng tôi về đơn hàng, mẫu thiết kế hoặc ngày quý khách cần nhận sản phẩm. Xin ghi kèm mã yêu cầu và địa chỉ email quý khách đã dùng. Xin giữ kín đường dẫn đơn hàng: bất kỳ ai có đường dẫn đều mở được đơn hàng của quý khách.",
     contactButton: "Liên hệ hỗ trợ Thi Bút",
     commonTitle: "Câu hỏi thường gặp",
     topics: [
@@ -370,7 +370,7 @@ export const vi: Dictionary = {
       },
       {
         title: "Tình trạng đơn hàng",
-        body: "Mỗi đơn thiết kế riêng có một đường dẫn riêng, gửi qua email, cho biết bản thiết kế và đơn hàng của quý khách đang ở bước nào.",
+        body: "Mỗi đơn Cá nhân hóa hoặc Thiết kế riêng có một đường dẫn riêng, gửi qua email, cho biết bản thiết kế và đơn hàng của quý khách đang ở bước nào.",
       },
       {
         title: "Vận chuyển",
@@ -385,15 +385,15 @@ export const vi: Dictionary = {
   about: {
     metaTitle: "Về Thi Bút — Ý nghĩa đi trước kiểu dáng",
     metaDescription:
-      "Ý nghĩa của tên gọi Thi Bút, và cách chúng tôi biến tên, câu thơ và ảnh gia đình thành kỷ vật làm theo đơn.",
+      "Ý nghĩa của tên gọi Thi Bút, và cách chúng tôi biến tên, câu thơ và ảnh gia đình thành kỷ vật nhựa resin trong như pha lê, làm theo đơn.",
     eyebrow: "Về Thi Bút",
     headingLine1: "Lời chứa ý nghĩa.",
     headingLine2: "Nét bút tạo nên thần thái.",
-    lead: "Thi Bút biến tên, câu thơ và ảnh gia đình thành kỷ vật trong như pha lê, làm theo đơn.",
-    nameQuestion: "Thi Bút nghĩa là gì?",
+    lead: "Thi Bút biến tên, câu thơ và ảnh gia đình thành kỷ vật nhựa resin trong như pha lê, làm theo đơn.",
+    nameQuestion: "{name} nghĩa là gì?",
     thi: "Thơ",
     but: "Cây bút · Bút lông",
-    together: "Ghép lại, Thi Bút gợi hình ảnh ngọn bút thơ: lời được thể hiện qua những nét bút nghệ thuật.",
+    together: "Ghép lại, {name} gợi hình ảnh ngọn bút thơ: lời được thể hiện qua những nét bút nghệ thuật.",
     wordsBecomeArt: "Lời hóa thành nghệ thuật.",
     wordsBody:
       "Một cái tên mang theo bản sắc. Một câu nói mang theo niềm tin. Một họ tộc mang theo lịch sử. Thi Bút trao cho những lời ấy một hình hài.",
@@ -405,14 +405,18 @@ export const vi: Dictionary = {
         title: "Duyệt bản thiết kế",
         body: "Với sản phẩm cá nhân hóa và thiết kế riêng, bạn xem bản thiết kế trước khi chúng tôi làm.",
       },
-      { title: "Làm thủ công", body: "Mỗi sản phẩm được đúc theo đơn và kiểm tra trước khi gửi đi." },
+      { title: "Làm thủ công", body: "Mỗi sản phẩm được đúc thủ công, theo đơn." },
     ],
     principleTitle: "Ý nghĩa đi trước kiểu dáng.",
     principleLead: "Chữ đẹp đến đâu cũng chẳng còn mấy ý nghĩa nếu lời bị sai.",
     principleBody:
-      "Vì vậy, lời luôn đi trước. Với mỗi sản phẩm cá nhân hóa hoặc thiết kế riêng, chúng tôi cùng bạn kiểm tra lời chữ trên bản thiết kế trước khi bắt tay làm.",
-    checksTitle: "Những điều chúng tôi cùng bạn kiểm tra",
-    checks: ["Chính tả và dấu tiếng Việt", "Tên và ngày tháng", "Cách ngắt dòng của câu thơ"],
+      "Vì vậy, lời luôn đi trước. Với sản phẩm cá nhân hóa và thiết kế riêng, bạn xem bản thiết kế và duyệt trước khi chúng tôi làm.",
+    checksTitle: "Mỗi sản phẩm được làm thế nào",
+    checks: [
+      "Làm theo đơn",
+      "Đúc thủ công",
+      "Sản phẩm cá nhân hóa và thiết kế riêng chỉ được làm sau khi bạn duyệt bản thiết kế",
+    ],
     closing: "Lời của bạn sẽ trở thành điều gì?",
     startCustom: "Bắt đầu thiết kế riêng",
     browse: "Xem các mẫu",
@@ -438,7 +442,7 @@ export const vi: Dictionary = {
     whatTitle: "Đối tác thường đặt",
     what: [
       "Quà mừng hoàn tất mua nhà, ghi căn nhà, họ gia đình và ngày tháng",
-      "Sản phẩm mừng khai trương có logo của quý vị và một câu chúc thịnh vượng",
+      "Sản phẩm mừng khai trương có logo của quý khách và một câu chúc thịnh vượng",
       "Giải thưởng, kỷ niệm nghỉ hưu và ghi nhận số năm cống hiến",
       "Tác phẩm cho khu lễ tân và vật trang trí mang thương hiệu",
     ],
@@ -455,7 +459,7 @@ export const vi: Dictionary = {
     lead: "Các đơn hàng quý khách đã đặt từ trình duyệt này, kèm tình trạng sản xuất và vận chuyển.",
     emptyTitle: "Chưa có đơn hàng nào ở đây",
     emptyBody:
-      "Đơn hàng quý khách đặt sẽ hiện ở đây, kèm tình trạng sản xuất và vận chuyển. Đơn thiết kế riêng có đường dẫn riêng, gửi qua email.",
+      "Đơn hàng quý khách đặt sẽ hiện ở đây, kèm tình trạng sản xuất và vận chuyển. Đơn Cá nhân hóa và đơn Thiết kế riêng có đường dẫn riêng, gửi qua email.",
     browse: "Xem các mẫu",
     customDesign: "Thiết kế riêng",
     placed: "Đặt ngày {date}",
@@ -471,9 +475,9 @@ export const vi: Dictionary = {
       PENDING_PAYMENT: "Chờ thanh toán",
       PAID: "Đã thanh toán",
       PROCESSING: "Đang xử lý",
-      PARTIALLY_FULFILLED: "Đã giao một phần",
-      FULFILLED: "Đã giao đủ",
-      COMPLETED: "Hoàn tất",
+      PARTIALLY_FULFILLED: "Đã hoàn tất một phần",
+      FULFILLED: "Đã hoàn tất",
+      COMPLETED: "Hoàn thành",
       CANCELLED: "Đã hủy",
       REFUNDED: "Đã hoàn tiền",
       PARTIALLY_REFUNDED: "Đã hoàn tiền một phần",
@@ -526,7 +530,14 @@ export const vi: Dictionary = {
     returnToStudio: "Quay lại Studio",
     emptyGenericTitle: "Chưa thể thanh toán",
     emptyGenericBody:
-      "Chúng tôi chưa thể chuẩn bị bước thanh toán này. Xin quý khách quay lại giỏ hàng và thử lại.",
+      "Chúng tôi chưa thể chuẩn bị bước thanh toán này. Xin quý khách thử lại sau, hoặc liên hệ với chúng tôi qua trang Hỗ trợ.",
+    refusals: {
+      itemUnavailable:
+        "Một sản phẩm trong giỏ hàng hiện không đặt được. Xin quý khách quay lại giỏ hàng và bỏ sản phẩm đó.",
+      tooMany: "Quý khách đã thử thanh toán quá nhiều lần. Xin chờ một lát rồi thử lại.",
+      notOpen:
+        "Thanh toán trực tuyến chưa mở. Xin quý khách gửi email đến support@thibut.com, chúng tôi sẽ hỗ trợ quý khách đặt hàng.",
+    },
     empty: {
       cartEmpty: {
         title: "Giỏ hàng của quý khách đang trống",

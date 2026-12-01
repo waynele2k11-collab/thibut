@@ -11,6 +11,7 @@ import {
   checkoutSidesLabel,
   checkoutSizeBadge,
 } from "@/i18n/checkoutText";
+import { sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 import { DESIGN_REFERENCE, PRODUCT_REFERENCE } from "@/lib/catalog/vietnameseReference";
 import { localizedName, type StoredVietnamese } from "@/lib/catalog/vietnameseText";
@@ -23,10 +24,11 @@ import {
 } from "./CheckoutViews";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { t } = await getSectionDictionary("info");
+  const { requestLocale, t } = await getSectionDictionary("info");
   return {
     title: t.checkout.metaTitle,
     description: t.checkout.lead,
+    openGraph: sectionCard("info", requestLocale, "/checkout", t.checkout.metaTitle, t.checkout.lead),
     robots: { index: false, follow: false },
   };
 }

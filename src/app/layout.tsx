@@ -7,6 +7,7 @@ import { Footer } from "@/components/layout/Footer";
 import { ConditionalFooter } from "@/components/layout/ConditionalFooter";
 import { AntiScrapeProtection } from "@/components/security/AntiScrapeProtection";
 import { LanguageSuggestion } from "@/components/layout/LanguageSuggestion";
+import { en } from "@/i18n/en";
 import { LocaleProvider } from "@/i18n/LocaleProvider";
 import { getLocale, getSectionDictionary, suggestVietnamese } from "@/i18n/server";
 import {
@@ -22,7 +23,7 @@ import {
  * without one of its own must not claim to be the home page.
  */
 export async function generateMetadata(): Promise<Metadata> {
-  const { locale, t } = await getSectionDictionary("info");
+  const { t } = await getSectionDictionary("info");
   return {
     title: {
       template: "%s | Thi Bút",
@@ -30,12 +31,14 @@ export async function generateMetadata(): Promise<Metadata> {
     },
     description: t.site.description,
     metadataBase: new URL("https://thibut.com"),
+    // The card of a page that sets none of its own: no address (so it never claims to be
+    // the home page) and English, because such a page's text is English in both languages.
+    // Every translated page sets its own card (pageCard in src/i18n/locale.ts).
     openGraph: {
-      title: t.site.titleDefault,
-      description: t.site.cardDescription,
-      url: "https://thibut.com",
+      title: en.site.titleDefault,
+      description: en.site.cardDescription,
       siteName: "Thi Bút",
-      locale: locale === "vi" ? "vi_VN" : "en_US",
+      locale: "en_US",
       type: "website",
     },
   };
@@ -71,7 +74,7 @@ export default async function RootLayout({
                   "@id": "https://thibut.com/#organization",
                   name: "Thi Bút",
                   url: "https://thibut.com",
-                  logo: "https://thibut.com/logo.png",
+                  logo: "https://thibut.com/thibut-logo.png",
                   description: siteWords.site.organization,
                 },
                 {

@@ -23,15 +23,17 @@ import {
 } from "@/lib/security/tokens";
 import { DEFAULT_INK_HEX } from "@/lib/studio/inkPalette";
 import { getSessionUser } from "@/lib/auth/session";
-import { orderStateText } from "@/i18n/checkoutText";
+import { orderDateText, orderStateText } from "@/i18n/checkoutText";
 import { fill } from "@/i18n/dictionaries";
+import { sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { t } = await getSectionDictionary("info");
+  const { requestLocale, t } = await getSectionDictionary("info");
   return {
     title: t.orders.metaTitle,
     description: t.orders.metaDescription,
+    openGraph: sectionCard("info", requestLocale, "/orders", t.orders.metaTitle, t.orders.metaDescription),
     robots: { index: false, follow: false },
   };
 }
@@ -86,9 +88,6 @@ export default async function BuyerOrdersPage() {
   // On-screen words only. What an order stores (titles, sizes, states) stays as it is.
   const { locale, t } = await getSectionDictionary("info");
   const o = t.orders;
-  const dateFormat = new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", {
-    dateStyle: "medium",
-  });
   const cookieStore = await cookies();
   const anonId = await verifyAnonSessionToken(
     cookieStore.get(ANON_SESSION_COOKIE)?.value
@@ -244,7 +243,7 @@ export default async function BuyerOrdersPage() {
                       )}
                     </div>
                     <p className="font-body-md text-xs text-on-surface-variant">
-                      {fill(o.placed, { date: dateFormat.format(order.createdAt) })}
+                      {fill(o.placed, { date: orderDateText(order.createdAt, locale) })}
                     </p>
                     {order.trackingNumber && (
                       <p className="font-body-md text-body-md text-on-surface">

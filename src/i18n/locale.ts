@@ -89,6 +89,38 @@ export function pageAlternates(
   };
 }
 
+/**
+ * The shared-link card (Open Graph) of one page: its own address, title and description, in
+ * the language its text is written in. `twin` says the page exists in the other language
+ * too. A page whose text is English under /vi (Terms, Legal) passes "en" and no twin, so the
+ * card never claims Vietnamese content. A page's card replaces the site's default one whole.
+ */
+export function pageCard(
+  locale: Locale,
+  path: string,
+  title: string,
+  description?: string | null,
+  twin = true
+): {
+  title: string;
+  description?: string;
+  url: string;
+  siteName: string;
+  locale: "vi_VN" | "en_US";
+  alternateLocale?: "vi_VN" | "en_US";
+  type: "website";
+} {
+  return {
+    title,
+    ...(description ? { description } : {}),
+    url: localePath(locale, path),
+    siteName: "Thi Bút",
+    locale: locale === "vi" ? "vi_VN" : "en_US",
+    ...(twin ? { alternateLocale: locale === "vi" ? ("en_US" as const) : ("vi_VN" as const) } : {}),
+    type: "website",
+  };
+}
+
 /** Query keys that may carry a secret; they are never copied onto the other language's link. */
 const PRIVATE_QUERY_KEY = /token|session|secret|password|signature|apikey|(^|[_-])(key|code|sig|auth)([_-]|$)/i;
 const MAX_QUERY_LENGTH = 512;

@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { ArrowRight, Check } from "lucide-react";
-import { sectionAlternates } from "@/i18n/release";
+import { sectionAlternates, sectionCard } from "@/i18n/release";
+import { fillRich } from "@/i18n/rich";
 import { getSectionDictionary } from "@/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -10,12 +11,15 @@ export async function generateMetadata(): Promise<Metadata> {
     title: t.about.metaTitle,
     description: t.about.metaDescription,
     alternates: sectionAlternates("info", requestLocale, "/about"),
+    openGraph: sectionCard("info", requestLocale, "/about", t.about.metaTitle, t.about.metaDescription),
   };
 }
 
 export default async function AboutPage() {
   const { t } = await getSectionDictionary("info");
   const a = t.about;
+  // The name is Vietnamese in an English sentence too; a screen reader is told so.
+  const brandName = <span lang="vi">Thi Bút</span>;
   return (
     <main className="min-h-screen bg-background text-on-background selection:bg-secondary/20">
       <section className="pt-24 pb-20 px-margin-mobile md:px-margin-desktop text-center">
@@ -35,7 +39,7 @@ export default async function AboutPage() {
         <div className="max-w-container-max mx-auto grid grid-cols-1 md:grid-cols-2 gap-16 items-center">
           <div>
             <h2 className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-6">
-              {a.nameQuestion}
+              {fillRich(a.nameQuestion, { name: brandName })}
             </h2>
             <div className="space-y-8">
               <div>
@@ -52,7 +56,9 @@ export default async function AboutPage() {
                 <p className="font-body-lg text-body-lg text-on-surface-variant">{a.but}</p>
               </div>
             </div>
-            <p className="font-body-lg text-body-lg mt-12 text-on-surface">{a.together}</p>
+            <p className="font-body-lg text-body-lg mt-12 text-on-surface">
+              {fillRich(a.together, { name: brandName })}
+            </p>
           </div>
           <div className="bg-surface-container-lowest border border-surface-variant rounded-lg flex items-center justify-center p-12">
             <div className="text-center">

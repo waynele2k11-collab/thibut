@@ -18,7 +18,7 @@ import {
   getKeepsakePriceTable,
 } from "@/lib/catalog/keepsakeCatalog";
 import { fill } from "@/i18n/dictionaries";
-import { sectionAlternates } from "@/i18n/release";
+import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -27,6 +27,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title: t.pageMeta.customTitle,
     description: t.pageMeta.customDescription,
     alternates: sectionAlternates("shopping", requestLocale, "/custom"),
+    openGraph: sectionCard("shopping", requestLocale, "/custom", t.pageMeta.customTitle, t.pageMeta.customDescription),
   };
 }
 

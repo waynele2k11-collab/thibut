@@ -33,9 +33,9 @@ that reach the screen. Nothing was looked at in a browser (the dev server was no
 | 12 | About | `/about` | Done (English rewritten: founder to confirm) | A |
 | 13 | Business Partners | `/business-partners` | Done | A |
 | 14 | Orders | `/orders` | Done, except item titles and licence codes kept as the order stored them | A |
-| 15 | Checkout | `/checkout` | Done, except the payment route's own sentences (row 32) | A |
+| 15 | Checkout | `/checkout` | Done. The payment route's refusals are said in Vietnamese by reason (row 32 for what is lost) | A |
 | 16 | Checkout result | `/checkout/success` | Done; a buyer returning from Stripe still lands on the English address (row 35) | A |
-| 17 | Site default title, description and shared-link card | every page without its own | Done | A |
+| 17 | Site default title and description; the default shared-link card | pages that set none of their own | Done. The default card is English and names no address; every translated page has its own card | A |
 | 18 | Shared pieces on translated pages | cart, checkout | Done | A |
 | 19 | Terms | `/terms` | Stays English; Vietnamese title and note done | A |
 | 20 | Legal | `/legal` | Stays English; Vietnamese title and note done | A |
@@ -50,16 +50,19 @@ that reach the screen. Nothing was looked at in a browser (the dev server was no
 | 29 | Custom-order emails to the customer | email | English | B |
 | 30 | The request remembering its language; `/vi` kept through form redirects | (data) | Not built | B |
 | 31 | Shop order emails (confirmation, shipped, download) | email | English | C |
-| 32 | Checkout answers from the payment route | `/checkout` button | English | C |
-| 33 | Shared-link card (Open Graph) on L2 pages | shared links | English default | C |
+| 32 | Checkout answers from the payment route | `/checkout` button | English from the route; a Vietnamese page says the reason in Vietnamese by status. The route's exact sentence is not shown | C |
+| 33 | Shared-link card (Open Graph) on L1, L2 and Batch A pages | shared links | Done (review A-M2). No picture on any card yet | A |
 | 34 | Old Studio order rows on Orders and checkout | `/orders`, `/checkout` | Partly (plain labels done in A) | C |
-| 35 | Stripe returns the buyer to the English address | `/checkout/success` | Not built | C |
+| 35 | Stripe returns the buyer to English addresses | `/checkout/success`, and `/cart` on cancel | Not built | C |
+| 36 | Download link answers | `/api/download` | English | C |
 
 ## Batch A: information pages
 
 Built on 1 Dec 2026 (see "As built: Batch A" in `docs/LANGUAGE_VERSIONS_PLAN.md`). The text
 for the founder to read is `docs/LANGUAGE_VERSIONS_A_TEXT.md`. A tick means built, not read.
-What each item says below is what was found before the work.
+What each item says below is what was found before the work. Fixes after the independent
+review (`docs/LANGUAGE_VERSIONS_A_REVIEW.md`) are in the summary table above and in rows 32,
+33, 35 and 36.
 
 - [x] **11 Support** `src/app/support/page.tsx`. 23 sentences: heading, two cards, seven
   question cards (three order types; photos JPEG, PNG or WebP up to 4 MB; verses; proofs;
@@ -130,16 +133,29 @@ What each item says below is what was found before the work.
 - [ ] **32 Payment route answers** `src/app/api/checkout/route.ts` and
   `src/lib/services/CheckoutService.ts`: the sentence shown under the Pay button when the
   server refuses. API routes have no `/vi` address, so the route does not know the page's
-  language. Until then a Vietnamese page shows a general Vietnamese sentence in its place
-  (built in Batch A) rather than the English one.
-- [ ] **33 Shared-link card on L2 pages**: collection, category, design, Verse Library, How
-  It Works, Custom Design and cart pages set a title and description but no card of their
-  own; they inherit the site default (item 17 fixes the default; a per-page card is still
-  to do).
+  language and answers in English. Since the Batch A review a Vietnamese page says the
+  reason in Vietnamese, chosen from the route's answer (`payRefusalText`): item not
+  available, design now Personalized, too many attempts (429), online payment not open yet
+  (503), and a general sentence for the rest. Left as it is on purpose (review A-L1): the
+  route's exact sentence is not shown in Vietnamese, so a rarer reason (a bad quantity, a
+  cart already checked out) reads as the general sentence. To finish: the route answering in
+  the page's language, with the payment work.
+- [x] **33 Shared-link card.** Every translated page (collection, category, design, Verse
+  Library, How It Works, Custom Design, cart, Support, About, Business Partners, Orders,
+  checkout and its result) sets its own card: its own address, title, description and
+  language (`pageCard`, `sectionCard`). Terms and Legal carry an English card at the English
+  address. The default card, for a page that sets none, is English and names no address.
+  Not done: no card has a picture.
 - [ ] **35 Return from Stripe.** The payment service sends the buyer back to
-  `/checkout/success`, the English address, so a Vietnamese buyer sees the result page in
-  English although its Vietnamese exists. Changing the return address is part of the payment
-  code (Phase 1b).
+  `/checkout/success` after paying and to `/cart` after cancelling, both English addresses,
+  so a Vietnamese buyer sees those pages in English although their Vietnamese exists.
+  Left as it is on purpose (review A-L10): both addresses are set in the payment code, which
+  this work does not touch (Phase 1b).
+- [ ] **36 Download link answers** `src/app/api/download/route.ts`,
+  `src/lib/services/DigitalDownloadService.ts`: a download link on `/orders` or the result
+  page that has expired, been revoked or been used too often opens a bare English answer
+  ("Invalid download token", "Too many download requests..."). Only the paused Studio's
+  digital items have such links.
 - [ ] **34 Old Studio rows**: on `/orders` and `/checkout`, rows made by the paused Studio
   show English labels (placement, colour, "Calligraphy Script", licence permissions). No new
   such row can be created. Batch A translated the plain labels; still English: the Studio's
@@ -159,12 +175,16 @@ What each item says below is what was found before the work.
 | Prices, measurements, order and request numbers | Same in both languages |
 | Quote-request email subject | English, so the founder can find the design |
 | `/artists`, `/licensing`, `/cultural-guide`, `/create`, `/gallery`, `/studio`, the four calligraphy-tradition pages | They redirect away; no visitor reads them. Their old text is still in the repository |
+| `src/components/home/Hero*.tsx`, `src/components/marketing/HeroCreatorWidget.tsx`, `src/components/creator/CreatorStudioControls.tsx`, `src/components/gallery/*` | Not reachable: nothing draws the Hero components, and the others are drawn only by the redirected pages above. Old English text; skip them in the next audit unless a page starts using one |
 
 ## To check (could not tell from the code alone)
 
 - On `/orders`, `/checkout/success` and the checkout rows of old Studio items, the item's
   title is the one the order or cart stored, in English. Buy Now rows on `/checkout` do show
   the Vietnamese design and product names.
+- **Decided in the review, founder to confirm:** an order's date on `/orders` is shown in the
+  business's time zone (America/Chicago) for every visitor and in both languages. It was the
+  server's date (UTC), so an evening order was listed under the next day.
 - Whether any customer can still reach `/checkout?sessionId=...` (the paused Studio's
   checkout). If not, its five English refusals never show.
 - Whether `sendDigitalDownloadEmail` is still sent to anyone.

@@ -72,5 +72,44 @@ export function orderStateText(
   locale: Locale
 ): string {
   const words: Record<string, string> = getDictionary(locale).orders[kind];
-  return words[code] ?? code.replace(/_/g, " ");
+  // Own entries only: a code such as "constructor" must not find something on the prototype.
+  return Object.prototype.hasOwnProperty.call(words, code) ? words[code]! : code.replace(/_/g, " ");
+}
+
+/**
+ * The business's time zone. An order's date is shown as the date it was placed there, the
+ * same for every visitor and in both languages, not as the server's date (which is UTC).
+ */
+export const ORDER_TIME_ZONE = "America/Chicago";
+
+/** "Dec 1, 2026" in English, "1 tháng 12, 2026" in Vietnamese. */
+export function orderDateText(date: Date, locale: Locale): string {
+  return new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", {
+    dateStyle: locale === "vi" ? "long" : "medium",
+    timeZone: ORDER_TIME_ZONE,
+  }).format(date);
+}
+
+/**
+ * What the Pay button says when the payment route (/api/checkout) refuses.
+ *
+ * English page: the route's own sentence, as before, or the general one when it sent none.
+ * Vietnamese page: the route answers in English only, so the sentence is chosen from what
+ * the route did say: its two fixed "cannot be bought" sentences by exact match, then the
+ * answer's status. 429 is the route's rate limit; 503 is "payment is not set up", where
+ * trying again cannot help, so that sentence says how to reach us instead.
+ */
+export function payRefusalText(
+  status: number,
+  serverSentence: string | null,
+  locale: Locale
+): string {
+  const t = getDictionary(locale);
+  if (locale === "en") return serverSentence ?? t.checkout.payFailed;
+  const en = getDictionary("en");
+  if (serverSentence === en.checkout.refusals.itemUnavailable) return t.checkout.refusals.itemUnavailable;
+  if (serverSentence === en.cartErrors.templateRefused) return t.cartErrors.templateRefused;
+  if (status === 429) return t.checkout.refusals.tooMany;
+  if (status === 503) return t.checkout.refusals.notOpen;
+  return t.checkout.payFailed;
 }

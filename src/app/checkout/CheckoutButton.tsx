@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { AlertCircle, CreditCard, Loader2 } from "lucide-react";
 import { useLocale, useSectionDictionary } from "@/i18n/LocaleProvider";
+import { payRefusalText } from "@/i18n/checkoutText";
 import { sectionLocale } from "@/i18n/release";
 import type { PlacementValue } from "@/lib/print/types";
 
@@ -30,9 +31,9 @@ export function CheckoutButton({
   label,
 }: CheckoutButtonProps) {
   const t = useSectionDictionary("info").checkout;
-  // The payment route answers in English (it has no /vi address). A Vietnamese page shows
-  // its own general sentence instead of an English one.
-  const showsServerSentence = sectionLocale("info", useLocale()) === "en";
+  // The payment route answers in English (it has no /vi address). A Vietnamese page says the
+  // same reason in Vietnamese, chosen by payRefusalText from the route's answer.
+  const pageLocale = sectionLocale("info", useLocale());
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -59,11 +60,9 @@ export function CheckoutButton({
         return;
       }
 
-      const apiError =
-        showsServerSentence && parsedObj && typeof parsedObj.error === "string"
-          ? parsedObj.error
-          : t.payFailed;
-      setErrorMessage(apiError);
+      const serverSentence =
+        parsedObj && typeof parsedObj.error === "string" ? parsedObj.error : null;
+      setErrorMessage(payRefusalText(res.status, serverSentence, pageLocale));
       setLoading(false);
     } catch {
       setErrorMessage(t.networkError);

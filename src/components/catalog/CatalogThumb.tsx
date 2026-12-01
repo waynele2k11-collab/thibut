@@ -6,7 +6,7 @@
 import { useState } from "react";
 import Image from "next/image";
 import { fill } from "@/i18n/dictionaries";
-import { useSectionDictionary } from "@/i18n/LocaleProvider";
+import { useDictionary } from "@/i18n/LocaleProvider";
 import { catalogThumbSources } from "@/lib/catalog/catalogImages";
 
 export function CatalogThumb({
@@ -22,7 +22,9 @@ export function CatalogThumb({
   className?: string;
 }) {
   const [failed, setFailed] = useState(false);
-  const { unavailable } = useSectionDictionary("info").thumb;
+  // Drawn on the cart and on checkout, which belong to different sections: the label follows
+  // the foundation, which is released whenever either of them is.
+  const { unavailable } = useDictionary().thumb;
   if (failed) {
     return (
       <span

@@ -3,6 +3,8 @@ import Link from "@/i18n/Link";
 import { FileText, Scale, ShieldAlert } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { en } from "@/i18n/en";
+import { pageCard } from "@/i18n/locale";
 import { getSectionDictionary } from "@/i18n/server";
 
 // The text of this page stays in English (decision D5 in docs/LANGUAGE_VERSIONS_PLAN.md): the
@@ -14,6 +16,8 @@ export async function generateMetadata(): Promise<Metadata> {
     title: t.legalPages.legalTitle,
     description: t.legalPages.legalDescription,
     alternates: { canonical: "/legal" },
+    // The card describes the English text at the English address, whatever the request's language.
+    openGraph: pageCard("en", "/legal", en.legalPages.legalTitle, en.legalPages.legalDescription, false),
   };
 }
 

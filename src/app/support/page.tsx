@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { sectionAlternates } from "@/i18n/release";
+import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -23,6 +23,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title: t.support.metaTitle,
     description: t.support.metaDescription,
     alternates: sectionAlternates("info", requestLocale, "/support"),
+    openGraph: sectionCard("info", requestLocale, "/support", t.support.metaTitle, t.support.metaDescription),
   };
 }
 

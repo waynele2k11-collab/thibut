@@ -38,13 +38,15 @@ import { DESIGN_REFERENCE, PRODUCT_REFERENCE } from "@/lib/catalog/vietnameseRef
 import { localizedName, type StoredVietnamese } from "@/lib/catalog/vietnameseText";
 import { loadVietnameseText } from "@/lib/catalog/vietnameseTextStore";
 import { fill } from "@/i18n/dictionaries";
+import { sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { t } = await getSectionDictionary("shopping");
+  const { requestLocale, t } = await getSectionDictionary("shopping");
   return {
     title: t.pageMeta.cartTitle,
     description: t.pageMeta.cartDescription,
+    openGraph: sectionCard("shopping", requestLocale, "/cart", t.pageMeta.cartTitle, t.pageMeta.cartDescription),
     robots: { index: false, follow: false },
   };
 }

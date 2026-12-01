@@ -11,7 +11,7 @@ import {
 } from "@/lib/catalog/categoryTreeLoader";
 import { fill } from "@/i18n/dictionaries";
 import { localePath } from "@/i18n/locale";
-import { sectionAlternates } from "@/i18n/release";
+import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 import { isDivisionSlug } from "@/lib/catalog/divisions";
 import {
@@ -36,6 +36,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title: `${found.name} — ThiBút`,
     alternates: sectionAlternates("shopping", requestLocale, `/${division}/${category}`),
+    openGraph: sectionCard("shopping", requestLocale, `/${division}/${category}`, `${found.name} — ThiBút`),
   };
 }
 

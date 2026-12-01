@@ -10,7 +10,7 @@ import { orderMailto } from "@/lib/catalog/contact";
 import { getCatalogDesign } from "@/lib/catalog/keepsakeCatalog";
 import { localizedSizeName } from "@/lib/catalog/sizeNames";
 import { fill } from "@/i18n/dictionaries";
-import { sectionAlternates } from "@/i18n/release";
+import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 import { storefrontTemplateStanding } from "@/lib/custom-orders/template-offer";
 import { designButtons, personalizePath } from "@/lib/custom-orders/template-rules";
@@ -29,6 +29,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: design.title,
     description: design.description ?? undefined,
     alternates: sectionAlternates("shopping", requestLocale, `/design/${design.slug}`),
+    openGraph: sectionCard("shopping", requestLocale, `/design/${design.slug}`, design.title, design.description),
   };
 }
 

@@ -13,22 +13,14 @@ export interface NavLinkItem {
   label: string;
 }
 
-const DEFAULT_NAV_LINKS: readonly NavLinkItem[] = [
-  { href: "/personal", label: "Personal" },
-  { href: "/business", label: "Business" },
-  { href: "/living", label: "Living" },
-  { href: "/verse-library", label: "Verse Library" },
-  { href: "/how-it-works", label: "How It Works" },
-  { href: "/business-partners", label: "Business Partners" },
-];
-
 export interface HeaderNavClientProps {
-  links?: readonly NavLinkItem[];
+  /** The menu, already in the page's language (src/components/layout/Header.tsx). */
+  links: readonly NavLinkItem[];
   actions?: React.ReactNode;
 }
 
 export function HeaderNavClient({
-  links = DEFAULT_NAV_LINKS,
+  links,
   actions,
 }: HeaderNavClientProps) {
   // The address without its language, so "/vi/personal" lights up the "/personal" link.

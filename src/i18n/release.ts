@@ -20,7 +20,7 @@
  * TO HOLD THE SHOPPING PAGES BACK: remove "shopping" from the list below. That is the whole
  * change. (tests/language-versions-l2.test.ts checks both settings.)
  */
-import { localePath, pageAlternates, type Locale } from "./locale";
+import { localePath, pageAlternates, pageCard, type Locale } from "./locale";
 
 export const VI_SECTIONS = ["foundation", "shopping", "info"] as const;
 export type ViSection = (typeof VI_SECTIONS)[number];
@@ -60,4 +60,21 @@ export function sectionAlternates(
 ): { canonical: string; languages?: { en: string; vi: string; "x-default": string } } {
   if (!isReleased(section, released)) return { canonical: localePath("en", path) };
   return pageAlternates(requestLocale, path);
+}
+
+/**
+ * The shared-link card of a page of this section, built from the title and description the
+ * page already shows. Released: the card of the request's language, naming its twin. Held
+ * back: the English card at the English address, as for any page with no Vietnamese version.
+ */
+export function sectionCard(
+  section: ViSection,
+  requestLocale: Locale,
+  path: string,
+  title: string,
+  description?: string | null,
+  released: readonly ViSection[] = RELEASED_VI_SECTIONS
+): ReturnType<typeof pageCard> {
+  if (!isReleased(section, released)) return pageCard("en", path, title, description, false);
+  return pageCard(requestLocale, path, title, description);
 }

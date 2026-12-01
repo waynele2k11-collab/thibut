@@ -21,13 +21,15 @@ import { getSessionUser } from "@/lib/auth/session";
 import { orderStateText } from "@/i18n/checkoutText";
 import { fill } from "@/i18n/dictionaries";
 import { fillRich } from "@/i18n/rich";
+import { sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { t } = await getSectionDictionary("info");
+  const { requestLocale, t } = await getSectionDictionary("info");
   return {
     title: t.checkoutResult.metaTitle,
     description: t.checkoutResult.metaDescription,
+    openGraph: sectionCard("info", requestLocale, "/checkout/success", t.checkoutResult.metaTitle, t.checkoutResult.metaDescription),
     robots: { index: false, follow: false },
   };
 }
