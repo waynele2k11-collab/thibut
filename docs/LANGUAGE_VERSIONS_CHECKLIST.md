@@ -1,0 +1,160 @@
+# Translation checklist: what a visitor on /vi can still see in English
+
+Date: 1 Dec 2026. Founder's request: "Support still in English in Vietnamese version. Audit
+thibut, create the translation list and work from the list."
+
+**How to read this.** One row per surface a customer can reach. *Done* means every sentence
+on it goes through the dictionaries (`src/i18n/en.ts`, `src/i18n/vi.ts`). *Partly* means some
+do. *English* means none do. The batch says when it is translated. A ticked box means built
+and committed; it does not mean the founder has read the Vietnamese. Counts are from a script
+that lists sentences in each file and were then checked by reading the file; treat them as
+close, not exact. This file is the single list: update it when a surface changes.
+
+How the audit was done: every route under `src/app` except `/adm` and `/api`; every component
+those pages draw; server actions and API answers a customer sees; validation messages; status
+sentences; customer emails; alt text and spoken labels; dates; and constants in `src/lib`
+that reach the screen. Nothing was looked at in a browser (the dev server was not running).
+
+## Summary
+
+| # | Surface | Address | State | Batch |
+|---|---|---|---|---|
+| 1 | Header, phone menu, footer, language switch | every page | Done | L1 |
+| 2 | Home page | `/` | Done | L1 |
+| 3 | Not-found and error pages | any | Done | L1 |
+| 4 | Collection and category pages | `/personal`, `/personal/...` | Done | L2 |
+| 5 | Design page and Buy Now panel | `/design/<slug>` | Done | L2 |
+| 6 | Verse Library | `/verse-library` | Done | L2 |
+| 7 | How It Works | `/how-it-works` | Done | L2 |
+| 8 | Custom Design page | `/custom` | Done | L2 |
+| 9 | Cart and its answers | `/cart` | Done | L2 |
+| 10 | Names of collections, categories, designs, products | everywhere | Done (typed in admin for new rows) | L2 |
+| 11 | Support | `/support` | English | A |
+| 12 | About | `/about` | English | A |
+| 13 | Business Partners | `/business-partners` | English | A |
+| 14 | Orders | `/orders` | English | A |
+| 15 | Checkout | `/checkout` | English | A |
+| 16 | Checkout result | `/checkout/success` | English | A |
+| 17 | Site default title, description and shared-link card | every page without its own | English, and out of date | A |
+| 18 | Shared pieces on translated pages | cart, checkout | Partly | A |
+| 19 | Terms | `/terms` | English (stays English, decision D5) | A (note and page frame only) |
+| 20 | Legal | `/legal` | English (stays English, decision D5) | A (note and page frame only) |
+| 21 | Custom request form | `/custom/request` | English | B |
+| 22 | "Request received" page | `/custom/request/received` | English | B |
+| 23 | Personalize form | `/design/<slug>/personalize` | English | B |
+| 24 | "Personalize received" page | `/design/<slug>/personalize/received` | English | B |
+| 25 | Photo upload and photo swap messages | forms, private page | English | B |
+| 26 | Validation messages | forms | English | B |
+| 27 | Private order page and its actions | `/r/<token>` | English | B |
+| 28 | Status, quote, deposit and consent sentences | forms, private page, emails | English | B |
+| 29 | Custom-order emails to the customer | email | English | B |
+| 30 | The request remembering its language; `/vi` kept through form redirects | (data) | Not built | B |
+| 31 | Shop order emails (confirmation, shipped, download) | email | English | C |
+| 32 | Checkout answers from the payment route | `/checkout` button | English | C |
+| 33 | Shared-link card (Open Graph) on L2 pages | shared links | English default | C |
+| 34 | Old Studio order rows on Orders and checkout | `/orders`, `/checkout` | English | C |
+
+## Batch A: information pages
+
+- [ ] **11 Support** `src/app/support/page.tsx`. 23 sentences: heading, two cards, seven
+  question cards (three order types; photos JPEG, PNG or WebP up to 4 MB; verses; proofs;
+  order status by private link; shipping shown at checkout; business orders), title and
+  description. The promises must mean the same in both languages.
+- [ ] **12 About** `src/app/about/page.tsx`. 33 sentences. **Decision needed:** half of this
+  page still describes the old calligraphy studio (four steps ending in "wearable garments",
+  a "Meaning Before Style" block about transliteration with an internal code "(INV-011)",
+  "Explore the Gallery"). The page is not linked from the header or footer.
+- [ ] **13 Business Partners** `src/app/business-partners/page.tsx`. 22 sentences: heading,
+  who we work with (7), what partners order (4), the "accounts are planned" note, two
+  buttons, title and description. Also its `/vi` twin in the sitemap.
+- [ ] **14 Orders** `src/app/orders/page.tsx`, `loading.tsx`. 16 sentences plus the date
+  ("en-US") and the order and fulfilment status words, which are the database's own codes
+  shown in capitals (PAID, IN PRODUCTION...). The heading and description still talk about
+  "Digital Library" and "300 DPI archival masters". The empty state says "Custom Design
+  orders are handled by email for now", which is no longer true.
+- [ ] **15 Checkout** `src/app/checkout/page.tsx`, `CheckoutViews.tsx`, `CheckoutButton.tsx`,
+  `checkoutLoader.ts`, `loading.tsx`. About 45 sentences a Buy Now customer can meet:
+  heading, line badges, order summary, button, its two failure sentences, five "cannot check
+  out" titles and messages, "Back to Cart", sides words, the made-to-order note. No change to
+  what is charged or stored.
+- [ ] **16 Checkout result** `src/app/checkout/success/page.tsx`. 29 sentences across five
+  states (thank you, not found, not completed, confirmed, still confirming).
+- [ ] **17 Site defaults** `src/app/layout.tsx`. Default title, description, shared-link card
+  and the organisation description in the page data still say "Personalized Asian
+  Calligraphy Artwork & Apparel". Wrong in English too.
+- [ ] **18 Shared pieces.** `src/components/catalog/CatalogThumb.tsx`: the spoken text
+  "(picture no longer available)" on cart and checkout rows.
+- [ ] **19 Terms** and **20 Legal** `src/app/terms/page.tsx`, `src/app/legal/page.tsx`. 25
+  and 13 sentences. They stay English (decision D5). To do: one short Vietnamese note at the
+  top saying the English text is the one that applies, and the page title in Vietnamese.
+  **Counsel:** both pages still describe the old marketplace (accounts, artist royalties,
+  "cultural generator", moderation pipelines). Not changed here.
+
+## Batch B: the request path
+
+- [ ] **21 Request form** `src/app/custom/request/page.tsx` (5),
+  `src/components/custom/CustomRequestForm.tsx` (52): labels, help text, size and sides
+  choices, verse picker, consent boxes, deposit rules, button states.
+- [ ] **22 Request received** `src/app/custom/request/received/page.tsx` (13).
+- [ ] **23 Personalize form** `src/app/design/[slug]/personalize/page.tsx` (3),
+  `src/components/custom/PersonalizeForm.tsx` (15).
+- [ ] **24 Personalize received** `.../personalize/received/page.tsx` (8).
+- [ ] **25 Uploads and swaps** `PhotoTicketField.tsx` (4), `PhotoSwapForm.tsx`,
+  `src/lib/custom-orders/upload-rules.ts` (6), `upload-file.ts` (4), `upload-ticket.ts` (3),
+  `src/app/api/custom-requests/uploads/route.ts` (7), `src/app/r/[token]/swap-actions.ts`.
+- [ ] **26 Validation** `src/lib/custom-orders/request-form.ts` (34), `personalize-form.ts`
+  (14), `submit-request.ts` (13), `submit-personalized.ts`, `size.ts` (5), `form-state.ts`.
+- [ ] **27 Private order page** `src/app/r/[token]/page.tsx` (27), `actions.ts` (4),
+  `result-codes.ts`.
+- [ ] **28 Status, quote, deposit and consent sentences**
+  `src/lib/custom-orders/customer-text.ts` (about 100), `status.ts` (21), `quote.ts` (9),
+  `deposit.ts` (4), the customer-facing refusals in `workflow.ts` (64 strings, many of them
+  admin-only: to be sorted in Batch B), `template-offer.ts`, `templates.ts`.
+  **Founder:** these are promises (deposit, refund, approval). Line-by-line read required.
+- [ ] **29 Custom-order emails** `src/lib/custom-orders/emails.ts` (36): subject, body and
+  plain-text part of each customer email. Emails to the founder stay English.
+- [ ] **30 Language of a request.** A request must remember the language it was sent in
+  (one migration) so the private page and emails use it; the form's redirect to "received"
+  must keep `/vi` (the receipt cookie is tied to one address today).
+
+## Batch C: everything else found
+
+- [ ] **31 Shop order emails** `src/lib/email.ts` (25): order confirmed, order shipped,
+  digital download. The order does not record a language today; needs item 30's idea applied
+  to orders, or the buyer's page language passed at checkout. Goes with payments (Phase 1b).
+- [ ] **32 Payment route answers** `src/app/api/checkout/route.ts` and
+  `src/lib/services/CheckoutService.ts`: the sentence shown under the Pay button when the
+  server refuses. API routes have no `/vi` address, so the route does not know the page's
+  language. Until then a Vietnamese page shows a general Vietnamese sentence in its place
+  (built in Batch A) rather than the English one.
+- [ ] **33 Shared-link card on L2 pages**: collection, category, design, Verse Library, How
+  It Works, Custom Design and cart pages set a title and description but no card of their
+  own; they inherit the site default (item 17 fixes the default; a per-page card is still
+  to do).
+- [ ] **34 Old Studio rows**: on `/orders` and `/checkout`, rows made by the paused Studio
+  show English labels (placement, colour, "Calligraphy Script", licence permissions). No new
+  such row can be created; translated only where it was a plain label.
+
+## Not to be translated
+
+| What | Why |
+|---|---|
+| "Thi Bút", "ThiBút", 詩筆 | The brand name |
+| The English line of each verse | It is the English meaning, shown on purpose beside the Vietnamese |
+| Terms and Legal body text | Decision D5: English is the text that applies, until counsel agrees a translation |
+| Admin (`/adm/admin`), admin emails, logs | Decision D7 |
+| What is written on an order, a cart row, a Stripe line or the ledger | Records stay in English so they can be read and matched later |
+| Prices, measurements, order and request numbers | Same in both languages |
+| Quote-request email subject | English, so the founder can find the design |
+| `/artists`, `/licensing`, `/cultural-guide`, `/create`, `/gallery`, `/studio`, the four calligraphy-tradition pages | They redirect away; no visitor reads them. Their old text is still in the repository |
+
+## To check (could not tell from the code alone)
+
+- Whether any customer can still reach `/checkout?sessionId=...` (the paused Studio's
+  checkout). If not, its five English refusals never show.
+- Whether `sendDigitalDownloadEmail` is still sent to anyone.
+- `src/lib/pricing/quote.ts` raises sentences such as a quantity limit; some reach the cart
+  and checkout as an "Item Unavailable" message. Batch A shows a general Vietnamese sentence
+  for any it has no wording for.
+- Status words on `/orders` come from the database's codes; the full list of codes a Buy Now
+  order can show was taken from the schema, not from real orders.
