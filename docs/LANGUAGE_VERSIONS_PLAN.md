@@ -373,3 +373,77 @@ Vietnamese words fit the size tiles and buttons on a phone.
     its card.
 11. Change any other setting of a product (its status) and save: its Vietnamese text is
     unchanged.
+
+## As built: Batch A (the information pages)
+
+The founder saw `/vi/support` in English and asked for an audit and a list to work from. The
+list is `docs/LANGUAGE_VERSIONS_CHECKLIST.md`; it replaces the plan's phases L3 and L4 as the
+order of work (Batch B is the request path, Batch C the rest). Batch A is built from it.
+Nothing was looked at in a browser: the dev server was not running.
+
+### What was built
+
+| Part | What | Where |
+|---|---|---|
+| Section | A third release section, `info`, released by default. Removing the word from `RELEASED_VI_SECTIONS` puts these pages back to English under `/vi` | `src/i18n/release.ts` |
+| Sentences | Nine new dictionary sections, 198 sentences in each language | `src/i18n/en.ts`, `src/i18n/vi.ts` (`site`, `thumb`, `support`, `about`, `partners`, `orders`, `checkout`, `checkoutResult`, `legalPages`) |
+| Support, About, Business Partners | Every sentence from the dictionaries; title, description, canonical and hreflang in the page's language | `src/app/support`, `src/app/about`, `src/app/business-partners` |
+| Orders | On-screen words, the date ("vi-VN" on a Vietnamese page) and the order and shipment states by the database's codes | `src/app/orders/page.tsx`, `src/i18n/checkoutText.ts` |
+| Checkout | On-screen words; Buy Now rows show the Vietnamese design and product names, size name and sides. The loader's English refusals are turned into Vietnamese by an exact lookup, as the cart's are | `src/app/checkout/*`, `src/i18n/checkoutText.ts` |
+| Checkout result | All five states. A sentence with a bold order number is filled by `fillRich`, so each language keeps its own word order | `src/app/checkout/success/page.tsx`, `src/i18n/rich.tsx` |
+| Site defaults | The default title, description, shared-link card and the organisation description follow the language and describe the keepsake shop. The default canonical `/` is gone: a page with no canonical of its own no longer claims to be the home page | `src/app/layout.tsx` |
+| Terms, Legal | Stay English (D5). On a Vietnamese page: a Vietnamese browser title, one note that the English text applies, and the body marked `lang="en"`. Canonical is the English address; no `/vi` sitemap entry | `src/app/terms`, `src/app/legal` |
+| Sitemap | `/business-partners` and `/support` at both addresses. About is not listed (nothing links to it) | `src/app/sitemap.ts` |
+
+### What did not change
+
+- What is charged, the Stripe call, the ledger, and what an order or cart row stores. The
+  checkout loader gained one display-only field (`catalogRefs`: the ids of a Buy Now row's
+  design and product) so the page can look up their Vietnamese names; nothing else reads it.
+- The request the Pay button sends.
+- Who may see an order on the result page.
+
+### Still English on these pages, and why
+
+- Item titles on `/orders` and `/checkout/success`: they are the titles the order stored.
+- The sentence under the Pay button when the payment route refuses: the route has no `/vi`
+  address and answers in English, so a Vietnamese page shows "Chưa thể bắt đầu thanh toán.
+  Xin quý khách thử lại." in its place and the specific reason is lost (checklist row 32).
+- A pricing check's own sentence on the "Item Unavailable" page: the Vietnamese page shows
+  the standing sentence for that title.
+- Old Studio rows: placement words, colour names, the licence card and licence codes.
+- The body of Terms and Legal, on purpose.
+- A buyer returning from Stripe lands on the English address (checklist row 35).
+
+### English that was changed
+
+About was rewritten for the keepsake shop; the site defaults, the Orders heading and empty
+state, and three sentences on the result page were corrected. Each is listed for the founder
+in `docs/LANGUAGE_VERSIONS_A_TEXT.md`.
+
+### Tests
+
+`tests/language-versions-a.test.ts` (10 tests): keys, list lengths and marks match and no
+English is left in the Vietnamese; Support's facts are in both languages; the checkout lookup
+matches the loader's own strings; every order state code has wording; the release switch; a
+guard that fails if an English sentence is written into one of the eight translated files
+again. The guard finds text between tags with two or more words and quoted text of three or
+more words starting with a capital letter. It cannot find a single word, a sentence built
+from pieces, or text that arrives from another file or the database.
+
+Changed on purpose: `tests/language-versions-l2.test.ts` (the release lists now include
+`info`; the sitemap list gains the two pages and no page is "English only" by name) and
+`tests/language-versions.test.ts` (Business Partners is listed at both addresses).
+
+### Hand tests for the founder
+
+1. Open `/vi/support`: every sentence is Vietnamese; the globe leads to `/support`.
+2. Open `/vi/about` and `/vi/business-partners`: Vietnamese; the email button still opens a
+   message with the English subject "Business Partner Enquiry".
+3. Open `/vi/orders` with no orders: the empty state is Vietnamese.
+4. Put a design in the cart from `/vi`, go to checkout: heading, row, badges, summary and the
+   note under the total are Vietnamese; prices are unchanged.
+5. Open `/vi/checkout` with an empty cart: "Giỏ hàng của quý khách đang trống".
+6. Open `/vi/terms`: the Vietnamese note at the top, the rest English.
+7. Share `/vi/support` in a chat app: the card's description is Vietnamese.
+

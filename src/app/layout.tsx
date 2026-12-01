@@ -8,7 +8,7 @@ import { ConditionalFooter } from "@/components/layout/ConditionalFooter";
 import { AntiScrapeProtection } from "@/components/security/AntiScrapeProtection";
 import { LanguageSuggestion } from "@/components/layout/LanguageSuggestion";
 import { LocaleProvider } from "@/i18n/LocaleProvider";
-import { getLocale, suggestVietnamese } from "@/i18n/server";
+import { getLocale, getSectionDictionary, suggestVietnamese } from "@/i18n/server";
 import {
   fontInter,
   fontPlayfair,
@@ -16,27 +16,30 @@ import {
   fontNotoSerifJp,
 } from "@/fonts/index";
 
-export const metadata: Metadata = {
-  title: {
-    template: "%s | Thi Bút",
-    default: "Thi Bút | Personalized Asian Calligraphy Artwork & Apparel",
-  },
-  description:
-    "Thi Bút is an online creative studio for transforming names, words, and meaningful phrases into culturally inspired Vietnamese, Japanese, Chinese, and Korean brush-style artwork and personalized products.",
-  metadataBase: new URL("https://thibut.com"),
-  alternates: {
-    canonical: "/",
-  },
-  openGraph: {
-    title: "Thi Bút | Personalized Asian Calligraphy",
-    description:
-      "Create your name or words in beautiful, authentic Asian brush calligraphy.",
-    url: "https://thibut.com",
-    siteName: "Thi Bút",
-    locale: "en_US",
-    type: "website",
-  },
-};
+/**
+ * What a page says about itself when it sets nothing of its own: the site's title pattern,
+ * description and shared-link card, in the request's language. No default canonical: a page
+ * without one of its own must not claim to be the home page.
+ */
+export async function generateMetadata(): Promise<Metadata> {
+  const { locale, t } = await getSectionDictionary("info");
+  return {
+    title: {
+      template: "%s | Thi Bút",
+      default: t.site.titleDefault,
+    },
+    description: t.site.description,
+    metadataBase: new URL("https://thibut.com"),
+    openGraph: {
+      title: t.site.titleDefault,
+      description: t.site.cardDescription,
+      url: "https://thibut.com",
+      siteName: "Thi Bút",
+      locale: locale === "vi" ? "vi_VN" : "en_US",
+      type: "website",
+    },
+  };
+}
 
 export default async function RootLayout({
   children,
@@ -48,6 +51,7 @@ export default async function RootLayout({
   // English or Vietnamese, as marked by src/proxy.ts for a /vi address.
   const locale = await getLocale();
   const suggest = await suggestVietnamese();
+  const { t: siteWords } = await getSectionDictionary("info");
 
   return (
     <html
@@ -68,8 +72,7 @@ export default async function RootLayout({
                   name: "Thi Bút",
                   url: "https://thibut.com",
                   logo: "https://thibut.com/logo.png",
-                  description:
-                    "An online creative studio for culturally inspired Asian brush-style artwork and personalized products.",
+                  description: siteWords.site.organization,
                 },
                 {
                   "@type": "WebSite",

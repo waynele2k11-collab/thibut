@@ -74,8 +74,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ),
     ...inBothLanguages('shopping', '/how-it-works', 'monthly', 0.6),
     ...inBothLanguages('shopping', '/verse-library', 'monthly', 0.6),
-    // Still English only (phase L4 of docs/LANGUAGE_VERSIONS_PLAN.md).
-    englishOnly('/business-partners', 'monthly', 0.6),
+    // Batch A of docs/LANGUAGE_VERSIONS_CHECKLIST.md. About is not listed: nothing links to it.
+    ...inBothLanguages('info', '/business-partners', 'monthly', 0.6),
+    ...inBothLanguages('info', '/support', 'monthly', 0.5),
     // Add dynamically generated product URLs or blog posts here in the future
   ];
 }

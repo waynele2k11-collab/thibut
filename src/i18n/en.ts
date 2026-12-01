@@ -321,6 +321,286 @@ export const en = {
     checkout: "Proceed to Secure Checkout",
     secure: "Encrypted Checkout · Made to Order",
   },
+  // ── Batch A: information pages (docs/LANGUAGE_VERSIONS_A_TEXT.md) ─────────────────────
+  /** The site's default title, description and shared-link card (src/app/layout.tsx). */
+  site: {
+    titleDefault: "Thi Bút | Crystal-Look Keepsakes with Vietnamese Verse",
+    description:
+      "Thi Bút makes crystal-look resin keepsakes to order, with Vietnamese verse, calligraphy and your own photos: gifts for family, weddings and remembrance, recognition pieces and décor.",
+    cardDescription: "Made-to-order resin keepsakes with Vietnamese verse and your own photos.",
+    organization:
+      "Thi Bút makes crystal-look resin keepsakes to order, with Vietnamese verse, calligraphy and customers' own photos.",
+  },
+  thumb: {
+    unavailable: "{alt} (picture no longer available)",
+  },
+  support: {
+    metaTitle: "Support & Help Center",
+    metaDescription:
+      "Help with Thi Bút orders: photos, verses, proofs, order status, shipping and business orders.",
+    badge: "Help & Assistance",
+    title: "Support",
+    lead: "Need help with your Thi Bút?",
+    intro: "Questions about photos, wording, proofs or an order in progress? Start here, or email us.",
+    processTitle: "How Custom Orders Work",
+    processBody:
+      "See the six steps from sending your photos to approval and shipping, with sizes and prices.",
+    processLink: "See the Process",
+    contactTitle: "Contact Support",
+    contactBody:
+      "Email us about an order, a design or a date you need a piece by. Include your order link if you have one.",
+    contactButton: "Contact Thi Bút Support",
+    commonTitle: "Common Questions",
+    topics: [
+      {
+        title: "Buy Now, Personalized and Custom",
+        body: "Buy Now ships a design as shown. Personalized puts your photo into a ready design. Custom is designed for you and quoted first.",
+      },
+      {
+        title: "Your Photos",
+        body: "Send JPEG, PNG or WebP files up to 4 MB each. The sharper and better lit the photo, the better the finished piece.",
+      },
+      {
+        title: "Verses & Wording",
+        body: "Choose a verse from the Verse Library or send your own words. We check Vietnamese spelling and tone marks with you on the proof.",
+      },
+      {
+        title: "Proofs & Approval",
+        body: "For Personalized and Custom orders you see the design before we make it. Nothing is cast until you approve it.",
+      },
+      {
+        title: "Order Status",
+        body: "Each custom order has a private link, sent by email, that shows where your design and your order stand.",
+      },
+      {
+        title: "Shipping",
+        body: "Every piece is made to order. Shipping cost is shown at checkout before you pay. Email us if you need a piece by a certain date.",
+      },
+      {
+        title: "Business Orders",
+        body: "Recognition pieces and gifts in quantity, with your logo and wording. See Business Partners or email us for a quote.",
+      },
+    ],
+  },
+  about: {
+    metaTitle: "About Thi Bút — Meaning Before Style",
+    metaDescription:
+      "What the name Thi Bút means, and how we turn names, verses and family photos into made-to-order keepsakes.",
+    eyebrow: "About Thi Bút",
+    headingLine1: "Words carry meaning.",
+    headingLine2: "Strokes give them character.",
+    lead: "Thi Bút turns names, verses and family photos into crystal-look keepsakes, made to order.",
+    nameQuestion: "What does Thi Bút mean?",
+    thi: "Poetry",
+    but: "Pen · Brush",
+    together: "Together, Thi Bút evokes the poetic brush: words expressed through artistic strokes.",
+    wordsBecomeArt: "Words Become Art.",
+    wordsBody:
+      "A name can carry identity. A phrase can carry conviction. A family name can carry history. Thi Bút gives those words a visual form.",
+    howTitle: "How it works",
+    steps: [
+      { title: "Choose or Describe", body: "Pick a ready-made design, or tell us the piece you have in mind." },
+      { title: "Send Your Words and Photos", body: "A name, a date, a verse, and the photos that matter to you." },
+      {
+        title: "Approve the Design",
+        body: "For personalized and custom pieces, you see the design before we make it.",
+      },
+      { title: "Made by Hand", body: "Each piece is cast to order and checked before it ships." },
+    ],
+    principleTitle: "Meaning Before Style.",
+    principleLead: "Beautiful lettering means little if the words are wrong.",
+    principleBody:
+      "So the words come first. On every personalized or custom piece we check the wording with you on the proof before anything is made.",
+    checksTitle: "What we check with you",
+    checks: ["Vietnamese spelling and tone marks", "Names and dates", "How a verse is broken into lines"],
+    closing: "What will your words become?",
+    startCustom: "Start a Custom Order",
+    browse: "Browse Designs",
+  },
+  partners: {
+    metaTitle: "Business Partners — Recognition and Client Gifts",
+    metaDescription:
+      "ThiBút works with real estate agents, builders, salons, wedding planners, photographers, funeral homes, HR teams, schools, sports organizations and interior designers.",
+    badge: "ThiBút Business",
+    title: "Business Partners",
+    lead: "Made-to-order recognition pieces and client gifts for organizations that mark milestones on behalf of the people they serve.",
+    contact: "Contact Us",
+    whoTitle: "Who We Work With",
+    who: [
+      "Real estate agents and builders",
+      "Wedding planners and photographers",
+      "Salons and local businesses",
+      "Funeral homes",
+      "HR departments and schools",
+      "Sports organizations",
+      "Interior designers",
+    ],
+    whatTitle: "What Partners Order",
+    what: [
+      "Closing gifts with the home, family name and date",
+      "Grand opening pieces with your logo and a prosperity verse",
+      "Awards, retirement and years-of-service recognition",
+      "Reception artwork and branded décor",
+    ],
+    plannedNote:
+      "Partner accounts with saved logos, approved templates, volume pricing and bulk recipient lists are planned. Today, partner orders are arranged directly with our team by email.",
+    browse: "Browse Business Designs",
+  },
+  orders: {
+    metaTitle: "Your Orders",
+    metaDescription: "Orders placed from this browser, with their production and shipping status.",
+    signedInAs: "Signed in as {email}",
+    browserSession: "Orders From This Browser",
+    title: "Your Orders",
+    lead: "Orders you placed from this browser, with their production and shipping status.",
+    emptyTitle: "No orders here yet",
+    emptyBody:
+      "Orders you place appear here with their production and shipping status. A custom order has its own private link, sent by email.",
+    browse: "Browse Designs",
+    customDesign: "Custom Design",
+    placed: "Placed {date}",
+    tracking: "Tracking: {tracking}",
+    total: "Total",
+    itemFallback: "Made-to-order piece",
+    productFallback: "Keepsake",
+    sizePrefix: "Size {size}",
+    digitalMeta: "4500 × 5400 px · 300 DPI PNG file",
+    revoked: "(Revoked)",
+    download: "300 DPI PNG",
+    /** The order's state, by the code the database stores. */
+    status: {
+      PENDING_PAYMENT: "Pending payment",
+      PAID: "Paid",
+      PROCESSING: "Processing",
+      PARTIALLY_FULFILLED: "Partially fulfilled",
+      FULFILLED: "Fulfilled",
+      COMPLETED: "Completed",
+      CANCELLED: "Cancelled",
+      REFUNDED: "Refunded",
+      PARTIALLY_REFUNDED: "Partially refunded",
+    },
+    /** The making and shipping state, by the code the database stores. */
+    fulfilment: {
+      PENDING: "Pending",
+      PROCESSING: "Processing",
+      IN_PRODUCTION: "In production",
+      SHIPPED: "Shipped",
+      DELIVERED: "Delivered",
+      CANCELLED: "Cancelled",
+      FAILED: "Failed",
+    },
+  },
+  checkout: {
+    metaTitle: "Secure Checkout",
+    title: "Secure Checkout",
+    lead: "Review your items and server-verified pricing before payment.",
+    qty: "Qty: {count}",
+    madeToOrder: "Made to order · catalog artwork as shown",
+    digitalMaster: "Instant 4500×5400 px @ 300 DPI Master",
+    printMaster: "Print-Ready 4500×5400 px @ 300 DPI Master",
+    meaningTitle: "Cultural Meaning & Romanization",
+    inputPhrase: "Input Phrase",
+    script: "Calligraphy Script ({type})",
+    romanization: "Romanization",
+    meaning: "Cultural Meaning",
+    snapshot: "Immutable Snapshot",
+    summary: "Order Summary",
+    royalty: "Artwork License Royalty",
+    personalization: "AI & Brush Personalization",
+    digitalLine: "High-Res Digital Master (300 DPI)",
+    madeToOrderItems: "Made-to-order items",
+    merchandise: "Merchandise & Print Production",
+    shipping: "Shipping",
+    tax: "Estimated Tax",
+    total: "Total (USD)",
+    secure: "Stripe Encrypted · Server-Verified Quote",
+    noteCatalog:
+      "Each piece is made to order. Production begins after payment, and you will receive tracking details when it ships.",
+    noteFrozen:
+      "By completing this purchase, your personalization version and license terms are permanently frozen on your order record and cannot be altered after checkout.",
+    pay: "Pay with Card",
+    preparing: "Preparing Secure Session...",
+    payFailed: "Unable to initiate checkout. Please try again.",
+    networkError: "Network error while connecting to checkout.",
+    emptyCustom: "Custom Keepsakes",
+    viewCart: "View Cart",
+    backToCart: "Back to Cart",
+    returnToStudio: "Return to Studio",
+    // Shown on a Vietnamese page for a refusal that has no wording of its own below.
+    emptyGenericTitle: "Checkout Is Not Available",
+    emptyGenericBody: "We could not prepare this checkout. Please return to your cart and try again.",
+    /**
+     * Why checkout cannot start. The English title and message are exactly the ones
+     * src/app/checkout/checkoutLoader.ts returns (tests/language-versions-a.test.ts checks).
+     */
+    empty: {
+      cartEmpty: {
+        title: "Your Cart Is Empty",
+        message: "There are no active items ready for checkout in this cart.",
+      },
+      otherSession: {
+        title: "Session Unavailable",
+        message: "This cart belongs to a different browser session. Please return to your active cart.",
+      },
+      itemUnavailable: {
+        title: "Item Unavailable",
+        message: "One or more cart items are no longer available for fulfillment.",
+      },
+      noSession: {
+        title: "No Active Checkout Session",
+        message:
+          "Select a personalized calligraphy piece in the Studio or review your cart before proceeding to payment.",
+      },
+      pricing: {
+        title: "Pricing Unavailable",
+        message: "Unable to compute authoritative pricing for the selected item.",
+      },
+    },
+  },
+  checkoutResult: {
+    metaTitle: "Order Confirmation",
+    metaDescription: "Verify your Thi Bút payment confirmation and fulfillment status.",
+    thankYou: "Thank You",
+    thankYouBody:
+      "If you have just completed a payment, your confirmation email has the details of your order. To see an order on this page, open it in the browser you ordered with.",
+    myOrders: "My Orders",
+    home: "Return Home",
+    notFoundTitle: "Order Not Found",
+    notFoundBody:
+      "We could not verify an order matching this checkout link. If you recently completed a payment, please check your confirmation email or review your order history.",
+    notCompletedTitle: "Payment Not Completed",
+    notCompletedBody: "Order {order} currently has status {status}. No production job has been dispatched.",
+    returnToCart: "Return to Cart",
+    customKeepsakes: "Custom Keepsakes",
+    confirmedTitle: "Payment Confirmed",
+    confirmedBody: "Your order {order} ({total}) has been verified and locked for fulfillment.",
+    downloadReady: "Instant 300 DPI Archival Download Ready",
+    downloadItem: "Download {title} (PNG)",
+    digitalFallback: "300 DPI Digital Master",
+    orderReference: "Order Reference",
+    itemFallback: "Made-to-order piece",
+    totalPaid: "Total Paid",
+    history: "Order History",
+    continue: "Continue Exploring",
+    confirmingTitle: "Confirming Your Payment",
+    confirmingPaid:
+      "Stripe reported payment received for order {order} ({total}). We are finalizing your order now.",
+    confirmingWaiting: "Order {order} ({total}) is currently awaiting payment confirmation from Stripe.",
+    orderStatus: "Order Status",
+    pendingSettlement: "Pending Payment Settlement",
+    orderNumber: "Order Number",
+    refresh: "Refresh Status",
+  },
+  /** Terms and Legal stay in English (decision D5); these are the frame around them. */
+  legalPages: {
+    termsTitle: "Terms of Service",
+    termsDescription: "The rules that protect creators, customers, and Thi Bút.",
+    legalTitle: "Legal & IP Policy",
+    legalDescription:
+      "Create with respect. Learn about Thi Bút's intellectual property, trademark, and copyright policies.",
+    // Drawn on the Vietnamese page only.
+    englishApplies: "This page is written in English, and the English text is the one that applies.",
+  },
 };
 
 export type Dictionary = typeof en;

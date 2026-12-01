@@ -2,13 +2,22 @@ import type { Metadata } from "next";
 import { FileCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { getSectionDictionary } from "@/i18n/server";
 
-export const metadata: Metadata = {
-  title: "Terms of Service",
-  description: "The rules that protect creators, customers, and Thi Bút.",
-};
+// The text of this page stays in English (decision D5 in docs/LANGUAGE_VERSIONS_PLAN.md): the
+// English address is the canonical one in both languages. A Vietnamese page gets a
+// Vietnamese title and one note saying which text applies.
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getSectionDictionary("info");
+  return {
+    title: t.legalPages.termsTitle,
+    description: t.legalPages.termsDescription,
+    alternates: { canonical: "/terms" },
+  };
+}
 
-export default function TermsPage() {
+export default async function TermsPage() {
+  const { locale, t } = await getSectionDictionary("info");
   const sections = [
     {
       title: "1. Account Responsibilities",
@@ -63,8 +72,20 @@ export default function TermsPage() {
   ];
 
   return (
-    <main className="min-h-screen bg-background text-on-background">
+    // The body is English on a Vietnamese page too, and says so to a screen reader.
+    <main
+      lang={locale === "vi" ? "en" : undefined}
+      className="min-h-screen bg-background text-on-background"
+    >
       <div className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop py-20 md:py-28">
+        {locale === "vi" && (
+          <p
+            lang="vi"
+            className="max-w-3xl mx-auto mb-10 rounded border border-outline-variant bg-surface-container-low px-5 py-4 text-center font-body-md text-body-md text-on-surface"
+          >
+            {t.legalPages.englishApplies}
+          </p>
+        )}
         <div className="text-center max-w-3xl mx-auto mb-20">
           <Badge variant="seal" className="mb-6 gap-1.5">
             <FileCheck className="w-3.5 h-3.5" aria-hidden="true" />

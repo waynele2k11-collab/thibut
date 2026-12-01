@@ -970,10 +970,11 @@ test("a translated page names its twin: canonical in its own language, hreflang 
 });
 
 test("Q1: one line holds a section's Vietnamese back; its /vi pages then behave as untranslated ones", () => {
-  // As shipped: both sections are released (the founder reads the text on the preview).
-  assert.deepEqual([...RELEASED_VI_SECTIONS], ["foundation", "shopping"]);
-  assert.deepEqual([...VI_SECTIONS], ["foundation", "shopping"]);
-  assert.match(read("src/i18n/release.ts"), /^export const RELEASED_VI_SECTIONS: readonly ViSection\[\] = \["foundation", "shopping"\];$/m, "one line to change");
+  // As shipped: every section is released (the founder reads the text on the preview).
+  // "info" is Batch A (tests/language-versions-a.test.ts).
+  assert.deepEqual([...RELEASED_VI_SECTIONS], ["foundation", "shopping", "info"]);
+  assert.deepEqual([...VI_SECTIONS], ["foundation", "shopping", "info"]);
+  assert.match(read("src/i18n/release.ts"), /^export const RELEASED_VI_SECTIONS: readonly ViSection\[\] = \["foundation", "shopping", "info"\];$/m, "one line to change");
   assert.equal(sectionLocale("shopping", "vi"), "vi");
   assert.equal(sectionLocale("shopping", "en"), "en");
   assert.deepEqual(sectionAlternates("shopping", "vi", "/personal"), pageAlternates("vi", "/personal"));
@@ -1024,11 +1025,17 @@ test("the sitemap lists both addresses of each translated page, and English-only
     ["shopping", "/${division.slug}/${sub.slug}"],
     ["shopping", "/how-it-works"],
     ["shopping", "/verse-library"],
+    // Batch A: translated since, so listed at both addresses.
+    ["info", "/business-partners"],
+    ["info", "/support"],
   ]);
+  // No page is listed in English only by name any more; the helper still lists a held-back
+  // section's pages once.
   const once = [...sitemap.matchAll(/^\s+englishOnly\('([^']+)'/gm)].map((m) => m[1]);
-  assert.deepEqual(once, ["/business-partners"]);
-  // Pages that are not translated yet have no /vi entry: the request form, Support, About.
-  for (const path of ["/custom/request", "/support", "/about", "/terms", "/legal", "/cart"]) {
+  assert.deepEqual(once, []);
+  // Pages with no /vi entry: the request form (not translated yet), About (nothing links to
+  // it), Terms and Legal (they stay English), and the cart (never indexed).
+  for (const path of ["/custom/request", "/about", "/terms", "/legal", "/cart"]) {
     assert.equal(sitemap.includes(`'${path}'`), false, path);
   }
   // L2-L8: each pair names the English address as the default; a collection or category with

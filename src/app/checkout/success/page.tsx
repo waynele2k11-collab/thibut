@@ -18,12 +18,19 @@ import {
 } from "@/lib/security/tokens";
 import { stripe } from "@/lib/stripe";
 import { getSessionUser } from "@/lib/auth/session";
+import { orderStateText } from "@/i18n/checkoutText";
+import { fill } from "@/i18n/dictionaries";
+import { fillRich } from "@/i18n/rich";
+import { getSectionDictionary } from "@/i18n/server";
 
-export const metadata: Metadata = {
-  title: "Order Confirmation",
-  description: "Verify your Thi Bút payment confirmation and fulfillment status.",
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getSectionDictionary("info");
+  return {
+    title: t.checkoutResult.metaTitle,
+    description: t.checkoutResult.metaDescription,
+    robots: { index: false, follow: false },
+  };
+}
 
 interface SuccessSearchParams {
   session_id?: string;
@@ -36,6 +43,9 @@ export default async function CheckoutSuccessPage({
   searchParams: Promise<SuccessSearchParams>;
 }) {
   const { session_id, order: orderNumberParam } = await searchParams;
+  // On-screen words only. Who may see an order, and what it stores, are decided below as before.
+  const { locale, t } = await getSectionDictionary("info");
+  const r = t.checkoutResult;
   const cleanSessionId = session_id?.trim() || undefined;
   const cleanOrderNumber = orderNumberParam?.trim() || undefined;
 
@@ -97,25 +107,23 @@ export default async function CheckoutSuccessPage({
             <CheckCircle2 className="w-8 h-8 text-on-surface-variant" aria-hidden="true" />
           </div>
           <h1 className="font-display-lg-mobile md:font-headline-md text-display-lg-mobile md:text-headline-md text-on-background">
-            Thank You
+            {r.thankYou}
           </h1>
           <p className="font-body-md text-body-md text-on-surface-variant">
-            If you have just completed a payment, your confirmation email has the
-            details of your order. To see an order on this page, open it in the
-            browser you ordered with.
+            {r.thankYouBody}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
             <Link
               href="/orders"
               className="border border-outline-variant text-on-background px-6 py-3.5 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none"
             >
-              My Orders
+              {r.myOrders}
             </Link>
             <Link
               href="/"
               className="bg-primary text-on-primary px-6 py-3.5 rounded font-label-caps text-label-caps uppercase hover:bg-surface-tint transition-colors motion-reduce:transition-none inline-flex items-center gap-2"
             >
-              Return Home <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              {r.home} <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </Link>
           </div>
         </main>
@@ -148,25 +156,23 @@ export default async function CheckoutSuccessPage({
             <HelpCircle className="w-8 h-8 text-on-surface-variant" aria-hidden="true" />
           </div>
           <h1 className="font-display-lg-mobile md:font-headline-md text-display-lg-mobile md:text-headline-md text-on-background">
-            Order Not Found
+            {r.notFoundTitle}
           </h1>
           <p className="font-body-md text-body-md text-on-surface-variant">
-            We could not verify an order matching this checkout link. If you
-            recently completed a payment, please check your confirmation email
-            or review your order history.
+            {r.notFoundBody}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
             <Link
               href="/orders"
               className="border border-outline-variant text-on-background px-6 py-3.5 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-low transition-colors"
             >
-              My Orders
+              {r.myOrders}
             </Link>
             <Link
               href="/"
               className="bg-primary text-on-primary px-6 py-3.5 rounded font-label-caps text-label-caps uppercase hover:bg-surface-tint transition-colors flex items-center gap-2"
             >
-              Return Home <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              {r.home} <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </Link>
           </div>
         </main>
@@ -201,27 +207,30 @@ export default async function CheckoutSuccessPage({
             <AlertCircle className="w-8 h-8 text-error" aria-hidden="true" />
           </div>
           <h1 className="font-display-lg-mobile md:font-headline-md text-display-lg-mobile md:text-headline-md text-on-background">
-            Payment Not Completed
+            {r.notCompletedTitle}
           </h1>
           <p className="font-body-md text-body-md text-on-surface-variant">
-            Order <strong>{dbOrder.orderNumber}</strong> currently has status{" "}
-            <span className="uppercase font-medium text-on-background">
-              {dbOrder.status.replace(/_/g, " ")}
-            </span>
-            . No production job has been dispatched.
+            {fillRich(r.notCompletedBody, {
+              order: <strong>{dbOrder.orderNumber}</strong>,
+              status: (
+                <span className="uppercase font-medium text-on-background">
+                  {orderStateText(dbOrder.status, "status", locale)}
+                </span>
+              ),
+            })}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
             <Link
               href="/cart"
               className="bg-primary text-on-primary px-6 py-3.5 rounded font-label-caps text-label-caps uppercase hover:bg-surface-tint transition-colors"
             >
-              Return to Cart
+              {r.returnToCart}
             </Link>
             <Link
               href="/custom"
               className="border border-outline-variant text-on-background px-6 py-3.5 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-low transition-colors"
             >
-              Custom Keepsakes
+              {r.customKeepsakes}
             </Link>
           </div>
         </main>
@@ -250,7 +259,7 @@ export default async function CheckoutSuccessPage({
             });
             digitalDownloads.push({
               itemId: item.id,
-              title: item.snapshot?.designTitle ?? "300 DPI Digital Master",
+              title: item.snapshot?.designTitle ?? r.digitalFallback,
               href: `/api/download?token=${encodeURIComponent(token)}`,
             });
           } catch {
@@ -268,19 +277,20 @@ export default async function CheckoutSuccessPage({
           </div>
 
           <h1 className="font-display-lg-mobile md:font-display-lg text-display-lg-mobile md:text-display-lg text-on-background">
-            Payment Confirmed
+            {r.confirmedTitle}
           </h1>
 
           <p className="font-body-md text-body-md text-on-surface-variant">
-            Your order <strong>{dbOrder.orderNumber}</strong> (
-            {formatUsdMinor(dbOrder.totalMinor)}) has been verified and locked
-            for fulfillment.
+            {fillRich(r.confirmedBody, {
+              order: <strong>{dbOrder.orderNumber}</strong>,
+              total: formatUsdMinor(dbOrder.totalMinor),
+            })}
           </p>
 
           {digitalDownloads.length > 0 && (
             <section className="w-full border border-secondary/35 bg-surface-container-lowest p-5 rounded-lg text-left space-y-3">
               <p className="font-label-caps text-label-caps uppercase text-secondary">
-                Instant 300 DPI Archival Download Ready
+                {r.downloadReady}
               </p>
               {digitalDownloads.map((dl) => (
                 <a
@@ -288,7 +298,7 @@ export default async function CheckoutSuccessPage({
                   href={dl.href}
                   className="w-full min-h-12 px-5 py-3 rounded bg-secondary text-on-secondary hover:opacity-95 font-label-caps text-label-caps uppercase flex items-center justify-between gap-3 transition-opacity motion-reduce:transition-none"
                 >
-                  <span className="truncate">Download {dl.title} (PNG)</span>
+                  <span className="truncate">{fill(r.downloadItem, { title: dl.title })}</span>
                   <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
                 </a>
               ))}
@@ -298,7 +308,7 @@ export default async function CheckoutSuccessPage({
           <section className="w-full border border-surface-variant bg-surface-container-lowest p-6 rounded-lg text-left flex flex-col gap-3">
             <div className="flex justify-between items-center border-b border-surface-variant pb-3">
               <span className="font-label-caps text-[11px] uppercase text-on-surface-variant">
-                Order Reference
+                {r.orderReference}
               </span>
               <span className="font-body-md text-body-md text-on-background font-medium">
                 {dbOrder.orderNumber}
@@ -310,7 +320,7 @@ export default async function CheckoutSuccessPage({
                 className="flex justify-between items-center text-sm"
               >
                 <span className="text-on-surface-variant">
-                  {item.snapshot?.designTitle ?? "Personalized Calligraphy"} ×{" "}
+                  {item.snapshot?.designTitle ?? r.itemFallback} ×{" "}
                   {item.quantity}
                 </span>
                 <span className="text-on-background font-medium">
@@ -320,7 +330,7 @@ export default async function CheckoutSuccessPage({
             ))}
             <div className="flex justify-between items-center border-t border-surface-variant pt-3">
               <span className="font-headline-sm text-base text-on-background">
-                Total Paid
+                {r.totalPaid}
               </span>
               <span className="font-headline-sm text-base text-secondary">
                 {formatUsdMinor(dbOrder.totalMinor)}
@@ -333,13 +343,13 @@ export default async function CheckoutSuccessPage({
               href="/orders"
               className="border border-outline-variant text-on-background px-6 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-low transition-colors"
             >
-              Order History &amp; Library
+              {r.history}
             </Link>
             <Link
               href="/"
               className="bg-primary text-on-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-surface-tint transition-colors duration-300 flex items-center gap-2"
             >
-              Continue Exploring <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              {r.continue} <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </Link>
           </div>
         </main>
@@ -355,27 +365,28 @@ export default async function CheckoutSuccessPage({
         </div>
 
         <h1 className="font-display-lg-mobile md:font-headline-md text-display-lg-mobile md:text-headline-md text-on-background">
-          Confirming Your Payment
+          {r.confirmingTitle}
         </h1>
 
         <p className="font-body-md text-body-md text-on-surface-variant">
-          {stripePaymentStatus === "paid"
-            ? `Stripe reported payment received for order ${dbOrder.orderNumber} (${formatUsdMinor(dbOrder.totalMinor)}). We are finalizing your order ledger and print master now.`
-            : `Order ${dbOrder.orderNumber} (${formatUsdMinor(dbOrder.totalMinor)}) is currently awaiting payment confirmation from Stripe.`}
+          {fill(stripePaymentStatus === "paid" ? r.confirmingPaid : r.confirmingWaiting, {
+            order: dbOrder.orderNumber,
+            total: formatUsdMinor(dbOrder.totalMinor),
+          })}
         </p>
 
         <section className="w-full border border-surface-variant bg-surface-container-lowest p-5 rounded-lg text-left flex flex-col gap-2">
           <div className="flex justify-between items-center">
             <span className="font-label-caps text-[11px] uppercase text-on-surface-variant">
-              Order Status
+              {r.orderStatus}
             </span>
             <span className="font-label-caps text-[11px] uppercase text-secondary">
-              Pending Payment Settlement
+              {r.pendingSettlement}
             </span>
           </div>
           <div className="flex justify-between items-center">
             <span className="font-label-caps text-[11px] uppercase text-on-surface-variant">
-              Order Number
+              {r.orderNumber}
             </span>
             <span className="font-body-md text-body-md text-on-background">
               {dbOrder.orderNumber}
@@ -391,13 +402,13 @@ export default async function CheckoutSuccessPage({
             }).toString()}`}
             className="bg-primary text-on-primary px-6 py-3.5 rounded font-label-caps text-label-caps uppercase hover:bg-surface-tint transition-colors"
           >
-            Refresh Status
+            {r.refresh}
           </Link>
           <Link
             href="/"
             className="border border-outline-variant text-on-background px-6 py-3.5 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-low transition-colors flex items-center gap-2"
           >
-            Return Home <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            {r.home} <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </Link>
         </div>
       </main>

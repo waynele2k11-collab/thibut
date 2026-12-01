@@ -12,16 +12,20 @@
  *  - "shopping"   (phase L2): collection, category and design pages, the Verse Library,
  *    How It Works, the Custom Design page, the cart and its answers, and the Vietnamese
  *    names of collections, categories, designs and products wherever they show.
+ *  - "info"       (Batch A of docs/LANGUAGE_VERSIONS_CHECKLIST.md): Support, About,
+ *    Business Partners, Orders, checkout and its result page, the site's default title and
+ *    shared-link card, and the Vietnamese note on Terms and Legal.
  *
+ * TO HOLD THE INFORMATION PAGES BACK: remove "info" from the list below.
  * TO HOLD THE SHOPPING PAGES BACK: remove "shopping" from the list below. That is the whole
  * change. (tests/language-versions-l2.test.ts checks both settings.)
  */
 import { localePath, pageAlternates, type Locale } from "./locale";
 
-export const VI_SECTIONS = ["foundation", "shopping"] as const;
+export const VI_SECTIONS = ["foundation", "shopping", "info"] as const;
 export type ViSection = (typeof VI_SECTIONS)[number];
 
-export const RELEASED_VI_SECTIONS: readonly ViSection[] = ["foundation", "shopping"];
+export const RELEASED_VI_SECTIONS: readonly ViSection[] = ["foundation", "shopping", "info"];
 
 export function isReleased(
   section: ViSection,

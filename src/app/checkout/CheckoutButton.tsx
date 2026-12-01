@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { AlertCircle, CreditCard, Loader2 } from "lucide-react";
+import { useLocale, useSectionDictionary } from "@/i18n/LocaleProvider";
+import { sectionLocale } from "@/i18n/release";
 import type { PlacementValue } from "@/lib/print/types";
 
 export type CheckoutRequestPayload =
@@ -25,8 +27,12 @@ export interface CheckoutButtonProps {
 export function CheckoutButton({
   payload,
   disabled = false,
-  label = "Pay with Card",
+  label,
 }: CheckoutButtonProps) {
+  const t = useSectionDictionary("info").checkout;
+  // The payment route answers in English (it has no /vi address). A Vietnamese page shows
+  // its own general sentence instead of an English one.
+  const showsServerSentence = sectionLocale("info", useLocale()) === "en";
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -54,13 +60,13 @@ export function CheckoutButton({
       }
 
       const apiError =
-        parsedObj && typeof parsedObj.error === "string"
+        showsServerSentence && parsedObj && typeof parsedObj.error === "string"
           ? parsedObj.error
-          : "Unable to initiate checkout. Please try again.";
+          : t.payFailed;
       setErrorMessage(apiError);
       setLoading(false);
     } catch {
-      setErrorMessage("Network error while connecting to checkout.");
+      setErrorMessage(t.networkError);
       setLoading(false);
     }
   };
@@ -78,7 +84,7 @@ export function CheckoutButton({
         ) : (
           <CreditCard className="w-5 h-5" />
         )}
-        <span>{loading ? "Preparing Secure Session..." : label}</span>
+        <span>{loading ? t.preparing : (label ?? t.pay)}</span>
       </button>
 
       {errorMessage && (

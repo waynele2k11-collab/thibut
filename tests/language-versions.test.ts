@@ -454,7 +454,8 @@ test("search engines: the home page names its twin; the sitemap lists a /vi twin
   // (tests/language-versions-l2.test.ts checks the list itself).
   assert.match(sitemap, /\.\.\.inBothLanguages\('foundation', '\/', 'weekly', 1\.0\),/);
   assert.match(sitemap, /const languages = \{ en: at\(path\), vi: at\(localePath\('vi', path\)\), 'x-default': at\(path\) \};/);
-  assert.match(sitemap, /englishOnly\('\/business-partners'/);
+  // Business Partners was English only until Batch A (tests/language-versions-a.test.ts).
+  assert.match(sitemap, /\.\.\.inBothLanguages\('info', '\/business-partners', 'monthly', 0\.6\),/);
 });
 
 test("paused pages redirect under /vi as well, and stay in /vi", async () => {

@@ -14,51 +14,29 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
+import { sectionAlternates } from "@/i18n/release";
+import { getSectionDictionary } from "@/i18n/server";
 
-export const metadata: Metadata = {
-  title: "Support & Help Center",
-  description:
-    "Help with Thi Bút orders: photos, verses, proofs, order status, shipping and business orders.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { requestLocale, t } = await getSectionDictionary("info");
+  return {
+    title: t.support.metaTitle,
+    description: t.support.metaDescription,
+    alternates: sectionAlternates("info", requestLocale, "/support"),
+  };
+}
 
-export default function SupportPage() {
-  const supportTopics = [
-    {
-      title: "Buy Now, Personalized and Custom",
-      icon: Type,
-      desc: "Buy Now ships a design as shown. Personalized puts your photo into a ready design. Custom is designed for you and quoted first.",
-    },
-    {
-      title: "Your Photos",
-      icon: ImageIcon,
-      desc: "Send JPEG, PNG or WebP files up to 4 MB each. The sharper and better lit the photo, the better the finished piece.",
-    },
-    {
-      title: "Verses & Wording",
-      icon: HelpCircle,
-      desc: "Choose a verse from the Verse Library or send your own words. We check Vietnamese spelling and tone marks with you on the proof.",
-    },
-    {
-      title: "Proofs & Approval",
-      icon: UserCheck,
-      desc: "For Personalized and Custom orders you see the design before we make it. Nothing is cast until you approve it.",
-    },
-    {
-      title: "Order Status",
-      icon: Package,
-      desc: "Each custom order has a private link, sent by email, that shows where your design and your order stand.",
-    },
-    {
-      title: "Shipping",
-      icon: Truck,
-      desc: "Every piece is made to order. Shipping cost is shown at checkout before you pay. Email us if you need a piece by a certain date.",
-    },
-    {
-      title: "Business Orders",
-      icon: ShieldCheck,
-      desc: "Recognition pieces and gifts in quantity, with your logo and wording. See Business Partners or email us for a quote.",
-    },
-  ];
+// One icon per question, in the order of the dictionary's list.
+const TOPIC_ICONS = [Type, ImageIcon, HelpCircle, UserCheck, Package, Truck, ShieldCheck];
+
+export default async function SupportPage() {
+  const { t } = await getSectionDictionary("info");
+  const s = t.support;
+  const supportTopics = s.topics.map((topic, index) => ({
+    title: topic.title,
+    desc: topic.body,
+    icon: TOPIC_ICONS[index] ?? HelpCircle,
+  }));
 
   return (
     <main className="min-h-screen bg-background text-on-background">
@@ -66,16 +44,16 @@ export default function SupportPage() {
         <div className="text-center max-w-3xl mx-auto mb-20">
           <Badge variant="seal" className="mb-6 gap-1.5">
             <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
-            Help &amp; Assistance
+            {s.badge}
           </Badge>
           <h1 className="font-display-lg-mobile text-display-lg-mobile md:font-display-lg md:text-display-lg text-primary mb-5">
-            Support
+            {s.title}
           </h1>
           <p className="font-headline-sm text-headline-sm text-secondary italic mb-6">
-            Need help with your Thi Bút?
+            {s.lead}
           </p>
           <p className="font-body-lg text-body-lg text-on-surface-variant">
-            Questions about photos, wording, proofs or an order in progress? Start here, or email us.
+            {s.intro}
           </p>
         </div>
 
@@ -86,17 +64,17 @@ export default function SupportPage() {
                 <MessageSquare className="w-6 h-6" aria-hidden="true" />
               </div>
               <h2 className="font-headline-sm text-headline-sm text-primary mb-3">
-                How Custom Orders Work
+                {s.processTitle}
               </h2>
               <p className="font-body-md text-sm text-on-surface-variant mb-8">
-                See the six steps from sending your photos to approval and shipping, with sizes and prices.
+                {s.processBody}
               </p>
             </div>
             <Link
               href="/custom"
               className="inline-flex items-center gap-2 font-label-caps text-label-caps uppercase text-primary hover:text-secondary transition-colors motion-reduce:transition-none"
             >
-              See the Process{" "}
+              {s.processLink}{" "}
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </Link>
           </Card>
@@ -107,17 +85,17 @@ export default function SupportPage() {
                 <Mail className="w-6 h-6" aria-hidden="true" />
               </div>
               <h2 className="font-headline-sm text-headline-sm text-primary mb-3">
-                Contact Support
+                {s.contactTitle}
               </h2>
               <p className="font-body-md text-sm text-on-surface-variant mb-8">
-                Email us about an order, a design or a date you need a piece by. Include your order link if you have one.
+                {s.contactBody}
               </p>
             </div>
             <a
               href="mailto:support@thibut.com"
               className="inline-flex items-center justify-center gap-2 bg-primary text-on-primary px-6 py-3.5 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none w-fit"
             >
-              Contact Thi Bút Support{" "}
+              {s.contactButton}{" "}
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </a>
           </Card>
@@ -125,7 +103,7 @@ export default function SupportPage() {
 
         <div className="max-w-4xl mx-auto">
           <h2 className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-8 text-center">
-            Common Questions
+            {s.commonTitle}
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {supportTopics.map((topic) => {

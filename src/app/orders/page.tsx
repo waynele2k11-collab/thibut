@@ -23,13 +23,18 @@ import {
 } from "@/lib/security/tokens";
 import { DEFAULT_INK_HEX } from "@/lib/studio/inkPalette";
 import { getSessionUser } from "@/lib/auth/session";
+import { orderStateText } from "@/i18n/checkoutText";
+import { fill } from "@/i18n/dictionaries";
+import { getSectionDictionary } from "@/i18n/server";
 
-export const metadata: Metadata = {
-  title: "My Orders & Digital Masters",
-  description:
-    "Track your personalized calligraphy shipments and download 300 DPI archival digital masters.",
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getSectionDictionary("info");
+  return {
+    title: t.orders.metaTitle,
+    description: t.orders.metaDescription,
+    robots: { index: false, follow: false },
+  };
+}
 
 function orderStatusBadgeVariant(status: string): BadgeVariant {
   if (
@@ -78,6 +83,12 @@ function buildOrderPreviewUri(
 }
 
 export default async function BuyerOrdersPage() {
+  // On-screen words only. What an order stores (titles, sizes, states) stays as it is.
+  const { locale, t } = await getSectionDictionary("info");
+  const o = t.orders;
+  const dateFormat = new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", {
+    dateStyle: "medium",
+  });
   const cookieStore = await cookies();
   const anonId = await verifyAnonSessionToken(
     cookieStore.get(ANON_SESSION_COOKIE)?.value
@@ -171,13 +182,13 @@ export default async function BuyerOrdersPage() {
         <header className="border-b border-surface-variant pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
             <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">
-              {userEmail ? `Signed in as ${userEmail}` : "Browser Session Archive"}
+              {userEmail ? fill(o.signedInAs, { email: userEmail }) : o.browserSession}
             </p>
             <h1 className="font-display-lg-mobile md:font-headline-md text-display-lg-mobile md:text-headline-md text-primary">
-              Orders &amp; Digital Library
+              {o.title}
             </h1>
             <p className="font-body-md text-body-md text-on-surface-variant mt-1">
-              Track custom print production and download 4500 × 5400 px (300 DPI) archival masters.
+              {o.lead}
             </p>
           </div>
         </header>
@@ -191,24 +202,24 @@ export default async function BuyerOrdersPage() {
               />
             </div>
             <h2 className="font-headline-sm text-headline-sm text-primary">
-              No orders in this collection yet
+              {o.emptyTitle}
             </h2>
             <p className="font-body-md text-body-md text-on-surface-variant max-w-md">
-              Orders you place appear here with their production and shipping status. Custom Design orders are handled by email for now.
+              {o.emptyBody}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
               <Link
                 href="/personal"
                 className="inline-flex items-center gap-2 bg-primary text-on-primary px-6 py-3.5 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none"
               >
-                Browse Designs
+                {o.browse}
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </Link>
               <Link
                 href="/custom"
                 className="inline-flex items-center gap-2 border border-outline-variant text-on-background px-6 py-3.5 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-low transition-colors motion-reduce:transition-none"
               >
-                Custom Design
+                {o.customDesign}
               </Link>
             </div>
           </Card>
@@ -223,32 +234,30 @@ export default async function BuyerOrdersPage() {
                         {order.orderNumber}
                       </span>
                       <Badge variant={orderStatusBadgeVariant(order.status)}>
-                        {order.status.replace(/_/g, " ")}
+                        {orderStateText(order.status, "status", locale)}
                       </Badge>
                       {order.fulfillmentStatus !== "PENDING" && (
                         <Badge variant="outline">
                           <Package className="w-3 h-3 mr-1" aria-hidden="true" />
-                          {order.fulfillmentStatus.replace(/_/g, " ")}
+                          {orderStateText(order.fulfillmentStatus, "fulfilment", locale)}
                         </Badge>
                       )}
                     </div>
                     <p className="font-body-md text-xs text-on-surface-variant">
-                      Placed{" "}
-                      {new Intl.DateTimeFormat("en-US", {
-                        dateStyle: "medium",
-                      }).format(order.createdAt)}
+                      {fill(o.placed, { date: dateFormat.format(order.createdAt) })}
                     </p>
                     {order.trackingNumber && (
                       <p className="font-body-md text-body-md text-on-surface">
-                        Tracking: {order.trackingCarrier ? `${order.trackingCarrier} ` : ""}
-                        {order.trackingNumber}
+                        {fill(o.tracking, {
+                          tracking: `${order.trackingCarrier ? `${order.trackingCarrier} ` : ""}${order.trackingNumber}`,
+                        })}
                       </p>
                     )}
                   </div>
 
                   <div className="text-right">
                     <span className="font-label-caps text-[10px] uppercase text-on-surface-variant block">
-                      Total
+                      {o.total}
                     </span>
                     <span className="font-headline-sm text-xl text-primary">
                       {formatUsdMinor(order.totalMinor)}
@@ -260,15 +269,14 @@ export default async function BuyerOrdersPage() {
                   {itemsWithLinks.map(
                     ({ item, downloadHref, previewUri, isDigitalItem }) => {
                       const title =
-                        item.snapshot?.designTitle ??
-                        "Personalized Calligraphy";
+                        item.snapshot?.designTitle ?? o.itemFallback;
                       const productMeta = isDigitalItem
-                        ? "4500 × 5400 px · 300 DPI Archival PNG"
+                        ? o.digitalMeta
                         : [
-                            item.snapshot?.productName ?? "Physical Medium",
+                            item.snapshot?.productName ?? o.productFallback,
                             item.snapshot?.color,
                             item.snapshot?.size
-                              ? `Size ${item.snapshot.size}`
+                              ? fill(o.sizePrefix, { size: item.snapshot.size })
                               : null,
                           ]
                             .filter(Boolean)
@@ -308,7 +316,7 @@ export default async function BuyerOrdersPage() {
                                     " "
                                   )}
                                   {item.licenseGrant.revokedAt
-                                    ? " (Revoked)"
+                                    ? ` ${o.revoked}`
                                     : ""}
                                 </p>
                               )}
@@ -328,7 +336,7 @@ export default async function BuyerOrdersPage() {
                                   className="w-3.5 h-3.5"
                                   aria-hidden="true"
                                 />
-                                <span>300 DPI PNG</span>
+                                <span>{o.download}</span>
                               </a>
                             )}
                           </div>

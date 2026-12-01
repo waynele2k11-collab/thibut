@@ -29,16 +29,16 @@ that reach the screen. Nothing was looked at in a browser (the dev server was no
 | 8 | Custom Design page | `/custom` | Done | L2 |
 | 9 | Cart and its answers | `/cart` | Done | L2 |
 | 10 | Names of collections, categories, designs, products | everywhere | Done (typed in admin for new rows) | L2 |
-| 11 | Support | `/support` | English | A |
-| 12 | About | `/about` | English | A |
-| 13 | Business Partners | `/business-partners` | English | A |
-| 14 | Orders | `/orders` | English | A |
-| 15 | Checkout | `/checkout` | English | A |
-| 16 | Checkout result | `/checkout/success` | English | A |
-| 17 | Site default title, description and shared-link card | every page without its own | English, and out of date | A |
-| 18 | Shared pieces on translated pages | cart, checkout | Partly | A |
-| 19 | Terms | `/terms` | English (stays English, decision D5) | A (note and page frame only) |
-| 20 | Legal | `/legal` | English (stays English, decision D5) | A (note and page frame only) |
+| 11 | Support | `/support` | Done | A |
+| 12 | About | `/about` | Done (English rewritten: founder to confirm) | A |
+| 13 | Business Partners | `/business-partners` | Done | A |
+| 14 | Orders | `/orders` | Done, except item titles and licence codes kept as the order stored them | A |
+| 15 | Checkout | `/checkout` | Done, except the payment route's own sentences (row 32) | A |
+| 16 | Checkout result | `/checkout/success` | Done; a buyer returning from Stripe still lands on the English address (row 35) | A |
+| 17 | Site default title, description and shared-link card | every page without its own | Done | A |
+| 18 | Shared pieces on translated pages | cart, checkout | Done | A |
+| 19 | Terms | `/terms` | Stays English; Vietnamese title and note done | A |
+| 20 | Legal | `/legal` | Stays English; Vietnamese title and note done | A |
 | 21 | Custom request form | `/custom/request` | English | B |
 | 22 | "Request received" page | `/custom/request/received` | English | B |
 | 23 | Personalize form | `/design/<slug>/personalize` | English | B |
@@ -52,39 +52,44 @@ that reach the screen. Nothing was looked at in a browser (the dev server was no
 | 31 | Shop order emails (confirmation, shipped, download) | email | English | C |
 | 32 | Checkout answers from the payment route | `/checkout` button | English | C |
 | 33 | Shared-link card (Open Graph) on L2 pages | shared links | English default | C |
-| 34 | Old Studio order rows on Orders and checkout | `/orders`, `/checkout` | English | C |
+| 34 | Old Studio order rows on Orders and checkout | `/orders`, `/checkout` | Partly (plain labels done in A) | C |
+| 35 | Stripe returns the buyer to the English address | `/checkout/success` | Not built | C |
 
 ## Batch A: information pages
 
-- [ ] **11 Support** `src/app/support/page.tsx`. 23 sentences: heading, two cards, seven
+Built on 1 Dec 2026 (see "As built: Batch A" in `docs/LANGUAGE_VERSIONS_PLAN.md`). The text
+for the founder to read is `docs/LANGUAGE_VERSIONS_A_TEXT.md`. A tick means built, not read.
+What each item says below is what was found before the work.
+
+- [x] **11 Support** `src/app/support/page.tsx`. 23 sentences: heading, two cards, seven
   question cards (three order types; photos JPEG, PNG or WebP up to 4 MB; verses; proofs;
   order status by private link; shipping shown at checkout; business orders), title and
   description. The promises must mean the same in both languages.
-- [ ] **12 About** `src/app/about/page.tsx`. 33 sentences. **Decision needed:** half of this
+- [x] **12 About** `src/app/about/page.tsx`. 33 sentences. **Decision needed:** half of this
   page still describes the old calligraphy studio (four steps ending in "wearable garments",
   a "Meaning Before Style" block about transliteration with an internal code "(INV-011)",
   "Explore the Gallery"). The page is not linked from the header or footer.
-- [ ] **13 Business Partners** `src/app/business-partners/page.tsx`. 22 sentences: heading,
+- [x] **13 Business Partners** `src/app/business-partners/page.tsx`. 22 sentences: heading,
   who we work with (7), what partners order (4), the "accounts are planned" note, two
   buttons, title and description. Also its `/vi` twin in the sitemap.
-- [ ] **14 Orders** `src/app/orders/page.tsx`, `loading.tsx`. 16 sentences plus the date
+- [x] **14 Orders** `src/app/orders/page.tsx`, `loading.tsx`. 16 sentences plus the date
   ("en-US") and the order and fulfilment status words, which are the database's own codes
   shown in capitals (PAID, IN PRODUCTION...). The heading and description still talk about
   "Digital Library" and "300 DPI archival masters". The empty state says "Custom Design
   orders are handled by email for now", which is no longer true.
-- [ ] **15 Checkout** `src/app/checkout/page.tsx`, `CheckoutViews.tsx`, `CheckoutButton.tsx`,
+- [x] **15 Checkout** `src/app/checkout/page.tsx`, `CheckoutViews.tsx`, `CheckoutButton.tsx`,
   `checkoutLoader.ts`, `loading.tsx`. About 45 sentences a Buy Now customer can meet:
   heading, line badges, order summary, button, its two failure sentences, five "cannot check
   out" titles and messages, "Back to Cart", sides words, the made-to-order note. No change to
   what is charged or stored.
-- [ ] **16 Checkout result** `src/app/checkout/success/page.tsx`. 29 sentences across five
+- [x] **16 Checkout result** `src/app/checkout/success/page.tsx`. 29 sentences across five
   states (thank you, not found, not completed, confirmed, still confirming).
-- [ ] **17 Site defaults** `src/app/layout.tsx`. Default title, description, shared-link card
+- [x] **17 Site defaults** `src/app/layout.tsx`. Default title, description, shared-link card
   and the organisation description in the page data still say "Personalized Asian
   Calligraphy Artwork & Apparel". Wrong in English too.
-- [ ] **18 Shared pieces.** `src/components/catalog/CatalogThumb.tsx`: the spoken text
+- [x] **18 Shared pieces.** `src/components/catalog/CatalogThumb.tsx`: the spoken text
   "(picture no longer available)" on cart and checkout rows.
-- [ ] **19 Terms** and **20 Legal** `src/app/terms/page.tsx`, `src/app/legal/page.tsx`. 25
+- [x] **19 Terms** and **20 Legal** `src/app/terms/page.tsx`, `src/app/legal/page.tsx`. 25
   and 13 sentences. They stay English (decision D5). To do: one short Vietnamese note at the
   top saying the English text is the one that applies, and the page title in Vietnamese.
   **Counsel:** both pages still describe the old marketplace (accounts, artist royalties,
@@ -131,9 +136,16 @@ that reach the screen. Nothing was looked at in a browser (the dev server was no
   It Works, Custom Design and cart pages set a title and description but no card of their
   own; they inherit the site default (item 17 fixes the default; a per-page card is still
   to do).
+- [ ] **35 Return from Stripe.** The payment service sends the buyer back to
+  `/checkout/success`, the English address, so a Vietnamese buyer sees the result page in
+  English although its Vietnamese exists. Changing the return address is part of the payment
+  code (Phase 1b).
 - [ ] **34 Old Studio rows**: on `/orders` and `/checkout`, rows made by the paused Studio
   show English labels (placement, colour, "Calligraphy Script", licence permissions). No new
-  such row can be created; translated only where it was a plain label.
+  such row can be created. Batch A translated the plain labels; still English: the Studio's
+  placement words ("Front Center"...), colour names, the licence card's name and permission
+  list, the licence type code on `/orders`, and the Studio's own three checkout refusals
+  (a Vietnamese page shows the general "Chưa thể thanh toán" for those).
 
 ## Not to be translated
 
@@ -150,6 +162,9 @@ that reach the screen. Nothing was looked at in a browser (the dev server was no
 
 ## To check (could not tell from the code alone)
 
+- On `/orders`, `/checkout/success` and the checkout rows of old Studio items, the item's
+  title is the one the order or cart stored, in English. Buy Now rows on `/checkout` do show
+  the Vietnamese design and product names.
 - Whether any customer can still reach `/checkout?sessionId=...` (the paused Studio's
   checkout). If not, its five English refusals never show.
 - Whether `sendDigitalDownloadEmail` is still sent to anyone.
