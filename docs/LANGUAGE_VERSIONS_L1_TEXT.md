@@ -50,9 +50,9 @@ Marks such as `{price}` are filled in by the site and must stay as they are.
 | `header.ordersAria` | Orders and downloads | Đơn hàng và tải về |  |
 | `header.orders` | Orders & Downloads | Đơn hàng & tải về |  |
 | `header.cartAria` | Cart ({count} items) | Giỏ hàng ({count} món) |  |
-| `header.openMenu` | Open menu | Mở |  |
-| `header.closeMenu` | Close menu | Đóng |  |
-| `header.closeNavigation` | Close navigation menu | Đóng |  |
+| `header.openMenu` | Open menu | Mở menu |  |
+| `header.closeMenu` | Close menu | Đóng menu |  |
+| `header.closeNavigation` | Close navigation menu | Đóng menu |  |
 | `header.siteNavigation` | Site navigation | trang web |  |
 | `header.navigation` | Navigation | Danh mục |  |
 | `header.primaryNav` | Primary | Trang chính |  |
