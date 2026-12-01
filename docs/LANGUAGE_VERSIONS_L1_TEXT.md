@@ -47,16 +47,16 @@ Marks such as `{price}` are filled in by the site and must stay as they are.
 | `header.howItWorks` | How It Works | Quy trình |  |
 | `header.businessPartners` | Business Partners | Đối tác doanh nghiệp |  |
 | `header.browseDesigns` | Browse designs | Xem các mẫu thiết kế |  |
-| `header.ordersAria` | Orders and downloads | Đơn hàng và tệp tải về |  |
-| `header.orders` | Orders & Downloads | Đơn hàng & tệp tải về |  |
+| `header.ordersAria` | Orders and downloads | Đơn hàng và tải về |  |
+| `header.orders` | Orders & Downloads | Đơn hàng & tải về |  |
 | `header.cartAria` | Cart ({count} items) | Giỏ hàng ({count} món) |  |
-| `header.openMenu` | Open menu | Mở trình đơn |  |
-| `header.closeMenu` | Close menu | Đóng trình đơn |  |
-| `header.closeNavigation` | Close navigation menu | Đóng trình đơn điều hướng |  |
-| `header.siteNavigation` | Site navigation | Điều hướng trang web |  |
+| `header.openMenu` | Open menu | Mở |  |
+| `header.closeMenu` | Close menu | Đóng |  |
+| `header.closeNavigation` | Close navigation menu | Đóng |  |
+| `header.siteNavigation` | Site navigation | trang web |  |
 | `header.navigation` | Navigation | Danh mục |  |
-| `header.primaryNav` | Primary | Điều hướng chính |  |
-| `header.mobileNav` | Mobile | Điều hướng trên điện thoại |  |
+| `header.primaryNav` | Primary | Trang chính |  |
+| `header.mobileNav` | Mobile | điện thoại |  |
 
 ## Footer
 
