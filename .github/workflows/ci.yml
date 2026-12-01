@@ -63,6 +63,8 @@ jobs:
           --health-retries=10
     env:
       DATABASE_URL: postgresql://postgres:postgres_ci_password@localhost:5432/thibut_ci?schema=public
+      # The schema's directUrl (Neon's unpooled address). CI has one plain Postgres, so both are the same.
+      DATABASE_URL_UNPOOLED: postgresql://postgres:postgres_ci_password@localhost:5432/thibut_ci?schema=public
       TEST_POSTGRES_URL: postgresql://postgres:postgres_ci_password@localhost:5432/thibut_ci?schema=public
     steps:
       - name: Checkout repository
@@ -104,6 +106,7 @@ jobs:
     env:
       NODE_ENV: production
       DATABASE_URL: postgresql://postgres:postgres_ci_password@localhost:5432/thibut_e2e?schema=public
+      DATABASE_URL_UNPOOLED: postgresql://postgres:postgres_ci_password@localhost:5432/thibut_e2e?schema=public
       NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
       ADMIN_SESSION_SECRET: ci-admin-session-secret-minimum-32-chars!!
       DEVICE_TRUST_SECRET: ci-device-trust-secret-minimum-32-chars!!
