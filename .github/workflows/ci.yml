@@ -129,8 +129,10 @@ jobs:
 
       - name: Install dependencies & Playwright runner
         run: |
-          npm ci
-          npm install --no-save @playwright/test
+          # This job sets NODE_ENV=production, which makes npm skip dev tools (prisma, typescript,
+          # tailwind) that the migration and the build need.
+          npm ci --include=dev
+          npm install --no-save --include=dev @playwright/test
           npx playwright install --with-deps chromium
 
       - name: Apply Prisma migrations & build production app
