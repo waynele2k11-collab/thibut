@@ -6,8 +6,8 @@ import { DesignCard } from "@/components/catalog/DesignCard";
 import { findTreeDivision } from "@/lib/catalog/categoryTree";
 import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { fill } from "@/i18n/dictionaries";
-import { pageAlternates } from "@/i18n/locale";
-import { getLocaleDictionary } from "@/i18n/server";
+import { sectionAlternates } from "@/i18n/release";
+import { getSectionDictionary } from "@/i18n/server";
 import { isDivisionSlug } from "@/lib/catalog/divisions";
 import {
   getCatalogDivision,
@@ -21,13 +21,13 @@ interface Props {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { division } = await params;
   // Names and taglines come from the Category table (edited in admin, Catalog, Categories).
-  const { locale, t } = await getLocaleDictionary();
+  const { requestLocale, locale, t } = await getSectionDictionary("shopping");
   const found = findTreeDivision(await inLocale(await loadCategoryTree(), locale), division);
   if (!found) return { title: t.pageMeta.notFound, robots: { index: false } };
   return {
     title: fill(t.pageMeta.divisionTitle, { name: found.name }),
     ...(found.description ? { description: found.description } : {}),
-    alternates: pageAlternates(locale, `/${found.slug}`),
+    alternates: sectionAlternates("shopping", requestLocale, `/${found.slug}`),
   };
 }
 
@@ -35,7 +35,7 @@ export default async function DivisionPage({ params }: Props) {
   const { division: divisionSlug } = await params;
   if (!isDivisionSlug(divisionSlug)) notFound();
 
-  const { locale, t } = await getLocaleDictionary();
+  const { locale, t } = await getSectionDictionary("shopping");
   const c = t.collection;
   const [division, designs, englishTree] = await Promise.all([
     getCatalogDivision(divisionSlug, locale),

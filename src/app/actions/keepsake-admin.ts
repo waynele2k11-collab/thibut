@@ -13,10 +13,12 @@ import { saveCatalogDesign } from "@/lib/catalog/saveCatalogDesign";
 import { VARIANT_DIMENSIONS_PROBLEM_TEXT, parseVariantDimensions } from "@/lib/catalog/sizeLabel";
 import { saveVariantDimensions } from "@/lib/catalog/variantDimensions";
 import {
-  VIETNAMESE_NOT_SAVED_NOTE,
-  checkVietnameseInput,
+  planVietnameseChange,
+  readVietnameseForm,
+  vietnameseFailure,
+  vietnameseNotSavedNote,
 } from "@/lib/catalog/vietnameseText";
-import { saveVietnameseText } from "@/lib/catalog/vietnameseTextStore";
+import { saveVietnameseChange } from "@/lib/catalog/vietnameseTextStore";
 import {
   FAILED_ORDER_CONFIRM_ERROR,
   FAILED_ORDER_CONFIRM_FIELD,
@@ -54,9 +56,6 @@ export async function updateProductSettingsFormAction(formData: FormData) {
   if (bps === null) {
     finish(path, "error", "Multiplier must be between 1.0 and 3.0, for example 1.6.");
   }
-  // Optional Vietnamese name and description, checked before anything is written.
-  const vietnamese = checkVietnameseInput(formData.get("nameVi"), formData.get("descriptionVi"));
-  if (!vietnamese.ok) finish(path, "error", vietnamese.message);
 
   const product = await prisma.catalogProduct.findUnique({
     where: { id: productId.data },
@@ -68,6 +67,13 @@ export async function updateProductSettingsFormAction(formData: FormData) {
   if (status.data === "ACTIVE" && product.variants.length === 0) {
     finish(path, "error", "Add at least one active size before publishing a product.");
   }
+  // Optional Vietnamese name and description, checked before anything is written. Only a
+  // field the admin changed is stored; a form drawn without the fields changes nothing.
+  const vietnamese = planVietnameseChange(readVietnameseForm((name) => formData.get(name)), {
+    name: product.name,
+    description: product.description,
+  });
+  if (!vietnamese.ok) finish(path, "error", vietnamese.message);
 
   await prisma.catalogProduct.update({
     where: { id: product.id },
@@ -76,10 +82,11 @@ export async function updateProductSettingsFormAction(formData: FormData) {
   // Stored on its own (table CatalogTextVi, migration 0011), so the product's settings are
   // saved even on a database that does not have that table yet.
   try {
-    await saveVietnameseText("PRODUCT", product.id, vietnamese.value);
-  } catch {
-    console.error("[catalog] Vietnamese product text could not be saved (is migration 0011 applied?).");
-    finish(path, "error", `${product.name} was saved, but its Vietnamese text was not. ${VIETNAMESE_NOT_SAVED_NOTE}`);
+    await saveVietnameseChange("PRODUCT", product.id, vietnamese.change);
+  } catch (error: unknown) {
+    const failure = vietnameseFailure(error);
+    console.error(`[catalog] Vietnamese product text could not be saved (error code ${failure.code}).`);
+    finish(path, "error", `${product.name} was saved, but its Vietnamese text was not. ${vietnameseNotSavedNote(failure)}`);
   }
   finish(path, "notice", `${product.name} updated.`);
 }
@@ -147,9 +154,18 @@ export async function updateVariantFormAction(formData: FormData) {
 export async function saveCatalogDesignFormAction(formData: FormData) {
   await requireAdmin();
   const path = adminPath("/catalog/designs");
-  // Optional Vietnamese title and description, checked before anything is written.
-  const vietnamese = checkVietnameseInput(formData.get("titleVi"), formData.get("descriptionVi"));
-  if (!vietnamese.ok) finish(path, "error", vietnamese.message.replace("name", "title"));
+  // Optional Vietnamese title and description, checked before anything is written, against
+  // the English title and description this save stores (trimmed as saveCatalogDesign does).
+  // Only a field the admin changed is stored; a form drawn without the fields changes nothing.
+  const vietnamese = planVietnameseChange(
+    readVietnameseForm((name) => formData.get(name)),
+    {
+      name: String(formData.get("title") ?? "").trim(),
+      description: String(formData.get("description") ?? "").trim() || null,
+    },
+    { nameLabel: "title" }
+  );
+  if (!vietnamese.ok) finish(path, "error", vietnamese.message);
   // The rules live in one place, shared with "Save as sample" in the Admin Studio.
   const result = await saveCatalogDesign({
     designId: String(formData.get("designId") ?? ""),
@@ -165,10 +181,11 @@ export async function saveCatalogDesignFormAction(formData: FormData) {
   if (!result.ok) finish(path, "error", result.message);
   // Stored on its own (table CatalogTextVi, migration 0011), after the design itself.
   try {
-    await saveVietnameseText("DESIGN", result.designId, vietnamese.value);
-  } catch {
-    console.error("[catalog] Vietnamese design text could not be saved (is migration 0011 applied?).");
-    finish(path, "error", `${result.title} was saved, but its Vietnamese text was not. ${VIETNAMESE_NOT_SAVED_NOTE}`);
+    await saveVietnameseChange("DESIGN", result.designId, vietnamese.change);
+  } catch (error: unknown) {
+    const failure = vietnameseFailure(error);
+    console.error(`[catalog] Vietnamese design text could not be saved (error code ${failure.code}).`);
+    finish(path, "error", `${result.title} was saved, but its Vietnamese text was not. ${vietnameseNotSavedNote(failure)}`);
   }
   finish(path, "notice", `${result.title} saved.`);
 }

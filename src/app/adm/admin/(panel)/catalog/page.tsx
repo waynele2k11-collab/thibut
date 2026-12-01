@@ -19,11 +19,16 @@ import {
 import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
 import { PRODUCT_REFERENCE } from "@/lib/catalog/vietnameseReference";
 import {
+  VietnameseField,
+  VietnameseFieldsLoaded,
+  VietnameseUnavailable,
+} from "@/components/admin/VietnameseFields";
+import {
   VIETNAMESE_DESCRIPTION_MAX,
   VIETNAMESE_NAME_MAX,
-  referenceVietnamese,
+  vietnameseFieldState,
 } from "@/lib/catalog/vietnameseText";
-import { loadVietnameseText } from "@/lib/catalog/vietnameseTextStore";
+import { loadVietnameseTextForAdmin } from "@/lib/catalog/vietnameseTextStore";
 import { customRequestStore } from "@/lib/custom-orders/runtime";
 import { formatLimits } from "@/lib/custom-orders/size";
 import { formatMinor, minorToDecimalInput } from "@/lib/money";
@@ -56,8 +61,9 @@ export default async function AdminCatalogPage({
   const dimensions = await loadVariantDimensions(
     products.flatMap((product) => product.variants.map((variant) => variant.id))
   );
-  // Vietnamese names and descriptions (migration 0011), also read on their own; never fails.
-  const vietnamese = await loadVietnameseText("PRODUCT", products.map((product) => product.id));
+  // Vietnamese names and descriptions (migration 0011), read strictly: when the read fails
+  // the fields are not drawn, so a failure can never be saved as "no Vietnamese text".
+  const vietnamese = await loadVietnameseTextForAdmin("PRODUCT", products.map((product) => product.id));
   // The custom "Other size" limits, for a note beside a size that falls outside them.
   const sizeLimits = await customRequestStore.getSettings().catch(() => null);
 
@@ -87,17 +93,10 @@ export default async function AdminCatalogPage({
 
       {products.map((product) => {
         const bps = product.doubleSidedMultiplierBps ?? 16000;
-        // Shown on /vi pages. Starts from the stored text, else the built-in wording while
-        // the English still matches it; empty shows the English text there.
-        const storedVi = vietnamese.get(product.id);
+        // Shown on /vi pages. A field holds only what is stored; the built-in wording is a
+        // hint beside it.
+        const storedVi = vietnamese.ok ? vietnamese.rows.get(product.id) : null;
         const referenceVi = PRODUCT_REFERENCE.get(product.slug);
-        const productVi = {
-          name: storedVi?.name ?? referenceVietnamese(product.name, referenceVi?.name) ?? "",
-          description:
-            storedVi?.description ??
-            referenceVietnamese(product.description, referenceVi?.description) ??
-            "",
-        };
         return (
           <section
             key={product.id}
@@ -151,32 +150,29 @@ export default async function AdminCatalogPage({
                   required
                 />
               </div>
-              <div className="sm:col-start-1 sm:row-start-2">
-                <label htmlFor={`name-vi-${product.id}`} className={ADMIN_LABEL}>
-                  Vietnamese name (optional)
-                </label>
-                <input
-                  id={`name-vi-${product.id}`}
-                  name="nameVi"
-                  lang="vi"
-                  defaultValue={productVi.name}
-                  maxLength={VIETNAMESE_NAME_MAX}
-                  className={ADMIN_FIELD}
-                />
-              </div>
-              <div className="sm:col-start-2 sm:row-start-2">
-                <label htmlFor={`description-vi-${product.id}`} className={ADMIN_LABEL}>
-                  Vietnamese description (optional)
-                </label>
-                <input
-                  id={`description-vi-${product.id}`}
-                  name="descriptionVi"
-                  lang="vi"
-                  defaultValue={productVi.description}
-                  maxLength={VIETNAMESE_DESCRIPTION_MAX}
-                  className={ADMIN_FIELD}
-                />
-              </div>
+              {vietnamese.ok ? (
+                <>
+                  <VietnameseFieldsLoaded />
+                  <VietnameseField
+                    id={`name-vi-${product.id}`}
+                    field="name"
+                    label="Vietnamese name (optional)"
+                    state={vietnameseFieldState("name", product.name, storedVi, referenceVi)}
+                    maxLength={VIETNAMESE_NAME_MAX}
+                    className="sm:col-start-1 sm:row-start-2"
+                  />
+                  <VietnameseField
+                    id={`description-vi-${product.id}`}
+                    field="description"
+                    label="Vietnamese description (optional)"
+                    state={vietnameseFieldState("description", product.description, storedVi, referenceVi)}
+                    maxLength={VIETNAMESE_DESCRIPTION_MAX}
+                    className="sm:col-start-2 sm:row-start-2"
+                  />
+                </>
+              ) : (
+                <VietnameseUnavailable read={vietnamese} className="sm:col-start-1 sm:col-span-2 sm:row-start-2" />
+              )}
               <button type="submit" className={ADMIN_BUTTON}>
                 Save product
               </button>

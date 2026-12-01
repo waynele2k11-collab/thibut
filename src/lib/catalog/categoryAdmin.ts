@@ -22,9 +22,13 @@ import {
 import { subcategorySegment } from "./categoryTree";
 import { isDivisionSlug, type DivisionSlug } from "./divisions";
 import {
-  VIETNAMESE_NOT_SAVED_NOTE,
-  checkVietnameseInput,
-  type VietnameseText,
+  changeIsEmpty,
+  planVietnameseChange,
+  vietnameseFailure,
+  vietnameseNotSavedNote,
+  type VietnameseChange,
+  type VietnameseChangeResult,
+  type VietnameseFormPost,
 } from "./vietnameseText";
 
 export interface CategoryRecord {
@@ -110,16 +114,20 @@ export interface CategoryAdminStore {
   remove(id: string, version: number, requests: { division: string; segment: string }): Promise<boolean>;
   log(entry: CategoryChangeEntry): Promise<void>;
   /**
-   * Stores a category's Vietnamese name and description (both null removes them). Optional:
-   * a store without it keeps English only. May throw when migration 0011 is not applied.
+   * Stores the named fields of a category's Vietnamese text (see VietnameseChange). Optional:
+   * a store without it keeps English only. Throws when it cannot store.
    */
-  saveVietnamese?(id: string, text: VietnameseText): Promise<void>;
+  saveVietnamese?(id: string, change: VietnameseChange): Promise<void>;
+  /** Removes a deleted category's Vietnamese text. False when it could not; never throws. */
+  removeVietnamese?(id: string): Promise<boolean>;
 }
 
-/** The two optional Vietnamese fields of the category forms. Left out means "not on this form". */
+/**
+ * The Vietnamese fields of a category form, as posted (readVietnameseForm). Left out, or
+ * posted by a form that was drawn without them, means "leave the stored text as it is".
+ */
 export interface VietnameseFields {
-  nameVi?: unknown;
-  descriptionVi?: unknown;
+  vietnamese?: VietnameseFormPost;
 }
 
 export interface CategoryAdminDeps {
@@ -142,12 +150,12 @@ function done(message: string): CategoryAdminResult {
   return { ok: true, message };
 }
 
-type CheckedVietnamese = { ok: true; value: VietnameseText | null } | { ok: false; message: string };
-
-/** Checked before anything is written. Null when the form carries no Vietnamese fields. */
-function checkVietnamese(input: VietnameseFields): CheckedVietnamese {
-  if (input.nameVi === undefined && input.descriptionVi === undefined) return { ok: true, value: null };
-  return checkVietnameseInput(input.nameVi, input.descriptionVi, {
+/** Checked before anything is written, against the English text as it will be after the save. */
+function checkVietnamese(
+  input: VietnameseFields,
+  english: { name: string; description: string | null }
+): VietnameseChangeResult {
+  return planVietnameseChange(input.vietnamese, english, {
     nameMax: CATEGORY_NAME_MAX,
     descriptionMax: CATEGORY_DESCRIPTION_MAX,
   });
@@ -155,25 +163,25 @@ function checkVietnamese(input: VietnameseFields): CheckedVietnamese {
 
 /**
  * Stores the Vietnamese text after the category itself was saved (so the version check has
- * already passed: a stale tab never gets here). Returns false when it could not be stored;
- * the English change stays saved either way.
+ * already passed: a stale tab never gets here). Returns the failure when it could not be
+ * stored; the English change stays saved either way.
  */
 async function storeVietnamese(
   deps: CategoryAdminDeps,
   id: string,
-  text: VietnameseText | null
-): Promise<boolean> {
-  if (!text || !deps.store.saveVietnamese) return true;
+  change: VietnameseChange
+): Promise<{ missing: boolean; code: string } | null> {
+  if (changeIsEmpty(change) || !deps.store.saveVietnamese) return null;
   try {
-    await deps.store.saveVietnamese(id, text);
-    return true;
-  } catch {
-    return false;
+    await deps.store.saveVietnamese(id, change);
+    return null;
+  } catch (error: unknown) {
+    return vietnameseFailure(error);
   }
 }
 
-function vietnameseNotSaved(name: string): CategoryAdminResult {
-  return fail(`${name} was saved, but its Vietnamese text was not. ${VIETNAMESE_NOT_SAVED_NOTE}`);
+function vietnameseNotSaved(name: string, failure: { missing: boolean; code: string }): CategoryAdminResult {
+  return fail(`${name} was saved, but its Vietnamese text was not. ${vietnameseNotSavedNote(failure)}`);
 }
 
 function parseVersion(raw: unknown): number | null {
@@ -251,7 +259,7 @@ export async function createSubcategory(
   if (!description.ok) return fail(description.message);
   const typed = checkTypedSegment(input.address);
   if (!typed.ok) return fail(typed.message);
-  const vietnamese = checkVietnamese(input);
+  const vietnamese = checkVietnamese(input, { name: name.value, description: description.value });
   if (!vietnamese.ok) return fail(vietnamese.message);
 
   const root = await deps.store.findBySlug(division.value);
@@ -297,7 +305,8 @@ export async function createSubcategory(
     action: "CREATED",
     detail: `Added "${name.value}" to ${root.name}${input.active ? "" : " (hidden)"}.`,
   });
-  if (!(await storeVietnamese(deps, created.id, vietnamese.value))) return vietnameseNotSaved(name.value);
+  const notStored = await storeVietnamese(deps, created.id, vietnamese.change);
+  if (notStored) return vietnameseNotSaved(name.value, notStored);
   return done(`${name.value} added to ${root.name}.`);
 }
 
@@ -313,7 +322,7 @@ export async function updateSubcategory(
   if (!name.ok) return fail(name.message);
   const description = checkCategoryDescription(input.description);
   if (!description.ok) return fail(description.message);
-  const vietnamese = checkVietnamese(input);
+  const vietnamese = checkVietnamese(input, { name: name.value, description: description.value });
   if (!vietnamese.ok) return fail(vietnamese.message);
 
   const { row } = loaded;
@@ -334,7 +343,8 @@ export async function updateSubcategory(
         ? `Saved "${name.value}"${row.active === input.active ? "" : input.active ? ", now shown" : ", now hidden"}.`
         : `Renamed "${row.name}" to "${name.value}".`,
   });
-  if (!(await storeVietnamese(deps, row.id, vietnamese.value))) return vietnameseNotSaved(name.value);
+  const notStored = await storeVietnamese(deps, row.id, vietnamese.change);
+  if (notStored) return vietnameseNotSaved(name.value, notStored);
   return done(
     row.active && !input.active
       ? `${name.value} is now hidden from the shop's listings, the forms and the Studio. Its designs keep their own pages and can still be bought from them.`
@@ -558,6 +568,13 @@ export async function deleteSubcategory(
     action: "DELETED",
     detail: `Deleted "${row.name}" (${row.slug}). It had no designs and no custom requests.`,
   });
+  // Its Vietnamese text goes with it. The category is already gone, so a failure here is
+  // said plainly and changes nothing else: the text is tied to an id that no longer exists.
+  if (deps.store.removeVietnamese && !(await deps.store.removeVietnamese(row.id))) {
+    return fail(
+      `${row.name} was deleted, but its stored Vietnamese text could not be removed. It is not shown anywhere.`
+    );
+  }
   return done(`${row.name} deleted.`);
 }
 
@@ -575,7 +592,7 @@ export async function updateDivision(
   if (!name.ok) return fail(name.message);
   const description = checkCategoryDescription(input.description);
   if (!description.ok) return fail(description.message);
-  const vietnamese = checkVietnamese(input);
+  const vietnamese = checkVietnamese(input, { name: name.value, description: description.value });
   if (!vietnamese.ok) return fail(vietnamese.message);
   const { row } = loaded;
 
@@ -595,7 +612,8 @@ export async function updateDivision(
         ? `Saved division "${name.value}"${row.active === input.active ? "" : input.active ? ", now shown" : ", now hidden"}.`
         : `Renamed division "${row.name}" to "${name.value}".`,
   });
-  if (!(await storeVietnamese(deps, row.id, vietnamese.value))) return vietnameseNotSaved(name.value);
+  const notStored = await storeVietnamese(deps, row.id, vietnamese.change);
+  if (notStored) return vietnameseNotSaved(name.value, notStored);
   return done(
     row.active && !input.active
       ? `${name.value} is now hidden: its menu item, its pages and its designs in the listings are off. Its designs keep their own pages and can still be bought from them.`

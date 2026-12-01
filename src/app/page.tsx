@@ -7,6 +7,7 @@ import { ConceptRenderBadge } from "@/components/catalog/ConceptRenderBadge";
 import { DesignCard } from "@/components/catalog/DesignCard";
 import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { listFeaturedDesigns } from "@/lib/catalog/keepsakeCatalog";
+import { sectionLocale } from "@/i18n/release";
 import { getLocaleDictionary } from "@/i18n/server";
 
 /** Title and description in the page's language; each language names the other as its twin. */
@@ -37,10 +38,11 @@ const STEP_ICONS = [ImageUp, PenTool, ScanEye] as const;
 export default async function Home() {
   const { locale, t } = await getLocaleDictionary();
   const [featured, englishTree] = await Promise.all([
-    listFeaturedDesigns(6, locale),
+    listFeaturedDesigns(6, sectionLocale("shopping", locale)),
     loadCategoryTree(),
   ]);
-  const tree = await inLocale(englishTree, locale);
+  // Names of collections belong to the shopping section (src/i18n/release.ts).
+  const tree = await inLocale(englishTree, sectionLocale("shopping", locale));
   const h = t.home;
   const steps = [
     { icon: STEP_ICONS[0], title: h.step1Title, body: h.step1Body },

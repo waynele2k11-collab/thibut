@@ -7,7 +7,7 @@ import { ArrowRight, Loader2 } from "lucide-react";
 import { addCatalogItemToCartAction } from "@/app/actions/cart";
 import type { CatalogProductOption } from "@/lib/catalog/keepsakeCatalog";
 import { fill } from "@/i18n/dictionaries";
-import { useDictionary, useLocalePath } from "@/i18n/LocaleProvider";
+import { useLocalePath, useSectionDictionary } from "@/i18n/LocaleProvider";
 
 const OPTION_BASE =
   "min-h-11 px-3 py-2 rounded border font-label-caps text-label-caps uppercase leading-normal transition-colors motion-reduce:transition-none cursor-pointer flex flex-col items-center justify-center text-center gap-1 peer-focus-visible:ring-2 peer-focus-visible:ring-secondary";
@@ -30,7 +30,7 @@ export function DesignPurchasePanel({
 }) {
   const groupId = useId();
   const router = useRouter();
-  const t = useDictionary();
+  const t = useSectionDictionary("shopping");
   const p = t.purchase;
   const toLocalePath = useLocalePath();
   const [variantId, setVariantId] = useState(

@@ -35,13 +35,13 @@ import { sizeLabel } from "@/lib/catalog/sizeLabel";
 import { localizedSizeName, sidesLabel } from "@/lib/catalog/sizeNames";
 import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
 import { DESIGN_REFERENCE, PRODUCT_REFERENCE } from "@/lib/catalog/vietnameseReference";
-import { localizedName, type VietnameseText } from "@/lib/catalog/vietnameseText";
+import { localizedName, type StoredVietnamese } from "@/lib/catalog/vietnameseText";
 import { loadVietnameseText } from "@/lib/catalog/vietnameseTextStore";
 import { fill } from "@/i18n/dictionaries";
-import { getLocaleDictionary } from "@/i18n/server";
+import { getSectionDictionary } from "@/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { t } = await getLocaleDictionary();
+  const { t } = await getSectionDictionary("shopping");
   return {
     title: t.pageMeta.cartTitle,
     description: t.pageMeta.cartDescription,
@@ -136,7 +136,7 @@ type ActiveCartWithItems = Prisma.CartGetPayload<{
 
 export default async function CartPage() {
   const { userId, anonId, cookieCartId } = await resolveCallerIds();
-  const { locale, t } = await getLocaleDictionary();
+  const { locale, t } = await getSectionDictionary("shopping");
   const c = t.cart;
 
   let activeCart: ActiveCartWithItems | null = null;
@@ -263,7 +263,7 @@ export default async function CartPage() {
   );
   // Vietnamese wording for the rows, also read on its own and only on a Vietnamese page.
   // What is stored in the cart and on the order stays as it is.
-  const noText: ReadonlyMap<string, VietnameseText> = new Map();
+  const noText: ReadonlyMap<string, StoredVietnamese> = new Map();
   const [designText, productText] =
     locale === "vi"
       ? await Promise.all([

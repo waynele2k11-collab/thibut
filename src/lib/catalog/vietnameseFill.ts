@@ -6,6 +6,8 @@
  *
  * It only ever fills an empty field. A Vietnamese text somebody has stored is never replaced,
  * and a row whose English was changed is left alone (its Vietnamese is for a person to write).
+ * Each text is stored with the English it was written for, so a later English change stops
+ * it being shown (vietnameseText.ts).
  */
 import { DIVISIONS } from "./divisions";
 import { CATEGORY_REFERENCE, DESIGN_REFERENCE, PRODUCT_REFERENCE } from "./vietnameseReference";
@@ -13,7 +15,9 @@ import {
   planVietnameseFill,
   type FillCandidate,
   type FillWrite,
-  type VietnameseText,
+  type StoredVietnamese,
+  type StoredVietnameseRow,
+  type VietnameseChange,
   type VietnameseTextKind,
 } from "./vietnameseText";
 
@@ -23,8 +27,9 @@ export interface VietnameseFillDb {
   designs(slugs: readonly string[]): Promise<{ id: string; slug: string; title: string; description: string | null }[]>;
   products(slugs: readonly string[]): Promise<{ id: string; slug: string; name: string; description: string | null }[]>;
   /** Stored Vietnamese text of one kind, for these rows. */
-  stored(kind: VietnameseTextKind, ids: readonly string[]): Promise<{ rowId: string; name: string | null; description: string | null }[]>;
-  save(kind: VietnameseTextKind, rowId: string, text: VietnameseText): Promise<void>;
+  stored(kind: VietnameseTextKind, ids: readonly string[]): Promise<StoredVietnameseRow[]>;
+  /** Writes only the fields named in the change, each with the English it was written for. */
+  save(kind: VietnameseTextKind, rowId: string, change: VietnameseChange): Promise<void>;
 }
 
 /** The English description the shop shows for a category that never had one set. */
@@ -50,8 +55,13 @@ export async function planCatalogVietnameseFill(db: VietnameseFillDb): Promise<F
     db.stored("DESIGN", designs.map((row) => row.id)),
     db.stored("PRODUCT", products.map((row) => row.id)),
   ]);
-  const byRow = (rows: { rowId: string; name: string | null; description: string | null }[]) =>
-    new Map(rows.map((row) => [row.rowId, { name: row.name, description: row.description }]));
+  const byRow = (rows: StoredVietnameseRow[]) =>
+    new Map<string, StoredVietnamese>(
+      rows.map((row) => [
+        row.rowId,
+        { name: row.name, nameFor: row.nameFor, description: row.description, descriptionFor: row.descriptionFor },
+      ])
+    );
   const storedCategories = byRow(categoryText);
   const storedDesigns = byRow(designText);
   const storedProducts = byRow(productText);
@@ -92,7 +102,7 @@ export async function fillCatalogVietnamese(
 ): Promise<FillWrite[]> {
   const writes = await planCatalogVietnameseFill(db);
   if (options.apply) {
-    for (const write of writes) await db.save(write.kind, write.rowId, write.text);
+    for (const write of writes) await db.save(write.kind, write.rowId, write.change);
   }
   return writes;
 }

@@ -18,15 +18,15 @@ import {
   getKeepsakePriceTable,
 } from "@/lib/catalog/keepsakeCatalog";
 import { fill } from "@/i18n/dictionaries";
-import { pageAlternates } from "@/i18n/locale";
-import { getLocaleDictionary } from "@/i18n/server";
+import { sectionAlternates } from "@/i18n/release";
+import { getSectionDictionary } from "@/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { locale, t } = await getLocaleDictionary();
+  const { requestLocale, t } = await getSectionDictionary("shopping");
   return {
     title: t.pageMeta.customTitle,
     description: t.pageMeta.customDescription,
-    alternates: pageAlternates(locale, "/custom"),
+    alternates: sectionAlternates("shopping", requestLocale, "/custom"),
   };
 }
 
@@ -41,7 +41,7 @@ export default async function CustomKeepsakePage({
   searchParams: Promise<{ design?: string }>;
 }) {
   const { design: designSlug } = await searchParams;
-  const { locale, t } = await getLocaleDictionary();
+  const { locale, t } = await getSectionDictionary("shopping");
   const c = t.custom;
   const [priceTable, inspiration] = await Promise.all([
     getKeepsakePriceTable(RESIN_KEEPSAKE_PRODUCT_SLUG, locale),

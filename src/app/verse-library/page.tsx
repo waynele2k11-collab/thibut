@@ -4,15 +4,15 @@ import { ArrowRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { LIBRARY_VERSES } from "@/lib/custom-orders/verses";
-import { pageAlternates } from "@/i18n/locale";
-import { getLocaleDictionary } from "@/i18n/server";
+import { sectionAlternates } from "@/i18n/release";
+import { getSectionDictionary } from "@/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { locale, t } = await getLocaleDictionary();
+  const { requestLocale, t } = await getSectionDictionary("shopping");
   return {
     title: t.pageMeta.verseTitle,
     description: t.pageMeta.verseDescription,
-    alternates: pageAlternates(locale, "/verse-library"),
+    alternates: sectionAlternates("shopping", requestLocale, "/verse-library"),
   };
 }
 
@@ -20,7 +20,7 @@ export async function generateMetadata(): Promise<Metadata> {
 const VERSES = LIBRARY_VERSES;
 
 export default async function VerseLibraryPage() {
-  const { t } = await getLocaleDictionary();
+  const { t } = await getSectionDictionary("shopping");
   const v = t.verse;
   const occasions: Readonly<Record<string, string>> = v.occasions;
   return (

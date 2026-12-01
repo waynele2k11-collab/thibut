@@ -10,8 +10,9 @@ import {
   loadCategoryTree,
 } from "@/lib/catalog/categoryTreeLoader";
 import { fill } from "@/i18n/dictionaries";
-import { localePath, pageAlternates } from "@/i18n/locale";
-import { getLocaleDictionary } from "@/i18n/server";
+import { localePath } from "@/i18n/locale";
+import { sectionAlternates } from "@/i18n/release";
+import { getSectionDictionary } from "@/i18n/server";
 import { isDivisionSlug } from "@/lib/catalog/divisions";
 import {
   getCatalogDivision,
@@ -24,7 +25,7 @@ interface Props {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { division, category } = await params;
-  const { locale, t } = await getLocaleDictionary();
+  const { requestLocale, locale, t } = await getSectionDictionary("shopping");
   if (!isDivisionSlug(division)) {
     return { title: t.pageMeta.notFound, robots: { index: false } };
   }
@@ -34,7 +35,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!found) return { title: t.pageMeta.notFound, robots: { index: false } };
   return {
     title: `${found.name} — ThiBút`,
-    alternates: pageAlternates(locale, `/${division}/${category}`),
+    alternates: sectionAlternates("shopping", requestLocale, `/${division}/${category}`),
   };
 }
 
@@ -42,7 +43,7 @@ export default async function CategoryPage({ params }: Props) {
   const { division: divisionSlug, category: categorySlug } = await params;
   if (!isDivisionSlug(divisionSlug)) notFound();
 
-  const { locale, t } = await getLocaleDictionary();
+  const { requestLocale, locale, t } = await getSectionDictionary("shopping");
   const c = t.collection;
   const division = await getCatalogDivision(divisionSlug, locale);
   const category = division?.categories.find((c) => c.slug === categorySlug);
@@ -51,7 +52,7 @@ export default async function CategoryPage({ params }: Props) {
     const movedTo = await findCategoryRedirectPath(divisionSlug, categorySlug);
     // The visitor stays in their language: a Vietnamese address moves to a Vietnamese address.
     if (movedTo && movedTo !== `/${divisionSlug}/${categorySlug}`) {
-      permanentRedirect(localePath(locale, movedTo));
+      permanentRedirect(localePath(requestLocale, movedTo));
     }
     // Hidden, deleted or never existed.
     notFound();

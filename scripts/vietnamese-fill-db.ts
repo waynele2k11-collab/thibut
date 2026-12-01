@@ -5,7 +5,14 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import type { VietnameseFillDb } from "../src/lib/catalog/vietnameseFill";
-import type { VietnameseText, VietnameseTextKind } from "../src/lib/catalog/vietnameseText";
+import {
+  changeColumns,
+  type StoredVietnameseRow,
+  type VietnameseChange,
+  type VietnameseTextKind,
+} from "../src/lib/catalog/vietnameseText";
+
+type Columns = ReturnType<typeof changeColumns>;
 
 interface TextDb {
   category: {
@@ -16,12 +23,12 @@ interface TextDb {
   catalogTextVi: {
     findMany(args: {
       where: { kind: VietnameseTextKind; rowId: { in: string[] } };
-      select: { rowId: true; name: true; description: true };
-    }): Promise<{ rowId: string; name: string | null; description: string | null }[]>;
+      select: { rowId: true; name: true; nameFor: true; description: true; descriptionFor: true };
+    }): Promise<StoredVietnameseRow[]>;
     upsert(args: {
       where: { kind_rowId: { kind: VietnameseTextKind; rowId: string } };
-      create: { kind: VietnameseTextKind; rowId: string; name: string | null; description: string | null };
-      update: { name: string | null; description: string | null };
+      create: { kind: VietnameseTextKind; rowId: string } & Columns;
+      update: Columns;
     }): Promise<unknown>;
   };
 }
@@ -46,13 +53,15 @@ export function vietnameseFillDb(prisma: PrismaClient): VietnameseFillDb {
         ? Promise.resolve([])
         : db.catalogTextVi.findMany({
             where: { kind, rowId: { in: [...ids] } },
-            select: { rowId: true, name: true, description: true },
+            select: { rowId: true, name: true, nameFor: true, description: true, descriptionFor: true },
           }),
-    save: async (kind: VietnameseTextKind, rowId: string, text: VietnameseText) => {
+    // The fill only ever adds text, so an upsert of the named columns is all it needs.
+    save: async (kind: VietnameseTextKind, rowId: string, change: VietnameseChange) => {
+      const columns = changeColumns(change);
       await db.catalogTextVi.upsert({
         where: { kind_rowId: { kind, rowId } },
-        create: { kind, rowId, name: text.name, description: text.description },
-        update: { name: text.name, description: text.description },
+        create: { kind, rowId, ...columns },
+        update: columns,
       });
     },
   };

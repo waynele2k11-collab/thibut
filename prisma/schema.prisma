@@ -476,18 +476,23 @@ model CategoryChange {
 /// a design's title and description, a product's name and description. A table of its own,
 /// so no existing query reads a new column and the shop works before migration 0011 is
 /// applied. An absent row or an empty field means "show the English text".
+/// The database also holds CHECK ("kind" IN ('CATEGORY', 'DESIGN', 'PRODUCT')), written in
+/// the migration (Prisma has no syntax for it).
 model CatalogTextVi {
-  id          String   @id @default(uuid())
+  id             String   @id @default(uuid())
   /// "CATEGORY" | "DESIGN" | "PRODUCT"
-  kind        String
+  kind           String
   /// The id of the Category, Design or CatalogProduct row. Not a foreign key (three tables).
-  rowId       String
+  rowId          String
   /// A category's or product's name, or a design's title.
-  name        String?
-  /// Kept for a second line (a design's subtitle); not used by any screen yet.
-  subtitle    String?
-  description String?
-  updatedAt   DateTime @default(now()) @updatedAt
+  name           String?
+  /// The English name this Vietnamese name was written for. The Vietnamese is shown only
+  /// while the row's English name still reads like this.
+  nameFor        String?
+  description    String?
+  /// The English description the Vietnamese description was written for ("" for none).
+  descriptionFor String?
+  updatedAt      DateTime @default(now()) @updatedAt
 
   @@unique([kind, rowId])
 }

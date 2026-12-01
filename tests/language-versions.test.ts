@@ -452,8 +452,8 @@ test("search engines: the home page names its twin; the sitemap lists a /vi twin
   // L1 listed the home pair only. Since L2 every fully translated page is listed at both
   // addresses through one helper, and a page that is still English is listed once
   // (tests/language-versions-l2.test.ts checks the list itself).
-  assert.match(sitemap, /\.\.\.inBothLanguages\('\/', 'weekly', 1\.0\),/);
-  assert.match(sitemap, /const languages = \{ en: at\(path\), vi: at\(localePath\('vi', path\)\) \};/);
+  assert.match(sitemap, /\.\.\.inBothLanguages\('foundation', '\/', 'weekly', 1\.0\),/);
+  assert.match(sitemap, /const languages = \{ en: at\(path\), vi: at\(localePath\('vi', path\)\), 'x-default': at\(path\) \};/);
   assert.match(sitemap, /englishOnly\('\/business-partners'/);
 });
 

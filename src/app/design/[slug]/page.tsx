@@ -10,8 +10,8 @@ import { orderMailto } from "@/lib/catalog/contact";
 import { getCatalogDesign } from "@/lib/catalog/keepsakeCatalog";
 import { localizedSizeName } from "@/lib/catalog/sizeNames";
 import { fill } from "@/i18n/dictionaries";
-import { pageAlternates } from "@/i18n/locale";
-import { getLocaleDictionary } from "@/i18n/server";
+import { sectionAlternates } from "@/i18n/release";
+import { getSectionDictionary } from "@/i18n/server";
 import { storefrontTemplateStanding } from "@/lib/custom-orders/template-offer";
 import { designButtons, personalizePath } from "@/lib/custom-orders/template-rules";
 import { formatMinor } from "@/lib/money";
@@ -22,19 +22,19 @@ interface Props {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const { locale, t } = await getLocaleDictionary();
+  const { requestLocale, locale, t } = await getSectionDictionary("shopping");
   const design = await getCatalogDesign(slug, locale);
   if (!design) return { title: t.pageMeta.notFound, robots: { index: false } };
   return {
     title: design.title,
     description: design.description ?? undefined,
-    alternates: pageAlternates(locale, `/design/${design.slug}`),
+    alternates: sectionAlternates("shopping", requestLocale, `/design/${design.slug}`),
   };
 }
 
 export default async function DesignPage({ params }: Props) {
   const { slug } = await params;
-  const { locale, t } = await getLocaleDictionary();
+  const { locale, t } = await getSectionDictionary("shopping");
   const d = t.design;
   const design = await getCatalogDesign(slug, locale);
   if (!design) notFound();
@@ -190,7 +190,9 @@ export default async function DesignPage({ params }: Props) {
                   {quoteOnly ? d.quoteOnly : d.notOnline}
                 </p>
                 <a
-                  href={orderMailto(fill(d.quoteSubject, { title: design.title }))}
+                  // The subject is for the studio: always English, with the stored title and the
+                  // design's address, so the design can be found whatever language the page was in.
+                  href={orderMailto(`Quote request — ${design.englishTitle} (${design.slug})`)}
                   className="inline-flex w-full items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
                 >
                   {d.requestQuote}

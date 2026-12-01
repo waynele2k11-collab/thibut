@@ -191,24 +191,66 @@ pricing, payments, the ledger, the custom request form or the private order link
 The founder had looked at the preview and said "Vietnamese version is not fully translated";
 after this phase the whole path from the home page to the cart reads in Vietnamese under `/vi`.
 
+This section describes the code after the review fixes (`docs/LANGUAGE_VERSIONS_L2_REVIEW.md`);
+the table "Fixes after review" below says what changed.
+
+### What the founder does, in order
+
+1. `npx prisma migrate deploy` (applies migration 0011: one new table).
+2. `npx prisma generate`
+3. `node --env-file=.env.local --import ./scripts/test-loader.mjs scripts/fill-vietnamese-text.ts`
+   This is a dry run: it prints the database host and name, lists what it would store, and
+   writes nothing. Read the list.
+4. The same line with ` --apply` at the end. It stores exactly that list.
+5. Restart `npm run dev` (or push; Vercel builds the preview).
+
+Steps 3 and 4 are optional: the shop already shows the same wording built in. Storing it
+makes it appear in the admin fields, where it can be corrected.
+
+Migration 0011 was changed once after it was first written (columns added, one removed, see
+"Fixes after review"). That is safe only because **it has not been applied to any database**:
+it was written and changed inside one piece of work, before the founder ran step 1. If it was
+applied somewhere after all, `migrate deploy` will say the migration was modified; tell
+Claude, and do not use `migrate reset` on a database that holds real orders.
+
 ### Migration order: 0011 first
 
-**Apply migration 0011 before this code runs** (`npx prisma migrate deploy`, as for every
-migration). It adds one table, `CatalogTextVi`, and changes nothing else.
+**Apply migration 0011 before this code runs.** It adds one table, `CatalogTextVi`, and
+changes nothing else.
 
 If the code does go live first, the shop still works, in both languages:
 
 - No existing query was changed to read anything new. The Vietnamese text is in a table of
-  its own, read apart from each page's own query, only on Vietnamese pages, and a failed read
-  gives "no stored text" (one log line, then quiet for a minute).
+  its own, read apart from each page's own query, only on Vietnamese pages. A missing table
+  gives "no stored text", one log line, and no further tries for a minute.
 - Without the table, Vietnamese pages show the built-in reviewed wording for the categories,
   products and designs the shop started with, and English for anything else.
-- In admin, saving still saves the English text. If Vietnamese text was typed, the message
-  says it could not be stored and to apply the database update.
+- In admin, the Vietnamese fields are not shown; one sentence says they appear after the
+  database update. Saving saves the English text as always, with no error.
 
 This is why the plan's "optional Vietnamese field on each row" became a separate table. The
 cart, the checkout and the design page read Design and CatalogProduct rows whole, so a new
 column on those tables would have broken them on a database without the migration.
+
+### Holding the Vietnamese back (one line)
+
+`src/i18n/release.ts` holds the list of sections that are shown in Vietnamese:
+
+```
+export const RELEASED_VI_SECTIONS: readonly ViSection[] = ["foundation", "shopping"];
+```
+
+"foundation" is phase L1 (header, footer, home page, error pages). "shopping" is phase L2.
+**To hold the shopping pages back until the text has been read, remove `"shopping"` from that
+line.** Their `/vi` pages then behave exactly as untranslated pages did after L1: English
+text, links that stay in `/vi`, the English address as canonical, no `/vi` entry in the
+sitemap, cart answers in English, and collection names in English in the header. Nothing is
+deleted; putting the word back releases them.
+
+It ships released, because the founder asked for the Vietnamese to be complete and reads it
+on the preview. Decision D3 ("no Vietnamese goes live unread") still applies to the public
+site: read `docs/LANGUAGE_VERSIONS_L2_TEXT.md` before this is merged to `main`, or hold the
+section back with the line above.
 
 ### What was built
 
@@ -216,7 +258,7 @@ column on those tables would have broken them on a database without the migratio
 |---|---|---|
 | Collection pages | Title, tagline, category chips, headings, empty state, cards | `src/app/[division]/page.tsx` |
 | Category pages | Name, "we work from" line, empty state, cards. A category whose address was changed redirects to the new address in the visitor's language | `src/app/[division]/[category]/page.tsx` |
-| Design page | Back link, picture names, the concept-render note, product line, sizes, Personalize and Custom Design buttons with their notes, "being updated", quotation text and the email subject | `src/app/design/[slug]/page.tsx` |
+| Design page | Back link, picture names, the concept-render note, product line, sizes, Personalize and Custom Design buttons with their notes, "being updated", quotation text | `src/app/design/[slug]/page.tsx` |
 | Buy Now panel | Size tiles, sides, summary line, shipping note, Buy Now (also the bar at the bottom of a phone), the Custom Design button, the note under them | `src/components/catalog/DesignPurchasePanel.tsx` |
 | Verse Library | Heading, lead, the occasion over each verse, the closing section. The Vietnamese line leads in both languages; the English wording follows and is marked as English | `src/app/verse-library/page.tsx` |
 | How It Works | Both ways to order with their steps, the eight stages | `src/app/how-it-works/page.tsx` |
@@ -224,16 +266,20 @@ column on those tables would have broken them on a database without the migratio
 | Cart | Empty cart, rows (design title, product name, size, sides, unit price), quantity and remove buttons, totals, checkout button | `src/app/cart/page.tsx` |
 | Cart answers | When Buy Now is refused, the reason comes back in the language of the page the customer is on | `src/app/actions/cart.ts`, `src/i18n/cartErrors.ts`, `src/i18n/actionLocale.ts` |
 | Titles and descriptions | Each of these pages sets its browser title and description in its own language | `generateMetadata` in each page |
-| Search engines | Each translated page names its own address as canonical and both languages as alternates. The sitemap lists both addresses of every translated page, and English-only pages once | `pageAlternates` in `src/i18n/locale.ts`, `src/app/sitemap.ts` |
+| Search engines | Each translated page names its own address as canonical and both languages as alternates (with the English one as the default). The sitemap lists both addresses of every translated page; English-only pages, and a collection or category with no Vietnamese name, are listed once | `sectionAlternates` in `src/i18n/release.ts`, `src/app/sitemap.ts` |
 | Size and side words | Small, Medium, Large, Extra Large, One size, Single-sided, Double-sided are translated where a customer reads them. A size is still stored by its English name; a size with any other name is shown as typed | `src/lib/catalog/sizeNames.ts` |
-| Vietnamese text for rows | A category's name and description, a design's title and description, a product's name and description. Table `CatalogTextVi` (kind, row id, name, description; a `subtitle` column is there for later and unused) | migration `0011_vietnamese_text`, `src/lib/catalog/vietnameseText.ts`, `vietnameseTextStore.ts` |
-| Order of preference | On a Vietnamese page: the stored Vietnamese text; else the reviewed wording, while the row's English still reads exactly as that list has it; else English. On an English page: English | `localizedText` in `vietnameseText.ts` |
+| Vietnamese text for rows | A category's name and description, a design's title and description, a product's name and description. Table `CatalogTextVi`: `kind` (CATEGORY, DESIGN or PRODUCT; the database refuses anything else), `rowId`, `name`, `nameFor`, `description`, `descriptionFor`, `updatedAt` | migration `0011_vietnamese_text`, `src/lib/catalog/vietnameseText.ts`, `vietnameseTextStore.ts` |
+| Tied to its English | Each stored Vietnamese text is kept with the English it was written for (`nameFor`, `descriptionFor`) and is shown only while the row's English still reads like that. Rename a category in English and its old Vietnamese name stops showing until someone checks it | `currentStored` in `vietnameseText.ts` |
+| Order of preference | On a Vietnamese page: the stored Vietnamese text, while still current; else the reviewed wording, while the row's English still reads exactly as that list has it; else English. On an English page: English | `localizedText` in `vietnameseText.ts` |
 | Reviewed wording | Vietnamese for the 3 collections, their 27 reference categories, the 3 seeded products and the 2 seeded designs | `src/lib/catalog/vietnameseReference.ts`, listed in `docs/LANGUAGE_VERSIONS_L2_TEXT.md` |
 | Where it shows | Header, footer, home page, collection, category and design pages, the Custom Design page and the cart all read names through the same rule | `inLocale` in `categoryTreeLoader.ts`, the `locale` argument of every reader in `keepsakeCatalog.ts` |
-| Admin | "Vietnamese name (optional)" and "Vietnamese description (optional)" beside the English fields: Catalog, Categories (add form, each collection, each category); Catalog, Designs (each design); Catalog (each product). A field starts with the stored text, or the reviewed wording while the English still matches it. Empty shows English. Admin itself stays English | the three admin pages, `category-admin.ts`, `keepsake-admin.ts`, `categoryAdmin.ts` |
-| Admin rules | The Vietnamese fields are checked before anything is written (lengths as for the English fields). For a category they are stored only after the version-checked save succeeded, so a stale tab never writes them | `categoryAdmin.ts`, `checkVietnameseInput` |
-| Fill script | Stores the reviewed wording for rows that have none, so it shows in the admin fields. Dry run unless `--apply`; fills empty fields only; never replaces a stored text; leaves a row alone when its English was changed | `scripts/fill-vietnamese-text.ts`, `src/lib/catalog/vietnameseFill.ts` |
+| Admin fields | "Vietnamese name (optional)" and "Vietnamese description (optional)" beside the English fields: Catalog, Categories (add form, each collection, each category); Catalog, Designs (each design); Catalog (each product). A field holds only what is stored. The built-in wording is named beside an empty field ("The Vietnamese pages show the built-in wording: …") and is never the field's value. Admin itself stays English | `src/components/admin/VietnameseFields.tsx`, the three admin pages |
+| Admin saves | Checked before anything is written. A field is stored only when it was changed. An emptied field is cleared. A form that could not show the fields changes nothing. For a category the text is stored only after the version-checked save succeeded | `planVietnameseChange` in `vietnameseText.ts`, `categoryAdmin.ts`, `keepsake-admin.ts` |
+| "The English changed" | When a row's English was changed after its Vietnamese was written, the admin field shows the old Vietnamese with the note "The English changed; check the Vietnamese" and a box "Keep this Vietnamese for the new English". Until it is edited or kept, the shop does not show it | `VietnameseFields.tsx`, `vietnameseFieldState` |
+| Deleting | Deleting a category in admin removes its Vietnamese text. (Designs and products cannot be deleted in admin today.) | `categoryAdmin.ts`, `removeVietnameseText` |
+| Fill script | Stores the reviewed wording for rows that have none, each with the English it was written for. Dry run unless `--apply`; fills empty fields only; never replaces a stored text; leaves a row alone when its English was changed | `scripts/fill-vietnamese-text.ts`, `src/lib/catalog/vietnameseFill.ts` |
 | Seed | The keepsake seed fills the same way after it creates rows, and carries on with one line when the table is not there yet | `scripts/seed-keepsakes.ts` |
+| Release switch | One list decides which sections are Vietnamese (see "Holding the Vietnamese back") | `src/i18n/release.ts` |
 
 ### How a server action knows the language
 
@@ -242,25 +288,33 @@ any other and writes the language mark on it (and replaces any copy a browser se
 action reads the same mark a page reads. The cart never takes the language from what the
 browser puts in the request. Outside a request (a script, a test) the answer is English.
 
-### Running the fill script (optional)
+### Fixes after review (`docs/LANGUAGE_VERSIONS_L2_REVIEW.md`)
 
-The shop shows the reviewed wording without it. Run it to see that wording in the admin
-fields, where it can be corrected. After migration 0011:
-
-```
-node --env-file=.env.local --import ./scripts/test-loader.mjs scripts/fill-vietnamese-text.ts
-node --env-file=.env.local --import ./scripts/test-loader.mjs scripts/fill-vietnamese-text.ts --apply
-```
-
-The first line lists what would be stored and writes nothing. The second stores that list.
-It prints the database host and name so you can see which database it looks at.
+| Finding | What changed |
+|---|---|
+| L2-M1 | Admin never turns a failed read into a delete. Admin pages read the Vietnamese text with a strict read that reports failure and is never skipped. When it fails, the fields are not drawn: one sentence says why, and the form carries no Vietnamese fields. A save then leaves the stored text exactly as it is. In every save an absent field means "leave as is"; a field that still holds what it was drawn with is not written; only an emptied field, in a form that showed the stored text, clears it. Saving never deletes a row. The one-minute hold now applies only when the table is missing (Prisma codes P2021, P2022, or a database client generated before the table existed); any other failure affects that one read only. |
+| L2-M2 | Stored Vietnamese text no longer outlives a change of meaning. Migration 0011 gained `nameFor` and `descriptionFor`: the English each text was written for. The shop shows a stored text only while the row's English still matches; otherwise it falls back (the reviewed wording if the English equals that list's English, else English). Admin shows "The English changed; check the Vietnamese" with the old text in the field and a box to keep it. The built-in wording is a hint beside the field, never its value, so an unrelated save cannot store it. |
+| L2-L1 | The hints under the fields now say what happens: empty shows the built-in wording when there is one (it is quoted), otherwise English. |
+| L2-L2 | Before migration 0011, saving in admin shows no error: the Vietnamese fields are not there, so nothing Vietnamese is written. |
+| L2-L3 | Failures are logged and reported with the database's error code (never its message or address). Only a missing table is called a missing migration. Nothing is swallowed on a save; removing the text of a deleted category reports when it failed. |
+| L2-L4 | The design read and the collection read are shared by the page and its title within one request (React `cache`). The category tree's Vietnamese text already was. |
+| L2-L5 | The database accepts only the three kinds (CHECK on `kind`). The unused `subtitle` column is gone (designs have no subtitle). Stored text is normalised (NFC), so a letter typed as base plus marks equals the precomposed one. Deleting a category removes its Vietnamese text. |
+| L2-L6 | Left as it is, mostly covered: products and designs have no version check, but a save now writes a Vietnamese field only when that field was changed in the form, so an old tab saving something else no longer wipes it. Two tabs editing the same Vietnamese field are still last-write-wins. |
+| L2-L7 | The quote e-mail's subject is English in both languages and names the design by its stored English title and its address: "Quote request — Title (slug)". |
+| L2-L8 | Each sitemap pair also names the English address as the default (`x-default`). A collection or category with no Vietnamese name (none stored that is current, none built in) is listed in English only. |
+| Q1 | A release switch: one list of released sections (see "Holding the Vietnamese back"). Released by default. |
+| Q2 | "Base price" is now "Giá khởi điểm" ("Giá gốc" reads as a price before a discount). Founder to confirm; listed in the text doc. |
+| Q3, Q6 | Unchanged; kept under "Founder to decide" in the text doc. |
+| Q4, Q5 | Unchanged; listed under "Founder to confirm" in the text doc. |
+| Q7 | Unchanged on purpose. The two English sentences that disagree (pay first, or quote first) are at the top of the text doc, waiting for the founder's answer. |
 
 ### What is still English on these pages, and why
 
 - A category, design or product the founder created or renamed, until its Vietnamese text is
-  typed in admin. (The reviewed wording only applies while the English is unchanged.)
+  typed (or kept) in admin.
 - The English wording of each verse, on purpose: each verse has both.
 - Measurements ("4 × 6 in (10 × 15 cm)") and prices.
+- The subject of the quote e-mail, on purpose (it is for the studio).
 - In the cart, for a piece made in the old Studio only: the placement word ("front") and a
   colour name. Nothing in the keepsake shop creates such a row today.
 - A refusal that comes from a pricing check, not from the cart's own list, is replaced on a
@@ -279,25 +333,28 @@ It prints the database host and name so you can see which database it looks at.
 | same file, "every new customer sentence lives in customer-text.ts" | The design page imports four constants | The design page reads the same four through the dictionaries, each held equal to its constant, each with a Vietnamese wording |
 | `tests/custom-orders-workflow-schema.test.ts`, CO-M6 | The Custom Design page imports `customer-text.ts` | The page reads its steps from the dictionaries; the English Quote and Review steps must equal the constants |
 | `tests/in-house-only-sales.test.ts` | Buy Now answers `error: ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE` | The same constant, given through `say(…)` in Buy Now and as it is in the Studio action |
-| `tests/language-versions.test.ts`, sitemap | Exactly one `/vi` entry | The home pair is listed through the helper that lists every translated pair |
+| `tests/language-versions.test.ts`, sitemap | Exactly one `/vi` entry | The home pair is listed through the helper that lists every released, translated pair |
 
-New: `tests/language-versions-l2.test.ts` (20 tests).
+New: `tests/language-versions-l2.test.ts` (25 tests), including: a failed read then a save
+keeps the stored text; an absent field keeps it; an English rename stops the stored
+Vietnamese being shown; both settings of the release switch; the clean-up on delete.
 
 ### Checked, and not checked
 
 Checked: type check; lint as CI runs it (`eslint --max-warnings=0 src tests e2e`); the full
 test suite (the only failures are the nine that need Linux builds of sharp, resvg and the
 database client, as before); the cart action still loads and answers under the stubs the
-checkout tests use.
+checkout tests use; the shop's read fails soft with a database client that has no such table.
 
 **Nothing was seen in a browser.** The founder's dev server was not running, so no page of
 this phase has been looked at in either language. Not checked either: a production build;
-migration 0011 against a real database; the fill script against a real database; the admin
-fields; how the longer Vietnamese words fit the size tiles and buttons on a phone.
+migration 0011 against a real database (including its CHECK); the fill script against a real
+database; the admin fields and the "English changed" note on a real page; how the longer
+Vietnamese words fit the size tiles and buttons on a phone.
 
 ### Hand tests for the founder
 
-1. `npx prisma migrate deploy`, then `npx prisma generate`, then restart `npm run dev`.
+1. Do the five steps under "What the founder does, in order".
 2. Open `/vi`. The three collections in the header read Cá nhân, Doanh nghiệp, Không gian
    sống. Open one: the page, its category chips and its design cards are Vietnamese.
 3. Open a design under `/vi`. Read the page against `docs/LANGUAGE_VERSIONS_L2_TEXT.md`.
@@ -306,8 +363,13 @@ fields; how the longer Vietnamese words fit the size tiles and buttons on a phon
 5. Press "Mua ngay". The cart opens at `/vi/cart` in Vietnamese, with the same price.
 6. Open `/vi/verse-library`, `/vi/how-it-works` and `/vi/custom` and read them.
 7. Press the globe on each of those pages: the same page opens in English, unchanged.
-8. In admin, Catalog, Categories: each row has "Vietnamese name (optional)". Change one,
-   save, and reload the `/vi` page: the new name shows. Empty it and save: English shows.
-9. In admin, Catalog, Designs: give a design a Vietnamese title; check its `/vi` page and
-   its card.
-10. Optional: run the fill script without `--apply` and read the list.
+8. In admin, Catalog, Categories: each row has "Vietnamese name (optional)". Type a name,
+   save, and reload the `/vi` page: the new name shows. Empty it and save: the built-in name
+   (or English) shows again.
+9. Rename that category in English and save without touching the Vietnamese field. The
+   `/vi` page no longer shows the Vietnamese name you typed. Back in admin the field shows it
+   with "The English changed; check the Vietnamese". Tick the box and save: it shows again.
+10. In admin, Catalog, Designs: give a design a Vietnamese title; check its `/vi` page and
+    its card.
+11. Change any other setting of a product (its status) and save: its Vietnamese text is
+    unchanged.

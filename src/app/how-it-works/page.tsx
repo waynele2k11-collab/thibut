@@ -3,20 +3,20 @@ import Link from "@/i18n/Link";
 import { ArrowRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { pageAlternates } from "@/i18n/locale";
-import { getLocaleDictionary } from "@/i18n/server";
+import { sectionAlternates } from "@/i18n/release";
+import { getSectionDictionary } from "@/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { locale, t } = await getLocaleDictionary();
+  const { requestLocale, t } = await getSectionDictionary("shopping");
   return {
     title: t.pageMeta.howTitle,
     description: t.pageMeta.howDescription,
-    alternates: pageAlternates(locale, "/how-it-works"),
+    alternates: sectionAlternates("shopping", requestLocale, "/how-it-works"),
   };
 }
 
 export default async function HowItWorksPage() {
-  const { t } = await getLocaleDictionary();
+  const { t } = await getSectionDictionary("shopping");
   const h = t.how;
   // The two ways to order. The addresses are the same in both languages; the link keeps /vi.
   const MODELS = [

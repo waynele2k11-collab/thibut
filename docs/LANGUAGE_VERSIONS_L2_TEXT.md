@@ -8,8 +8,25 @@ Write the correction in the last column (or tell Claude the key and the new sent
 sentences live in `src/i18n/vi.ts` under the same key; the names in the last two tables live
 in `src/lib/catalog/vietnameseReference.ts` and can also be changed in admin.
 
+The shopping pages are released in Vietnamese now, so that you can read them on the preview.
+To hold them back until you have finished reading, one line does it: see "Holding the
+Vietnamese back" in `docs/LANGUAGE_VERSIONS_PLAN.md`.
+
 Marks such as `{name}` and `{price}` are filled in by the site and must stay as they are.
 Prices are never translated: "$99.00" reads the same in both languages.
+
+## A contradiction that needs the founder's answer first
+
+Two English sentences on the site disagree, and the Vietnamese repeats both faithfully. Both
+were on the site before this work. **Nothing was changed; the wording waits for your answer.**
+
+| Where | English | Vietnamese |
+|---|---|---|
+| How It Works, Custom Design, step 3 (`how.customSteps.2`) | Submit and pay. Design work begins after payment. | Gửi yêu cầu và thanh toán. Việc thiết kế bắt đầu sau khi thanh toán. |
+| Custom Design page, step 3 (`custom.steps.2.1`) | We send a quote. Design starts once you accept it. If a deposit applies, your quote says so before you pay anything. | Chúng tôi gửi báo giá. Việc thiết kế bắt đầu khi bạn chấp nhận báo giá. Nếu cần đặt cọc, báo giá sẽ ghi rõ trước khi bạn trả bất kỳ khoản nào. |
+
+Which is the promise: payment first, or a quote first? When you say, both languages change
+together.
 
 ## Founder to decide
 
@@ -19,11 +36,12 @@ Prices are never translated: "$99.00" reads the same in both languages.
 | 2 | The word for "proof" (the design the customer approves before we make the piece). | "bản thiết kế" (as in "duyệt bản thiết kế") | "bản xem trước" or "bản duyệt" |
 | 3 | Size names. | Nhỏ, Vừa, Lớn, Rất lớn | "Cỡ nhỏ, Cỡ vừa, Cỡ lớn, Cỡ đại", or keep Small / Medium / Large / Extra Large |
 | 4 | How we address the visitor (carried over from phase L1, still open). | "Quý khách" on the design page, the cart and every refusal; "bạn" on the collection pages, the Verse Library, How It Works and the Custom Design page | "Quý khách" everywhere |
-| 5 | "Concept render" on the design page (the same open choice as in phase L1; the two change together). | "Ảnh minh họa, không phải ảnh chụp sản phẩm đã hoàn thiện." | "Ảnh dựng mẫu, không phải ảnh chụp sản phẩm thật." |
+| 5 | "Concept render" on the design page (the same open choice as in phase L1; the two change together). The review asked whether "ảnh minh họa" (illustration) is strong enough. | "Ảnh minh họa, không phải ảnh chụp sản phẩm đã hoàn thiện." | "Ảnh dựng mẫu, không phải ảnh chụp sản phẩm thật." or "Hình dựng ý tưởng, …" |
 | 6 | Category "Real Estate Closing". | "Quà mừng nhận nhà" | "Hoàn tất mua nhà" |
 | 7 | Two categories that are close in meaning: Personal has "Religious & Spiritual", Living has "Faith & Blessings". | "Tôn giáo & Tâm linh" and "Tín ngưỡng & Phước lành" | Any pair you prefer; they should not read as the same thing |
 | 8 | The second half of the two seeded design titles. | "— Lời chúc ngày cưới", "— Tri ân cha mẹ" | Leave the titles as they are in both languages |
 | 9 | "Estimated US Flat Shipping" in the cart. | "Phí vận chuyển ước tính (trong nước Mỹ, đồng giá)" | "Phí vận chuyển ước tính trong nước Mỹ" |
+| 10 | "Base price" on the Custom Design page (`custom.singlePriceNote`). The first draft said "Giá gốc", which in a shop reads as "the price before a discount"; the review asked for a safer word. | "Giá khởi điểm theo kích thước bạn chọn" | "Giá cơ bản theo kích thước bạn chọn" |
 
 ## Founder to confirm
 
@@ -32,12 +50,18 @@ Prices are never translated: "$99.00" reads the same in both languages.
   your approval before production"), `design.personalizeButtonsNote` ("exactly as shown",
   "fixed price", "quoted"), `custom.lead` and `custom.steps.4.1` ("nothing is produced until
   you approve", "told the amount before we redo the design"), `custom.steps.2.1` ("before you
-  pay anything"), `how.customNote`, `how.customSteps.4` ("one revision round is included").
+  pay anything"; see the contradiction above), `how.customNote`, `how.customSteps.4` ("one
+  revision round is included").
   Please read these line by line.
-- **An English sentence that may be out of date.** `how.customSteps.2` says "Submit and pay.
-  Design work begins after payment." The Custom Design page says design starts when the quote
-  is accepted. The Vietnamese follows the English as it is written; if the English changes,
-  both change.
+- **Two sentences the review asked you to look at** (each says the same as the English, in
+  other words): `purchase.note` says "quý khách nhận đúng mẫu như hình" (you receive the
+  design exactly as shown) for "Buy Now ships this artwork exactly as shown"; and the third
+  point under each format on the Custom Design page says "Duyệt bản thiết kế trước khi sản
+  xuất" (you approve the design before production) for "Digital proof before production",
+  without the word "digital".
+- **The quote e-mail.** On a design priced by quotation, the button opens an e-mail to the
+  studio. Its subject is English in both languages, with the design's English title and its
+  address in brackets, so you can find the design.
 - **One English sentence was reworded.** The cart's description for search engines said
   "Review your personalized calligraphy art before checkout." It now says "Review the pieces
   in your cart before checkout." (the cart is not indexed, so no visitor reads it).
@@ -91,7 +115,7 @@ The title and description of each page. `{name}` is the collection's name.
 
 ## Design page
 
-`/vi/design/...`. Transactional register ("quý khách"). The five Personalize sentences say what `customer-text.ts` promises in English.
+`/vi/design/...`. Transactional register ("quý khách"). The five Personalize sentences say what `customer-text.ts` promises in English. The quote e-mail's subject is not here: it is always English, for the studio.
 
 | Key | English | Vietnamese | Correction |
 |---|---|---|---|
@@ -106,7 +130,6 @@ The title and description of each page. `{name}` is the collection's name.
 | `design.quoteOnly` | This piece is made to your dimensions and priced by quotation. | Sản phẩm này được làm theo kích thước của quý khách và tính giá theo báo giá. |  |
 | `design.notOnline` | This design is not available to buy online yet. | Mẫu này chưa thể mua trực tuyến. |  |
 | `design.requestQuote` | Request a Quote | Yêu cầu báo giá |  |
-| `design.quoteSubject` | Quote request — {title} | Yêu cầu báo giá — {title} |  |
 
 ## Design page: size, sides and Buy Now
 
@@ -221,7 +244,7 @@ The verses themselves are not listed here: they already have both languages. The
 | `custom.seeSamples` | See sample designs | Xem các mẫu tham khảo |  |
 | `custom.formatsTitle` | Choose Your Format | Chọn kiểu sản phẩm |  |
 | `custom.singleName` | Single-Sided | Một mặt |  |
-| `custom.singlePriceNote` | Base price for your chosen size | Giá gốc theo kích thước bạn chọn |  |
+| `custom.singlePriceNote` | Base price for your chosen size | Giá khởi điểm theo kích thước bạn chọn |  |
 | `custom.singleSummary` | One custom design on the front. | Một thiết kế riêng ở mặt trước. |  |
 | `custom.singlePoints.0` | One composed artwork | Một bố cục được dựng riêng |  |
 | `custom.singlePoints.1` | Your photo, names, date and wording | Ảnh, tên, ngày tháng và lời chữ của bạn |  |
@@ -291,7 +314,7 @@ The verses themselves are not listed here: they already have both languages. The
 
 ## Names in the database: collections and categories
 
-These are the reviewed names and descriptions for the categories the shop started with. They show on Vietnamese pages now. To change one, type the new wording in admin (Catalog, Categories, the field "Vietnamese name (optional)"), or write it in the last column and tell Claude.
+These are the reviewed names and descriptions for the categories the shop started with. They show on Vietnamese pages now, as built-in wording. To change one, type the new wording in admin (Catalog, Categories, the field "Vietnamese name (optional)"), or write it in the last column and tell Claude.
 
 | Address | English name | Vietnamese name | English description | Vietnamese description | Correction |
 |---|---|---|---|---|---|

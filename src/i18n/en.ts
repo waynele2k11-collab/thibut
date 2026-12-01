@@ -147,7 +147,6 @@ export const en = {
     quoteOnly: "This piece is made to your dimensions and priced by quotation.",
     notOnline: "This design is not available to buy online yet.",
     requestQuote: "Request a Quote",
-    quoteSubject: "Quote request — {title}",
   },
   purchase: {
     size: "Size",

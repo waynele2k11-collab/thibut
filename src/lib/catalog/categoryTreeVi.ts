@@ -5,7 +5,7 @@
 import type { Locale } from "@/i18n/locale";
 import type { CategoryTree } from "./categoryTree";
 import { CATEGORY_REFERENCE } from "./vietnameseReference";
-import { localizedText, type VietnameseText } from "./vietnameseText";
+import { localizedText, type StoredVietnamese } from "./vietnameseText";
 
 /** Every row id in the tree, for one read of the stored Vietnamese text. */
 export function treeCategoryIds(tree: CategoryTree): string[] {
@@ -16,7 +16,7 @@ export function treeCategoryIds(tree: CategoryTree): string[] {
 export function localizeCategoryTree(
   tree: CategoryTree,
   locale: Locale,
-  stored: ReadonlyMap<string, VietnameseText>
+  stored: ReadonlyMap<string, StoredVietnamese>
 ): CategoryTree {
   if (locale !== "vi") return tree;
   return {

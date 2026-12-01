@@ -1,12 +1,14 @@
 import Link from "@/i18n/Link";
 import { fill } from "@/i18n/dictionaries";
+import { sectionLocale } from "@/i18n/release";
 import { getLocaleDictionary } from "@/i18n/server";
 import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 
 export async function Footer() {
   // Division links follow the Category table, like the header.
   const [englishTree, { locale, t }] = await Promise.all([loadCategoryTree(), getLocaleDictionary()]);
-  const tree = await inLocale(englishTree, locale);
+  // Names of collections belong to the shopping section (src/i18n/release.ts).
+  const tree = await inLocale(englishTree, sectionLocale("shopping", locale));
   const links = [
     ...tree.divisions.map((division) => ({ label: division.name, href: `/${division.slug}` })),
     { label: t.footer.customDesign, href: "/custom" },

@@ -25,6 +25,7 @@ import {
 } from "../src/lib/catalog/referenceSeed";
 import { STANDARD_KEEPSAKE_SIZES } from "../src/lib/catalog/sizeLabel";
 import { fillCatalogVietnamese } from "../src/lib/catalog/vietnameseFill";
+import { vietnameseFailure } from "../src/lib/catalog/vietnameseText";
 import { vietnameseFillDb } from "./vietnamese-fill-db";
 
 const prisma = new PrismaClient();
@@ -421,8 +422,13 @@ async function main() {
   try {
     const filled = await fillCatalogVietnamese(vietnameseFillDb(prisma), { apply: true });
     console.log(`Vietnamese catalog text: ${filled.length} rows filled.`);
-  } catch {
-    console.log("Vietnamese catalog text was not stored (is migration 0011 applied?). Run scripts/fill-vietnamese-text.ts later.");
+  } catch (error: unknown) {
+    const failure = vietnameseFailure(error);
+    console.log(
+      failure.missing
+        ? "Vietnamese catalog text was not stored: migration 0011 is not applied. Run scripts/fill-vietnamese-text.ts after it."
+        : `Vietnamese catalog text was not stored (error code ${failure.code}). Run scripts/fill-vietnamese-text.ts later.`
+    );
   }
   console.log(
     `Keepsake catalog seeded: ${DIVISIONS.length} divisions, ${SIZE_VARIANTS.length} size variants, ${DESIGNS.length} designs (product status on first create: ${INITIAL_PRODUCT_STATUS}).`

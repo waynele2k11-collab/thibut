@@ -149,7 +149,6 @@ export const vi: Dictionary = {
     quoteOnly: "Sản phẩm này được làm theo kích thước của quý khách và tính giá theo báo giá.",
     notOnline: "Mẫu này chưa thể mua trực tuyến.",
     requestQuote: "Yêu cầu báo giá",
-    quoteSubject: "Yêu cầu báo giá — {title}",
   },
   purchase: {
     size: "Kích thước",
@@ -241,7 +240,7 @@ export const vi: Dictionary = {
     seeSamples: "Xem các mẫu tham khảo",
     formatsTitle: "Chọn kiểu sản phẩm",
     singleName: "Một mặt",
-    singlePriceNote: "Giá gốc theo kích thước bạn chọn",
+    singlePriceNote: "Giá khởi điểm theo kích thước bạn chọn",
     singleSummary: "Một thiết kế riêng ở mặt trước.",
     singlePoints: [
       "Một bố cục được dựng riêng",

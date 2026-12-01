@@ -1,3 +1,4 @@
+import { cache } from "react";
 import prisma from "@/lib/prisma";
 import { formatMinor } from "@/lib/money";
 import { resolveSideSurchargeMinor } from "@/lib/pricing/quote";
@@ -11,7 +12,7 @@ import { CATEGORY_REFERENCE, DESIGN_REFERENCE, PRODUCT_REFERENCE } from "./vietn
 import {
   localizedName,
   localizedText,
-  type VietnameseText,
+  type StoredVietnamese,
   type VietnameseTextKind,
 } from "./vietnameseText";
 import { loadVietnameseText } from "./vietnameseTextStore";
@@ -27,13 +28,13 @@ import { loadVietnameseText } from "./vietnameseTextStore";
  * from the main query so that a database without migration 0011 still shows every page.
  */
 
-const NO_TEXT: ReadonlyMap<string, VietnameseText> = new Map();
+const NO_TEXT: ReadonlyMap<string, StoredVietnamese> = new Map();
 
 function storedVietnamese(
   locale: Locale,
   kind: VietnameseTextKind,
   ids: ReadonlyArray<string | null | undefined>
-): Promise<ReadonlyMap<string, VietnameseText>> {
+): Promise<ReadonlyMap<string, StoredVietnamese>> {
   return locale === "vi" ? loadVietnameseText(kind, ids) : Promise.resolve(NO_TEXT);
 }
 
@@ -72,6 +73,8 @@ export interface CatalogDesignSummary {
 }
 
 export interface CatalogDesignDetail extends CatalogDesignSummary {
+  /** The title as stored, in English, whatever the page's language (for the studio's own use). */
+  englishTitle: string;
   imageUrls: string[];
   division: { slug: DivisionSlug; name: string } | null;
   category: { slug: string; name: string } | null;
@@ -158,8 +161,8 @@ type SummaryRow = {
 
 interface SummaryText {
   locale: Locale;
-  designs: ReadonlyMap<string, VietnameseText>;
-  categories: ReadonlyMap<string, VietnameseText>;
+  designs: ReadonlyMap<string, StoredVietnamese>;
+  categories: ReadonlyMap<string, StoredVietnamese>;
 }
 
 async function summaryText(locale: Locale, rows: readonly SummaryRow[]): Promise<SummaryText> {
@@ -207,6 +210,17 @@ function toSummary(row: SummaryRow, text: SummaryText): CatalogDesignSummary {
 export async function getCatalogDivision(
   divisionSlug: string,
   locale: Locale = "en"
+): Promise<CatalogDivision | null> {
+  return divisionOnce(divisionSlug, locale);
+}
+
+// One read per request and language: a page and its generateMetadata ask for the same
+// division, and the second answer comes from the first (React cache; no cross-request cache).
+const divisionOnce = cache(readCatalogDivision);
+
+async function readCatalogDivision(
+  divisionSlug: string,
+  locale: Locale
 ): Promise<CatalogDivision | null> {
   if (!isDivisionSlug(divisionSlug)) return null;
   // Named columns only, all of them older than category management (migration 0008), so
@@ -290,6 +304,16 @@ export async function listFeaturedDesigns(
 export async function getCatalogDesign(
   slug: string,
   locale: Locale = "en"
+): Promise<CatalogDesignDetail | null> {
+  return designOnce(slug, locale);
+}
+
+// One read per request and language, shared by the page and its generateMetadata.
+const designOnce = cache(readCatalogDesign);
+
+async function readCatalogDesign(
+  slug: string,
+  locale: Locale
 ): Promise<CatalogDesignDetail | null> {
   const row = await prisma.design.findFirst({
     where: { slug, ...PUBLIC_DESIGN_WHERE },
@@ -401,6 +425,7 @@ export async function getCatalogDesign(
     id: row.id,
     slug: row.slug,
     title: design.name,
+    englishTitle: row.title,
     description: design.description,
     imageUrl: row.catalogImageUrls[0],
     imageUrls: row.catalogImageUrls,

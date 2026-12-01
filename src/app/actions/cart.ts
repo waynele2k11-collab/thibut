@@ -6,6 +6,7 @@ import { cookies } from "next/headers";
 import { z } from "zod";
 import { actionLocale } from "@/i18n/actionLocale";
 import { cartErrorText } from "@/i18n/cartErrors";
+import { sectionLocale } from "@/i18n/release";
 import prisma from "@/lib/prisma";
 import {
   PricingValidationError,
@@ -45,7 +46,8 @@ const ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE = "This item is not available right now"
  * (a script, a test) it is English.
  */
 async function cartSayer(): Promise<(english: string) => string> {
-  const locale = await actionLocale();
+  // Vietnamese only while the shopping pages are released in Vietnamese (src/i18n/release.ts).
+  const locale = sectionLocale("shopping", await actionLocale());
   return (english) => cartErrorText(english, locale);
 }
 

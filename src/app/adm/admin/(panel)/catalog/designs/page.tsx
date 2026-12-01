@@ -15,13 +15,19 @@ import { prismaTemplateStore } from "@/lib/custom-orders/template-store";
 import { activeTemplateWarnings } from "@/lib/custom-orders/templates";
 import prisma from "@/lib/prisma";
 import { requireAdmin } from "@/utils/admin/auth";
+import {
+  VietnameseField,
+  VietnameseFieldsLoaded,
+  VietnameseUnavailable,
+} from "@/components/admin/VietnameseFields";
 import { DESIGN_REFERENCE } from "@/lib/catalog/vietnameseReference";
 import {
   VIETNAMESE_DESCRIPTION_MAX,
   VIETNAMESE_NAME_MAX,
-  referenceVietnamese,
+  vietnameseFieldState,
+  type VietnameseFieldState,
 } from "@/lib/catalog/vietnameseText";
-import { loadVietnameseText } from "@/lib/catalog/vietnameseTextStore";
+import { loadVietnameseTextForAdmin } from "@/lib/catalog/vietnameseTextStore";
 import { CatalogTabs } from "../CatalogTabs";
 
 interface CategoryOption {
@@ -38,9 +44,6 @@ interface DesignFormValues {
   slug: string;
   title: string;
   description: string;
-  /** Vietnamese wording shown on /vi pages; empty shows the English text there. */
-  titleVi: string;
-  descriptionVi: string;
   categoryId: string | null;
   imageKind: string;
   images: string[];
@@ -48,14 +51,21 @@ interface DesignFormValues {
   productIds: string[];
 }
 
+/** The two Vietnamese fields of one design, or why they cannot be shown. */
+type DesignVietnamese =
+  | { ok: true; title: VietnameseFieldState; description: VietnameseFieldState }
+  | { ok: false; missing: boolean };
+
 function DesignForm({
   design,
   categories,
   products,
+  vietnamese,
 }: {
   design: DesignFormValues | null;
   categories: CategoryOption[];
   products: ProductOption[];
+  vietnamese: DesignVietnamese;
 }) {
   const key = design?.id ?? "new";
   return (
@@ -109,38 +119,30 @@ function DesignForm({
           className={`${ADMIN_FIELD} h-auto py-2`}
         />
       </div>
-      <div className="md:col-span-2">
-        <label htmlFor={`title-vi-${key}`} className={ADMIN_LABEL}>
-          Vietnamese title (optional)
-        </label>
-        <input
-          id={`title-vi-${key}`}
-          name="titleVi"
-          lang="vi"
-          defaultValue={design?.titleVi ?? ""}
-          maxLength={VIETNAMESE_NAME_MAX}
-          aria-describedby={`vi-hint-${key}`}
-          className={ADMIN_FIELD}
-        />
-      </div>
-      <div className="md:col-span-2">
-        <label htmlFor={`description-vi-${key}`} className={ADMIN_LABEL}>
-          Vietnamese description (optional)
-        </label>
-        <textarea
-          id={`description-vi-${key}`}
-          name="descriptionVi"
-          lang="vi"
-          defaultValue={design?.descriptionVi ?? ""}
-          maxLength={VIETNAMESE_DESCRIPTION_MAX}
-          rows={3}
-          aria-describedby={`vi-hint-${key}`}
-          className={`${ADMIN_FIELD} h-auto py-2`}
-        />
-        <p id={`vi-hint-${key}`} className="font-body-md text-body-md text-on-surface-variant mt-1">
-          Shown on the Vietnamese pages (/vi). Leave empty to show the English text there.
-        </p>
-      </div>
+      {vietnamese.ok ? (
+        <>
+          <VietnameseFieldsLoaded />
+          <VietnameseField
+            id={`title-vi-${key}`}
+            field="name"
+            label="Vietnamese title (optional)"
+            state={vietnamese.title}
+            maxLength={VIETNAMESE_NAME_MAX}
+            className="md:col-span-2"
+          />
+          <VietnameseField
+            id={`description-vi-${key}`}
+            field="description"
+            label="Vietnamese description (optional)"
+            state={vietnamese.description}
+            maxLength={VIETNAMESE_DESCRIPTION_MAX}
+            multiline
+            className="md:col-span-2"
+          />
+        </>
+      ) : (
+        <VietnameseUnavailable read={vietnamese} className="md:col-span-2" />
+      )}
       <div>
         <label htmlFor={`images-${key}`} className={ADMIN_LABEL}>
           Image paths, one per line (first is the cover)
@@ -247,17 +249,22 @@ export default async function AdminCatalogDesignsPage({
     }),
   ]);
 
-  // Vietnamese titles and descriptions (migration 0011). Read on its own; never fails.
-  const vietnamese = await loadVietnameseText("DESIGN", designs.map((design) => design.id));
-  const vietnameseValues = (design: { id: string; slug: string; title: string; description: string | null }) => {
-    const stored = vietnamese.get(design.id);
+  // Vietnamese titles and descriptions (migration 0011), read strictly: when the read fails
+  // the fields are not drawn, so a failure can never be saved as "no Vietnamese text".
+  const stored = await loadVietnameseTextForAdmin("DESIGN", designs.map((design) => design.id));
+  const NONE: VietnameseFieldState = { value: "", stale: false, builtIn: null };
+  const vietnameseFor = (
+    design: { id: string; slug: string; title: string; description: string | null } | null
+  ): DesignVietnamese => {
+    if (!stored.ok) return { ok: false, missing: stored.missing };
+    if (!design) return { ok: true, title: NONE, description: NONE };
+    const text = stored.rows.get(design.id);
     const reference = DESIGN_REFERENCE.get(design.slug);
-    // The stored text; else the built-in wording while the English still matches it (that
-    // is what the shop shows, so saving keeps it); else empty.
+    // Only what is stored is a field's value; the built-in wording is a hint beside it.
     return {
-      titleVi: stored?.name ?? referenceVietnamese(design.title, reference?.name) ?? "",
-      descriptionVi:
-        stored?.description ?? referenceVietnamese(design.description, reference?.description) ?? "",
+      ok: true,
+      title: vietnameseFieldState("name", design.title, text, reference),
+      description: vietnameseFieldState("description", design.description, text, reference),
     };
   };
 
@@ -293,7 +300,7 @@ export default async function AdminCatalogDesignsPage({
           Add a design
         </summary>
         <div className="px-6 pb-6">
-          <DesignForm design={null} categories={categories} products={products} />
+          <DesignForm design={null} categories={categories} products={products} vietnamese={vietnameseFor(null)} />
         </div>
       </details>
 
@@ -369,7 +376,6 @@ export default async function AdminCatalogDesignsPage({
                   slug: design.slug,
                   title: design.title,
                   description: design.description ?? "",
-                  ...vietnameseValues(design),
                   categoryId: design.categoryId,
                   imageKind: design.imageKind,
                   images: design.catalogImageUrls,
@@ -378,6 +384,7 @@ export default async function AdminCatalogDesignsPage({
                 }}
                 categories={categories}
                 products={products}
+                vietnamese={vietnameseFor(design)}
               />
             </div>
           </details>

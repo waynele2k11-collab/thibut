@@ -4,6 +4,7 @@ import { CartBadge } from "./CartBadge";
 import { HeaderNavClient, type NavLinkItem } from "./HeaderNavClient";
 import { LanguageSwitch } from "./LanguageSwitch";
 import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
+import { sectionLocale } from "@/i18n/release";
 import { getLocaleDictionary } from "@/i18n/server";
 
 export async function Header() {
@@ -12,7 +13,8 @@ export async function Header() {
   const [englishTree, { locale, t }] = await Promise.all([loadCategoryTree(), getLocaleDictionary()]);
   // Division names come from the Category table; on a Vietnamese page each shows its
   // Vietnamese name when it has one (src/lib/catalog/vietnameseText.ts).
-  const tree = await inLocale(englishTree, locale);
+  // Names of collections belong to the shopping section (src/i18n/release.ts).
+  const tree = await inLocale(englishTree, sectionLocale("shopping", locale));
   const navLinks: readonly NavLinkItem[] = [
     ...tree.divisions.map((division) => ({ href: `/${division.slug}`, label: division.name })),
     { href: "/verse-library", label: t.header.verseLibrary },
