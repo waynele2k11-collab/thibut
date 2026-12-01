@@ -103,7 +103,7 @@ export function HeaderNavClient({
     <>
       <nav
         aria-label={t.primaryNav}
-        className="hidden xl:flex space-x-7 items-center grow justify-center whitespace-nowrap"
+        className="hidden xl:flex gap-x-6 2xl:gap-x-7 items-center grow justify-center whitespace-nowrap min-w-0"
       >
         {links.map(({ href, label }) => {
           const active = isRouteActive(href);

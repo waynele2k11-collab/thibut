@@ -47,7 +47,7 @@ const CATEGORY_VI: Readonly<Record<string, readonly [name: string, description: 
   "business/professional-appreciation": ["Tri ân nghề nghiệp", "Nghề nghiệp, người nhận, đóng góp."],
   "business/business-signage": ["Bảng hiệu doanh nghiệp", "Logo, thông điệp thương hiệu, tranh trang trí quầy lễ tân."],
 
-  living: ["Không gian sống", "Tranh treo tường, mặt bàn, khay trang trí và nội thất thương mại."],
+  living: ["Không gian", "Tranh treo tường, mặt bàn, khay trang trí và nội thất thương mại."],
   "living/wall-art": ["Tranh treo tường", "Kích thước, chủ đề, màu sắc, khung, số lớp."],
   "living/tabletops": ["Mặt bàn", "Hình dáng, kích thước, họa tiết, độ dày, chân đỡ."],
   "living/feng-shui": ["Phong thủy", "Cá chép, bát mã, rồng, cây tài lộc."],

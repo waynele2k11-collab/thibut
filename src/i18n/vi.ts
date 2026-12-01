@@ -17,9 +17,9 @@ export const vi: Dictionary = {
     regionLabel: "Ngôn ngữ",
   },
   header: {
-    verseLibrary: "Thư viện thơ",
+    verseLibrary: "Vườn thơ",
     howItWorks: "Quy trình",
-    businessPartners: "Đối tác doanh nghiệp",
+    businessPartners: "Đối tác",
     browseDesigns: "Xem các mẫu thiết kế",
     ordersAria: "Đơn hàng và tải về",
     orders: "Đơn hàng & tải về",
@@ -37,9 +37,9 @@ export const vi: Dictionary = {
       "Kỷ vật trong như pha lê, mang câu thơ Việt và chính những tấm ảnh của bạn, làm riêng theo đơn.",
     navLabel: "Chân trang",
     customDesign: "Thiết kế riêng",
-    verseLibrary: "Thư viện thơ",
+    verseLibrary: "Vườn thơ",
     howItWorks: "Quy trình",
-    businessPartners: "Đối tác doanh nghiệp",
+    businessPartners: "Đối tác",
     legal: "Pháp lý",
     terms: "Điều khoản",
     support: "Hỗ trợ",
@@ -112,7 +112,7 @@ export const vi: Dictionary = {
   pageMeta: {
     notFound: "Không tìm thấy",
     divisionTitle: "ThiBút {name} — Nghệ thuật resin trong như pha lê",
-    verseTitle: "Thư viện thơ — Lời chúc và thông điệp bằng tiếng Việt và tiếng Anh",
+    verseTitle: "Vườn thơ — Lời chúc và thông điệp bằng tiếng Việt và tiếng Anh",
     verseDescription:
       "Những câu thơ, lời chúc và thông điệp chọn lọc cho cưới hỏi, cha mẹ, khai trương, nhà mới, tưởng nhớ và vinh danh, bằng tiếng Việt và tiếng Anh.",
     howTitle: "Quy trình thực hiện — Mua ngay hoặc Thiết kế riêng",
@@ -176,7 +176,7 @@ export const vi: Dictionary = {
   },
   verse: {
     badge: "Tiếng Việt · Tiếng Anh",
-    title: "Thư viện thơ",
+    title: "Vườn thơ",
     lead: "Lời chúc phúc, lời chúc mừng và thông điệp cho sản phẩm của bạn. Mỗi ngôn ngữ có cách diễn đạt riêng, được chọn theo ý nghĩa chứ không dịch từng chữ.",
     occasions: {
       "wedding-love": "Cưới hỏi & Tình yêu",
@@ -198,7 +198,7 @@ export const vi: Dictionary = {
     buyName: "Mua ngay",
     buySummary: "Mẫu có sẵn, đúng như hình.",
     buySteps: [
-      "Chọn một mẫu trong bộ sưu tập Cá nhân, Doanh nghiệp hoặc Không gian sống.",
+      "Chọn một mẫu trong bộ sưu tập Cá nhân, Doanh nghiệp hoặc Không gian.",
       "Chọn kích thước và in một mặt hoặc hai mặt.",
       "Thêm vào giỏ hàng và thanh toán.",
       "Chúng tôi sản xuất sản phẩm theo đơn của bạn.",

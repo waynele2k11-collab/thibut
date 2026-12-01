@@ -43,9 +43,9 @@ Marks such as `{price}` are filled in by the site and must stay as they are.
 
 | Key | English | Vietnamese | Correction |
 |---|---|---|---|
-| `header.verseLibrary` | Verse Library | Thư viện thơ |  |
+| `header.verseLibrary` | Verse Library | Vườn thơ |  |
 | `header.howItWorks` | How It Works | Quy trình |  |
-| `header.businessPartners` | Business Partners | Đối tác doanh nghiệp |  |
+| `header.businessPartners` | Business Partners | Đối tác |  |
 | `header.browseDesigns` | Browse designs | Xem các mẫu thiết kế |  |
 | `header.ordersAria` | Orders and downloads | Đơn hàng và tải về |  |
 | `header.orders` | Orders & Downloads | Đơn hàng & tải về |  |
@@ -65,9 +65,9 @@ Marks such as `{price}` are filled in by the site and must stay as they are.
 | `footer.tagline` | Crystal-look keepsakes with Vietnamese verse and your own photos, made to order. | Kỷ vật trong như pha lê, mang câu thơ Việt và chính những tấm ảnh của bạn, làm riêng theo đơn. |  |
 | `footer.navLabel` | Footer | Chân trang |  |
 | `footer.customDesign` | Custom Design | Thiết kế riêng |  |
-| `footer.verseLibrary` | Verse Library | Thư viện thơ |  |
+| `footer.verseLibrary` | Verse Library | Vườn thơ |  |
 | `footer.howItWorks` | How It Works | Quy trình |  |
-| `footer.businessPartners` | Business Partners | Đối tác doanh nghiệp |  |
+| `footer.businessPartners` | Business Partners | Đối tác |  |
 | `footer.legal` | Legal | Pháp lý |  |
 | `footer.terms` | Terms | Điều khoản |  |
 | `footer.support` | Support | Hỗ trợ |  |

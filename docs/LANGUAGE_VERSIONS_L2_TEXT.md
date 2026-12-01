@@ -91,7 +91,7 @@ The title and description of each page. `{name}` is the collection's name.
 |---|---|---|---|
 | `pageMeta.notFound` | Not Found | Không tìm thấy |  |
 | `pageMeta.divisionTitle` | ThiBút {name} — Crystal-Look Resin Art | ThiBút {name} — Nghệ thuật resin trong như pha lê |  |
-| `pageMeta.verseTitle` | Verse Library — Blessings and Messages in Vietnamese and English | Thư viện thơ — Lời chúc và thông điệp bằng tiếng Việt và tiếng Anh |  |
+| `pageMeta.verseTitle` | Verse Library — Blessings and Messages in Vietnamese and English | Vườn thơ — Lời chúc và thông điệp bằng tiếng Việt và tiếng Anh |  |
 | `pageMeta.verseDescription` | Curated verses, blessings and messages for weddings, parents, grand openings, new homes, remembrance and recognition, in Vietnamese and English. | Những câu thơ, lời chúc và thông điệp chọn lọc cho cưới hỏi, cha mẹ, khai trương, nhà mới, tưởng nhớ và vinh danh, bằng tiếng Việt và tiếng Anh. |  |
 | `pageMeta.howTitle` | How It Works — Buy Now or Custom Design | Quy trình thực hiện — Mua ngay hoặc Thiết kế riêng |  |
 | `pageMeta.howDescription` | Two ways to order from ThiBút: buy a ready-made design as shown, or commission a custom design with a proof you approve before production. | Hai cách đặt hàng tại ThiBút: mua mẫu có sẵn đúng như hình, hoặc đặt thiết kế riêng với bản thiết kế bạn duyệt trước khi sản xuất. |  |
@@ -171,7 +171,7 @@ The verses themselves are not listed here: they already have both languages. The
 | Key | English | Vietnamese | Correction |
 |---|---|---|---|
 | `verse.badge` | Vietnamese · English | Tiếng Việt · Tiếng Anh |  |
-| `verse.title` | Verse Library | Thư viện thơ |  |
+| `verse.title` | Verse Library | Vườn thơ |  |
 | `verse.lead` | Blessings, wishes and messages for your piece. Each language has its own wording, chosen for meaning rather than translated word for word. | Lời chúc phúc, lời chúc mừng và thông điệp cho sản phẩm của bạn. Mỗi ngôn ngữ có cách diễn đạt riêng, được chọn theo ý nghĩa chứ không dịch từng chữ. |  |
 | `verse.occasions.wedding-love` | Wedding & Love | Cưới hỏi & Tình yêu |  |
 | `verse.occasions.parents-gratitude` | Parents & Gratitude | Cha mẹ & Lòng biết ơn |  |
@@ -194,7 +194,7 @@ The verses themselves are not listed here: they already have both languages. The
 | `how.waysAria` | Ways to order | Các cách đặt hàng |  |
 | `how.buyName` | Buy Now | Mua ngay |  |
 | `how.buySummary` | A ready-made design, exactly as shown. | Mẫu có sẵn, đúng như hình. |  |
-| `how.buySteps.0` | Choose a design from Personal, Business or Living. | Chọn một mẫu trong bộ sưu tập Cá nhân, Doanh nghiệp hoặc Không gian sống. |  |
+| `how.buySteps.0` | Choose a design from Personal, Business or Living. | Chọn một mẫu trong bộ sưu tập Cá nhân, Doanh nghiệp hoặc Không gian. |  |
 | `how.buySteps.1` | Select a size and single or double-sided artwork. | Chọn kích thước và in một mặt hoặc hai mặt. |  |
 | `how.buySteps.2` | Add to cart and pay. | Thêm vào giỏ hàng và thanh toán. |  |
 | `how.buySteps.3` | We produce your piece to order. | Chúng tôi sản xuất sản phẩm theo đơn của bạn. |  |
@@ -337,7 +337,7 @@ These are the reviewed names and descriptions for the categories the shop starte
 | `/business/sports-awards` | Sports Awards | Giải thưởng thể thao | Team logo, athlete, achievement. | Logo đội, vận động viên, thành tích. |  |
 | `/business/professional-appreciation` | Professional Appreciation | Tri ân nghề nghiệp | Profession, recipient, contribution. | Nghề nghiệp, người nhận, đóng góp. |  |
 | `/business/business-signage` | Business Signage | Bảng hiệu doanh nghiệp | Logo, brand message, reception artwork. | Logo, thông điệp thương hiệu, tranh trang trí quầy lễ tân. |  |
-| `/living` | **Living** | **Không gian sống** | Wall art, tabletops, decorative trays and commercial interiors. | Tranh treo tường, mặt bàn, khay trang trí và nội thất thương mại. |  |
+| `/living` | **Living** | **Không gian** | Wall art, tabletops, decorative trays and commercial interiors. | Tranh treo tường, mặt bàn, khay trang trí và nội thất thương mại. |  |
 | `/living/wall-art` | Wall Art | Tranh treo tường | Dimensions, theme, colors, frame, layers. | Kích thước, chủ đề, màu sắc, khung, số lớp. |  |
 | `/living/tabletops` | Tabletops | Mặt bàn | Shape, dimensions, artwork, thickness, support. | Hình dáng, kích thước, họa tiết, độ dày, chân đỡ. |  |
 | `/living/feng-shui` | Feng Shui | Phong thủy | Koi, eight horses, dragons, prosperity trees. | Cá chép, bát mã, rồng, cây tài lộc. |  |

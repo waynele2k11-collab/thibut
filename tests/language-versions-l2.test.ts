@@ -146,7 +146,7 @@ test("order of preference: stored text while still current, then the reviewed li
     name: "New One",
     description: null,
   });
-  assert.equal(localizedName("vi", "Living", null, CATEGORY_REFERENCE.get("living")), "Không gian sống");
+  assert.equal(localizedName("vi", "Living", null, CATEGORY_REFERENCE.get("living")), "Không gian");
   assert.equal(localizedName("en", "Living", storedFor("X", "Living"), CATEGORY_REFERENCE.get("living")), "Living");
   assert.equal(referenceVietnamese("  Personal ", { english: "Personal", vietnamese: "Cá nhân" }), "Cá nhân");
   assert.equal(referenceVietnamese("", { english: "", vietnamese: "x" }), null);
@@ -222,7 +222,7 @@ test("the reviewed list covers every collection and reference category, in real 
   // The names the founder was shown.
   assert.equal(CATEGORY_REFERENCE.get("personal")?.name.vietnamese, "Cá nhân");
   assert.equal(CATEGORY_REFERENCE.get("business")?.name.vietnamese, "Doanh nghiệp");
-  assert.equal(CATEGORY_REFERENCE.get("living")?.name.vietnamese, "Không gian sống");
+  assert.equal(CATEGORY_REFERENCE.get("living")?.name.vietnamese, "Không gian");
   assert.equal(CATEGORY_REFERENCE.get("personal-parents-family")?.name.vietnamese, "Cha mẹ & Gia đình");
   assert.equal(CATEGORY_REFERENCE.get("living-faith-blessings")?.name.vietnamese, "Tín ngưỡng & Phước lành");
   // The seeded products and designs are the ones the seed installs, word for word.
@@ -236,7 +236,7 @@ test("the category tree in Vietnamese: reviewed names by default, stored text fi
   const tree = seedCategoryTree();
   assert.equal(localizeCategoryTree(tree, "en", new Map()), tree, "English is the tree as it is");
   const viTree = localizeCategoryTree(tree, "vi", new Map());
-  assert.deepEqual(viTree.divisions.map((d) => d.name), ["Cá nhân", "Doanh nghiệp", "Không gian sống"]);
+  assert.deepEqual(viTree.divisions.map((d) => d.name), ["Cá nhân", "Doanh nghiệp", "Không gian"]);
   assert.equal(viTree.divisions[0].description, "Cưới hỏi, tình yêu, gia đình, những cột mốc và tưởng nhớ.");
   assert.equal(viTree.divisions[0].subcategories[0].name, "Cưới hỏi & Đính hôn");
   // Addresses and ids never change with the language.
@@ -630,10 +630,10 @@ test("category admin: Vietnamese text is stored after the version-checked save, 
   // Divisions and new categories take the same fields; a description is stored for the
   // English description of the same save.
   assert.equal(
-    (await updateDivision(deps, { id: uuid(1), version: "0", name: "Living", description: "Art for rooms.", active: true, vietnamese: posted({ value: "Không gian sống", was: "" }, { value: "Tranh cho căn phòng.", was: "" }) })).ok,
+    (await updateDivision(deps, { id: uuid(1), version: "0", name: "Living", description: "Art for rooms.", active: true, vietnamese: posted({ value: "Không gian", was: "" }, { value: "Tranh cho căn phòng.", was: "" }) })).ok,
     true
   );
-  assert.deepEqual(saved[3], [uuid(1), { name: { text: "Không gian sống", english: "Living" }, description: { text: "Tranh cho căn phòng.", english: "Art for rooms." } }]);
+  assert.deepEqual(saved[3], [uuid(1), { name: { text: "Không gian", english: "Living" }, description: { text: "Tranh cho căn phòng.", english: "Art for rooms." } }]);
   const created = await createSubcategory(deps, { division: "living", name: "Lamps", description: "", address: "", active: true, position: "end", vietnamese: posted({ value: "Đèn", was: "" }) });
   assert.equal(created.ok, true);
   assert.deepEqual(saved[4], [rows[2].id, { name: { text: "Đèn", english: "Lamps" } }]);
@@ -793,7 +793,7 @@ test("fill script: a dry run writes nothing, --apply stores the list, a second r
   assert.equal(saves(), 3);
   // Each text is stored with the English it was written for (L2-M2).
   assert.deepEqual(text.get("CATEGORY:c-living"), {
-    name: "Không gian sống",
+    name: "Không gian",
     nameFor: "Living",
     description: "Tranh treo tường, mặt bàn, khay trang trí và nội thất thương mại.",
     descriptionFor: "Wall art, tabletops, decorative trays and commercial interiors.",
