@@ -1,65 +1,108 @@
 import { NextResponse } from "next/server";
-import { BackgroundGenerationService } from "@/lib/services/BackgroundGenerationService";
-import { PrismaClient } from "@prisma/client";
+import {
+  enforceDistributedRateLimit,
+  getClientIpFromHeaders,
+  RateLimitError,
+} from "@/lib/security/rate-limit";
+import { SecurityConfigError } from "@/lib/security/tokens";
+import {
+  BackgroundGenerateSchema,
+  BackgroundRouteHttpError,
+  executeBackgroundGeneration,
+  resolveBackgroundCaller,
+} from "@/lib/services/BackgroundRouteService";
+import { CreatorPolicyViolationError } from "@/lib/services/PolicyGuard";
+import { attachAnonCookieIfNeeded } from "@/lib/services/personalization/sessionAuth";
 
-const prisma = new PrismaClient();
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
-    const { presetKey, mood, palette, intensity, userNote, compositionId } = body;
+    const clientIp = getClientIpFromHeaders(request.headers);
+    await enforceDistributedRateLimit({
+      bucket: "background-generate-ip",
+      key: clientIp,
+      limit: 12,
+      windowMs: 10 * 60_000,
+    });
 
-    if (!presetKey) {
-      return NextResponse.json({ error: "presetKey is required" }, { status: 400 });
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Request body must be valid JSON" },
+        { status: 400 }
+      );
     }
 
-    const result = await BackgroundGenerationService.generatePresetBackground({
-      presetKey,
-      mood,
-      palette,
-      intensity,
-      userNote,
-      compositionId
+    const parsedBody = BackgroundGenerateSchema.safeParse(rawBody);
+    if (!parsedBody.success) {
+      return NextResponse.json(
+        { error: "Invalid background generation request" },
+        { status: 400 }
+      );
+    }
+    const input = parsedBody.data;
+
+    const caller = await resolveBackgroundCaller(request, input.compositionId);
+
+    await enforceDistributedRateLimit({
+      bucket: "background-generate-actor",
+      key: caller.actorKey,
+      limit: 10,
+      windowMs: 10 * 60_000,
     });
 
-    if (!result.success || !result.url) {
-      throw new Error(result.error || "Failed to generate background");
+    const payload = await executeBackgroundGeneration(input, caller);
+    return attachAnonCookieIfNeeded(
+      NextResponse.json(payload),
+      caller.newlyIssuedAnonToken
+    );
+  } catch (error: unknown) {
+    if (error instanceof RateLimitError) {
+      return NextResponse.json(
+        {
+          error:
+            "Too many background generation requests. Please try again later.",
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(error.retryAfterSeconds) },
+        }
+      );
     }
 
-    // Store the generated asset in the DB
-    const asset = await prisma.asset.create({
-      data: {
-        objectKey: result.url,
-        mimeType: "image/jpeg",
-        sha256: "generated-" + Date.now().toString(),
-        storageProvider: "fal-ai",
-      }
-    });
+    if (error instanceof BackgroundRouteHttpError) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.status }
+      );
+    }
 
-    // Record the generation
-    const generatedBg = await prisma.generatedBackground.create({
-      data: {
-        compositionId,
-        presetKey,
-        mood,
-        palette,
-        intensity,
-        promptNote: userNote,
-        provider: "fal-ai",
-        model: "flux/schnell",
-        assetId: asset.id
-      }
-    });
+    if (error instanceof CreatorPolicyViolationError) {
+      return NextResponse.json(
+        { error: error.message, permission: error.permission },
+        { status: error.status }
+      );
+    }
 
-    return NextResponse.json({
-      success: true,
-      url: result.url,
-      generatedBackgroundId: generatedBg.id,
-      assetId: asset.id
-    });
+    if (error instanceof SecurityConfigError) {
+      console.error("[/api/backgrounds/generate] Security configuration error");
+      return NextResponse.json(
+        { error: "Session authentication unavailable" },
+        { status: 503 }
+      );
+    }
 
-  } catch (error: any) {
-    console.error("Background generate route error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error(
+      "[/api/backgrounds/generate] Unexpected error:",
+      error instanceof Error ? error.name : "UnknownError"
+    );
+    return NextResponse.json(
+      { error: "Failed to generate background" },
+      { status: 500 }
+    );
   }
 }

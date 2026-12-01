@@ -1,55 +1,113 @@
 import { NextResponse } from "next/server";
-import { UploadService } from "@/lib/services/UploadService";
-import { PrismaClient } from "@prisma/client";
+import {
+  enforceDistributedRateLimit,
+  getClientIpFromHeaders,
+  RateLimitError,
+} from "@/lib/security/rate-limit";
+import { SecurityConfigError } from "@/lib/security/tokens";
+import {
+  BackgroundUploadHttpError,
+  processBackgroundUploadFormData,
+  resolveBackgroundUploadCaller,
+  retrieveAuthorizedBackgroundAsset,
+} from "@/lib/services/BackgroundUploadRouteService";
+import { attachAnonCookieIfNeeded } from "@/lib/services/personalization/sessionAuth";
 
-const prisma = new PrismaClient();
+export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   try {
+    const clientIp = getClientIpFromHeaders(request.headers);
+    await enforceDistributedRateLimit({
+      bucket: "upload-background-ip",
+      key: clientIp,
+      limit: 10,
+      windowMs: 10 * 60_000,
+    });
+
+    const caller = await resolveBackgroundUploadCaller(request);
+
+    await enforceDistributedRateLimit({
+      bucket: "upload-background-actor",
+      key: caller.actorKey,
+      limit: 10,
+      windowMs: 10 * 60_000,
+    });
+
     const formData = await request.formData();
-    const file = formData.get("file") as File;
-    
-    if (!file) {
-      return NextResponse.json({ error: "No file provided" }, { status: 400 });
+    const payload = await processBackgroundUploadFormData(formData, caller);
+
+    return attachAnonCookieIfNeeded(
+      NextResponse.json(payload),
+      caller.newlyIssuedAnonToken
+    );
+  } catch (error: unknown) {
+    if (error instanceof BackgroundUploadHttpError) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.status }
+      );
     }
 
-    // Security Validation: File Size limit (10MB)
-    const MAX_SIZE_BYTES = 10 * 1024 * 1024;
-    if (file.size > MAX_SIZE_BYTES) {
-      return NextResponse.json({ error: "File exceeds 10MB size limit" }, { status: 400 });
+    if (error instanceof RateLimitError) {
+      return NextResponse.json(
+        { error: "Too many upload requests. Please try again later." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(error.retryAfterSeconds) },
+        }
+      );
     }
 
-    // Security Validation: Allowed image MIME types
-    const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/avif"];
-    if (!ALLOWED_TYPES.includes(file.type)) {
-      return NextResponse.json({ error: "Invalid file type. Only JPEG, PNG, WEBP, and AVIF images are allowed." }, { status: 400 });
+    if (error instanceof SecurityConfigError) {
+      console.error("[UploadBackground] Security configuration error");
+      return NextResponse.json(
+        { error: "Upload authentication unavailable" },
+        { status: 503 }
+      );
     }
 
-    // Upload to Vercel Blob
-    const result = await UploadService.uploadBackgroundImage(file, file.name);
+    console.error(
+      "[UploadBackground] Unexpected error:",
+      error instanceof Error ? error.name : "UnknownError"
+    );
+    return NextResponse.json(
+      { error: "Failed to process image upload" },
+      { status: 500 }
+    );
+  }
+}
 
-    if (!result.success || !result.url) {
-      throw new Error(result.error || "Failed to upload image");
-    }
+export async function GET(request: Request) {
+  try {
+    const { buffer, byteLength, mimeType } =
+      await retrieveAuthorizedBackgroundAsset(request);
 
-    // Store the asset in the database
-    const asset = await prisma.asset.create({
-      data: {
-        objectKey: result.url,
-        mimeType: "image/jpeg",
-        sha256: "uploaded-" + Date.now().toString(),
-        storageProvider: "vercel-blob",
-      }
+    return new NextResponse(buffer, {
+      status: 200,
+      headers: {
+        "Content-Type": mimeType,
+        "Content-Length": String(byteLength),
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      },
     });
+  } catch (error: unknown) {
+    if (error instanceof BackgroundUploadHttpError) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.status }
+      );
+    }
 
-    return NextResponse.json({ 
-      success: true, 
-      url: result.url,
-      assetId: asset.id 
-    });
-
-  } catch (error: any) {
-    console.error("Upload route error:", error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    console.error(
+      "[UploadBackground GET] Error:",
+      error instanceof Error ? error.name : "UnknownError"
+    );
+    return NextResponse.json(
+      { error: "Failed to retrieve asset" },
+      { status: 500 }
+    );
   }
 }

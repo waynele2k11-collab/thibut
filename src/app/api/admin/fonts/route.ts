@@ -1,55 +1,91 @@
 import { NextRequest, NextResponse } from "next/server";
-import { FontRegistryService } from "@/lib/fonts/FontRegistryService";
-import { requireAdmin } from "@/utils/admin/auth";
-import fs from "fs";
-import path from "path";
+import { z } from "zod";
+import {
+  FontNotFoundError,
+  FontRegistryService,
+} from "@/lib/fonts/FontRegistryService";
+import { AdminAuthError, assertAdminApi } from "@/utils/admin/auth";
 
 export const dynamic = "force-dynamic";
 
+const DeleteFontBodySchema = z.object({
+  fontId: z.string().trim().min(1).max(128),
+});
+
 export async function GET() {
   try {
-    await requireAdmin();
-    const fonts = FontRegistryService.getAllFonts();
+    await assertAdminApi();
+    const allFonts = await FontRegistryService.getAllFonts({
+      includeBase64: true,
+    });
+
     return NextResponse.json({
       success: true,
-      fonts,
-      total: fonts.length,
-      downloadedCount: fonts.filter((f) => f.isDownloaded).length,
-      activeCount: fonts.filter((f) => f.isActiveOnFrontend).length,
+      fonts: allFonts,
+      total: allFonts.length,
+      downloadedCount: allFonts.filter((f) => f.isDownloaded).length,
+      activeCount: allFonts.filter((f) => f.isActiveOnFrontend).length,
     });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error?.message || "Unauthorized" }, { status: 401 });
+  } catch (error: unknown) {
+    if (error instanceof AdminAuthError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: error.status }
+      );
+    }
+    return NextResponse.json(
+      { success: false, error: "Failed to load font registry" },
+      { status: 500 }
+    );
   }
 }
 
 export async function DELETE(request: NextRequest) {
   try {
-    await requireAdmin();
-    const { fontId } = await request.json();
-    if (!fontId) {
-      return NextResponse.json({ success: false, error: "fontId required" }, { status: 400 });
+    await assertAdminApi();
+
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json(
+        { success: false, error: "Invalid JSON request body" },
+        { status: 400 }
+      );
     }
 
-    const fonts = FontRegistryService.getAllFonts();
-    const font = fonts.find((f) => f.id === fontId);
-    if (!font) {
-      return NextResponse.json({ success: false, error: "Font not found" }, { status: 404 });
+    const parsed = DeleteFontBodySchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { success: false, error: "Valid fontId is required" },
+        { status: 400 }
+      );
     }
 
-    // Delete font file if exists
-    const fontPath = path.join(process.cwd(), "public", "fonts", font.fileName);
-    if (fs.existsSync(fontPath)) {
-      fs.unlinkSync(fontPath);
-    }
-
-    // Deactivate in registry
-    FontRegistryService.toggleActive(fontId, false);
+    const deactivated = await FontRegistryService.deactivateFont(
+      parsed.data.fontId
+    );
 
     return NextResponse.json({
       success: true,
-      message: `Font ${font.name} removed from disk and deactivated`,
+      message: `Font "${deactivated.name}" deactivated in registry`,
     });
-  } catch (error: any) {
-    return NextResponse.json({ success: false, error: error?.message || "Internal server error" }, { status: 500 });
+  } catch (error: unknown) {
+    if (error instanceof AdminAuthError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: error.status }
+      );
+    }
+    if (error instanceof FontNotFoundError) {
+      return NextResponse.json(
+        { success: false, error: error.message },
+        { status: 404 }
+      );
+    }
+    return NextResponse.json(
+      { success: false, error: "Failed to deactivate font" },
+      { status: 500 }
+    );
   }
 }

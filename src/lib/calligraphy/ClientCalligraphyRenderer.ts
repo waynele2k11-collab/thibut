@@ -1,30 +1,61 @@
 /**
  * Client-Side Instant Calligraphy Vector Synthesizer
- * 
- * Provides 0ms instant vector rendering on both SSR and client
- * with full visual fidelity reflecting EVERY selected studio option
+ *
+ * Provides deterministic 0ms vector rendering on both SSR and client
+ * with full visual fidelity reflecting selected studio options
  * (Font, Stroke, Layout, Seal, Variations, Ink Color).
  */
 
+import {
+  DEFAULT_SEAL_FONT_FAMILY,
+  type ScriptCategory,
+} from "@/lib/fonts/fontCatalog";
+import { deterministicUid, escapeXml } from "@/lib/security/xml";
+
+export type StrokePresetOption =
+  | "BOLD_BRUSH"
+  | "FLOWING_INK"
+  | "DRY_BRUSH"
+  | "CLASSICAL"
+  | "FREE_SPIRIT";
+
+export type VariationTypeOption =
+  | "01_CONTROLLED"
+  | "02_BOLD"
+  | "03_DRY_BRUSH"
+  | "04_EXPRESSIVE"
+  | "05_MINIMAL"
+  | "06_SIGNATURE";
+
 export interface ClientRenderOptions {
   text: string;
-  tradition: "VIETNAMESE_THU_PHAP" | "JAPANESE_SHODO" | "CHINESE_CALLIGRAPHY" | "KOREAN_BRUSH";
-  strokePreset: "BOLD_BRUSH" | "FLOWING_INK" | "DRY_BRUSH" | "CLASSICAL" | "FREE_SPIRIT";
-  variationType: "01_CONTROLLED" | "02_BOLD" | "03_DRY_BRUSH" | "04_EXPRESSIVE" | "05_MINIMAL" | "06_SIGNATURE";
+  tradition?: ScriptCategory;
+  strokePreset?: StrokePresetOption;
+  variationType?: VariationTypeOption;
   fontId?: string;
   layout?: "HORIZONTAL" | "VERTICAL" | "EMBLEM" | "FULL_BACK";
   inkColor?: string;
   hasSeal?: boolean;
   scale?: number;
   rotation?: number;
+  fontFamily?: string;
+  customFontFamily?: string;
+  customFontUrl?: string;
+  sealText?: string;
+  sealFontFamily?: string;
 }
 
 export function safeBase64Encode(str: string): string {
   if (typeof Buffer !== "undefined") {
     return Buffer.from(str, "utf-8").toString("base64");
   }
-  if (typeof btoa !== "undefined") {
-    return btoa(unescape(encodeURIComponent(str)));
+  if (typeof btoa !== "undefined" && typeof TextEncoder !== "undefined") {
+    const bytes = new TextEncoder().encode(str);
+    let binary = "";
+    for (let i = 0; i < bytes.length; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary);
   }
   return "";
 }
@@ -33,22 +64,56 @@ export function safeBase64Decode(b64: string): string {
   if (typeof Buffer !== "undefined") {
     return Buffer.from(b64, "base64").toString("utf-8");
   }
-  if (typeof atob !== "undefined") {
-    return decodeURIComponent(escape(atob(b64)));
+  if (typeof atob !== "undefined" && typeof TextDecoder !== "undefined") {
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder().decode(bytes);
   }
   return "";
 }
 
-export function generateInstantSvgUri(options: ClientRenderOptions): string {
+const FONT_MAP: Record<string, string> = {
+  "utm-thuphap-thien-an": "'UTM ThuPhap Thien An', 'Caveat Brush', cursive",
+  "great-vibes": "'Great Vibes', cursive",
+  "allura": "'Allura', cursive",
+  "kaushan-script": "'Kaushan Script', cursive",
+  "caveat-brush": "'Caveat Brush', cursive",
+  "arizonia": "'Arizonia', cursive",
+  "alex-brush": "'Alex Brush', cursive",
+  "yuji-boku": "'Yuji Boku', serif",
+  "yuji-syuku": "'Yuji Syuku', serif",
+  "yuji-mai": "'Yuji Mai', cursive",
+  "liu-jian-mao-cao": "'Liu Jian Mao Cao', cursive",
+  "long-cang": "'Long Cang', cursive",
+  "ma-shan-zheng": "'Ma Shan Zheng', cursive",
+  "zhi-mang-xing": "'Zhi Mang Xing', cursive",
+  "nanum-brush-script": "'Nanum Brush Script', cursive",
+  "east-sea-dokdo": "'East Sea Dokdo', cursive",
+  "kokuryu": "kokuryu, sans-serif",
+};
+
+function sanitizeCssIdentifier(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9\u00C0-\u024F\u1E00-\u1EFF _,-]/g, "").trim();
+}
+
+export function generateInstantSvgString(options: ClientRenderOptions): string {
   const {
     text = "Thi Bút",
     tradition = "VIETNAMESE_THU_PHAP",
     strokePreset = "BOLD_BRUSH",
     variationType = "01_CONTROLLED",
     fontId,
+    fontFamily: overrideFontFamily,
     layout = "HORIZONTAL",
     inkColor = "#0B0B0B",
     hasSeal = true,
+    customFontFamily,
+    customFontUrl,
+    sealText,
+    sealFontFamily = DEFAULT_SEAL_FONT_FAMILY,
   } = options;
 
   const trimmed = text.trim() || "Thi Bút";
@@ -56,59 +121,65 @@ export function generateInstantSvgUri(options: ClientRenderOptions): string {
   const isEmblem = layout === "EMBLEM";
   const isFullBack = layout === "FULL_BACK";
 
-  // Exact Font Family Mapping if specific fontId chosen
-  const FONT_MAP: Record<string, string> = {
-    "utm-thuphap-thien-an": "'UTM ThuPhap Thien An', 'Caveat Brush', cursive",
-    "great-vibes": "'Great Vibes', cursive",
-    "kaushan-script": "'Kaushan Script', cursive",
-    "caveat-brush": "'Caveat Brush', cursive",
-    "arizonia": "'Arizonia', cursive",
-    "alex-brush": "'Alex Brush', cursive",
-    "yuji-boku": "'Yuji Boku', serif",
-    "yuji-syuku": "'Yuji Syuku', serif",
-    "yuji-mai": "'Yuji Mai', cursive",
-    "liu-jian-mao-cao": "'Liu Jian Mao Cao', cursive",
-    "long-cang": "'Long Cang', cursive",
-    "ma-shan-zheng": "'Ma Shan Zheng', cursive",
-    "zhi-mang-xing": "'Zhi Mang Xing', cursive",
-    "nanum-brush-script": "'Nanum Brush Script', cursive",
-    "east-sea-dokdo": "'East Sea Dokdo', cursive",
-  };
+  const cleanOverrideFont = overrideFontFamily
+    ? sanitizeCssIdentifier(overrideFontFamily)
+    : "";
+  const cleanCustomFont = customFontFamily
+    ? sanitizeCssIdentifier(customFontFamily)
+    : "";
 
-  let fontFamily = fontId && FONT_MAP[fontId] ? FONT_MAP[fontId] : "";
+  const isThienAnOverride =
+    cleanOverrideFont === "UTM Thư Pháp Thiên Ân" ||
+    cleanOverrideFont === "UTM ThuPhap Thien An" ||
+    cleanOverrideFont === "UtmThuphapThienAn";
+
+  let fontFamily = isThienAnOverride
+    ? "'UTM ThuPhap Thien An', 'UTM Thư Pháp Thiên Ân', 'Caveat Brush', cursive"
+    : cleanOverrideFont
+      ? `'${cleanOverrideFont}', cursive`
+      : cleanCustomFont && customFontUrl
+        ? `'${cleanCustomFont}', cursive`
+        : fontId && FONT_MAP[fontId]
+          ? FONT_MAP[fontId]
+          : "";
 
   if (!fontFamily) {
     if (tradition === "JAPANESE_SHODO") {
-      fontFamily = strokePreset === "BOLD_BRUSH" ? "'Yuji Boku', serif" 
-        : strokePreset === "FLOWING_INK" ? "'Yuji Mai', cursive" 
-        : strokePreset === "CLASSICAL" ? "'Yuji Syuku', serif" : "'Yuji Boku', serif";
+      fontFamily = "'Yuji Boku', serif";
     } else if (tradition === "CHINESE_CALLIGRAPHY") {
-      fontFamily = strokePreset === "BOLD_BRUSH" ? "'Ma Shan Zheng', cursive" 
-        : strokePreset === "FREE_SPIRIT" ? "'Long Cang', cursive" 
-        : strokePreset === "DRY_BRUSH" ? "'Liu Jian Mao Cao', cursive" : "'Ma Shan Zheng', cursive";
+      fontFamily = "'Ma Shan Zheng', cursive";
     } else if (tradition === "KOREAN_BRUSH") {
-      fontFamily = strokePreset === "DRY_BRUSH" ? "'East Sea Dokdo', cursive" : "'Nanum Brush Script', cursive";
+      fontFamily = "'Nanum Brush Script', cursive";
     } else {
-      // Vietnamese Thư Pháp
-      fontFamily = strokePreset === "BOLD_BRUSH" ? "'UTM ThuPhap Thien An', 'Caveat Brush', cursive"
-        : strokePreset === "FLOWING_INK" ? "'Arizonia', 'Great Vibes', cursive"
-        : strokePreset === "DRY_BRUSH" ? "'Kaushan Script', 'Caveat Brush', cursive"
-        : strokePreset === "FREE_SPIRIT" ? "'Great Vibes', cursive"
-        : "'UTM ThuPhap Thien An', cursive";
+      fontFamily =
+        strokePreset === "BOLD_BRUSH"
+          ? "'UTM ThuPhap Thien An', 'Caveat Brush', cursive"
+          : strokePreset === "FLOWING_INK"
+            ? "'Arizonia', 'Great Vibes', cursive"
+            : strokePreset === "DRY_BRUSH"
+              ? "'Kaushan Script', 'Caveat Brush', cursive"
+              : strokePreset === "FREE_SPIRIT"
+                ? "'Great Vibes', cursive"
+                : "'UTM ThuPhap Thien An', cursive";
     }
   }
 
-  // Stroke dynamic weight reflecting strokePreset and variation
   let strokeWidth = "5px";
   let fontStyle = "normal";
   let letterSpacing = "0.02em";
 
   if (strokePreset === "BOLD_BRUSH" || variationType === "02_BOLD") {
     strokeWidth = "9px";
-  } else if (strokePreset === "FLOWING_INK" || variationType === "04_EXPRESSIVE") {
+  } else if (
+    strokePreset === "FLOWING_INK" ||
+    variationType === "04_EXPRESSIVE"
+  ) {
     strokeWidth = "4px";
     fontStyle = "italic";
-  } else if (strokePreset === "DRY_BRUSH" || variationType === "03_DRY_BRUSH") {
+  } else if (
+    strokePreset === "DRY_BRUSH" ||
+    variationType === "03_DRY_BRUSH"
+  ) {
     strokeWidth = "5px";
   } else if (strokePreset === "CLASSICAL" || variationType === "05_MINIMAL") {
     strokeWidth = variationType === "05_MINIMAL" ? "2px" : "3.5px";
@@ -117,36 +188,145 @@ export function generateInstantSvgUri(options: ClientRenderOptions): string {
     strokeWidth = "6px";
   }
 
-  const words = trimmed.split(/\s+/);
-  const width = isVertical ? 640 : isEmblem ? 800 : Math.max(1000, trimmed.length * 130 + 300);
-  const height = isVertical ? Math.max(900, words.length * 280 + 220) : isEmblem ? 800 : 500;
+  const isCJK = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/.test(
+    trimmed
+  );
+  const words = isCJK
+    ? Array.from(trimmed.replace(/\s+/g, ""))
+    : trimmed.split(/\s+/).filter(Boolean);
+
+  const width = isVertical
+    ? 1000
+    : isEmblem
+      ? 1000
+      : Math.max(1600, trimmed.length * 200 + 600);
   const centerX = width / 2;
-  const centerY = height / 2;
 
-  // Swash path calculation
-  const swashStartY = centerY + (isVertical ? 0 : 75);
-  const swashStartX = isVertical ? centerX - 60 : 120;
-  const swashEndX = isVertical ? centerX + 60 : width - 120;
+  const wordSpacing = 400;
+
+  let height = isEmblem ? 1000 : 800;
+  let centerY = height / 2;
+
+  const startY = isVertical ? 400 : centerY;
+  const lastWordY = isVertical
+    ? startY + (words.length > 0 ? words.length - 1 : 0) * wordSpacing
+    : centerY;
+
+  if (isVertical) {
+    height = Math.max(1200, lastWordY + 500);
+    centerY = height / 2;
+  }
+
+  const swashStartY = centerY + (isVertical ? 0 : 180);
+  const swashStartX = isVertical ? centerX - 150 : 120;
+  const swashEndX = isVertical ? centerX + 150 : width - 120;
   const swashMidX = (swashStartX + swashEndX) / 2;
-  const swashCurveY = swashStartY + (variationType === "04_EXPRESSIVE" ? 45 : 25);
+  const swashCurveY =
+    swashStartY + (variationType === "04_EXPRESSIVE" ? 60 : 40);
 
-  // Exact Seal Position
   const shouldRenderSeal = Boolean(hasSeal);
-  const sealX = isVertical ? centerX + 80 : isEmblem ? centerX + 110 : width - 90;
-  const sealY = isVertical ? height - 120 : isEmblem ? centerY + 90 : centerY - 30;
+  const sealX = isVertical
+    ? centerX + 180
+    : isEmblem
+      ? centerX + 220
+      : width - 90;
+  const sealY = isVertical
+    ? lastWordY + 280
+    : isEmblem
+      ? centerY + 180
+      : centerY - 60;
+
+  const resolvedSealFont =
+    sanitizeCssIdentifier(sealFontFamily || DEFAULT_SEAL_FONT_FAMILY) ||
+    DEFAULT_SEAL_FONT_FAMILY;
+  const rawSealGlyphs = (sealText || "印").trim() || "印";
+  const safeSealText = escapeXml(rawSealGlyphs);
+  const sealGlyphCount = Array.from(rawSealGlyphs).length;
+
+  const safeTrimmed = escapeXml(trimmed);
+  const safeInkColor = escapeXml(inkColor);
+  const safeFontAttr = escapeXml(fontFamily.replace(/"/g, "'"));
+  const safeSealFontAttr = escapeXml(`'${resolvedSealFont}', serif`);
+
+  const uid = deterministicUid(
+    [
+      trimmed,
+      tradition,
+      fontFamily,
+      layout,
+      strokePreset,
+      variationType,
+      inkColor,
+      shouldRenderSeal ? `${resolvedSealFont}:${rawSealGlyphs}` : "no-seal",
+    ].join("|"),
+    "tb"
+  );
+
+  let sealFontUrl = "";
+  if (resolvedSealFont === "Ma Shan Zheng") {
+    sealFontUrl = "/api/fonts/ma-shan-zheng";
+  } else if (
+    resolvedSealFont === "UTM Thư Pháp Thiên Ân" ||
+    resolvedSealFont === "UTM ThuPhap Thien An"
+  ) {
+    sealFontUrl = "/api/fonts/utm-thuphap-thien-an";
+  } else if (resolvedSealFont === "Zhi Mang Xing") {
+    sealFontUrl = "/api/fonts/zhi-mang-xing";
+  }
+
+  if (sealFontUrl && typeof window !== "undefined") {
+    sealFontUrl = window.location.origin + sealFontUrl;
+  }
+  let absCustomFontUrl = customFontUrl;
+  if (
+    absCustomFontUrl &&
+    absCustomFontUrl.startsWith("/") &&
+    typeof window !== "undefined"
+  ) {
+    absCustomFontUrl = window.location.origin + absCustomFontUrl;
+  }
+
+  const safeSealFontUrl = sealFontUrl ? escapeXml(sealFontUrl) : "";
+  const safeCustomFontUrl = absCustomFontUrl ? escapeXml(absCustomFontUrl) : "";
+  const glyphFontSize = isVertical
+    ? 280
+    : isEmblem
+      ? 240
+      : isFullBack
+        ? 350
+        : 320;
 
   const svgContent = `
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="100%" height="100%">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">
       <defs>
         <style>
-          @import url('https://fonts.googleapis.com/css2?family=Great+Vibes&amp;family=Caveat+Brush&amp;family=Arizonia&amp;family=Alex+Brush&amp;family=Kaushan+Script&amp;family=Yuji+Boku&amp;family=Yuji+Mai&amp;family=Yuji+Syuku&amp;family=Long+Cang&amp;family=Ma+Shan+Zheng&amp;family=Liu+Jian+Mao+Cao&amp;family=Nanum+Brush+Script&amp;family=East+Sea+Dokdo&amp;display=swap');
-          .calligraphy-text {
-            font-family: ${fontFamily};
-            font-size: ${isVertical ? "110px" : isEmblem ? "95px" : isFullBack ? "135px" : "125px"};
+          ${
+            safeCustomFontUrl
+              ? `
+            @font-face {
+              font-family: '${escapeXml(cleanCustomFont || "CustomFont")}';
+              src: url('${safeCustomFontUrl}') format('truetype');
+            }
+          `
+              : ""
+          }
+          ${
+            safeSealFontUrl
+              ? `
+            @font-face {
+              font-family: '${escapeXml(resolvedSealFont)}';
+              src: url('${safeSealFontUrl}') format('truetype');
+            }
+          `
+              : ""
+          }
+          .calligraphy-text-${uid} {
+            font-family: ${safeFontAttr};
+            font-size: ${glyphFontSize}px;
             font-style: ${fontStyle};
             letter-spacing: ${letterSpacing};
-            fill: ${inkColor};
-            stroke: ${inkColor};
+            fill: ${safeInkColor};
+            stroke: ${safeInkColor};
             stroke-width: ${strokeWidth};
             stroke-linecap: round;
             stroke-linejoin: round;
@@ -154,20 +334,20 @@ export function generateInstantSvgUri(options: ClientRenderOptions): string {
             text-anchor: middle;
             dominant-baseline: central;
           }
-          .swash-line {
+          .swash-line-${uid} {
             fill: none;
-            stroke: ${inkColor};
+            stroke: ${safeInkColor};
             stroke-width: ${variationType === "02_BOLD" ? "9px" : "5px"};
             stroke-linecap: round;
             opacity: ${variationType === "05_MINIMAL" ? "0" : "0.95"};
           }
-          .splatter-dot {
-            fill: ${inkColor};
+          .splatter-dot-${uid} {
+            fill: ${safeInkColor};
             opacity: 0.85;
           }
-          .emblem-ring {
+          .emblem-ring-${uid} {
             fill: none;
-            stroke: ${inkColor};
+            stroke: ${safeInkColor};
             stroke-width: 3.5px;
             stroke-linecap: round;
             opacity: 0.75;
@@ -176,36 +356,129 @@ export function generateInstantSvgUri(options: ClientRenderOptions): string {
       </defs>
 
       <!-- Emblem Circular Frame for EMBLEM Layout -->
-      ${isEmblem ? `
-        <circle class="emblem-ring" cx="${centerX}" cy="${centerY}" r="${Math.min(centerX, centerY) - 45}" stroke-dasharray="380, 25" />
-        <circle class="emblem-ring" cx="${centerX}" cy="${centerY}" r="${Math.min(centerX, centerY) - 60}" stroke-dasharray="10, 8" opacity="0.4" />
-      ` : ""}
+      ${
+        isEmblem
+          ? `
+        <circle 
+          cx="${centerX}" cy="${centerY}" r="${Math.min(centerX, centerY) - 45}" 
+          stroke-dasharray="380, 25" 
+          fill="none" stroke="${safeInkColor}" stroke-width="3.5" stroke-linecap="round" opacity="0.75" 
+        />
+        <circle 
+          cx="${centerX}" cy="${centerY}" r="${Math.min(centerX, centerY) - 60}" 
+          stroke-dasharray="10, 8" 
+          fill="none" stroke="${safeInkColor}" stroke-width="3.5" stroke-linecap="round" opacity="0.4" 
+        />
+      `
+          : ""
+      }
 
       <!-- Sweeping Underline Swash (Nét Liệng Rồng Bay) for Horizontal Layouts -->
-      ${!isVertical && !isEmblem && variationType !== "05_MINIMAL" ? `
-        <path class="swash-line" d="M ${swashStartX} ${swashStartY} Q ${swashMidX} ${swashCurveY}, ${swashEndX} ${swashStartY - 10}" />
-        <circle class="splatter-dot" cx="${swashEndX + 15}" cy="${swashStartY - 18}" r="4.5" />
-        <circle class="splatter-dot" cx="${swashEndX + 30}" cy="${swashStartY - 24}" r="2.5" />
-      ` : ""}
+      ${
+        !isVertical && !isEmblem && variationType !== "05_MINIMAL"
+          ? `
+        <path 
+          d="M ${swashStartX} ${swashStartY} Q ${swashMidX} ${swashCurveY}, ${swashEndX} ${swashStartY - 10}" 
+          fill="none" stroke="${safeInkColor}" stroke-width="${variationType === "02_BOLD" ? "9" : "5"}" stroke-linecap="round" opacity="0.95"
+        />
+        <circle cx="${swashEndX + 15}" cy="${swashStartY - 18}" r="4.5" fill="${safeInkColor}" opacity="0.85" />
+        <circle cx="${swashEndX + 30}" cy="${swashStartY - 24}" r="2.5" fill="${safeInkColor}" opacity="0.85" />
+      `
+          : ""
+      }
 
       <!-- Main Calligraphy Glyph Flow -->
-      ${isVertical ? words.map((w, idx) => {
-        const wordY = 160 + idx * 220;
-        return `<text class="calligraphy-text" x="${centerX}" y="${wordY}">${w}</text>`;
-      }).join("") : `
-        <text class="calligraphy-text" x="${centerX}" y="${centerY - (isEmblem ? 0 : 10)}">${trimmed}</text>
-      `}
+      ${
+        isVertical
+          ? words
+              .map((w, idx) => {
+                const wordY = startY + idx * wordSpacing;
+                const safeWord = escapeXml(w);
+                return `
+        <!-- Stroke (Background) -->
+        <text 
+          x="${centerX}" 
+          y="${wordY}"
+          font-family="${safeFontAttr}"
+          font-size="${glyphFontSize}"
+          font-style="${fontStyle}"
+          letter-spacing="${letterSpacing}"
+          fill="none"
+          stroke="${safeInkColor}"
+          stroke-width="${strokeWidth}"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          text-anchor="middle"
+          dominant-baseline="central"
+        >${safeWord}</text>
+        <!-- Fill (Foreground) -->
+        <text 
+          x="${centerX}" 
+          y="${wordY}"
+          font-family="${safeFontAttr}"
+          font-size="${glyphFontSize}"
+          font-style="${fontStyle}"
+          letter-spacing="${letterSpacing}"
+          fill="${safeInkColor}"
+          stroke="none"
+          text-anchor="middle"
+          dominant-baseline="central"
+        >${safeWord}</text>`;
+              })
+              .join("")
+          : `
+        <!-- Stroke (Background) -->
+        <text 
+          x="${centerX}" 
+          y="${centerY - (isEmblem ? 0 : 10)}"
+          font-family="${safeFontAttr}"
+          font-size="${glyphFontSize}"
+          font-style="${fontStyle}"
+          letter-spacing="${letterSpacing}"
+          fill="none"
+          stroke="${safeInkColor}"
+          stroke-width="${strokeWidth}"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          text-anchor="middle"
+          dominant-baseline="central"
+        >${safeTrimmed}</text>
+        <!-- Fill (Foreground) -->
+        <text 
+          x="${centerX}" 
+          y="${centerY - (isEmblem ? 0 : 10)}"
+          font-family="${safeFontAttr}"
+          font-size="${glyphFontSize}"
+          font-style="${fontStyle}"
+          letter-spacing="${letterSpacing}"
+          fill="${safeInkColor}"
+          stroke="none"
+          text-anchor="middle"
+          dominant-baseline="central"
+        >${safeTrimmed}</text>
+      `
+      }
 
       <!-- Imperial Cinnabar Red Seal Stamp (Ấn Triện Son) -->
-      ${shouldRenderSeal ? `
+      ${
+        shouldRenderSeal
+          ? `
         <g transform="translate(${sealX}, ${sealY})">
-          <rect x="-24" y="-24" width="48" height="48" rx="6" fill="#B3261E" stroke="#931A12" stroke-width="2" opacity="0.95" />
-          <text x="0" y="3" font-family="'SimSun', 'STSong', serif" font-size="20" font-weight="900" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central" letter-spacing="1">詩筆</text>
+          <rect x="-40" y="-40" width="80" height="80" fill="#B71032" stroke="none" />
+          <rect x="-36" y="-36" width="72" height="72" fill="none" stroke="#FFFFFF" stroke-width="2" />
+          <text x="0" y="5" font-family="${safeSealFontAttr}" font-size="${sealGlyphCount > 2 ? 28 : 42}" font-weight="bold" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">${safeSealText}</text>
         </g>
-      ` : ""}
+      `
+          : ""
+      }
     </svg>
   `.trim();
 
+  return svgContent;
+}
+
+export function generateInstantSvgUri(options: ClientRenderOptions): string {
+  const svgContent = generateInstantSvgString(options);
   const encoded = safeBase64Encode(svgContent);
   return `data:image/svg+xml;base64,${encoded}`;
 }

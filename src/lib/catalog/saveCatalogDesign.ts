@@ -1,0 +1,255 @@
+import "server-only";
+/**
+ * Creates or updates a catalog design (artwork shown in a storefront division). One authority
+ * for the rules, used by the catalog admin form and by "Save as sample" in the Admin Studio.
+ * Callers have already checked that the user is an administrator.
+ */
+import crypto from "node:crypto";
+import { z } from "zod";
+import { isValidSlug, parseCatalogImagePaths, slugify } from "@/lib/catalog/adminInput";
+import { CUSTOM_KEEPSAKE_PRODUCT_SLUG, PLATFORM_CREATOR_SLUG, isDivisionSlug } from "@/lib/catalog/divisions";
+import { SAMPLE_SLUG_ATTEMPTS, sampleSlugBase, sampleSlugCandidate } from "@/lib/catalog/sampleSlug";
+import prisma from "@/lib/prisma";
+
+const Uuid = z.string().uuid();
+
+export interface SaveCatalogDesignInput {
+  /** Empty for a new design. */
+  designId: string;
+  title: string;
+  description: string;
+  categoryId: unknown;
+  imageKind: unknown;
+  /** Site paths, one per line. */
+  images: string;
+  productIds: string[];
+  published: boolean;
+  /** Optional URL name for a new design; made from the title when empty. */
+  slug: string;
+  /**
+   * Admin Studio samples only: the URL name is always made on the server from the title, a
+   * clash gets a short random suffix, and the caller is never asked for a URL name. The
+   * catalog form does not set this and behaves as before.
+   */
+  autoSlug?: boolean;
+}
+
+/** True for the database's "this value must be unique" error on a design's URL name. */
+function isSlugClash(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const record = error as { code?: unknown; meta?: { target?: unknown } };
+  if (record.code !== "P2002") return false;
+  const target = record.meta?.target;
+  if (target === undefined) return true;
+  return Array.isArray(target) ? target.includes("slug") : String(target).includes("slug");
+}
+
+/**
+ * Checked before a sample's image is stored, so a save that cannot succeed uploads nothing:
+ * every chosen product is made in-house, switched on and not the per-order custom keepsake,
+ * and the platform creator exists.
+ */
+export async function checkSampleDesignInputs(productIds: readonly string[]): Promise<
+  { ok: true } | { ok: false; message: string }
+> {
+  const ids = z.array(Uuid).max(20).safeParse([...productIds]);
+  if (!ids.success) return { ok: false, message: "Choose valid products." };
+  if (ids.data.length > 0) {
+    const products = await prisma.catalogProduct.findMany({
+      where: {
+        id: { in: ids.data },
+        fulfillmentMode: "IN_HOUSE",
+        status: "ACTIVE",
+        slug: { not: CUSTOM_KEEPSAKE_PRODUCT_SLUG },
+      },
+      select: { id: true },
+    });
+    if (products.length !== new Set(ids.data).size) {
+      return { ok: false, message: "One of the selected products is not available. Reload the page and choose again." };
+    }
+  }
+  const creator = await prisma.creatorProfile.findUnique({
+    where: { slug: PLATFORM_CREATOR_SLUG },
+    select: { id: true },
+  });
+  if (!creator) return { ok: false, message: "Platform creator missing. Run the keepsake seed first." };
+  return { ok: true };
+}
+
+export type SaveCatalogDesignResult =
+  | { ok: true; designId: string; slug: string; title: string; published: boolean }
+  | { ok: false; message: string };
+
+function refuse(message: string): SaveCatalogDesignResult {
+  return { ok: false, message };
+}
+
+export async function saveCatalogDesign(input: SaveCatalogDesignInput): Promise<SaveCatalogDesignResult> {
+  const designId = input.designId ? Uuid.safeParse(input.designId) : null;
+  const title = input.title.trim();
+  const description = input.description.trim();
+  const categoryId = Uuid.safeParse(input.categoryId);
+  const imageKind = z.enum(["CONCEPT_RENDER", "PRODUCT_PHOTO"]).safeParse(input.imageKind);
+  const images = parseCatalogImagePaths(input.images);
+  const productIds = z.array(Uuid).max(20).safeParse(input.productIds);
+  const published = input.published;
+
+  if (designId && !designId.success) return refuse("Invalid design.");
+  if (title.length < 3 || title.length > 140) {
+    return refuse("Title must be 3 to 140 characters.");
+  }
+  if (description.length > 1000) {
+    return refuse("Description must be 1,000 characters or fewer.");
+  }
+  if (!categoryId.success || !imageKind.success || !productIds.success) {
+    return refuse("Choose a category, an image type and valid products.");
+  }
+  if (!images) {
+    return refuse("List 1 to 8 image paths, one per line, such as /keepsakes/name.webp.");
+  }
+  if (published && productIds.data.length === 0) {
+    return refuse("A published design needs at least one product.");
+  }
+
+  const category = await prisma.category.findUnique({
+    where: { id: categoryId.data },
+    include: { parent: true },
+  });
+  if (!category?.parent || !isDivisionSlug(category.parent.slug)) {
+    return refuse("Choose a subcategory inside Personal, Business or Living.");
+  }
+  const products = await prisma.catalogProduct.findMany({
+    where: { id: { in: productIds.data }, fulfillmentMode: "IN_HOUSE" },
+    select: { id: true },
+  });
+  if (products.length !== productIds.data.length) {
+    return refuse("One of the selected products is not available.");
+  }
+
+  const creator = await prisma.creatorProfile.findUnique({
+    where: { slug: PLATFORM_CREATOR_SLUG },
+  });
+  if (!creator) {
+    return refuse("Platform creator missing. Run the keepsake seed first.");
+  }
+
+  const existing = designId
+    ? await prisma.design.findUnique({ where: { id: designId.data } })
+    : null;
+  if (designId && (!existing || existing.creatorId !== creator.id)) {
+    return refuse("Design not found.");
+  }
+
+  const autoSlug = input.autoSlug === true && !existing;
+  let slug = autoSlug ? sampleSlugBase(title) : (existing?.slug ?? slugify(input.slug || title));
+  if (!autoSlug) {
+    if (!isValidSlug(slug)) return refuse("Enter a valid URL name.");
+    if (!existing) {
+      const clash = await prisma.design.findUnique({ where: { slug } });
+      if (clash) slug = `${slug}-${Date.now().toString(36)}`.slice(0, 80);
+    }
+  }
+
+  const write = (slug: string) => prisma.$transaction(async (tx) => {
+    const data = {
+      title,
+      description: description || null,
+      categoryId: category.id,
+      imageKind: imageKind.data,
+      catalogImageUrls: images,
+      status: published ? ("PUBLISHED" as const) : ("PAUSED" as const),
+      visibility: published ? ("PUBLIC" as const) : ("PRIVATE" as const),
+    };
+    const design = existing
+      ? await tx.design.update({
+          where: { id: existing.id },
+          data: {
+            ...data,
+            publishedAt: published ? (existing.publishedAt ?? new Date()) : existing.publishedAt,
+          },
+        })
+      : await tx.design.create({
+          data: {
+            ...data,
+            creatorId: creator.id,
+            slug,
+            publishedAt: published ? new Date() : null,
+          },
+        });
+
+    await tx.designVersion.upsert({
+      where: { designId_versionNumber: { designId: design.id, versionNumber: 1 } },
+      update: {},
+      create: { designId: design.id, versionNumber: 1 },
+    });
+    await tx.designPolicyVersion.upsert({
+      where: { designId_versionNumber: { designId: design.id, versionNumber: 1 } },
+      update: {},
+      create: {
+        designId: design.id,
+        versionNumber: 1,
+        allowName: false,
+        allowQuote: false,
+        allowTranslation: false,
+        allowCalligraphy: false,
+        allowBackgroundRemoval: false,
+      },
+    });
+    const licence = await tx.licenseOffer.findFirst({
+      where: { designId: design.id, type: "PERSONAL_PRODUCT" },
+    });
+    if (!licence) {
+      await tx.licenseOffer.create({
+        data: {
+          designId: design.id,
+          type: "PERSONAL_PRODUCT",
+          priceMinor: 0n,
+          currency: "USD",
+          active: true,
+        },
+      });
+    }
+
+    // Product compatibility: activate the chosen links, deactivate the rest.
+    await tx.designProduct.updateMany({
+      where: { designId: design.id, catalogProductId: { notIn: productIds.data } },
+      data: { active: false },
+    });
+    for (const catalogProductId of productIds.data) {
+      await tx.designProduct.upsert({
+        where: {
+          designId_catalogProductId: { designId: design.id, catalogProductId },
+        },
+        update: { active: true },
+        create: {
+          designId: design.id,
+          catalogProductId,
+          active: true,
+          defaultPlacement: "front",
+        },
+      });
+    }
+    return design;
+  });
+
+  if (!autoSlug) {
+    const saved = await write(slug);
+    return { ok: true, designId: saved.id, slug: saved.slug, title, published };
+  }
+
+  // Studio samples: try the plain name, then the name with a fresh random suffix. A name taken
+  // between the look-up and the write shows up as a unique error and simply gets the next try.
+  const base = slug;
+  for (let attempt = 0; attempt < SAMPLE_SLUG_ATTEMPTS; attempt++) {
+    const candidate = sampleSlugCandidate(base, attempt, crypto.randomBytes(4).toString("hex"));
+    const taken = await prisma.design.findUnique({ where: { slug: candidate }, select: { id: true } });
+    if (taken) continue;
+    try {
+      const saved = await write(candidate);
+      return { ok: true, designId: saved.id, slug: saved.slug, title, published };
+    } catch (error: unknown) {
+      if (!isSlugClash(error)) throw error;
+    }
+  }
+  return refuse("The sample could not be given a web address. Change the title a little and save again.");
+}

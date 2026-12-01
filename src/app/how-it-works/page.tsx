@@ -1,123 +1,143 @@
-import Link from "next/link";
-import { ArrowRight, Type, Sparkles, Layers, Eye, Palette, Package } from "lucide-react";
-import { Metadata } from "next";
+import type { Metadata } from "next";
+import Link from "@/i18n/Link";
+import { ArrowRight } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 
 export const metadata: Metadata = {
-  title: "How It Works — From Words to Meaningful Art | Thi Bút",
-  description: "Thi Bút transforms names, words, and personal expressions through a guided creative process.",
+  title: "How It Works — Buy Now or Custom Design",
+  description:
+    "Two ways to order from ThiBút: buy a ready-made design as shown, or commission a custom design with a proof you approve before production.",
+  alternates: { canonical: "/how-it-works" },
 };
 
+const MODELS = [
+  {
+    name: "Buy Now",
+    summary: "A ready-made design, exactly as shown.",
+    steps: [
+      "Choose a design from Personal, Business or Living.",
+      "Select a size and single or double-sided artwork.",
+      "Add to cart and pay.",
+      "We produce your piece to order.",
+      "We quality-check, pack and ship it with tracking.",
+    ],
+    note: "Unchanged catalog artwork does not need a proof.",
+    href: "/personal",
+    cta: "Shop Designs",
+  },
+  {
+    name: "Custom Design",
+    summary: "A composition made from your photos, logo and words.",
+    steps: [
+      "Choose a design as inspiration, or start from scratch.",
+      "Send your photos or logo and the names, dates and wording.",
+      "Submit and pay. Design work begins after payment.",
+      "A designer prepares a proof and checks likeness and spelling.",
+      "You approve, or request changes. One revision round is included.",
+      "Only the approved artwork is produced, checked and shipped.",
+    ],
+    note: "Nothing personalized is manufactured without your approval.",
+    href: "/custom",
+    cta: "Start a Custom Design",
+  },
+] as const;
+
+const STAGES = [
+  ["Order submitted", "We record your configuration, uploads and requirements."],
+  ["Designing", "A designer prepares artwork from approved assets."],
+  ["Internal review", "We verify likeness, spelling, dimensions and print feasibility."],
+  ["Proof ready", "You receive a flat proof and a simulated product preview."],
+  ["Approved", "Your approval locks the exact production artwork."],
+  ["In production", "Film printing and clear resin casting."],
+  ["Quality control", "We inspect alignment, finish, dimensions, bubbles and damage."],
+  ["Shipped", "Packed, dispatched and tracked."],
+] as const;
+
 export default function HowItWorksPage() {
-  const steps = [
-    {
-      num: "01",
-      title: "Enter",
-      icon: Type,
-      description: "Input your name, meaningful word, personal mantra, or poetry in any language.",
-    },
-    {
-      num: "02",
-      title: "Interpret",
-      icon: Sparkles,
-      description: "Choose how your words should be represented: phonetic transliteration, literal translation, natural phrasing, or poetic heritage.",
-    },
-    {
-      num: "03",
-      title: "Style",
-      icon: Palette,
-      description: "Select an authentic calligraphy-inspired script, brush stroke density, and artistic style.",
-    },
-    {
-      num: "04",
-      title: "Preview",
-      icon: Eye,
-      description: "Inspect live variations, character stroke orders, semantic meanings, and cultural commentary.",
-    },
-    {
-      num: "05",
-      title: "Compose",
-      icon: Layers,
-      description: "Personalize the composition layout, background paper textures, gold foils, and artist seals.",
-    },
-    {
-      num: "06",
-      title: "Product",
-      icon: Package,
-      description: "Apply your finished artwork to a museum-grade digital export or 300 DPI physical streetwear & wall art.",
-    },
-  ];
-
   return (
-    <main className="min-h-screen bg-[#0B0B0B] text-[#F6F1E7] selection:bg-[#B3261E] selection:text-white">
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-[#222222] via-[#0B0B0B] to-[#0B0B0B] opacity-40 pointer-events-none" />
-
-      <div className="relative z-10 max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop py-24 md:py-32">
-        {/* Header */}
-        <div className="text-center max-w-3xl mx-auto mb-20">
-          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-[#333333] bg-[#111111] text-[#A8A399] font-mono text-xs uppercase tracking-widest mb-6">
-            The Creative Journey
-          </div>
-          <h1 className="font-serif text-4xl md:text-6xl font-bold tracking-tight mb-6">
+    <main className="min-h-screen bg-background text-on-background">
+      <div className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop py-16 md:py-28">
+        <header className="text-center max-w-3xl mx-auto mb-14 md:mb-20">
+          <Badge variant="seal" className="mb-6">
+            Made to Order
+          </Badge>
+          <h1 className="font-display-lg-mobile text-display-lg-mobile md:font-display-lg md:text-display-lg text-primary mb-5">
             How It Works
           </h1>
-          <p className="font-serif text-2xl md:text-3xl text-[#B3261E] italic mb-8">
-            From words to meaningful art.
+          <p className="font-body-lg text-body-lg text-on-surface-variant">
+            Every ThiBút piece is made to order from artwork printed on transparent
+            film and cast in clear resin. There are two ways to order.
           </p>
-          <p className="font-sans text-base md:text-lg text-[#A8A399] leading-relaxed">
-            Thi Bút transforms names, words, and personal expressions through a guided creative process:
-          </p>
+        </header>
 
-          {/* Linear Flow Indicator */}
-          <div className="mt-8 py-4 px-6 bg-[#111111] border border-[#222222] rounded-full inline-flex flex-wrap items-center justify-center gap-2 font-mono text-xs text-[#A8A399] tracking-wider">
-            <span className="text-[#F6F1E7] font-bold">Enter</span>
-            <span className="text-[#B3261E]">→</span>
-            <span className="text-[#F6F1E7] font-bold">Interpret</span>
-            <span className="text-[#B3261E]">→</span>
-            <span className="text-[#F6F1E7] font-bold">Style</span>
-            <span className="text-[#B3261E]">→</span>
-            <span className="text-[#F6F1E7] font-bold">Preview</span>
-            <span className="text-[#B3261E]">→</span>
-            <span className="text-[#F6F1E7] font-bold">Compose</span>
-            <span className="text-[#B3261E]">→</span>
-            <span className="text-[#F6F1E7] font-bold">Product</span>
-          </div>
-        </div>
-
-        {/* Steps Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 max-w-5xl mx-auto mb-20">
-          {steps.map((step) => {
-            const Icon = step.icon;
-            return (
-              <div
-                key={step.num}
-                className="p-8 bg-[#111111] border border-[#222222] rounded-2xl flex flex-col justify-between hover:border-[#444444] transition-all group"
+        <section
+          aria-label="Ways to order"
+          className="grid grid-cols-1 md:grid-cols-2 gap-gutter max-w-5xl mx-auto mb-16 md:mb-20"
+        >
+          {MODELS.map((model) => (
+            <Card key={model.name} className="p-6 md:p-8 flex flex-col">
+              <h2 className="font-headline-md text-headline-md text-primary mb-2">
+                {model.name}
+              </h2>
+              <p className="font-body-md text-body-md text-on-surface-variant mb-6">
+                {model.summary}
+              </p>
+              <ol className="space-y-3 mb-6">
+                {model.steps.map((step, index) => (
+                  <li
+                    key={step}
+                    className="flex items-start gap-3 font-body-md text-body-md text-on-surface"
+                  >
+                    <span className="font-label-caps text-label-caps text-secondary pt-1.5 w-5 shrink-0">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+                    {step}
+                  </li>
+                ))}
+              </ol>
+              <p className="font-body-md text-body-md text-on-surface-variant border-t border-surface-variant pt-4 mb-6">
+                {model.note}
+              </p>
+              <Link
+                href={model.href}
+                className="mt-auto inline-flex items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
               >
-                <div>
-                  <div className="flex justify-between items-center mb-6">
-                    <span className="font-mono text-xs text-[#B3261E] font-bold">{step.num}</span>
-                    <div className="w-10 h-10 rounded-full bg-[#1A1A1A] border border-[#333333] flex items-center justify-center text-[#A8A399] group-hover:text-[#F6F1E7] group-hover:border-[#B3261E] transition-colors">
-                      <Icon className="w-5 h-5" />
-                    </div>
-                  </div>
-                  <h3 className="font-serif text-2xl font-bold mb-3">{step.title}</h3>
-                  <p className="text-sm text-[#A8A399] leading-relaxed">{step.description}</p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+                {model.cta}
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
+            </Card>
+          ))}
+        </section>
 
-        {/* Bottom CTA */}
-        <div className="text-center pt-8 border-t border-[#222222] max-w-xl mx-auto">
-          <h3 className="font-serif text-2xl font-bold mb-4">Start Your Creation</h3>
-          <p className="text-sm text-[#A8A399] mb-8">Choose how your words should be represented and apply your finished artwork to digital designs or physical products.</p>
-          <Link
-            href="/create"
-            className="inline-flex items-center gap-2 bg-[#B3261E] text-white px-8 py-4 font-mono text-xs uppercase tracking-widest hover:bg-[#8e1f18] transition-colors rounded-sm shadow-lg"
+        <section aria-labelledby="order-stages" className="max-w-3xl mx-auto">
+          <h2
+            id="order-stages"
+            className="font-headline-md text-headline-md text-primary text-center mb-8"
           >
-            Launch Creator Studio <ArrowRight className="w-4 h-4" />
-          </Link>
-        </div>
+            From Order to Delivery
+          </h2>
+          <ol className="border border-surface-variant rounded-lg bg-surface-container-lowest divide-y divide-surface-variant">
+            {STAGES.map(([stage, action], index) => (
+              <li key={stage} className="flex items-start gap-4 p-4 md:p-5">
+                <span className="font-label-caps text-label-caps text-secondary pt-1.5 w-6 shrink-0">
+                  {String(index + 1).padStart(2, "0")}
+                </span>
+                <div>
+                  <h3 className="font-headline-sm text-headline-sm text-primary">
+                    {stage}
+                  </h3>
+                  <p className="font-body-md text-body-md text-on-surface-variant mt-1">
+                    {action}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <p className="font-body-md text-body-md text-on-surface-variant text-center mt-6">
+            The design, review and approval stages apply to Custom Design orders.
+          </p>
+        </section>
       </div>
     </main>
   );

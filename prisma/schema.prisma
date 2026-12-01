@@ -312,10 +312,15 @@ model User {
   orders   Order[]
   aiUsage  AIUsageEntry[]
   deviceVerifications DeviceVerification[]
+  adminCredential     AdminCredential?
+  adminRecoveryCodes  AdminRecoveryCode[]
+  adminSessions       AdminSession[]
+  adminChallenges     AdminSignInChallenge[]
 
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
   userCompositions UserComposition[]
+  assets           Asset[]           @relation("UserAssets")
 }
 
 model Role {
@@ -333,6 +338,32 @@ model UserRole {
   createdAt DateTime @default(now())
 
   @@id([userId, roleId])
+}
+
+// ═══════════════════════════════════════════════════════════════
+// FONTS & TYPOGRAPHY
+// ═══════════════════════════════════════════════════════════════
+
+model Font {
+  id                 String    @id @default(uuid())
+  slug               String?   @unique
+  name               String
+  familyName         String?
+  fileName           String    @unique
+  format             String
+  tradition          String?   @default("VIETNAMESE_THU_PHAP")
+  supportedScripts   String[]  @default([])
+  licenseType        String?
+  licenseUrl         String?
+  commercialApproved Boolean   @default(false)
+  printExportAllowed Boolean   @default(false)
+  webEmbedAllowed    Boolean   @default(false)
+  licenseVerifiedAt  DateTime?
+  licenseVerifiedBy  String?
+  storageKey         String?
+  enabled            Boolean   @default(false)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -404,8 +435,41 @@ model Category {
   name      String
   active    Boolean    @default(true)
   sortOrder Int        @default(0)
+  /// A division's tagline, or a subcategory's "we work from" line. Optional.
+  description String?
+  /// Raised by every admin edit, so two tabs cannot silently overwrite each other.
+  version   Int        @default(0)
+  updatedAt DateTime   @default(now()) @updatedAt
 
-  designs Design[]
+  designs   Design[]
+  redirects CategorySlugRedirect[]
+}
+
+/// An address a category used to have. The old address redirects to the category for good.
+model CategorySlugRedirect {
+  id         String   @id @default(uuid())
+  /// The full stored slug that was replaced, for example "living-wall-art".
+  fromSlug   String   @unique
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@index([categoryId])
+}
+
+/// Append-only record of category administration. Holds names and addresses only.
+model CategoryChange {
+  id           String   @id @default(uuid())
+  /// Not a foreign key: the record outlives a deleted category.
+  categoryId   String?
+  categorySlug String
+  action       String
+  detail       String
+  adminUserId  String?
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([categoryId])
 }
 
 // Tags (§19)
@@ -414,6 +478,49 @@ model Tag {
   slug    String      @unique
   name    String
   designs DesignTag[]
+}
+
+// ═══════════════════════════════════════════════════════════════
+// GALLERY & MERCHANDISE
+// ═══════════════════════════════════════════════════════════════
+
+model GalleryItem {
+  id                   String   @id @default(uuid())
+  slug                 String   @unique
+  title                String
+  subtitle             String?
+  description          String?
+  
+  sourceText           String
+  sourceLanguage       String?
+  tradition            String?
+  
+  artworkId            String
+  artworkPreviewUrl    String
+  productionArtworkUrl String
+  
+  productType          String
+  productName          String
+  productImageUrl      String
+  
+  listedPriceMinor     BigInt
+  currency             String   @default("USD")
+  
+  requiresSize         Boolean  @default(false)
+  requiresColor        Boolean  @default(false)
+  defaultColor         String?
+  availableSizes       String[]
+  availableColors      String[]
+  mockupTransform      Json?
+  
+  category             String   // "NAME" | "POETRY" | "HERITAGE"
+  productCategory      String   // "TEE" | "WALL_ART" | etc
+  
+  published            Boolean  @default(false)
+  purchasable          Boolean  @default(true)
+  
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -432,6 +539,10 @@ model Design {
   categoryId  String?
   category    Category?      @relation(fields: [categoryId], references: [id])
 
+  // BRD v1.0 APR-009: concept renders must never be presented as product photographs
+  imageKind        String   @default("CONCEPT_RENDER") // "CONCEPT_RENDER" | "PRODUCT_PHOTO"
+  catalogImageUrls String[] @default([])
+
   versions       DesignVersion[]
   licenses       LicenseOffer[]
   tags           DesignTag[]
@@ -439,6 +550,9 @@ model Design {
   metrics        DesignMetricDaily[]
   sessions       PersonalizationSession[]
   policyVersions DesignPolicyVersion[]
+  cartItems      CartItem[]
+  requestReferences DesignRequestReference[]
+  template          DesignTemplate?
 
   publishedAt DateTime?
   createdAt   DateTime  @default(now())
@@ -467,6 +581,7 @@ model DesignVersion {
   assets        DesignVersionAsset[]
 
   personalizationVersions PersonalizationVersion[]
+  cartItems               CartItem[]
 
   createdAt DateTime @default(now())
 
@@ -474,14 +589,18 @@ model DesignVersion {
 }
 
 model Asset {
-  id              String @id @default(uuid())
-  objectKey       String @unique
-  mimeType        String
-  sha256          String
-  width           Int?
-  height          Int?
-  sizeBytes       Int?
-  storageProvider String @default("vercel-blob") // vercel-blob | r2 | s3
+  id                 String     @id @default(uuid())
+  objectKey          String     @unique
+  mimeType           String
+  sha256             String
+  width              Int?
+  height             Int?
+  sizeBytes          Int?
+  storageProvider    String     @default("vercel-blob") // vercel-blob | r2 | s3
+  ownerId            String?
+  owner              User?      @relation("UserAssets", fields: [ownerId], references: [id])
+  anonymousSessionId String?
+  visibility         Visibility @default(PRIVATE) // INV-014: user uploads strictly PRIVATE by default
 
   designAssets           DesignVersionAsset[]
   stylePackPreview       StylePack?                 @relation("StylePackPreview")
@@ -578,7 +697,8 @@ model LicenseOffer {
   allowCommercialUse   Boolean     @default(false)
   termsVersion         Int         @default(1)
 
-  grants LicenseGrant[]
+  grants    LicenseGrant[]
+  cartItems CartItem[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -591,7 +711,7 @@ model LicenseGrant {
   orderItem       OrderItem    @relation(fields: [orderItemId], references: [id])
   licenseOfferId  String
   licenseOffer    LicenseOffer @relation(fields: [licenseOfferId], references: [id])
-  buyerId         String
+  buyerId         String?
   creatorId       String
   designId        String
   designVersionId String
@@ -659,6 +779,7 @@ model PersonalizationSession {
   id                       String                @id @default(uuid())
   userId                   String?
   user                     User?                 @relation(fields: [userId], references: [id])
+  anonymousSessionId       String?
   designId                 String?
   design                   Design?               @relation(fields: [designId], references: [id])
   designVersionId          String?
@@ -671,6 +792,7 @@ model PersonalizationSession {
   selectedInterpretationId String?
   status                   PersonalizationStatus @default(DRAFT)
   intent                   Json?
+  compositionJson          Json? // Architecture INV-013: DesignComposition API payload saved at checkout
 
   interpretations Interpretation[]
   candidates      PersonalizationCandidate[]
@@ -683,6 +805,7 @@ model PersonalizationSession {
   userCompositions UserComposition[]
 
   @@index([userId, status])
+  @@index([anonymousSessionId])
 }
 
 // Cultural interpretation result (§22)
@@ -749,6 +872,7 @@ model PersonalizationVersion {
   printAsset             Asset?                    @relation("PrintAsset", fields: [printAssetId], references: [id])
 
   orderItems OrderItem[]
+  cartItems  CartItem[]
 
   createdAt DateTime @default(now())
 
@@ -817,8 +941,13 @@ model CatalogProduct {
   name               String
   category           String // "tee" | "hoodie" | "mug" | "canvas" | "tote"
   description        String?
-  status             String  @default("ACTIVE")
+  status             String  @default("ACTIVE") // "DRAFT" | "ACTIVE" | "QUOTE_ONLY" | "INACTIVE"
   defaultMarkupMinor BigInt  @default(0)
+
+  // BRD v1.0 §09: in-house made-to-order products and configurable side pricing
+  fulfillmentMode          String @default("PRINTFUL") // "PRINTFUL" | "IN_HOUSE"
+  sidePricing              String @default("PLACEMENT_FEE") // "PLACEMENT_FEE" | "MULTIPLIER"
+  doubleSidedMultiplierBps Int? // 16000 = double-sided costs 1.6x single-sided
 
   variants       CatalogVariant[]
   designProducts DesignProduct[]
@@ -836,6 +965,10 @@ model CatalogVariant {
   color           String?
   colorHex        String?
   size            String?
+  /// Real size of the piece in whole millimetres, shorter side first. Null until measured.
+  /// Shown beside the size name everywhere ("Small · 4 × 4 in (10 × 10 cm)").
+  widthMm         Int?
+  heightMm        Int?
   active          Boolean        @default(true)
   baseRetailMinor BigInt
 
@@ -843,6 +976,8 @@ model CatalogVariant {
   cartItems        CartItem[]
   orderItems       OrderItem[]
   mockups          ProductMockup[]
+  designRequests   DesignRequest[]
+  templateSizes    DesignTemplateSize[]
 
   createdAt DateTime @default(now())
 
@@ -850,6 +985,9 @@ model CatalogVariant {
 }
 
 // Fulfillment provider registry (§32)
+// LEGACY, UNUSED: every product is made in-house and no code reads or writes this table.
+// It cannot be dropped while ProviderVariant (below) still points at it. Kept for history;
+// see docs/ADMIN_CLEANUP_PLAN.md (AC-11) before dropping it.
 model FulfillmentProviderRecord {
   id       String  @id @default(uuid())
   code     String  @unique // "PRINTFUL" | "PRINTIFY" | "GELATO"
@@ -861,6 +999,11 @@ model FulfillmentProviderRecord {
 }
 
 // Maps Thi Bút catalog → provider external IDs (§33)
+// LEGACY, STILL READ. No code writes it any more, but pricing (src/lib/pricing/quote.ts),
+// checkout (src/lib/services/CheckoutService.ts, src/app/checkout/checkoutLoader.ts) and the
+// cart (src/app/actions/cart.ts) READ it for the provider cost of a variant. DO NOT DROP this
+// table, and do not remove the relation, until those reads are gone: every cart and checkout
+// query would fail. An active row with a zero cost or a non-USD currency makes a quote throw.
 model ProviderVariant {
   id                String                    @id @default(uuid())
   providerId        String
@@ -897,6 +1040,7 @@ model DesignProduct {
 }
 
 // Print area specifications per product placement (§35)
+// LEGACY: written only by the removed print-on-demand catalog seed. Kept for history (AC-11).
 model PrintArea {
   id               String         @id @default(uuid())
   catalogProductId String
@@ -913,6 +1057,9 @@ model PrintArea {
 }
 
 // Customer-facing preview mockups (§36) — NOT production assets
+// LEGACY, STILL READ. No code writes it any more. The Studio product list
+// (src/lib/studio/getActiveProducts.ts) and the checkout page loader
+// (src/app/checkout/checkoutLoader.ts) READ it for preview images. Do not drop it while they do.
 model ProductMockup {
   id                       String              @id @default(uuid())
   personalizationVersionId String?
@@ -934,11 +1081,12 @@ model ProductMockup {
 // ═══════════════════════════════════════════════════════════════
 
 model Cart {
-  id       String     @id @default(uuid())
-  userId   String
-  user     User       @relation(fields: [userId], references: [id])
-  currency String     @default("USD")
-  status   CartStatus @default(ACTIVE)
+  id                 String     @id @default(uuid())
+  userId             String?
+  user               User?      @relation(fields: [userId], references: [id])
+  anonymousSessionId String?
+  currency           String     @default("USD")
+  status             CartStatus @default(ACTIVE)
 
   items  CartItem[]
   quotes PriceQuote[]
@@ -948,20 +1096,26 @@ model Cart {
   expiresAt DateTime?
 
   @@index([userId, status])
+  @@index([anonymousSessionId, status])
 }
 
 model CartItem {
-  id                       String         @id @default(uuid())
+  id                       String                  @id @default(uuid())
   cartId                   String
-  cart                     Cart           @relation(fields: [cartId], references: [id])
+  cart                     Cart                    @relation(fields: [cartId], references: [id])
   creatorId                String
   designId                 String
+  design                   Design                  @relation(fields: [designId], references: [id])
   designVersionId          String
+  designVersion            DesignVersion           @relation(fields: [designVersionId], references: [id])
   personalizationVersionId String?
+  personalizationVersion   PersonalizationVersion? @relation(fields: [personalizationVersionId], references: [id])
   catalogVariantId         String
-  catalogVariant           CatalogVariant @relation(fields: [catalogVariantId], references: [id])
+  catalogVariant           CatalogVariant          @relation(fields: [catalogVariantId], references: [id])
   licenseOfferId           String?
-  quantity                 Int            @default(1)
+  licenseOffer             LicenseOffer?           @relation(fields: [licenseOfferId], references: [id])
+  placement                String                  @default("front")
+  quantity                 Int                     @default(1)
 
   // Informational only — checkout recalculates authoritative price
   unitArtworkMinor         BigInt
@@ -974,24 +1128,29 @@ model CartItem {
 
 // Short-lived immutable price quote before payment (§39)
 model PriceQuote {
-  id                   String @id @default(uuid())
-  cartId               String
-  cart                 Cart   @relation(fields: [cartId], references: [id])
+  id                   String  @id @default(uuid())
+  cartId               String?
+  cart                 Cart?   @relation(fields: [cartId], references: [id])
+  orderId              String?
   currency             String
   subtotalMinor        BigInt
   artworkMinor         BigInt
   personalizationMinor BigInt
   productMinor         BigInt
-  shippingMinor        BigInt @default(0)
-  taxMinor             BigInt @default(0)
-  discountMinor        BigInt @default(0)
+  fulfillmentCostMinor BigInt  @default(0)
+  creatorRoyaltyMinor  BigInt  @default(0)
+  platformMinor        BigInt  @default(0)
+  shippingMinor        BigInt  @default(0)
+  taxMinor             BigInt  @default(0)
+  discountMinor        BigInt  @default(0)
   totalMinor           BigInt
-  pricingVersion       Int    @default(1)
+  pricingVersion       Int     @default(1)
 
   expiresAt DateTime
   createdAt DateTime @default(now())
 
   @@index([cartId])
+  @@index([orderId])
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -999,22 +1158,32 @@ model PriceQuote {
 // ═══════════════════════════════════════════════════════════════
 
 model Order {
-  id                String            @id @default(uuid())
-  orderNumber       String            @unique
-  buyerId           String
-  buyer             User              @relation(fields: [buyerId], references: [id])
-  currency          String
-  status            OrderStatus       @default(PENDING_PAYMENT)
-  paymentStatus     PaymentStatus     @default(PENDING)
-  fulfillmentStatus FulfillmentStatus @default(PENDING)
-  subtotalMinor     BigInt
-  discountMinor     BigInt            @default(0)
-  shippingMinor     BigInt
-  taxMinor          BigInt
-  totalMinor        BigInt
+  id                      String            @id @default(uuid())
+  orderNumber             String            @unique
+  buyerId                 String?
+  buyer                   User?             @relation(fields: [buyerId], references: [id])
+  buyerEmail              String?
+  anonymousSessionId      String?
+  shippingAddressJson     Json?
+  stripeCheckoutSessionId String?           @unique
+  // LEGACY: an outside provider's order id on orders that predate in-house production.
+  // Never written now; kept for ever as order history.
+  externalFulfillmentId   String?           @unique
+  trackingNumber          String?
+  trackingCarrier         String?
+  currency                String
+  status                  OrderStatus       @default(PENDING_PAYMENT)
+  paymentStatus           PaymentStatus     @default(PENDING)
+  fulfillmentStatus       FulfillmentStatus @default(PENDING)
+  subtotalMinor           BigInt
+  discountMinor           BigInt            @default(0)
+  shippingMinor           BigInt
+  taxMinor                BigInt
+  totalMinor              BigInt
 
   items    OrderItem[]
   payments Payment[]
+  designRequest DesignRequest?
 
   placedAt    DateTime?
   cancelledAt DateTime?
@@ -1023,6 +1192,7 @@ model Order {
   updatedAt   DateTime  @updatedAt
 
   @@index([buyerId, status])
+  @@index([anonymousSessionId])
 }
 
 model OrderItem {
@@ -1032,14 +1202,17 @@ model OrderItem {
   creatorId                String
   designId                 String
   designVersionId          String
+  licenseOfferId           String?
+  galleryItemId            String?
   personalizationVersionId String?
   personalizationVersion   PersonalizationVersion? @relation(fields: [personalizationVersionId], references: [id])
   catalogProductId         String?
   catalogVariantId         String?
   catalogVariant           CatalogVariant?         @relation(fields: [catalogVariantId], references: [id])
   quantity                 Int
+  placement                String                  @default("front")
 
-  // Financial snapshot — never recalculate from current prices (INV-008)
+  // Financial snapshot — never recalculate from current prices (INV-005)
   artworkRevenueMinor         BigInt
   personalizationRevenueMinor BigInt
   productRevenueMinor         BigInt
@@ -1227,11 +1400,14 @@ model WebhookEvent {
   eventType       String
   payloadJson     Json
   status          String    @default("PENDING")
+  attempts        Int       @default(0)
   receivedAt      DateTime  @default(now())
+  updatedAt       DateTime  @default(now()) @updatedAt
   processedAt     DateTime?
 
   @@unique([provider, externalEventId])
   @@index([provider, status])
+  @@index([provider, status, updatedAt])
 }
 
 model ModerationCase {
@@ -1288,6 +1464,7 @@ model GeneratedDesign {
   phraseKnowledge   PhraseKnowledge @relation(fields: [phraseKnowledgeId], references: [id])
   stylePackId       String
   rendererVersion   String
+  script            String          @default("LATIN")
 
   variations GeneratedDesignVariation[]
 
@@ -1296,7 +1473,7 @@ model GeneratedDesign {
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
 
-  @@index([phraseKnowledgeId, stylePackId, rendererVersion])
+  @@unique([phraseKnowledgeId, stylePackId, rendererVersion, script])
 }
 
 model GeneratedDesignVariation {
@@ -1427,9 +1604,484 @@ model DeviceVerification {
   userId    String
   user      User     @relation(fields: [userId], references: [id])
   code      String
+  deviceId  String?
+  attempts  Int      @default(0)
   expiresAt DateTime
   verified  Boolean  @default(false)
   createdAt DateTime @default(now())
 
   @@index([userId, code])
+}
+
+// ═══════════════════════════════════════════════════════════════
+// ADMIN SIGN-IN (docs/AUTH_MOVE_PLAN.md, option B)
+// One operator account: password (scrypt), authenticator app, recovery codes.
+// ═══════════════════════════════════════════════════════════════
+
+model AdminCredential {
+  userId           String   @id
+  user             User     @relation(fields: [userId], references: [id])
+  /// scrypt:N:r:p:salt:hash. Never a plain-text password.
+  passwordHash     String
+  /// Authenticator secret, AES-256-GCM sealed with a key derived from ADMIN_SESSION_SECRET.
+  totpSecretSealed String
+  /// The newest time step a code was accepted for. A code is never accepted twice.
+  totpLastStep     Int?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model AdminRecoveryCode {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  /// Keyed hash (HMAC-SHA256). The code itself is shown once and never stored.
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@unique([userId, codeHash])
+}
+
+model AdminSession {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// Ties the code step to a password step that just succeeded, and caps the tries.
+model AdminSignInChallenge {
+  id         String    @id @default(uuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id])
+  tries      Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// One row per sign-in try, written before the try is checked. Holds no password and no code.
+model AdminLoginAttempt {
+  id          String   @id @default(uuid())
+  /// PASSWORD, CODE (authenticator) or RECOVERY
+  kind        String
+  /// Keyed hash of the caller's address; the address itself is not stored.
+  addressHash String
+  succeeded   Boolean  @default(false)
+  /// Refused by the slow limit on wrong authenticator codes. Kept for the record, not counted.
+  refused     Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([addressHash, createdAt])
+}
+
+// ════════════════════════════════════════════════════════════════════
+// CUSTOM ORDERS (docs/CUSTOM_ORDER_PLAN.md, section 8; migration 0005_custom_orders)
+// A customer's request for a designed piece: brief, private files, quotes, deposits, proofs.
+// Additive only. Payments are financial records: they are never deleted with a request.
+// ════════════════════════════════════════════════════════════════════
+
+enum DesignRequestStatus {
+  SUBMITTED
+  AWAITING_DEPOSIT
+  IN_DESIGN
+  DESIGN_READY
+  CHANGE_AWAITING_DEPOSIT
+  APPROVED
+  PAID
+  IN_PRODUCTION
+  SHIPPED
+  DELIVERED
+  DECLINED
+  CANCELLED
+  EXPIRED
+}
+
+model DesignRequest {
+  id               String              @id @default(uuid())
+  /// Shown to the customer and the admin, e.g. "TBR-7K2M9QXD". Not a secret.
+  requestNumber    String              @unique
+  /// "CUSTOM" | "PERSONALIZED"
+  tier             String
+  status           DesignRequestStatus @default(SUBMITTED)
+  customerName     String?
+  email            String
+  phone            String?
+  division         String
+  occasion         String?
+  /// Null for a custom ("Other") size.
+  catalogVariantId String?
+  catalogVariant   CatalogVariant?     @relation(fields: [catalogVariantId], references: [id])
+  customWidthMm    Int?
+  customHeightMm   Int?
+  /// "single" | "double"
+  sides            String
+  /// Personalized only: the template the request was made from (foreign key added by migration 0010).
+  templateId       String?
+  template         DesignTemplate?     @relation(fields: [templateId], references: [id])
+  names            String?
+  eventDate        String?
+  verseId          String?
+  verseText        String?
+  /// "en" | "vi" | "both"
+  language         String
+  notes            String?
+  consentRightsAt  DateTime
+  consentPhotoAt   DateTime
+  consentTermsAt   DateTime
+  /// SHA-256 of the private link token. The token itself is never stored.
+  linkTokenHash    String              @unique
+  linkExpiresAt    DateTime?
+  acceptedQuoteId  String?             @unique
+  approvedProofId  String?             @unique
+  approvedAt       DateTime?
+  approvedByEmail  String?
+  freeSwapsUsed    Int                 @default(0)
+  /// The terms in force when the request was sent (migration 0010). Later changes to the
+  /// settings do not alter an existing request. Null on requests older than the columns.
+  depositPercentAtSubmit Int?
+  freePhotoSwapsAtSubmit Int?
+  maxPhotoSwapsAtSubmit  Int?
+  /// Personalized: photo changes the admin granted on top of the order's cap.
+  extraPhotoSwaps  Int                 @default(0)
+  orderId          String?             @unique
+  order            Order?              @relation(fields: [orderId], references: [id])
+  internalNotes    String?
+  closeReason      String?
+  /// When the "your deposit is still open" reminder went out (founder answer 6).
+  reminderSentAt   DateTime?
+  /// A keyed hash of the sender's network address, for the per-address request cap. Never the address itself.
+  clientHash       String?
+  /// Set when the request arrived above the daily review threshold: saved, but no link is
+  /// emailed until the admin releases it.
+  heldAt           DateTime?
+  /// True when the brief was edited after a quote was sent: the admin should look at the price again.
+  quoteNeedsReview Boolean             @default(false)
+  /// How many times deleting this request's stored files failed (retention tries the fewest first).
+  fileDeleteTries  Int                 @default(0)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  closedAt         DateTime?
+
+  references DesignRequestReference[]
+  files      DesignRequestFile[]
+  quotes     DesignRequestQuote[]
+  payments   DesignRequestPayment[]
+  changes    DesignRequestChange[]
+  proofs     DesignProof[]
+  events     DesignRequestEvent[]
+
+  @@index([status, createdAt])
+  @@index([tier, status])
+  @@index([email])
+  @@index([createdAt])
+  @@index([clientHash, createdAt])
+}
+
+/// A customer photo or an uploaded reference image, stored privately.
+model DesignRequestFile {
+  id         String        @id @default(uuid())
+  requestId  String
+  request    DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  /// "PHOTO" | "REFERENCE"
+  purpose    String
+  /// Unique: one stored image belongs to one request, so an upload ticket cannot be used twice.
+  objectKey  String        @unique
+  mimeType   String
+  sha256     String
+  width      Int
+  height     Int
+  sizeBytes  Int
+  /// A swapped Personalized photo.
+  replacedAt DateTime?
+  deletedAt  DateTime?
+  createdAt  DateTime      @default(now())
+
+  @@index([requestId, purpose])
+}
+
+/// An image uploaded ahead of the form (one request per image). Claimed when the form is sent.
+/// A row that is never claimed marks an abandoned upload: its file is deleted after a day.
+model DesignRequestUpload {
+  id        String    @id @default(uuid())
+  /// One visit to the form. Caps how many images that visit may upload.
+  sessionId String
+  objectKey String    @unique
+  /// "PHOTO" | "REFERENCE"
+  purpose   String
+  sizeBytes Int
+  /// A keyed hash of the uploader's network address, for the per-address cap. Never the address itself.
+  clientHash  String?
+  /// How many times deleting the stored file failed (clean-up tries the fewest first).
+  deleteTries Int       @default(0)
+  createdAt DateTime  @default(now())
+  claimedAt DateTime?
+  deletedAt DateTime?
+
+  @@index([sessionId])
+  @@index([claimedAt, createdAt])
+  @@index([createdAt])
+  @@index([clientHash, createdAt])
+}
+
+model DesignRequestReference {
+  id        String        @id @default(uuid())
+  requestId String
+  request   DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  /// "CATALOG_DESIGN" | "UPLOAD"
+  kind      String
+  designId  String?
+  design    Design?       @relation(fields: [designId], references: [id])
+  /// A DesignRequestFile with purpose REFERENCE (inspiration only).
+  fileId    String?       @unique
+  position  Int
+
+  @@unique([requestId, position])
+}
+
+model DesignRequestQuote {
+  id         String        @id @default(uuid())
+  requestId  String
+  request    DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  version    Int
+  linesJson  Json
+  totalMinor BigInt
+  currency   String        @default("USD")
+  /// "DRAFT" | "SENT" | "ACCEPTED" | "SUPERSEDED"
+  status     String        @default("DRAFT")
+  sentAt     DateTime?
+  acceptedAt DateTime?
+  createdAt  DateTime      @default(now())
+
+  @@unique([requestId, version])
+}
+
+/// A deposit. Financial record: no cascade, never hard-deleted.
+model DesignRequestPayment {
+  id                      String        @id @default(uuid())
+  requestId               String
+  request                 DesignRequest @relation(fields: [requestId], references: [id])
+  /// "DEPOSIT" | "CHANGE" | "PHOTO_SWAP"
+  kind                    String
+  /// The quote the amount was taken from.
+  quoteId                 String?
+  changeId                String?       @unique
+  baseMinor               BigInt
+  ratePercent             Int
+  amountMinor             BigInt
+  currency                String        @default("USD")
+  /// "PENDING" | "PAID" | "REFUNDED" | "DISPUTED" | "VOID"
+  status                  String        @default("PENDING")
+  stripeCheckoutSessionId String?       @unique
+  providerChargeId        String?       @unique
+  termsAcceptedAt         DateTime
+  paidAt                  DateTime?
+  refundedAt              DateTime?
+  createdAt               DateTime      @default(now())
+
+  @@index([requestId, status])
+}
+
+model DesignRequestChange {
+  id         String        @id @default(uuid())
+  requestId  String
+  request    DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  /// The proof the change is about.
+  proofId    String
+  comment    String
+  /// Personalized photo swap.
+  newPhotoId String?
+  free       Boolean       @default(false)
+  /// "OPEN" | "PAID" | "WITHDRAWN" | "DONE"
+  status     String        @default("OPEN")
+  createdAt  DateTime      @default(now())
+
+  @@index([requestId, createdAt])
+}
+
+model DesignProof {
+  id        String        @id @default(uuid())
+  requestId String
+  request   DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  version   Int
+  side      String        @default("front")
+  objectKey String
+  mimeType  String
+  sha256    String
+  imageKind String        @default("CONCEPT_RENDER")
+  sentAt    DateTime?
+  /// Set when the stored image is deleted for retention. The row stays: it is the record of
+  /// what the customer approved.
+  deletedAt DateTime?
+  createdAt DateTime      @default(now())
+
+  @@unique([requestId, version, side])
+}
+
+/// Activity log: who, what, when. No file data, no token.
+model DesignRequestEvent {
+  id        String         @id @default(uuid())
+  requestId String?
+  request   DesignRequest? @relation(fields: [requestId], references: [id], onDelete: SetNull)
+  /// "ADMIN" | "CUSTOMER" | "SYSTEM"
+  actor     String
+  type      String
+  detail    Json?
+  createdAt DateTime       @default(now())
+
+  @@index([requestId, createdAt])
+}
+
+/// Single row (id 1), edited on the admin settings page.
+model CustomOrderSettings {
+  id                 Int      @id @default(1)
+  depositsEnabled    Boolean  @default(true)
+  depositPercent     Int      @default(10)
+  freePhotoSwaps     Int      @default(1)
+  /// Personalized: the most photo changes one order may have, the free ones included.
+  maxPhotoSwapsPerOrder Int   @default(3)
+  minWidthMm         Int      @default(76)
+  minHeightMm        Int      @default(76)
+  maxWidthMm         Int      @default(203)
+  maxHeightMm        Int      @default(254)
+  maxReferences      Int      @default(3)
+  unpaidReminderDays Int      @default(7)
+  unpaidCloseDays    Int      @default(14)
+  notifyFounder      Boolean  @default(true)
+  /// Flood limits for the public upload route and form (review findings CO-H1, CO-H2).
+  maxUploadsPerDay        Int @default(400)
+  maxUploadMbPerDay       Int @default(1000)
+  maxUploadSessionsPerHour Int @default(4)
+  maxUploadsPerSession    Int @default(8)
+  reviewHoldPerDay        Int @default(20)
+  emergencyStopPerDay     Int @default(200)
+  updatedAt          DateTime @updatedAt
+}
+
+/// A Personalized template (docs/CUSTOM_ORDER_PLAN.md, Phase 2): one catalog design whose
+/// text, background and layout are fixed, with exactly one photo slot swapped per customer.
+/// While `active`, the design's page offers "Personalize with your photo" instead of Buy Now.
+model DesignTemplate {
+  id        String   @id @default(uuid())
+  designId  String   @unique
+  design    Design   @relation(fields: [designId], references: [id])
+  /// "single" | "double". Version 1 offers single-sided templates.
+  sides     String   @default("single")
+  /// A keepsake editor project file (read by the editor's own parser) with exactly one image
+  /// block marked as the customer's photo. Null until a project file is uploaded.
+  sceneJson Json?
+  /// For the founder only.
+  notes     String?
+  active    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  sizes    DesignTemplateSize[]
+  assets   DesignTemplateAsset[]
+  requests DesignRequest[]
+
+  @@index([active])
+}
+
+/// A size a template is offered in. The price is the variant's own price at the time of the request.
+model DesignTemplateSize {
+  id               String         @id @default(uuid())
+  templateId       String
+  template         DesignTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  catalogVariantId String
+  catalogVariant   CatalogVariant @relation(fields: [catalogVariantId], references: [id])
+  createdAt        DateTime       @default(now())
+
+  @@unique([templateId, catalogVariantId])
+  @@index([catalogVariantId])
+}
+
+/// A fixed layer image of a template (background, brush text), stored privately. `fileName`
+/// is the name the project file's image block carries, so the editor can re-attach it.
+model DesignTemplateAsset {
+  id         String         @id @default(uuid())
+  templateId String
+  template   DesignTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  fileName   String
+  objectKey  String         @unique
+  mimeType   String
+  sha256     String
+  width      Int
+  height     Int
+  sizeBytes  Int
+  createdAt  DateTime       @default(now())
+
+  @@unique([templateId, fileName])
+}
+
+/// An image saved to private storage for the catalog (a sample saved from the Admin Studio).
+/// The storefront shows it through /catalog-image/<id>.<ext>; the storage address in
+/// `objectKey` never leaves the server. It is served to the public only while a published
+/// design lists its path.
+model CatalogImage {
+  id        String    @id @default(uuid())
+  objectKey String    @unique
+  mimeType  String
+  sha256    String
+  width     Int
+  height    Int
+  sizeBytes Int
+  /// The design this image was saved for. Not a foreign key: the design's own
+  /// `catalogImageUrls` is what decides whether the image is public.
+  designId  String?
+  /// One key per press of Save in the Studio dialog. Unique, so a double click or a repeated
+  /// request cannot record a second image (and so cannot make a second design).
+  saveKey   String?   @unique
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  /// Sized files, the print original and upload pieces (migration 0007).
+  variants  CatalogImageVariant[]
+
+  @@index([designId])
+  @@index([deletedAt, createdAt])
+}
+
+/// The files kept for one saved catalog picture besides the stored picture itself
+/// (migration 0007): the sized display files and thumbnail the public route sends, the print
+/// original the administrator downloads, and the pieces of an original being uploaded.
+model CatalogImageVariant {
+  id         String       @id @default(uuid())
+  /// The CatalogImage row this file belongs to. A foreign key with cascade, so a row can
+  /// never outlive its picture. (The stored files themselves are removed by the sweeps.)
+  imageId    String
+  image      CatalogImage @relation(fields: [imageId], references: [id], onDelete: Cascade)
+  /// ORIGINAL, ORIGINAL_PART, DISPLAY or THUMBNAIL. Only DISPLAY and THUMBNAIL are public.
+  kind       String
+  /// DISPLAY and THUMBNAIL: the fixed width asked for. ORIGINAL: 0. ORIGINAL_PART: its number.
+  bucket     Int
+  objectKey  String       @unique
+  mimeType   String
+  sha256     String
+  /// The file's real pixel size (a picture is never enlarged, so width can be under bucket).
+  width      Int
+  height     Int
+  sizeBytes  Int
+  /// ORIGINAL: true when the stored file is a lossless PNG.
+  lossless   Boolean      @default(false)
+  /// ORIGINAL: the print resolution written in the file.
+  dpi        Int?
+  /// ORIGINAL_PART: the upload this piece belongs to.
+  uploadKey  String?
+  /// ORIGINAL_PART: how many pieces and how many bytes the upload declared with its first
+  /// piece. Every later piece must declare the same.
+  partsTotal Int?
+  totalBytes Int?
+  createdAt  DateTime     @default(now())
+
+  @@unique([imageId, kind, bucket])
+  @@index([kind, createdAt])
 }

@@ -1,0 +1,229 @@
+"use server";
+
+import { adminPath } from "@/lib/admin-path";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { z } from "zod";
+import {
+  ADMIN_FULFILLMENT_STATUSES,
+  PRODUCT_STATUSES,
+  parseMultiplierToBps,
+} from "@/lib/catalog/adminInput";
+import { saveCatalogDesign } from "@/lib/catalog/saveCatalogDesign";
+import { VARIANT_DIMENSIONS_PROBLEM_TEXT, parseVariantDimensions } from "@/lib/catalog/sizeLabel";
+import { saveVariantDimensions } from "@/lib/catalog/variantDimensions";
+import {
+  FAILED_ORDER_CONFIRM_ERROR,
+  FAILED_ORDER_CONFIRM_FIELD,
+  mayMoveOrder,
+} from "@/lib/catalog/orderAttention";
+import { sendOrderShippedEmail } from "@/lib/email";
+import { parseDecimalDollarsToMinor } from "@/lib/money";
+import prisma from "@/lib/prisma";
+import { requireAdmin } from "@/utils/admin/auth";
+
+/**
+ * Catalog administration for the made-to-order storefront (BRD v1.0 §12).
+ * Every action re-checks administrator access; results are reported through
+ * a `notice` or `error` query parameter on the page the form was submitted from.
+ */
+
+function finish(path: string, kind: "notice" | "error", message: string): never {
+  revalidatePath("/", "layout");
+  redirect(`${path}?${kind}=${encodeURIComponent(message)}`);
+}
+
+const Uuid = z.string().uuid();
+
+// ── Products and variants ────────────────────────────────────────────────────
+
+export async function updateProductSettingsFormAction(formData: FormData) {
+  await requireAdmin();
+  const path = adminPath("/catalog");
+  const productId = Uuid.safeParse(formData.get("productId"));
+  const status = z.enum(PRODUCT_STATUSES).safeParse(formData.get("status"));
+  const bps = parseMultiplierToBps(String(formData.get("multiplier") ?? ""));
+  if (!productId.success || !status.success) {
+    finish(path, "error", "Invalid product or status.");
+  }
+  if (bps === null) {
+    finish(path, "error", "Multiplier must be between 1.0 and 3.0, for example 1.6.");
+  }
+
+  const product = await prisma.catalogProduct.findUnique({
+    where: { id: productId.data },
+    include: { variants: { where: { active: true } } },
+  });
+  if (!product || product.fulfillmentMode !== "IN_HOUSE") {
+    finish(path, "error", "Product not found.");
+  }
+  if (status.data === "ACTIVE" && product.variants.length === 0) {
+    finish(path, "error", "Add at least one active size before publishing a product.");
+  }
+
+  await prisma.catalogProduct.update({
+    where: { id: product.id },
+    data: { status: status.data, doubleSidedMultiplierBps: bps },
+  });
+  finish(path, "notice", `${product.name} updated.`);
+}
+
+export async function updateVariantFormAction(formData: FormData) {
+  await requireAdmin();
+  const path = adminPath("/catalog");
+  const variantId = Uuid.safeParse(formData.get("variantId"));
+  if (!variantId.success) finish(path, "error", "Invalid size.");
+
+  let priceMinor: bigint;
+  try {
+    priceMinor = parseDecimalDollarsToMinor(String(formData.get("price") ?? ""));
+  } catch {
+    finish(path, "error", "Enter a price such as 49.00.");
+  }
+  if (priceMinor <= 0n || priceMinor > 10_000_000n) {
+    finish(path, "error", "Price must be between $0.01 and $100,000.");
+  }
+
+  // Real size: both sides or neither, in inches or millimetres, stored as whole millimetres.
+  // Validated before anything is written.
+  const size = parseVariantDimensions(
+    formData.get("width"),
+    formData.get("height"),
+    formData.get("unit")
+  );
+  if (!size.ok) finish(path, "error", VARIANT_DIMENSIONS_PROBLEM_TEXT[size.problem]);
+
+  const variant = await prisma.catalogVariant.findUnique({
+    where: { id: variantId.data },
+    include: { product: true },
+  });
+  if (!variant || variant.product.fulfillmentMode !== "IN_HOUSE") {
+    finish(path, "error", "Size not found.");
+  }
+
+  await prisma.catalogVariant.update({
+    where: { id: variant.id },
+    data: {
+      baseRetailMinor: priceMinor,
+      active: formData.get("active") === "on",
+    },
+  });
+
+  // The real size is stored on its own so that the price is saved even on a database that
+  // does not have the dimension columns yet (migration 0009).
+  try {
+    await saveVariantDimensions(variant.id, size.dimensions);
+  } catch {
+    console.error("[catalog] Variant dimensions could not be saved (is migration 0009 applied?).");
+    finish(
+      path,
+      "error",
+      `${variant.size ?? variant.sku}: the price was saved, but the real size could not be stored. Apply the latest database update, then save again.`
+    );
+  }
+  finish(path, "notice", `${variant.size ?? variant.sku} updated.`);
+}
+
+// Categories are managed in src/app/actions/category-admin.ts.
+
+// ── Catalog designs ──────────────────────────────────────────────────────────
+
+export async function saveCatalogDesignFormAction(formData: FormData) {
+  await requireAdmin();
+  const path = adminPath("/catalog/designs");
+  // The rules live in one place, shared with "Save as sample" in the Admin Studio.
+  const result = await saveCatalogDesign({
+    designId: String(formData.get("designId") ?? ""),
+    title: String(formData.get("title") ?? ""),
+    description: String(formData.get("description") ?? ""),
+    categoryId: formData.get("categoryId"),
+    imageKind: formData.get("imageKind"),
+    images: String(formData.get("images") ?? ""),
+    productIds: formData.getAll("productIds").map(String),
+    published: formData.get("published") === "on",
+    slug: String(formData.get("slug") ?? ""),
+  });
+  if (!result.ok) finish(path, "error", result.message);
+  finish(path, "notice", `${result.title} saved.`);
+}
+
+// ── Order fulfilment ─────────────────────────────────────────────────────────
+
+export async function updateOrderFulfillmentFormAction(formData: FormData) {
+  await requireAdmin();
+  const path = adminPath("/orders");
+  const orderId = Uuid.safeParse(formData.get("orderId"));
+  const status = z
+    .enum(ADMIN_FULFILLMENT_STATUSES)
+    .safeParse(formData.get("fulfillmentStatus"));
+  const trackingNumber = String(formData.get("trackingNumber") ?? "").trim();
+  const trackingCarrier = String(formData.get("trackingCarrier") ?? "").trim();
+  if (!orderId.success || !status.success) {
+    finish(path, "error", "Invalid order or status.");
+  }
+  if (trackingNumber.length > 64 || trackingCarrier.length > 40) {
+    finish(path, "error", "Tracking number or carrier is too long.");
+  }
+  if (status.data === "SHIPPED" && !trackingNumber) {
+    finish(path, "error", "Enter a tracking number to mark an order as shipped.");
+  }
+
+  const order = await prisma.order.findUnique({
+    where: { id: orderId.data },
+    include: { buyer: true },
+  });
+  if (!order) finish(path, "error", "Order not found.");
+  if (order.paymentStatus !== "SUCCEEDED") {
+    finish(path, "error", "Only paid orders can move through fulfilment.");
+  }
+  // An order that carries an outside provider's order id predates in-house production. It is
+  // kept for the record and is not moved by hand here.
+  if (order.externalFulfillmentId) {
+    finish(
+      path,
+      "error",
+      "This order was handled by an outside provider (legacy) and cannot be updated here."
+    );
+  }
+
+  // A FAILED order holds an item that is not made in-house. It moves only on purpose.
+  if (!mayMoveOrder(order.fulfillmentStatus, formData.get(FAILED_ORDER_CONFIRM_FIELD))) {
+    finish(path, "error", FAILED_ORDER_CONFIRM_ERROR);
+  }
+
+  const wasShipped =
+    order.fulfillmentStatus === "SHIPPED" || order.fulfillmentStatus === "DELIVERED";
+  await prisma.order.update({
+    where: { id: order.id },
+    data: {
+      fulfillmentStatus: status.data,
+      trackingNumber: trackingNumber || order.trackingNumber,
+      trackingCarrier: trackingCarrier || order.trackingCarrier,
+      ...(status.data === "DELIVERED" ? { completedAt: new Date() } : {}),
+    },
+  });
+
+  let emailNote = "";
+  if (status.data === "SHIPPED" && !wasShipped) {
+    const email = order.buyer?.email ?? order.buyerEmail ?? null;
+    if (email) {
+      try {
+        const result = await sendOrderShippedEmail({
+          email,
+          orderNumber: order.orderNumber,
+          trackingNumber,
+          trackingCarrier: trackingCarrier || null,
+        });
+        emailNote = result.sent
+          ? " Customer notified."
+          : " Email is not configured, so the customer was not notified.";
+      } catch (error) {
+        console.error("[keepsake-admin] shipped email failed:", error);
+        emailNote = " The status was saved but the customer email failed.";
+      }
+    } else {
+      emailNote = " No customer email on file.";
+    }
+  }
+  finish(path, "notice", `Order ${order.orderNumber} set to ${status.data.replace(/_/g, " ").toLowerCase()}.${emailNote}`);
+}

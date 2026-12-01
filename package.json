@@ -1,34 +1,47 @@
 {
-  "name": "next-app-temp",
+  "name": "thibut",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22.15"
+  },
   "scripts": {
+    "postinstall": "prisma generate",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import ./scripts/test-loader.mjs --test 'tests/**/*.test.ts'",
+    "test:db": "node --import ./scripts/test-loader.mjs --test 'tests/postgres-integration.integration.ts'",
+    "test:e2e": "playwright test",
+    "db:migrate": "prisma migrate deploy",
+    "db:seed:keepsakes": "node --import ./scripts/test-loader.mjs scripts/seed-keepsakes.ts",
+    "launch:check": "node --import ./scripts/test-loader.mjs scripts/launch-readiness.ts"
   },
   "dependencies": {
     "@fal-ai/client": "^1.10.1",
     "@google/genai": "^2.17.1",
     "@resvg/resvg-js": "^2.6.2",
     "@stripe/stripe-js": "^9.13.0",
-    "@supabase/ssr": "^0.12.4",
-    "@supabase/supabase-js": "^2.112.3",
+    "@types/fabric": "^5.3.11",
     "@vercel/blob": "^2.8.0",
-    "canvas": "^3.2.3",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
+    "fabric": "^7.4.0",
     "framer-motion": "^13.1.0",
     "inngest": "^4.18.1",
+    "jose": "^6.2.9",
     "lucide-react": "^1.31.0",
     "motion": "^13.1.0",
     "next": "16.3.0",
     "openai": "^7.4.0",
+    "pngjs": "^7.0.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "resend": "^6.20.0",
     "satori": "^0.29.0",
+    "sharp": "^0.34.3",
     "stripe": "^22.5.0",
     "tailwind-merge": "^3.6.0",
     "zod": "^4.4.3"
@@ -42,6 +55,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.3.0",
     "prisma": "^6.19.3",
+    "qrcode-terminal": "^0.12.0",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

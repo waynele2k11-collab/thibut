@@ -1,0 +1,86 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { withSecurityHeaders } from "@/lib/security/headers";
+import {
+  LOCALE_COOKIE,
+  LOCALE_COOKIE_MAX_AGE,
+  LOCALE_HEADER,
+  SUGGEST_HEADER,
+  SUGGEST_SEEN_COOKIE,
+  decideProxy,
+  shouldSuggestVietnamese,
+} from "@/i18n/locale";
+
+/**
+ * Security headers for every page request, and the Vietnamese addresses.
+ *
+ * "/vi/personal" shows the route "/personal" with the request marked Vietnamese. The mark is
+ * a request header this function always writes itself, so a copy sent by a browser is
+ * replaced. Admin, API routes, framework files and stored pictures have no /vi address (404);
+ * the private order link has one address only (redirect). Rules: src/i18n/locale.ts.
+ */
+export async function proxy(request: NextRequest) {
+  const decision = decideProxy(request.nextUrl.pathname);
+
+  if (decision.kind === "notFound") {
+    return new NextResponse(null, { status: 404 });
+  }
+  if (decision.kind === "redirect") {
+    const target = request.nextUrl.clone();
+    target.pathname = decision.path;
+    return NextResponse.redirect(target, 307);
+  }
+
+  const choice = request.cookies.get(LOCALE_COOKIE)?.value;
+  const suggest = shouldSuggestVietnamese({
+    locale: decision.locale,
+    path: decision.path,
+    acceptLanguage: request.headers.get("accept-language"),
+    choiceCookie: choice,
+    seenCookie: request.cookies.get(SUGGEST_SEEN_COOKIE)?.value,
+  });
+  const requestHeaders = {
+    [LOCALE_HEADER]: decision.locale,
+    [SUGGEST_HEADER]: suggest ? "1" : "",
+  };
+
+  if (decision.kind === "pass") {
+    return withSecurityHeaders(request, { requestHeaders });
+  }
+
+  const rewriteTo = request.nextUrl.clone();
+  rewriteTo.pathname = decision.path;
+  const response = withSecurityHeaders(request, { requestHeaders, rewriteTo });
+  // Arriving on a Vietnamese address is the visitor's choice; remember it (works without
+  // JavaScript). The cookie never redirects an English address.
+  if (choice !== "vi") {
+    response.cookies.set(LOCALE_COOKIE, "vi", {
+      path: "/",
+      maxAge: LOCALE_COOKIE_MAX_AGE,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+    });
+  }
+  return response;
+}
+
+export const config = {
+  matcher: [
+    {
+      source:
+        "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|ttf|otf|woff|woff2)$).*)",
+      missing: [
+        { type: "header", key: "next-router-prefetch" },
+        { type: "header", key: "purpose", value: "prefetch" },
+      ],
+    },
+    // Vietnamese addresses exist only through this proxy, so it also handles their
+    // prefetches (which the rule above leaves out).
+    "/vi",
+    "/vi/:path*",
+    // A request that arrives carrying one of the proxy's own marks is always handled, so the
+    // forged mark is replaced even on a prefetch. (Written out: this list must be static.
+    // A test checks the names against LOCALE_HEADER and SUGGEST_HEADER.)
+    { source: "/:path*", has: [{ type: "header", key: "x-thibut-locale" }] },
+    { source: "/:path*", has: [{ type: "header", key: "x-thibut-suggest-vi" }] },
+  ],
+};

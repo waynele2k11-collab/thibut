@@ -1,0 +1,428 @@
+/**
+ * Seeds the Business Requirements v1.0 keepsake catalog: divisions, subcategories,
+ * the in-house resin products with size variants, and the first catalog designs.
+ *
+ * Safe to re-run: existing rows are matched by slug / sku and administrator edits
+ * to prices, status and multiplier are never overwritten.
+ *
+ *   npm run db:seed:keepsakes
+ */
+import { PrismaClient } from "@prisma/client";
+import {
+  CUSTOM_KEEPSAKE_PRODUCT_SLUG,
+  CUSTOM_KEEPSAKE_VARIANT_SKU,
+  DEFAULT_DOUBLE_SIDED_MULTIPLIER_BPS,
+  DIVISIONS,
+  PLATFORM_CREATOR_SLUG,
+  PLATFORM_CREATOR_USER_EMAIL,
+  RESIN_KEEPSAKE_PRODUCT_SLUG,
+  RESIN_TABLETOP_PRODUCT_SLUG,
+  categorySlug,
+} from "../src/lib/catalog/divisions";
+import {
+  SEED_INSTALLED_ACTION,
+  referenceSeedDecision,
+} from "../src/lib/catalog/referenceSeed";
+import { STANDARD_KEEPSAKE_SIZES } from "../src/lib/catalog/sizeLabel";
+
+const prisma = new PrismaClient();
+
+// BRD §09 marks these prices illustrative. Outside production they seed as ACTIVE so the
+// storefront can be exercised; in production they seed as DRAFT until an administrator
+// publishes them after manufacturing validation (BRD §15 governance).
+const INITIAL_PRODUCT_STATUS =
+  process.env.NODE_ENV === "production" ? "DRAFT" : "ACTIVE";
+
+const SIZE_PRICES_MINOR: Record<string, bigint> = {
+  small: 4900n,
+  medium: 9900n,
+  large: 14900n,
+  "extra-large": 24900n,
+};
+
+// Names and real dimensions come from the shop's one list of standard sizes.
+const SIZE_VARIANTS = STANDARD_KEEPSAKE_SIZES.map((standard) => ({
+  key: standard.key,
+  size: standard.name,
+  baseRetailMinor: SIZE_PRICES_MINOR[standard.key],
+  widthMm: standard.widthMm,
+  heightMm: standard.heightMm,
+}));
+
+/**
+ * The dimension columns (migration 0009), named by hand so this script type-checks against a
+ * database client generated before that migration.
+ */
+interface VariantDimensionsDb {
+  catalogVariant: {
+    updateMany(args: {
+      where: { sku: string; widthMm: null; heightMm: null };
+      data: { widthMm: number; heightMm: number };
+    }): Promise<{ count: number }>;
+  };
+}
+
+const DESIGNS = [
+  {
+    slug: "wedding-tram-nam-hanh-phuc",
+    title: "Trăm Năm Hạnh Phúc — Wedding Blessing",
+    description:
+      "A wedding couple in red áo dài with a blessing verse, apricot blossom, lotus and a double-happiness seal. The second image shows a matching reverse-side composition for double-sided pieces.",
+    division: "personal",
+    subcategory: "wedding-engagement",
+    images: ["/keepsakes/wedding-blessing.webp", "/keepsakes/wedding-reverse.webp"],
+  },
+  {
+    slug: "parents-nghia-me-cong-cha",
+    title: "Nghĩa Mẹ · Công Cha — Parents Tribute",
+    description:
+      "Matching mother and father portraits with the folk verse honouring a mother's devotion and a father's labour, framed in orchid and blossom. Sold per piece; the image shows two.",
+    division: "personal",
+    subcategory: "parents-family",
+    images: ["/keepsakes/parents-pair.webp"],
+  },
+] as const;
+
+/**
+ * Categories are managed in the admin (Catalog, Categories), so this step only fills
+ * what is missing and never overwrites or resurrects anything:
+ *  - a division row is created when absent;
+ *  - the reference subcategories of a division are installed once per database. A
+ *    CategoryChange marker row records it (see referenceSeed.ts), so a category the
+ *    administrator deleted stays deleted and a division emptied on purpose stays empty;
+ *  - a description is filled only where it was never set (null). A description the
+ *    administrator cleared is stored as "" and is left alone.
+ */
+interface SeedCategoryDb {
+  category: {
+    updateMany(args: {
+      where: { slug: string; description: null };
+      data: { description: string };
+    }): Promise<{ count: number }>;
+  };
+  categoryChange: {
+    count(args: { where: { action: string; categorySlug: string } }): Promise<number>;
+    create(args: {
+      data: { categoryId: string; categorySlug: string; action: string; detail: string };
+    }): Promise<unknown>;
+  };
+  categorySlugRedirect: {
+    findUnique(args: {
+      where: { fromSlug: string };
+      select: { categoryId: true };
+    }): Promise<{ categoryId: string } | null>;
+  };
+}
+
+const seedDb = prisma as unknown as SeedCategoryDb;
+
+async function seedCategories() {
+  for (const [divisionIndex, division] of DIVISIONS.entries()) {
+    const root = await prisma.category.upsert({
+      where: { slug: division.slug },
+      update: {},
+      create: {
+        slug: division.slug,
+        name: division.name,
+        sortOrder: divisionIndex,
+        active: true,
+      },
+    });
+    await seedDb.category.updateMany({
+      where: { slug: division.slug, description: null },
+      data: { description: division.tagline },
+    });
+    const decision = referenceSeedDecision({
+      markerExists:
+        (await seedDb.categoryChange.count({
+          where: { action: SEED_INSTALLED_ACTION, categorySlug: division.slug },
+        })) > 0,
+      childCount: await prisma.category.count({ where: { parentId: root.id } }),
+    });
+    if (decision === "skip") continue;
+    if (decision === "install") {
+      for (const [subIndex, sub] of division.subcategories.entries()) {
+        // Created with its description, so nothing has to be filled in afterwards. A slug
+        // already in use elsewhere (a category moved here from another address) is skipped.
+        await prisma.category.createMany({
+          data: [
+            {
+              slug: categorySlug(division.slug, sub.slug),
+              name: sub.name,
+              parentId: root.id,
+              sortOrder: subIndex,
+              active: true,
+              description: sub.inputs,
+            } as never,
+          ],
+          skipDuplicates: true,
+        });
+      }
+    }
+    await seedDb.categoryChange.create({
+      data: {
+        categoryId: root.id,
+        categorySlug: division.slug,
+        action: SEED_INSTALLED_ACTION,
+        detail:
+          decision === "install"
+            ? "Reference categories installed by the seed."
+            : "Categories were already present; the seed installed nothing.",
+      },
+    });
+  }
+}
+
+/**
+ * Finds the category a seeded design belongs to. The administrator may have changed
+ * its address or deleted it, so this looks at the current slug, then at the redirect
+ * left by an address change, and answers null instead of throwing.
+ */
+async function findSeedCategoryId(slug: string): Promise<string | null> {
+  const current = await prisma.category.findUnique({ where: { slug }, select: { id: true } });
+  if (current) return current.id;
+  const moved = await seedDb.categorySlugRedirect.findUnique({
+    where: { fromSlug: slug },
+    select: { categoryId: true },
+  });
+  return moved?.categoryId ?? null;
+}
+
+async function seedProducts() {
+  const keepsake = await prisma.catalogProduct.upsert({
+    where: { slug: RESIN_KEEPSAKE_PRODUCT_SLUG },
+    update: {},
+    create: {
+      slug: RESIN_KEEPSAKE_PRODUCT_SLUG,
+      name: "Crystal-Look Resin Keepsake — Rectangle",
+      category: "keepsake",
+      description:
+        "Clear cast resin block with artwork printed on transparent film. Made to order.",
+      status: INITIAL_PRODUCT_STATUS,
+      fulfillmentMode: "IN_HOUSE",
+      sidePricing: "MULTIPLIER",
+      doubleSidedMultiplierBps: DEFAULT_DOUBLE_SIDED_MULTIPLIER_BPS,
+    },
+  });
+
+  for (const variant of SIZE_VARIANTS) {
+    const sku = `${RESIN_KEEPSAKE_PRODUCT_SLUG}-${variant.key}`;
+    await prisma.catalogVariant.upsert({
+      where: { sku },
+      update: {},
+      create: {
+        productId: keepsake.id,
+        sku,
+        size: variant.size,
+        baseRetailMinor: variant.baseRetailMinor,
+        active: true,
+      },
+    });
+    // Real dimensions are filled only while both are still empty, so a size an
+    // administrator has measured and saved is never overwritten by a re-run.
+    await (prisma as unknown as VariantDimensionsDb).catalogVariant.updateMany({
+      where: { sku, widthMm: null, heightMm: null },
+      data: { widthMm: variant.widthMm, heightMm: variant.heightMm },
+    });
+  }
+
+  // BRD §16: tabletops stay quotation-only until structurally validated.
+  await prisma.catalogProduct.upsert({
+    where: { slug: RESIN_TABLETOP_PRODUCT_SLUG },
+    update: {},
+    create: {
+      slug: RESIN_TABLETOP_PRODUCT_SLUG,
+      name: "Resin Tabletop",
+      category: "tabletop",
+      description: "Custom dimensions by quotation.",
+      status: "QUOTE_ONLY",
+      fulfillmentMode: "IN_HOUSE",
+      sidePricing: "MULTIPLIER",
+      doubleSidedMultiplierBps: DEFAULT_DOUBLE_SIDED_MULTIPLIER_BPS,
+    },
+  });
+
+  // Custom orders (docs/CUSTOM_ORDER_PLAN.md, section 10): the product a custom-size order
+  // item points at. It has no catalog designs, so it is never listed and cannot be added to a
+  // cart. Its price is zero here because the amount charged comes from the accepted quote.
+  const customKeepsake = await prisma.catalogProduct.upsert({
+    where: { slug: CUSTOM_KEEPSAKE_PRODUCT_SLUG },
+    update: {},
+    create: {
+      slug: CUSTOM_KEEPSAKE_PRODUCT_SLUG,
+      name: "Custom Keepsake",
+      category: "keepsake",
+      description: "Made to a customer's own size and design. Priced by quotation.",
+      status: INITIAL_PRODUCT_STATUS,
+      fulfillmentMode: "IN_HOUSE",
+      sidePricing: "MULTIPLIER",
+      doubleSidedMultiplierBps: DEFAULT_DOUBLE_SIDED_MULTIPLIER_BPS,
+    },
+  });
+  await prisma.catalogVariant.upsert({
+    where: { sku: CUSTOM_KEEPSAKE_VARIANT_SKU },
+    update: {},
+    create: {
+      productId: customKeepsake.id,
+      sku: CUSTOM_KEEPSAKE_VARIANT_SKU,
+      size: "Custom size",
+      baseRetailMinor: 0n,
+      active: true,
+    },
+  });
+
+  return keepsake;
+}
+
+/**
+ * Custom order settings: one row (id 1). Created with the defaults the migration declares
+ * (deposits on at 10%, one free photo swap, 3 x 3 in to 8 x 10 in, three references, a
+ * reminder at day 7 and closing at day 14). An existing row is left exactly as the admin set it.
+ */
+async function seedCustomOrderSettings() {
+  // Typed by hand so this script does not depend on a freshly generated database client.
+  const settings = (
+    prisma as unknown as {
+      customOrderSettings: {
+        upsert(args: {
+          where: { id: number };
+          update: Record<string, never>;
+          create: { id: number };
+        }): Promise<unknown>;
+      };
+    }
+  ).customOrderSettings;
+  await settings.upsert({ where: { id: 1 }, update: {}, create: { id: 1 } });
+}
+
+async function ensurePlatformCreator() {
+  const existing = await prisma.creatorProfile.findUnique({
+    where: { slug: PLATFORM_CREATOR_SLUG },
+  });
+  if (existing) return existing;
+
+  const user = await prisma.user.upsert({
+    where: { email: PLATFORM_CREATOR_USER_EMAIL },
+    update: {},
+    create: {
+      email: PLATFORM_CREATOR_USER_EMAIL,
+      name: "Thi Bút Studio",
+      status: "ACTIVE",
+    },
+  });
+  return prisma.creatorProfile.create({
+    data: {
+      userId: user.id,
+      slug: PLATFORM_CREATOR_SLUG,
+      displayName: "Thi Bút Studio",
+      status: "ACTIVE",
+    },
+  });
+}
+
+async function seedDesigns(keepsakeProductId: string, creatorId: string) {
+  for (const config of DESIGNS) {
+    // Null when the administrator deleted the category: the design is then seeded
+    // without one (it keeps its own page and can be assigned in admin).
+    const categoryId = await findSeedCategoryId(
+      categorySlug(config.division, config.subcategory),
+    );
+    if (!categoryId) {
+      console.log(`Seed: category for ${config.slug} no longer exists; seeding it uncategorised.`);
+    }
+
+    const design = await prisma.design.upsert({
+      where: { slug: config.slug },
+      update: {},
+      create: {
+        creatorId,
+        slug: config.slug,
+        title: config.title,
+        description: config.description,
+        status: "PUBLISHED",
+        visibility: "PUBLIC",
+        categoryId,
+        imageKind: "CONCEPT_RENDER",
+        catalogImageUrls: [...config.images],
+        publishedAt: new Date(),
+      },
+    });
+
+    await prisma.designVersion.upsert({
+      where: {
+        designId_versionNumber: { designId: design.id, versionNumber: 1 },
+      },
+      update: {},
+      create: { designId: design.id, versionNumber: 1 },
+    });
+
+    // Buy Now sells catalog artwork unchanged, so every personalization permission is off.
+    await prisma.designPolicyVersion.upsert({
+      where: {
+        designId_versionNumber: { designId: design.id, versionNumber: 1 },
+      },
+      update: {},
+      create: {
+        designId: design.id,
+        versionNumber: 1,
+        allowName: false,
+        allowQuote: false,
+        allowTranslation: false,
+        allowCalligraphy: false,
+        allowBackgroundRemoval: false,
+      },
+    });
+
+    // Platform-owned artwork: a zero-price licence so the listed price is the whole price.
+    const licence = await prisma.licenseOffer.findFirst({
+      where: { designId: design.id, type: "PERSONAL_PRODUCT" },
+    });
+    if (!licence) {
+      await prisma.licenseOffer.create({
+        data: {
+          designId: design.id,
+          type: "PERSONAL_PRODUCT",
+          priceMinor: 0n,
+          currency: "USD",
+          active: true,
+        },
+      });
+    }
+
+    await prisma.designProduct.upsert({
+      where: {
+        designId_catalogProductId: {
+          designId: design.id,
+          catalogProductId: keepsakeProductId,
+        },
+      },
+      update: {},
+      create: {
+        designId: design.id,
+        catalogProductId: keepsakeProductId,
+        active: true,
+        defaultPlacement: "front",
+      },
+    });
+  }
+}
+
+async function main() {
+  await seedCategories();
+  const keepsake = await seedProducts();
+  const creator = await ensurePlatformCreator();
+  await seedDesigns(keepsake.id, creator.id);
+  await seedCustomOrderSettings();
+  console.log(
+    `Keepsake catalog seeded: ${DIVISIONS.length} divisions, ${SIZE_VARIANTS.length} size variants, ${DESIGNS.length} designs (product status on first create: ${INITIAL_PRODUCT_STATUS}).`
+  );
+}
+
+main()
+  .catch((error) => {
+    console.error(error);
+    process.exit(1);
+  })
+  .finally(async () => {
+    await prisma.$disconnect();
+  });

@@ -1,108 +1,149 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
-import prisma from "@/lib/prisma";
-import { CulturalKnowledgeService } from "@/lib/services/CulturalKnowledgeService";
-import { DesignCacheService } from "@/lib/services/DesignCacheService";
+import {
+  ProviderLicenseError,
+  ProviderUnavailableError,
+} from "@/lib/calligraphy/CalligraphyService";
+import { UnsupportedScriptError } from "@/lib/calligraphy/ScriptDetector";
+import {
+  FontLicenseError,
+  FontNotFoundError,
+} from "@/lib/fonts/FontRegistryService";
+import {
+  enforceDistributedRateLimit,
+  getClientIpFromHeaders,
+  RateLimitError,
+} from "@/lib/security/rate-limit";
+import { SecurityConfigError } from "@/lib/security/tokens";
+import { CreatorPolicyViolationError } from "@/lib/services/PolicyGuard";
+import {
+  executePersonalizationGenerate,
+  GenerateRequestSchema,
+  PersonalizationGenerateHttpError,
+} from "@/lib/services/personalization/generateService";
+import {
+  PersonalizationAuthError,
+  requireStudioCaller,
+} from "@/lib/services/personalization/sessionAuth";
 
-const RequestSchema = z.object({
-  inputText: z.string().min(1).max(500),
-  culturalStyle: z.string(),
-  textTreatment: z.enum(["KEEP_ORIGINAL", "TRANSLATE"]),
-  targetLanguage: z.string().nullable().optional(),
-  mode: z.enum(["NAME", "QUOTE", "STORY", "CREATOR_ART"]),
-  stylePack: z.string().min(1),
-  composition: z.string().min(1),
-  creatorArtworkUrl: z.string().url().optional(),
-  selectedInterpretation: z.any().optional(),
-});
+export const runtime = "nodejs";
+export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const input = RequestSchema.parse(body);
+    const caller = await requireStudioCaller(req);
 
-    if (!process.env.INNGEST_EVENT_KEY) {
-      console.warn("[/api/personalization/generate] INNGEST_EVENT_KEY not set — running inline");
-      const { visualAI } = await import("@/lib/ai/visual-provider");
-      
-      let primary = input.selectedInterpretation;
-      
-      let mappedInputType: any = "WORD";
-      if (input.mode === "NAME") mappedInputType = "PERSON_NAME";
-      if (input.mode === "QUOTE") mappedInputType = "QUOTE";
-      if (input.mode === "STORY") mappedInputType = "PHRASE";
-      
-      if (!primary) {
-        primary = {
-          type: "ORIGINAL",
-          language: input.targetLanguage || "English",
-          text: input.inputText,
-          meaning: "Original text",
-          confidence: 1.0
-        };
-      }
+    const clientIp = getClientIpFromHeaders(
+      req.headers,
+      caller.userId ?? caller.anonymousSessionId
+    );
+    await enforceDistributedRateLimit({
+      bucket: "personalization-generate-ip",
+      key: clientIp,
+      limit: 20,
+      windowMs: 60_000,
+    });
 
-      const phraseKnowledge = await CulturalKnowledgeService.storeGenerated({
-        rawInput: input.inputText,
-        inputType: mappedInputType,
-        targetLanguage: primary.language || "English",
-        interpretationType: primary.type as any,
-        renderedText: primary.text,
-        romanization: primary.romanization,
-        meaning: primary.meaning,
-        confidence: primary.confidence,
-      });
+    await enforceDistributedRateLimit({
+      bucket: "personalization-generate-actor",
+      key: caller.actorKey,
+      limit: 15,
+      windowMs: 60_000,
+    });
 
-      // ── Controlled Calligraphy Rendering Pipeline (v0.1) ──
-      const { CalligraphyService } = await import("@/lib/calligraphy/CalligraphyService");
-      
-      const renderResult = await CalligraphyService.renderCalligraphy({
-        phraseKnowledgeId: phraseKnowledge.id,
-        authoritativeText: primary.text,
-        targetLanguage: primary.language,
-        stylePackId: input.stylePack,
-        orientationPreference: input.composition === "Vertical" ? "VERTICAL" : "HORIZONTAL",
-        variationCount: 6,
-      });
-
-      const candidates = renderResult.candidates.map((c, i) => ({
-        id: c.id,
-        index: i + 1,
-        imageUrl: c.previewAssetUrl,
-        stylePack: c.stylePackId,
-        variationType: c.variationType,
-        variationName: c.variationName,
-        variationNote: c.variationNote,
-        provider: c.provider,
-        seed: c.seed,
-        validationStatus: c.validationStatus,
-      }));
-
-      const session = await prisma.personalizationSession.findFirst({
-        where: { inputText: input.inputText },
-        orderBy: { createdAt: "desc" },
-      });
-
-      if (session) {
-        await prisma.personalizationSession.update({
-          where: { id: session.id },
-          data: {
-            status: "DRAFT",
-          },
-        });
-      }
-
-      return NextResponse.json({
-        candidates,
-        cacheHit: renderResult.cacheHit,
-        durationMs: renderResult.durationMs,
-        message: "Candidates generated via Controlled Calligraphy Renderer",
-      });
+    let rawBody: unknown;
+    try {
+      rawBody = await req.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Request body must be valid JSON" },
+        { status: 400 }
+      );
     }
 
-    return NextResponse.json({ message: "Generation job queued successfully" });
-  } catch (err) {
-    console.error("[/api/personalization/generate]", err);
-    return NextResponse.json({ error: "Failed to queue generation" }, { status: 500 });
+    const parsedBody = GenerateRequestSchema.safeParse(rawBody);
+    if (!parsedBody.success) {
+      return NextResponse.json(
+        { error: "Invalid personalization generation request" },
+        { status: 400 }
+      );
+    }
+
+    const result = await executePersonalizationGenerate(
+      parsedBody.data,
+      caller
+    );
+    return NextResponse.json(result.body, { status: result.status });
+  } catch (err: unknown) {
+    if (err instanceof PersonalizationAuthError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+
+    if (err instanceof PersonalizationGenerateHttpError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+
+    if (err instanceof RateLimitError) {
+      return NextResponse.json(
+        { error: "Too many generation requests. Please try again shortly." },
+        {
+          status: 429,
+          headers: { "Retry-After": String(err.retryAfterSeconds) },
+        }
+      );
+    }
+
+    if (err instanceof CreatorPolicyViolationError) {
+      return NextResponse.json(
+        { error: err.message, permission: err.permission },
+        { status: err.status }
+      );
+    }
+
+    if (err instanceof ProviderLicenseError) {
+      return NextResponse.json(
+        { error: "Requested calligraphy provider is not commercially licensed" },
+        { status: err.status }
+      );
+    }
+
+    if (err instanceof FontLicenseError) {
+      return NextResponse.json(
+        { error: "Requested calligraphy font is not commercially licensed" },
+        { status: 403 }
+      );
+    }
+
+    if (err instanceof UnsupportedScriptError) {
+      return NextResponse.json(
+        { error: "Unsupported script for calligraphy rendering" },
+        { status: 400 }
+      );
+    }
+
+    if (err instanceof FontNotFoundError) {
+      return NextResponse.json(
+        { error: "Requested calligraphy font was not found" },
+        { status: 404 }
+      );
+    }
+
+    if (
+      err instanceof ProviderUnavailableError ||
+      err instanceof SecurityConfigError
+    ) {
+      return NextResponse.json(
+        { error: "Calligraphy generation service temporarily unavailable" },
+        { status: 503 }
+      );
+    }
+
+    console.error(
+      "[/api/personalization/generate] Unexpected error:",
+      err instanceof Error ? err.name : "UnknownError"
+    );
+    return NextResponse.json(
+      { error: "Failed to generate calligraphy candidates" },
+      { status: 500 }
+    );
   }
 }
