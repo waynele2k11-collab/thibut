@@ -7,8 +7,10 @@ import {
   SUGGEST_HEADER,
   SUGGEST_SEEN_COOKIE,
   decideProxy,
+  privatePageLocale,
   shouldSuggestVietnamese,
 } from "@/i18n/locale";
+import { isReleased } from "@/i18n/release";
 
 /**
  * Security headers for every page request, and the Vietnamese addresses.
@@ -17,6 +19,9 @@ import {
  * a request header this function always writes itself, so a copy sent by a browser is
  * replaced. Admin, API routes, framework files and stored pictures have no /vi address (404);
  * the private order link has one address only (redirect). Rules: src/i18n/locale.ts.
+ *
+ * The private order page ("/r/<token>") is the one page whose language is not in its path:
+ * "?lang=vi" marks it Vietnamese, once its section is released (src/i18n/release.ts).
  */
 export async function proxy(request: NextRequest) {
   const decision = decideProxy(request.nextUrl.pathname);
@@ -38,8 +43,13 @@ export async function proxy(request: NextRequest) {
     choiceCookie: choice,
     seenCookie: request.cookies.get(SUGGEST_SEEN_COOKIE)?.value,
   });
+  // An English address is English, except the private order page read with "?lang=vi".
+  const locale =
+    decision.kind === "pass"
+      ? privatePageLocale(decision.path, request.nextUrl.searchParams.get("lang"), isReleased("request"))
+      : decision.locale;
   const requestHeaders = {
-    [LOCALE_HEADER]: decision.locale,
+    [LOCALE_HEADER]: locale,
     [SUGGEST_HEADER]: suggest ? "1" : "",
   };
 
@@ -77,6 +87,9 @@ export const config = {
     // prefetches (which the rule above leaves out).
     "/vi",
     "/vi/:path*",
+    // The private order page takes its language from "?lang=", which only this proxy reads,
+    // so its prefetches are handled too.
+    "/r/:path*",
     // A request that arrives carrying one of the proxy's own marks is always handled, so the
     // forged mark is replaced even on a prefetch. (Written out: this list must be static.
     // A test checks the names against LOCALE_HEADER and SUGGEST_HEADER.)

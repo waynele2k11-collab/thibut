@@ -10,6 +10,7 @@ import path from "node:path";
 import { customOrderNotifier } from "@/lib/custom-orders/emails";
 import { HOW_IT_WORKS_QUOTE_STEP, HOW_IT_WORKS_REVIEW_STEP } from "@/lib/custom-orders/customer-text";
 import { en } from "@/i18n/en";
+import { privatePageAddress } from "@/app/r/[token]/result-codes";
 
 const ROOT = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -149,12 +150,19 @@ test("the customer's page: token re-checked, same not-found for every failure, p
   assert.equal(page.includes("@/utils/admin/auth"), false);
   assert.equal(/internalNotes|\.email\b|\.phone\b/.test(page), false, "nothing private to the admin is shown");
   assert.equal(/style=\{\{|\[#|dangerouslySetInnerHTML/.test(page), false);
-  assert.match(page, /Concept preview/);
+  // Batch B: the page's own words come from the dictionaries; the label still says what it is.
+  assert.match(page, /\{t\.conceptNote\}/);
+  assert.match(en.privatePage.conceptNote, /^Concept preview\. .*not a photo of the\s+finished piece/);
   assert.match(page, /depositRuleSentences\(/);
   assert.match(page, /PAYMENT_PENDING_MESSAGE/);
   // Messages after an action come from a fixed table, never from the address
-  assert.match(page, /done in CUSTOMER_DONE_TEXT/);
-  assert.match(page, /problem in CUSTOMER_PROBLEM_TEXT/);
+  // (Batch B: the lookup moved to result-codes.ts so both languages share it; it reads only
+  // a table's own entries.)
+  assert.match(page, /const \{ doneText, problemText \} = resultText\(text, done, problem\);/);
+  const codes = withoutComments(read(`${LINK}/result-codes.ts`));
+  assert.match(codes, /own\(text\.CUSTOMER_DONE_TEXT, doneCode\)/);
+  assert.match(codes, /own\(text\.CUSTOMER_PROBLEM_TEXT, problemCode\)/);
+  assert.match(codes, /Object\.prototype\.hasOwnProperty\.call\(table, key\)/);
 
   const config = read("next.config.ts");
   const rule = /source: "\/r\/:path\*",\s*headers: \[([\s\S]*?)\],/.exec(config);
@@ -184,9 +192,13 @@ test("every customer action re-validates the token and is rate limited; none is 
     assert.match(body.trimStart(), /^const token = await validToken\(formData\);/, name);
   }
   // Nothing about money or status is read from the form
-  assert.deepEqual([...actions.matchAll(/formData\.get\("(\w+)"\)/g)].map((m) => m[1]).sort(), ["comment", "token"]);
-  // The address after an action carries a fixed code only
-  assert.match(actions, /redirect\(`\$\{customerLinkPath\(token\)\}\?\$\{kind\}=\$\{code\}`\)/);
+  // (Batch B: "lang" is the language the page was being read in; it is "en" or "vi" or ignored.)
+  assert.deepEqual([...new Set([...actions.matchAll(/formData\.get\("(\w+)"\)/g)].map((m) => m[1]))].sort(), ["comment", "lang", "token"]);
+  // The address after an action carries a fixed code only, and at most a language
+  assert.match(actions, /redirect\(privatePageAddress\(token, \{ \[kind\]: code, lang \}\)\)/);
+  assert.equal(privatePageAddress("tok", { done: "accepted", lang: "vi" }), "/r/tok?done=accepted&lang=vi");
+  assert.equal(privatePageAddress("tok", { problem: "busy", lang: "fr" }), "/r/tok?problem=busy");
+  assert.equal(privatePageAddress("tok", { done: "<script>", lang: ["vi", "en"] }), "/r/tok?lang=vi");
 
   const route = withoutComments(read(`${LINK}/files/[proofId]/route.ts`));
   // The link and the proof are checked (customerProofSource, the checks customerProofFile
@@ -349,9 +361,9 @@ test("CO-H2 and CO-M1: the request caps live in the use case and the database, n
 
 test("CO-M6: customer-facing payment sentences live in one module", () => {
   for (const file of [`${LINK}/page.tsx`, "src/app/custom/request/page.tsx", "src/app/custom/request/received/page.tsx"]) {
-    // Batch B: the request pages take the sentences through customer-words.ts, which hands
-    // back customer-text.ts for English and its Vietnamese twin, name for name.
-    assert.match(read(file), /@\/lib\/custom-orders\/customer-(text|words)"/, file);
+    // Batch B: through customer-words.ts, which hands back customer-text.ts for English and
+    // its Vietnamese twin, name for name.
+    assert.match(read(file), /@\/lib\/custom-orders\/customer-words"/, file);
   }
   // The "how a custom order works" page has a Vietnamese version (phase L2), so it reads its
   // steps from the dictionaries. The English Quote and Review steps there must say exactly
@@ -361,7 +373,7 @@ test("CO-M6: customer-facing payment sentences live in one module", () => {
   assert.equal(steps[4]?.[1], HOW_IT_WORKS_REVIEW_STEP);
   assert.match(read("src/app/custom/page.tsx"), /const STEPS = c\.steps\.map\(/);
   const page = read(`${LINK}/page.tsx`);
-  assert.match(page, /model\.noPaymentNow && <p className=\{BODY\}>\{NO_PAYMENT_NOW\}<\/p>/);
+  assert.match(page, /model\.noPaymentNow && <p className=\{BODY\}>\{text\.NO_PAYMENT_NOW\}<\/p>/);
   assert.match(page, /changeDepositSentence\(/);
   assert.equal(/Pay the balance|It is charged on top of your final price\./.test(page), false);
   const how = read("src/app/custom/page.tsx");

@@ -320,6 +320,8 @@ test("proxy matcher: the old rule is unchanged and Vietnamese addresses are alwa
   assert.deepEqual(rest, [
     "/vi",
     "/vi/:path*",
+    // Batch B: the private order page takes its language from "?lang=", read only by the proxy.
+    "/r/:path*",
     // A forged mark makes the proxy run (and replace it) even where the first rule would skip.
     { source: "/:path*", has: [{ type: "header", key: LOCALE_HEADER }] },
     { source: "/:path*", has: [{ type: "header", key: SUGGEST_HEADER }] },

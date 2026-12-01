@@ -6,14 +6,18 @@ import "server-only";
  * sentence that carries the request number only. The private link token goes into the
  * customer's email and nowhere else: never into a log line, never to the founder.
  * Nothing a customer typed is put into an email subject or a log.
+ *
+ * Language (docs/LANGUAGE_VERSIONS_PLAN.md, Batch B): an email to the customer is written in
+ * the language their request was sent in, once the "request" section is released; until then
+ * every email is English, as before. The link is always the one private address. Emails to
+ * the founder are always English.
  */
 import { Resend } from "resend";
+import { fill, getDictionary } from "@/i18n/dictionaries";
+import { isReleased, sectionLocale } from "@/i18n/release";
 import { escapeXml } from "@/lib/security/xml";
-import {
-  EMAIL_PRIVATE_LINK_NOTE,
-  PERSONALIZED_EMAIL_PRIVATE_LINK_NOTE,
-  PERSONALIZED_EMAIL_TEXT,
-} from "./customer-text";
+import { PERSONALIZED_EMAIL_TEXT } from "./customer-text";
+import { customerText, type SiteLocale } from "./customer-words";
 import type { CustomOrderNotifier } from "./ports";
 import { REQUEST_NUMBER_PATTERN, customerLinkPath, isWellFormedLinkToken } from "./token";
 import type { CustomerEmailKind, FounderEmailKind, WorkflowNotifier } from "./workflow-ports";
@@ -61,44 +65,24 @@ function founderAddress(): string | null {
   return address.length <= 254 && EMAIL.test(address) ? address : null;
 }
 
+/**
+ * The English wording of each email. The custom kinds are the English dictionary's
+ * (src/i18n/en.ts, requestEmails), so each sentence is written once beside its Vietnamese;
+ * the Personalized kinds live with every other Personalized sentence (customer-text.ts).
+ */
+const ENGLISH_EMAILS = getDictionary("en").requestEmails;
 export const CUSTOMER_EMAIL_TEXT: Record<
   CustomerEmailKind,
   { subject: string; heading: string; body: string; button: string }
 > = {
-  REQUEST_RECEIVED: {
-    subject: "We received your Thi Bút custom request",
-    heading: "Your request is with us",
-    body: "We read every request ourselves and reply with a quote. No design work starts, and nothing is charged, before you agree to the quote.",
-    button: "Open your request",
-  },
-  QUOTE_READY: {
-    subject: "Your Thi Bút quote is ready",
-    heading: "Your quote is ready",
-    body: "Open your private page to see the price and what happens next.",
-    button: "See your quote",
-  },
-  DESIGN_READY: {
-    subject: "Your Thi Bút design is ready to review",
-    heading: "Your design is ready",
-    body: "Open your private page to see the design. It is a concept preview, not a photograph of the finished piece. You can approve it or ask for a change.",
-    button: "See your design",
-  },
-  CHANGE_RECEIVED: {
-    subject: "We received your change request",
-    heading: "Change request received",
-    body: "We are working on your design again and will write when the new version is ready.",
-    button: "Open your request",
-  },
-  // Personalized: the sentences live with every other customer sentence (customer-text.ts).
+  REQUEST_RECEIVED: ENGLISH_EMAILS.REQUEST_RECEIVED,
+  QUOTE_READY: ENGLISH_EMAILS.QUOTE_READY,
+  DESIGN_READY: ENGLISH_EMAILS.DESIGN_READY,
+  CHANGE_RECEIVED: ENGLISH_EMAILS.CHANGE_RECEIVED,
   PERSONALIZED_RECEIVED: PERSONALIZED_EMAIL_TEXT.PERSONALIZED_RECEIVED,
   PHOTO_SWAP_RECEIVED: PERSONALIZED_EMAIL_TEXT.PHOTO_SWAP_RECEIVED,
   PERSONALIZED_UNPAID_REMINDER: PERSONALIZED_EMAIL_TEXT.PERSONALIZED_UNPAID_REMINDER,
-  UNPAID_REMINDER: {
-    subject: "Your Thi Bút quote is waiting",
-    heading: "Your quote is still waiting",
-    body: "Your quote has not been answered yet. If we do not hear from you, the request will close on its own. This email carries a new private link; the earlier one no longer works.",
-    button: "See your quote",
-  },
+  UNPAID_REMINDER: ENGLISH_EMAILS.UNPAID_REMINDER,
 };
 
 export const FOUNDER_EMAIL_TEXT: Record<FounderEmailKind | "NEW_REQUEST", string> = {
@@ -116,31 +100,92 @@ const PERSONALIZED_EMAIL_KINDS: readonly CustomerEmailKind[] = [
   "PERSONALIZED_UNPAID_REMINDER",
 ];
 
+type EmailWords = { subject: string; heading: string; body: string; button: string };
+
+/**
+ * One email's sentences in one language. English is CUSTOMER_EMAIL_TEXT above, unchanged.
+ * Vietnamese: the custom kinds from the dictionary (src/i18n/vi.ts, requestEmails), the
+ * Personalized kinds from customer-text.vi.ts, where their English also lives.
+ */
+export function customerEmailWords(kind: CustomerEmailKind, locale: SiteLocale = "en"): EmailWords {
+  if (locale === "en") return CUSTOMER_EMAIL_TEXT[kind];
+  const personalized = customerText(locale).PERSONALIZED_EMAIL_TEXT;
+  if (kind === "PERSONALIZED_RECEIVED" || kind === "PHOTO_SWAP_RECEIVED" || kind === "PERSONALIZED_UNPAID_REMINDER") {
+    return personalized[kind];
+  }
+  return getDictionary(locale).requestEmails[kind];
+}
+
+/** The parts every customer email shares, in one language. Nothing here is escaped yet. */
+function emailParts(kind: CustomerEmailKind, requestNumber: string, customerName: string | null, locale: SiteLocale) {
+  const words = customerEmailWords(kind, locale);
+  const t = getDictionary(locale).requestEmails;
+  const text = customerText(locale);
+  return {
+    words,
+    greeting: customerName ? fill(t.greetingNamed, { name: customerName }) : t.greeting,
+    note: PERSONALIZED_EMAIL_KINDS.includes(kind)
+      ? text.PERSONALIZED_EMAIL_PRIVATE_LINK_NOTE
+      : text.EMAIL_PRIVATE_LINK_NOTE,
+    reference: fill(t.reference, { number: requestNumber }),
+  };
+}
+
 /** The customer's email as HTML. Every value is escaped; the link is built here, not passed in. */
 export function customerEmailHtml(
   kind: CustomerEmailKind,
   requestNumber: string,
   customerName: string | null,
-  link: string
+  link: string,
+  locale: SiteLocale = "en"
 ): string {
-  const text = CUSTOMER_EMAIL_TEXT[kind];
-  const greeting = customerName ? `Hello ${escapeXml(customerName)},` : "Hello,";
+  const { words, greeting, note, reference } = emailParts(kind, requestNumber, customerName, locale);
   return `
-      <div style="font-family: sans-serif; padding: 20px;">
-        <h2>${escapeXml(text.heading)}</h2>
-        <p>${greeting}</p>
-        <p>${escapeXml(text.body)}</p>
-        <a href="${escapeXml(link)}" style="display: inline-block; padding: 10px 20px; background-color: #111; color: #fff; text-decoration: none; border-radius: 5px;">${escapeXml(text.button)}</a>
-        <p>${escapeXml(PERSONALIZED_EMAIL_KINDS.includes(kind) ? PERSONALIZED_EMAIL_PRIVATE_LINK_NOTE : EMAIL_PRIVATE_LINK_NOTE)}</p>
-        <p>Reference: ${escapeXml(requestNumber)}</p>
+      <div lang="${locale}" style="font-family: sans-serif; padding: 20px;">
+        <h2>${escapeXml(words.heading)}</h2>
+        <p>${escapeXml(greeting)}</p>
+        <p>${escapeXml(words.body)}</p>
+        <a href="${escapeXml(link)}" style="display: inline-block; padding: 10px 20px; background-color: #111; color: #fff; text-decoration: none; border-radius: 5px;">${escapeXml(words.button)}</a>
+        <p>${escapeXml(note)}</p>
+        <p>${escapeXml(reference)}</p>
         <p>Thi Bút</p>
       </div>
     `;
 }
 
+/** The same email as plain text, for mail programs that do not show HTML. */
+export function customerEmailPlain(
+  kind: CustomerEmailKind,
+  requestNumber: string,
+  customerName: string | null,
+  link: string,
+  locale: SiteLocale = "en"
+): string {
+  const { words, greeting, note, reference } = emailParts(kind, requestNumber, customerName, locale);
+  return [words.heading, "", greeting, "", words.body, "", `${words.button}: ${link}`, "", note, "", reference, "", "Thi Bút"].join("\n");
+}
+
+/**
+ * The language of an email: the request's site language once the "request" section is
+ * released, English until then. The language comes with the notice when the sender knows it
+ * (a form just sent); otherwise it is looked up by the request number. Never throws.
+ */
+async function emailLocale(notice: { requestNumber: string; siteLocale?: SiteLocale }): Promise<SiteLocale> {
+  if (!isReleased("request")) return "en";
+  if (notice.siteLocale) return sectionLocale("request", notice.siteLocale);
+  try {
+    // Loaded only here, so this module does not pull the database client in for callers
+    // (and tests) that only build an email's text.
+    const { loadRequestSiteLocaleByNumber } = await import("./request-locale-store");
+    return sectionLocale("request", await loadRequestSiteLocaleByNumber(notice.requestNumber));
+  } catch {
+    return "en";
+  }
+}
+
 async function sendCustomer(
   kind: CustomerEmailKind,
-  notice: { requestNumber: string; email: string; customerName: string | null; token: string }
+  notice: { requestNumber: string; email: string; customerName: string | null; token: string; siteLocale?: SiteLocale }
 ): Promise<boolean> {
   // Only a well-formed request number is ever written to the log.
   const reference = REQUEST_NUMBER_PATTERN.test(notice.requestNumber) ? notice.requestNumber : "(unknown)";
@@ -156,17 +201,16 @@ async function sendCustomer(
   }
   if (!isWellFormedLinkToken(notice.token) || !EMAIL.test(notice.email)) return false;
   try {
+    const locale = await emailLocale(notice);
+    // One private address in both languages; the page itself turns to the request's language.
+    const link = `${base}${customerLinkPath(notice.token)}`;
     const resend = new Resend(apiKey);
     const result = await resend.emails.send({
       from: FROM,
       to: notice.email,
-      subject: CUSTOMER_EMAIL_TEXT[kind].subject,
-      html: customerEmailHtml(
-        kind,
-        notice.requestNumber,
-        notice.customerName,
-        `${base}${customerLinkPath(notice.token)}`
-      ),
+      subject: customerEmailWords(kind, locale).subject,
+      html: customerEmailHtml(kind, notice.requestNumber, notice.customerName, link, locale),
+      text: customerEmailPlain(kind, notice.requestNumber, notice.customerName, link, locale),
     });
     if (result.error) {
       console.error(`[CustomOrders] Customer email was refused for request ${reference}`);

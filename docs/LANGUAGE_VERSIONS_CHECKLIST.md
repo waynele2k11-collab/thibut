@@ -39,16 +39,16 @@ that reach the screen. Nothing was looked at in a browser (the dev server was no
 | 18 | Shared pieces on translated pages | cart, checkout | Done | A |
 | 19 | Terms | `/terms` | Stays English; Vietnamese title and note done | A |
 | 20 | Legal | `/legal` | Stays English; Vietnamese title and note done | A |
-| 21 | Custom request form | `/custom/request` | English | B |
-| 22 | "Request received" page | `/custom/request/received` | English | B |
-| 23 | Personalize form | `/design/<slug>/personalize` | English | B |
-| 24 | "Personalize received" page | `/design/<slug>/personalize/received` | English | B |
-| 25 | Photo upload and photo swap messages | forms, private page | English | B |
-| 26 | Validation messages | forms | English | B |
-| 27 | Private order page and its actions | `/r/<token>` | English | B |
-| 28 | Status, quote, deposit and consent sentences | forms, private page, emails | English | B |
-| 29 | Custom-order emails to the customer | email | English | B |
-| 30 | The request remembering its language; `/vi` kept through form redirects | (data) | Not built | B |
+| 21 | Custom request form | `/custom/request` | Built, **held back** (English until the `request` section is released) | B |
+| 22 | "Request received" page | `/custom/request/received` | Built, held back | B |
+| 23 | Personalize form | `/design/<slug>/personalize` | Built, held back | B |
+| 24 | "Personalize received" page | `/design/<slug>/personalize/received` | Built, held back | B |
+| 25 | Photo upload and photo swap messages | forms, private page | Built, held back | B |
+| 26 | Validation messages | forms | Built, held back | B |
+| 27 | Private order page and its actions | `/r/<token>` | Built, held back. Quote line names and a decline reason are typed by the founder and shown as typed | B |
+| 28 | Status, quote, deposit and consent sentences | forms, private page, emails | Built, held back. **Founder reads `docs/LANGUAGE_VERSIONS_B_TEXT.md` line by line before release** | B |
+| 29 | Custom-order emails to the customer | email | Built, held back | B |
+| 30 | The request remembering its language; `/vi` kept through form redirects | (data) | Done and live (not held): migration 0012; a form sent from `/vi` lands on `/vi/.../received` | B |
 | 31 | Shop order emails (confirmation, shipped, download) | email | English | C |
 | 32 | Checkout answers from the payment route | `/checkout` button | English from the route; a Vietnamese page says the reason in Vietnamese by status. The route's exact sentence is not shown | C |
 | 33 | Shared-link card (Open Graph) on L1, L2 and Batch A pages | shared links | Done (review A-M2). No picture on any card yet | A |
@@ -100,30 +100,53 @@ review (`docs/LANGUAGE_VERSIONS_A_REVIEW.md`) are in the summary table above and
 
 ## Batch B: the request path
 
-- [ ] **21 Request form** `src/app/custom/request/page.tsx` (5),
-  `src/components/custom/CustomRequestForm.tsx` (52): labels, help text, size and sides
-  choices, verse picker, consent boxes, deposit rules, button states.
-- [ ] **22 Request received** `src/app/custom/request/received/page.tsx` (13).
-- [ ] **23 Personalize form** `src/app/design/[slug]/personalize/page.tsx` (3),
-  `src/components/custom/PersonalizeForm.tsx` (15).
-- [ ] **24 Personalize received** `.../personalize/received/page.tsx` (8).
-- [ ] **25 Uploads and swaps** `PhotoTicketField.tsx` (4), `PhotoSwapForm.tsx`,
-  `src/lib/custom-orders/upload-rules.ts` (6), `upload-file.ts` (4), `upload-ticket.ts` (3),
-  `src/app/api/custom-requests/uploads/route.ts` (7), `src/app/r/[token]/swap-actions.ts`.
-- [ ] **26 Validation** `src/lib/custom-orders/request-form.ts` (34), `personalize-form.ts`
-  (14), `submit-request.ts` (13), `submit-personalized.ts`, `size.ts` (5), `form-state.ts`.
-- [ ] **27 Private order page** `src/app/r/[token]/page.tsx` (27), `actions.ts` (4),
-  `result-codes.ts`.
-- [ ] **28 Status, quote, deposit and consent sentences**
-  `src/lib/custom-orders/customer-text.ts` (about 100), `status.ts` (21), `quote.ts` (9),
-  `deposit.ts` (4), the customer-facing refusals in `workflow.ts` (64 strings, many of them
-  admin-only: to be sorted in Batch B), `template-offer.ts`, `templates.ts`.
-  **Founder:** these are promises (deposit, refund, approval). Line-by-line read required.
-- [ ] **29 Custom-order emails** `src/lib/custom-orders/emails.ts` (36): subject, body and
-  plain-text part of each customer email. Emails to the founder stay English.
-- [ ] **30 Language of a request.** A request must remember the language it was sent in
-  (one migration) so the private page and emails use it; the form's redirect to "received"
-  must keep `/vi` (the receipt cookie is tied to one address today).
+Built on 1 Dec 2026 and **held back**: the section is `request` in `src/i18n/release.ts` and
+it is not in `RELEASED_VI_SECTIONS`. While it is held, rows 21 to 29 read in English exactly
+as before, on `/vi` addresses too. Releasing it is one word, after the founder has read
+`docs/LANGUAGE_VERSIONS_B_TEXT.md`. A tick below means built and committed, not released.
+
+- [x] **21 Request form** `src/app/custom/request/page.tsx`,
+  `src/components/custom/CustomRequestForm.tsx`: every label, hint, choice, consent box and
+  button from `requestPage` and `requestForm`; the deposit rule from customer-text. Collection,
+  occasion, size and reference-design names are shown in the page's language; what the form
+  posts (slugs, ids) is unchanged.
+- [x] **22 Request received** `src/app/custom/request/received/page.tsx` (`received`).
+- [x] **23 Personalize form** `src/app/design/[slug]/personalize/page.tsx`,
+  `src/components/custom/PersonalizeForm.tsx` (`personalizePage`, `personalizeForm`).
+- [x] **24 Personalize received** `.../personalize/received/page.tsx`.
+- [x] **25 Uploads and swaps** `PhotoTicketField.tsx`, `PhotoSwapForm.tsx`, `upload-image.ts`.
+  The upload route has one address for both languages; it now answers with a short code
+  beside its English sentence and the browser says the sentence for that code in the page's
+  language (`src/i18n/uploadText.ts`, section `uploads`). `upload-rules.ts` and
+  `upload-file.ts` are unchanged; a test reads every sentence they can answer with and
+  requires a code for each.
+- [x] **26 Validation** `request-form.ts`, `personalize-form.ts`, `submit-request.ts`,
+  `submit-personalized.ts`: every refusal is read from `formErrors` (or customer-text) in the
+  language the form was shown in, passed in as a value. `size.ts` keeps its English table
+  for admin.
+- [x] **27 Private order page** `src/app/r/[token]/page.tsx`, `actions.ts`,
+  `swap-actions.ts`, `result-codes.ts` (`privatePage`). One address; shown in the request's
+  language; `?lang=en` or `?lang=vi` reads it in the other for that visit.
+- [x] **28 Status, quote, deposit and consent sentences**
+  `src/lib/custom-orders/customer-text.vi.ts`: the Vietnamese of every name in
+  `customer-text.ts`, plus the status headlines and status words of `status.ts`.
+  `customer-words.ts` hands back one or the other. **Founder:** these are promises; the
+  line-by-line read is the condition for release.
+- [x] **29 Custom-order emails** `src/lib/custom-orders/emails.ts` (`requestEmails`, and the
+  Personalized kinds in customer-text): subject, HTML and a plain-text part, in the request's
+  language. Emails to the founder stay English.
+- [x] **30 Language of a request.** Table `DesignRequestLocale` (migration 0012) holds the
+  language of the address a request was sent from; the "submitted" event records it too,
+  with the date of the wording the customer ticked. A form sent from `/vi` lands on the
+  `/vi` "received" page and the receipt cookie is set for both addresses. This part is live
+  whether or not the wording is released.
+
+Still English on these surfaces after release, and why:
+- Quote line names and the decline reason: typed by the founder in admin, shown as typed.
+- A Personalized order's price line ("<design title>, <size>") is stored when the request
+  is made, in English, and shown as stored.
+- The email subject line of "Request a Quote" on a design page (L2, on purpose).
+- A custom size is shown as "76 x 76 mm (3 x 3 in)" in both languages.
 
 ## Batch C: everything else found
 
@@ -178,6 +201,13 @@ review (`docs/LANGUAGE_VERSIONS_A_REVIEW.md`) are in the summary table above and
 | `src/components/home/Hero*.tsx`, `src/components/marketing/HeroCreatorWidget.tsx`, `src/components/creator/CreatorStudioControls.tsx`, `src/components/gallery/*` | Not reachable: nothing draws the Hero components, and the others are drawn only by the redirected pages above. Old English text; skip them in the next audit unless a page starts using one |
 
 ## To check (could not tell from the code alone)
+
+- Batch B: the admin request page does not show which language a request was sent in, so
+  the founder cannot tell from admin whether to type a quote line or a decline reason in
+  Vietnamese. (The language is in the `DesignRequestLocale` table and in the request's
+  "submitted" event.) Worth adding to admin before or with the release.
+- Batch B: `src/lib/custom-orders/templates.ts` and `template-rules.ts` hold sentences for
+  the admin's template screens; none was found reaching a customer.
 
 - On `/orders`, `/checkout/success` and the checkout rows of old Studio items, the item's
   title is the one the order or cart stored, in English. Buy Now rows on `/checkout` do show

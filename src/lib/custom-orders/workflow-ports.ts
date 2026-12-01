@@ -388,6 +388,11 @@ export interface CustomerNotice {
   customerName: string | null;
   /** The private link token: goes into the email and nowhere else. */
   token: string;
+  /**
+   * The request's site language, when the caller already knows it. Absent: the notifier
+   * looks it up by the request number (request-locale-store.ts), and English if none is stored.
+   */
+  siteLocale?: "en" | "vi";
 }
 
 export interface WorkflowNotifier {

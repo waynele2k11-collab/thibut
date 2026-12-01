@@ -3,7 +3,7 @@
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { workflowDeps } from "@/lib/custom-orders/runtime";
-import { customerLinkPath, isWellFormedLinkToken } from "@/lib/custom-orders/token";
+import { isWellFormedLinkToken } from "@/lib/custom-orders/token";
 import {
   PAYMENT_PENDING_MESSAGE,
   acceptQuote,
@@ -18,7 +18,12 @@ import {
   enforceDistributedRateLimit,
   getClientIpFromHeaders,
 } from "@/lib/security/rate-limit";
-import type { CustomerDoneCode, CustomerProblemCode, PersonalizedDoneCode } from "./result-codes";
+import {
+  privatePageAddress,
+  type CustomerDoneCode,
+  type CustomerProblemCode,
+  type PersonalizedDoneCode,
+} from "./result-codes";
 
 /**
  * What a customer can do from the private link (docs/CUSTOM_ORDER_PLAN.md, section 7). There
@@ -43,12 +48,18 @@ async function validToken(formData: FormData): Promise<string> {
   return token;
 }
 
+/**
+ * Back to the page with a short code. `lang` is the language the page was being read in (the
+ * form carries it); only "en" or "vi" is ever written to the address, and the request's
+ * stored language is not changed.
+ */
 function back(
   token: string,
   kind: "done" | "problem",
-  code: CustomerDoneCode | CustomerProblemCode | PersonalizedDoneCode
+  code: CustomerDoneCode | CustomerProblemCode | PersonalizedDoneCode,
+  lang: unknown
 ): never {
-  redirect(`${customerLinkPath(token)}?${kind}=${code}`);
+  redirect(privatePageAddress(token, { [kind]: code, lang }));
 }
 
 async function limited(token: string): Promise<void> {
@@ -62,7 +73,8 @@ async function limited(token: string): Promise<void> {
   } catch (error: unknown) {
     // Back to the page with a fixed sentence. This action asks the database nothing for a
     // limited connection (the page has its own limiter in front of its own lookup).
-    if (error instanceof RateLimitError) back(token, "problem", "busy");
+    // No language is carried here: the page then opens in the request's own language.
+    if (error instanceof RateLimitError) back(token, "problem", "busy", null);
     throw error;
   }
 }
@@ -83,22 +95,25 @@ export async function acceptQuoteAction(formData: FormData) {
   const before = await resolveCustomerRequest(deps, token);
   if (!before) notFound();
   const revised = quoteView(before).accepted !== null;
+  const lang = formData.get("lang");
   const result = await acceptQuote(deps, token);
-  if (!result.ok) back(token, "problem", problemCode(result));
-  if (before.tier === "PERSONALIZED") back(token, "done", "price-accepted");
-  back(token, "done", revised ? "accepted-revised" : "accepted");
+  if (!result.ok) back(token, "problem", problemCode(result), lang);
+  if (before.tier === "PERSONALIZED") back(token, "done", "price-accepted", lang);
+  back(token, "done", revised ? "accepted-revised" : "accepted", lang);
 }
 
 export async function approveDesignAction(formData: FormData) {
   const token = await validToken(formData);
+  const lang = formData.get("lang");
   const result = await approveDesign(workflowDeps(), token);
-  if (!result.ok) back(token, "problem", problemCode(result));
-  back(token, "done", "approved");
+  if (!result.ok) back(token, "problem", problemCode(result), lang);
+  back(token, "done", "approved", lang);
 }
 
 export async function requestChangeAction(formData: FormData) {
   const token = await validToken(formData);
+  const lang = formData.get("lang");
   const result = await requestChange(workflowDeps(), token, formData.get("comment"));
-  if (!result.ok) back(token, "problem", problemCode(result));
-  back(token, "done", "change");
+  if (!result.ok) back(token, "problem", problemCode(result), lang);
+  back(token, "done", "change", lang);
 }

@@ -479,3 +479,191 @@ route, `CheckoutService`, pricing and everything stored are untouched by the fix
 | Register | "Quý khách" on Support, Orders, checkout and Business Partners; "bạn" on About, home and browsing pages; no "quý vị" (a test checks). |
 | Checklist | Added `/api/download` answers (row 36), the order date's time zone, the unreachable Hero / creator / gallery components; rows 17, 32, 33 and 35 corrected. |
 
+
+## As built: Batch B (the request path)
+
+Rows 21 to 30 of `docs/LANGUAGE_VERSIONS_CHECKLIST.md`: the custom request form, the
+Personalize form, their "received" pages, every refusal and upload message, the customer's
+private order page, the sentences about deposits, refunds and approval, the emails to the
+customer, and the request remembering its language. Nothing was looked at in a browser (the
+dev server was not running) and no production build was run.
+
+**It is built and held back.** The section is `request` in `src/i18n/release.ts`. It is not
+in `RELEASED_VI_SECTIONS`, because these are promises the founder must read first
+(`docs/LANGUAGE_VERSIONS_B_TEXT.md`). While it is held:
+
+- the forms, the "received" pages, the private page and the emails read in English exactly
+  as before, on `/vi` addresses too (English text, links staying in `/vi`, the English
+  address as canonical);
+- two things are live anyway, because they are not wording: a request remembers the language
+  of the address it was sent from, and a form sent from `/vi` lands on the `/vi` "received"
+  page.
+
+**To release:** add `"request"` to `RELEASED_VI_SECTIONS` in `src/i18n/release.ts`. That is
+the whole change. Requests already sent from `/vi` then open in Vietnamese.
+
+### What the founder does, in order
+
+1. `node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy` (applies
+   0012; it adds one table and changes nothing else).
+2. `npx prisma generate`
+3. `rm -rf .next`, then restart `npm run dev`.
+4. Read `docs/LANGUAGE_VERSIONS_B_TEXT.md`, the first table line by line, and correct it.
+5. When the wording is right: add `"request"` to the released list, and check the hand tests.
+
+The same three commands are needed against the preview's database if it is a different one.
+
+### Migration 0012, and a database that does not have it yet
+
+`0012_request_locale` creates one table, `DesignRequestLocale` (`requestId`, `locale`,
+`createdAt`), with a foreign key to the request that deletes with it. No existing table is
+altered and no row is changed.
+
+**The code is safe on a database without it.** It is a table of its own, not a column on
+`DesignRequest`, for the reason 0011 was: the custom-order pages, actions and admin read
+`DesignRequest` rows whole, and a new column would break every one of them until the
+migration ran. (The directive asked for a column; this is the deviation, and the reason.)
+Only three small functions touch the table (`src/lib/custom-orders/request-locale-store.ts`),
+each on its own, outside any transaction, after the request is safely written, and none of
+them throws: without the table, or with a database client generated before it, a request has
+no remembered language, which reads as English. One log line says so, at most once a minute.
+Nothing else about a request changes.
+
+### What is stored about language and consent
+
+| Fact | Where | Value |
+|---|---|---|
+| The language of the address the form was sent from | `DesignRequestLocale.locale` (0012) | `en` or `vi`. No row means English |
+| The same, and which wording the customer ticked | the request's "submitted" event (`REQUEST_SUBMITTED`, `PERSONALIZED_SUBMITTED`), in its detail | `siteLocale: "vi"`, `consentText: "vi@2026-12-01"` |
+
+`consentText` is the language of the sentences actually shown, with the date of the wording
+(`CONSENT_TEXT_DATE` in `request-locale.ts`). While the section is held, a form on a `/vi`
+address is shown in English, so the record says `en@...` although `siteLocale` is `vi`.
+Change the date whenever a consent, deposit or terms sentence changes meaning. The event is
+written inside the request's own write and needs no migration, so the consent record exists
+even on a database without 0012. No consent version was recorded anywhere before this.
+"Language on the piece" (`DesignRequest.language`) is a different thing and is unchanged.
+
+### What was built
+
+| Row | What | Where |
+|---|---|---|
+| 21, 23 | The two forms and their pages: every label, hint, choice, consent box, button and spoken label from the dictionaries; collection, occasion, size and design names in the page's language; what the forms post is unchanged | `requestPage`, `requestForm`, `personalizePage`, `personalizeForm` in `src/i18n/en.ts` and `vi.ts` |
+| 22, 24 | The "received" pages | `received` |
+| 25 | Upload messages: the route answers with a code beside its English sentence; the browser shows that code's sentence in the page's language. A refusal with no code shows the route's sentence in English and a general sentence in Vietnamese | `src/i18n/uploadText.ts`, `uploads` |
+| 26 | Validation: the checks are built once per language from a table of sentences; the use cases take the language as a value | `formErrors`; `request-form.ts`, `personalize-form.ts`, `submit-request.ts`, `submit-personalized.ts` |
+| 27 | The private page in the request's language, with a link to read it in the other | `privatePage`; `src/app/r/[token]/` |
+| 28 | The Vietnamese of every sentence in `customer-text.ts`, name for name, and of the status sentences | `customer-text.vi.ts`, chosen by `customer-words.ts` |
+| 29 | Customer emails in the request's language, with a plain-text part | `requestEmails`; `emails.ts` |
+| 30 | The request's language; `/vi` through the form redirect; the receipt at both addresses | `request-locale*.ts`, migration 0012, `form-state.ts` |
+
+The English wording did not change. `customer-text.ts` is untouched. The English dictionary
+sentences are the ones the pages and the code had: a script looked for each of the 218 in
+the previous source and found 210 word for word; the other 8 are sentences that used to be
+put together from parts ("Names is too long.", "The date can be at most 120 characters.",
+the two "I agree to the terms" lines) and one new general refusal that only a Vietnamese
+page shows. The tests written before this batch pass on the English.
+
+### The private page's language
+
+The page has one address and no `/vi` form. It is shown in the language its request was
+sent in. `?lang=en` or `?lang=vi` shows it in the other language for that visit; it never
+changes what is stored, and a link at the foot of the page offers it.
+
+How `<html lang>` and the header learn it: the proxy cannot read the database, so the
+language travels in the address. The proxy marks `/r/<token>?lang=vi` Vietnamese (only that
+exact value, only the page itself, not its files, and only while the section is released).
+When a Vietnamese request is opened with no `lang`, the page sends the browser once to the
+same address with `?lang=vi`; it only ever does this when the address has no `lang`, so it
+cannot loop. After that the whole document is one language: `<html lang>`, the header, the
+footer and the page. If the mark and the address ever disagree, the page is drawn in the
+document's language, in full. The forms on the page carry the language being read, so an
+answer comes back in it. The header's globe is not shown here (phase L1).
+
+Emails link to the one private address, without `lang`.
+
+### The receipt cookie
+
+The "received" page reads the request number and the link from a sealed cookie tied to that
+page's exact path. A Vietnamese address is the English one with `/vi` in front, so a cookie
+on the English path never reached `/vi/...`. The actions now set the cookie once for each of
+the two addresses, each with that exact path, and redirect to the address in the visitor's
+language. Nothing wider is set, and the cookie is unchanged otherwise. The globe on a
+"received" page therefore works in both directions. (The L1 workaround, the globe following
+the header after a form, is left in place: it is still needed for Stripe's return.)
+
+### Tests
+
+- New: `tests/language-versions-b.test.ts` (15 tests) and `tests/language-versions-b2.test.ts`
+  (5 tests): the dictionaries; the Vietnamese
+  module name for name, every branch, with the same numbers and the same count of sentences
+  as the English; validation in both languages with the English written out as it was;
+  sending a request (language stored, consent recorded, nothing stored when the language is
+  not given); migration 0012 against the schema; the language store with the table, without
+  it and with a refusing database; held and released; the receipt at both addresses; the
+  private page's rules and the proxy as shipped; every email kind in both languages with the
+  one link; every upload refusal has a code; no English written into the finished files.
+- Changed on purpose, none weakened:
+  - `tests/custom-orders-schema.test.ts`: the receipt cookie is now checked as one cookie
+    per address with an exact path (and never `/`); the deposit rule is read through
+    `text.formPaymentSentences`.
+  - `tests/custom-orders-workflow-schema.test.ts`: "Concept preview" is checked in the
+    dictionary and on the page; the result-code lookup moved to `result-codes.ts` and is
+    checked there (own entries only); the actions may read `lang` and redirect through
+    `privatePageAddress`, which is exercised with bad input; the submit call carries the
+    language; pages import `customer-words`.
+  - `tests/personalized-templates-schema.test.ts`, `tests/personalized-templates-fixes.test.ts`:
+    the same adaptations for the Personalized action, the swap action and the held page; the
+    form's field list is read from the per-language builder.
+  - `tests/language-versions.test.ts`: the proxy's matcher list gains `/r/:path*`.
+  - `tests/language-versions-l2.test.ts`: 0011 is no longer the newest migration; the section
+    list gains `request` (the released list is unchanged).
+  - `tests/variant-dimensions.test.ts`: the size note is read from the dictionary and must
+    equal the formatter's sentence.
+
+### Still English after release, and why
+
+- Quote line names and the reason for declining: typed by the founder per request.
+- A Personalized order's price line: stored in English when the request is made.
+- Admin, emails to the founder, logs.
+- Shop order emails (`src/lib/email.ts`): Batch C.
+- Admin does not yet show which language a request was sent in.
+
+### Checked, and not checked
+
+Checked: type check; `eslint --max-warnings=0 src tests e2e`; the full test suite (only the
+nine failures known in this environment); the English against the previous source.
+
+Not checked: any page in a browser, in either language; a production build; migration 0012
+and the language store against a real database; an email actually sent; the proxy's new
+matcher entry on Vercel; the Vietnamese wording by a Vietnamese speaker. Suites that cannot
+run in this environment do run in CI: they import API routes, actions and `src/lib` with a
+replaced `next/headers`; the two form actions read the language through `actionLocale`,
+which answers English when `headers` is not there.
+
+### Hand tests for the founder
+
+While held (as shipped):
+
+1. Open `/vi/custom/request`. The form is in English. Send it. You land on
+   `/vi/custom/request/received` and see your reference number (and the link, if email is
+   not set up). Press the globe: the English page shows the same receipt.
+2. Open the private link. It is in English. There is no language link at its foot.
+3. Send a request from `/custom/request`. Nothing differs from before.
+4. In the database, `DesignRequestLocale` has a row for each new request: `vi` for the first,
+   `en` for the third.
+
+After adding `"request"` to the released list (restart the dev server):
+
+5. `/vi/custom/request` is in Vietnamese. Leave the name empty and send: the refusals are in
+   Vietnamese. Add a photo over the limit of five: the message is in Vietnamese.
+6. Send it. The "received" page is in Vietnamese.
+7. Open the private link from step 1 (sent from `/vi`): the address gains `?lang=vi` and the
+   whole page, header included, is in Vietnamese. Press the English link at the foot: the
+   same page in English, `?lang=en`. Open the link from step 3: English, with a Vietnamese
+   link at the foot.
+8. In admin, send a quote for the Vietnamese request (type the line's name in Vietnamese).
+   The email is in Vietnamese and its link is the plain `/r/...` address.
+9. On the private page in Vietnamese, accept the quote: the thank-you line is in Vietnamese
+   and the address still says `lang=vi`.
+10. Open `/vi/design/<a template design>/personalize`: Vietnamese; send a photo; the same.

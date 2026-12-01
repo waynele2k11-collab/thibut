@@ -420,8 +420,9 @@ test("the Personalized form, its action and the private link do their checking o
   assert.ok(shapeAt > 0 && shapeAt < limiterAt && limiterAt < lookupAt && lookupAt < useAt);
   assert.match(swap, /const detail = await resolveCustomerRequest\(deps, token\);\n\s*if \(!detail\) notFound\(\);/);
   // Nothing about money, status or the swap count is read from the form
-  assert.deepEqual([...swap.matchAll(/formData\s*\.get(?:All)?\("(\w+)"\)/g)].map((m) => m[1]).sort(), ["photoTicket", "token", "uploadSession"]);
-  assert.match(swap, /redirect\(`\$\{customerLinkPath\(token\)\}\?\$\{kind\}=\$\{code\}`\)/);
+  // (Batch B: "lang" is the language the page was being read in; it is "en" or "vi" or ignored.)
+  assert.deepEqual([...swap.matchAll(/formData\s*\.get(?:All)?\("(\w+)"\)/g)].map((m) => m[1]).sort(), ["lang", "photoTicket", "token", "uploadSession"]);
+  assert.match(swap, /redirect\(privatePageAddress\(token, \{ \[kind\]: code, lang \}\)\)/);
   // The use case repeats the link, the preview and the swap count inside the write
   const workflow = read("src/lib/custom-orders/workflow.ts");
   const useCase = workflow.slice(workflow.indexOf("export async function requestPhotoSwap"), workflow.indexOf("export async function customerProofSource"));

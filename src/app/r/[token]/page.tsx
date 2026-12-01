@@ -1,33 +1,18 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import Image from "next/image";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { PhotoSwapForm } from "@/components/custom/PhotoSwapForm";
-import {
-  HELD_LINK_MESSAGE,
-  HELD_LINK_TITLE,
-  NO_PAYMENT_NOW,
-  PAYMENT_PENDING_MESSAGE,
-  PERSONALIZED_ACCEPT_BUTTON,
-  PERSONALIZED_APPROVE_BUTTON,
-  PERSONALIZED_APPROVE_NOTE,
-  PERSONALIZED_PREVIEW_HEADING,
-  PERSONALIZED_PRICE_HEADING,
-  PERSONALIZE_PHOTO_HELP,
-  PERSONALIZE_PRICE_NOTE,
-  PHOTO_SWAP_BUTTON,
-  PHOTO_SWAP_HELP,
-  PHOTO_SWAP_NOT_CHARGED_NOW,
-  PHOTO_SWAP_PHOTO_LABEL,
-  PHOTO_SWAP_SEND_BUTTON,
-  changeDepositSentence,
-  depositRuleSentences,
-  personalizedDepositSentences,
-  photoSwapRuleSentence,
-  photoSwapsLeftSentence,
-} from "@/lib/custom-orders/customer-text";
+import { fill, getDictionary } from "@/i18n/dictionaries";
+import { LOCALE_NAMES, otherLocale } from "@/i18n/locale";
+import { isReleased } from "@/i18n/release";
+import { getSectionDictionary } from "@/i18n/server";
+import { localizedSizeLabel, sidesLabel } from "@/lib/catalog/sizeNames";
+import { customerText } from "@/lib/custom-orders/customer-words";
+import { langParam, privatePageRedirect } from "@/lib/custom-orders/request-locale";
+import { loadRequestSiteLocale } from "@/lib/custom-orders/request-locale-store";
 import { issueSwapUploadSession, paymentsConfigured, workflowDeps } from "@/lib/custom-orders/runtime";
 import { PERSONALIZED_MAX_PHOTOS } from "@/lib/custom-orders/template-rules";
 import { depositsActive } from "@/lib/custom-orders/settings";
@@ -45,24 +30,31 @@ import {
 } from "@/lib/security/rate-limit";
 import { acceptQuoteAction, approveDesignAction, requestChangeAction } from "./actions";
 import { swapPhotoAction } from "./swap-actions";
-import {
-  CUSTOMER_DONE_TEXT,
-  CUSTOMER_PROBLEM_TEXT,
-  PERSONALIZED_DONE_TEXT,
-  PERSONALIZED_PROBLEM_TEXT,
-} from "./result-codes";
+import { privatePageAddress, resultText } from "./result-codes";
 
 /**
  * The customer's private page (docs/CUSTOM_ORDER_PLAN.md, section 7). The token in the
  * address is the only key. A wrong, expired or malformed token, and a connection that tries
  * too often, all get the same not-found page. Never indexed, never cached, and it sends no
  * referrer, so the address does not leak to other sites.
+ *
+ * Language (docs/LANGUAGE_VERSIONS_PLAN.md, Batch B). The page has ONE address; there is no
+ * /vi form of it. It is shown in the language the request was sent in (stored with the
+ * request), and `?lang=en` or `?lang=vi` shows it in the other language for that visit
+ * without changing what is stored. The proxy cannot read the database, so the document's
+ * language (the header, <html lang>) follows the `lang` value in the address: when a
+ * Vietnamese request is opened with no `lang`, this page sends the browser once to the same
+ * address with `?lang=vi`. While the "request" section is held back (src/i18n/release.ts)
+ * none of this happens and the page is English, as before.
  */
-export const metadata: Metadata = {
-  title: "Your request",
-  robots: { index: false, follow: false },
-  referrer: "no-referrer",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getSectionDictionary("request");
+  return {
+    title: t.privatePage.metaTitle,
+    robots: { index: false, follow: false },
+    referrer: "no-referrer",
+  };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -79,10 +71,10 @@ export default async function CustomerRequestPage({
   searchParams,
 }: {
   params: Promise<{ token: string }>;
-  searchParams: Promise<{ done?: string; problem?: string }>;
+  searchParams: Promise<{ done?: string | string[]; problem?: string | string[]; lang?: string | string[] }>;
 }) {
   const { token } = await params;
-  const { done, problem } = await searchParams;
+  const { done, problem, lang } = await searchParams;
 
   try {
     await enforceDistributedRateLimit({
@@ -99,57 +91,68 @@ export default async function CustomerRequestPage({
   const deps = workflowDeps();
   const detail = await resolveCustomerRequest(deps, token);
   if (!detail) notFound();
+
+  // `drawn` is the language this document is drawn in (the proxy's mark, from `?lang=`);
+  // `locale` is the same once the section is released, and English while it is held back.
+  const { requestLocale: drawn, locale, t: dictionary } = await getSectionDictionary("request");
+  const released = isReleased("request");
+  const asked = langParam(lang);
+  const move = privatePageRedirect({
+    stored: released ? await loadRequestSiteLocale(detail.id) : "en",
+    asked,
+    drawn,
+    released,
+  });
+  // Only ever to this same address with `lang` added, and only when it had none: no loop.
+  if (move) redirect(privatePageAddress(token, { lang: move, done, problem }));
+  const t = dictionary.privatePage;
+  const text = customerText(locale);
+  // Kept through the forms below, so an answer comes back in the language being read.
+  const keptLang = released && asked ? asked : "";
+  const other = otherLocale(locale);
+
   // Held for review: one neutral sentence. Nothing about the request is shown and nothing
   // can be done through the link until it is released (review PT-H1).
   if (detail.heldAt) {
     return (
-      <main className="min-h-screen bg-background text-on-background">
+      <main lang={locale} className="min-h-screen bg-background text-on-background">
         <div className="max-w-2xl mx-auto px-margin-mobile md:px-margin-desktop py-16 md:py-24 text-center">
           <h1 className="font-display-lg-mobile text-display-lg-mobile md:font-display-lg md:text-display-lg text-primary mb-5">
-            {HELD_LINK_TITLE}
+            {text.HELD_LINK_TITLE}
           </h1>
-          <p className="font-body-lg text-body-lg text-on-surface-variant">{HELD_LINK_MESSAGE}</p>
+          <p className="font-body-lg text-body-lg text-on-surface-variant">{text.HELD_LINK_MESSAGE}</p>
         </div>
       </main>
     );
   }
   const settings = await deps.store.getSettings();
   const payments = paymentsConfigured();
-  const model = customerPageModel(detail, settings, payments);
+  const model = customerPageModel(detail, settings, payments, text);
   const showDepositRule = depositsActive(settings, payments) && model.depositPercent !== null;
 
   // The address carries only a short code; the sentence is looked up here.
-  const doneText =
-    done && done in CUSTOMER_DONE_TEXT
-      ? CUSTOMER_DONE_TEXT[done as keyof typeof CUSTOMER_DONE_TEXT]
-      : done && done in PERSONALIZED_DONE_TEXT
-        ? PERSONALIZED_DONE_TEXT[done as keyof typeof PERSONALIZED_DONE_TEXT]
-        : null;
-  const problemText =
-    problem && problem in CUSTOMER_PROBLEM_TEXT
-      ? CUSTOMER_PROBLEM_TEXT[problem as keyof typeof CUSTOMER_PROBLEM_TEXT]
-      : problem && problem in PERSONALIZED_PROBLEM_TEXT
-        ? PERSONALIZED_PROBLEM_TEXT[problem as keyof typeof PERSONALIZED_PROBLEM_TEXT]
-        : null;
+  const { doneText, problemText } = resultText(text, done, problem);
   // A photo swap uploads ahead of its form. Its session is issued only here, only when a swap
   // can be sent, and is bound to this request and to the link this page was opened with.
   const swapSession = model.photoSwap?.canSend ? issueSwapUploadSession(detail.id, detail.linkTokenHash) : "";
   const sizeText =
-    detail.sizeLabel ??
+    (detail.sizeLabel ? localizedSizeLabel(detail.sizeLabel, locale) : null) ??
     (detail.customWidthMm && detail.customHeightMm
       ? formatSizeMm({ widthMm: detail.customWidthMm, heightMm: detail.customHeightMm })
       : null);
   const proofUrl = (proofId: string) => `/r/${token}/files/${proofId}`;
+  const sideWord = (side: string) => (side === "back" ? t.sideBack : side === "front" ? t.sideFront : side);
+  const langField = keptLang ? <input type="hidden" name="lang" value={keptLang} /> : null;
 
   return (
-    <main className="min-h-screen bg-background text-on-background">
+    <main lang={locale} className="min-h-screen bg-background text-on-background">
       <div className="max-w-2xl mx-auto px-margin-mobile md:px-margin-desktop py-16 md:py-24 space-y-6">
         <header className="text-center">
           <Badge variant="seal" className="mb-6">
             {model.requestNumber}
           </Badge>
           <h1 className="font-display-lg-mobile text-display-lg-mobile md:font-display-lg md:text-display-lg text-primary mb-5">
-            Your Request
+            {t.title}
           </h1>
           <p className="font-body-lg text-body-lg text-on-surface-variant">{model.headline}</p>
         </header>
@@ -165,25 +168,25 @@ export default async function CustomerRequestPage({
         ) : null}
 
         <Card className="p-6 md:p-8 space-y-4">
-          <h2 className={HEADING}>Summary</h2>
+          <h2 className={HEADING}>{t.summary}</h2>
           <dl className="grid gap-4 sm:grid-cols-2">
             <div>
-              <dt className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-1">Design status</dt>
-              <dd className={BODY}>{model.designStatus ?? "Not started"}</dd>
+              <dt className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-1">{t.designStatus}</dt>
+              <dd className={BODY}>{model.designStatus ?? t.notStarted}</dd>
             </div>
             <div>
-              <dt className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-1">Order status</dt>
-              <dd className={BODY}>{model.orderStatus ?? "Not ordered yet"}</dd>
+              <dt className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-1">{t.orderStatus}</dt>
+              <dd className={BODY}>{model.orderStatus ?? t.notOrdered}</dd>
             </div>
             {sizeText && (
               <div>
-                <dt className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-1">Size</dt>
+                <dt className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-1">{t.size}</dt>
                 <dd className={BODY}>{sizeText}</dd>
               </div>
             )}
             <div>
-              <dt className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-1">Sides</dt>
-              <dd className={BODY}>{detail.sides === "double" ? "Double-sided" : "Single-sided"}</dd>
+              <dt className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-1">{t.sides}</dt>
+              <dd className={BODY}>{sidesLabel(detail.sides, locale)}</dd>
             </div>
           </dl>
           {model.closeReason && <p className={`${BODY} whitespace-pre-wrap break-words`}>{model.closeReason}</p>}
@@ -192,7 +195,7 @@ export default async function CustomerRequestPage({
         {model.quote && (
           <Card className="p-6 md:p-8 space-y-4">
             <h2 className={HEADING}>
-              {model.personalized ? PERSONALIZED_PRICE_HEADING : model.quoteIsRevised ? "Revised quote" : "Your quote"}
+              {model.personalized ? text.PERSONALIZED_PRICE_HEADING : model.quoteIsRevised ? t.revisedQuote : t.yourQuote}
             </h2>
             <ul className="space-y-2">
               {model.quote.lines.map((line, index) => (
@@ -203,13 +206,13 @@ export default async function CustomerRequestPage({
               ))}
             </ul>
             <p className={`${BODY} flex justify-between gap-4 font-semibold border-t border-outline-variant pt-3`}>
-              <span>Total</span>
+              <span>{t.total}</span>
               <span>{formatMinor(model.quote.totalMinor)}</span>
             </p>
-            <p className={MUTED}>{model.personalized ? PERSONALIZE_PRICE_NOTE : "Shipping and tax are added when you order."}</p>
+            <p className={MUTED}>{model.personalized ? text.PERSONALIZE_PRICE_NOTE : t.shippingTax}</p>
             {model.personalized && showDepositRule && model.depositPercent !== null && model.depositMinor !== null && (
               <div className="space-y-1">
-                {personalizedDepositSentences(model.depositPercent, formatMinor(model.depositMinor)).map((sentence) => (
+                {text.personalizedDepositSentences(model.depositPercent, formatMinor(model.depositMinor)).map((sentence) => (
                   <p key={sentence} className={MUTED}>
                     {sentence}
                   </p>
@@ -219,48 +222,46 @@ export default async function CustomerRequestPage({
             {!model.personalized && showDepositRule && model.depositPercent !== null && (
               <div className="space-y-1">
                 {model.depositMinor !== null && (
-                  <p className={BODY}>Deposit: {formatMinor(model.depositMinor)}</p>
+                  <p className={BODY}>{fill(t.deposit, { amount: formatMinor(model.depositMinor) })}</p>
                 )}
-                {depositRuleSentences(model.depositPercent).map((sentence) => (
+                {text.depositRuleSentences(model.depositPercent).map((sentence) => (
                   <p key={sentence} className={MUTED}>
                     {sentence}
                   </p>
                 ))}
               </div>
             )}
-            {model.noPaymentNow && <p className={BODY}>{NO_PAYMENT_NOW}</p>}
+            {model.noPaymentNow && <p className={BODY}>{text.NO_PAYMENT_NOW}</p>}
             {model.balanceMinor !== null && (
-              <p className={BODY}>Balance before shipping and tax: {formatMinor(model.balanceMinor)}</p>
+              <p className={BODY}>{fill(t.balance, { amount: formatMinor(model.balanceMinor) })}</p>
             )}
             {model.canAcceptQuote && (
               <form action={acceptQuoteAction}>
                 <input type="hidden" name="token" value={token} />
+                {langField}
                 <button type="submit" className={PRIMARY_BUTTON}>
                   {model.personalized
-                    ? PERSONALIZED_ACCEPT_BUTTON
+                    ? text.PERSONALIZED_ACCEPT_BUTTON
                     : model.quoteIsRevised
-                      ? "Accept revised quote"
-                      : "Accept quote"}
+                      ? t.acceptRevised
+                      : t.accept}
                 </button>
               </form>
             )}
-            {model.paymentPending && <p className={BODY}>{PAYMENT_PENDING_MESSAGE}</p>}
+            {model.paymentPending && <p className={BODY}>{text.PAYMENT_PENDING_MESSAGE}</p>}
           </Card>
         )}
 
         {model.proofs.length > 0 && (
           <Card className="p-6 md:p-8 space-y-4">
-            <h2 className={HEADING}>{model.personalized ? PERSONALIZED_PREVIEW_HEADING : "Your design"}</h2>
-            <p className={MUTED}>
-              Concept preview. It shows the layout and wording; it is not a photo of the
-              finished piece, and the engraved result will look different on the material.
-            </p>
+            <h2 className={HEADING}>{model.personalized ? text.PERSONALIZED_PREVIEW_HEADING : t.yourDesign}</h2>
+            <p className={MUTED}>{t.conceptNote}</p>
             <div className="grid gap-4 sm:grid-cols-2">
               {model.proofs.map((proof) => (
                 <figure key={proof.id} className="space-y-2">
                   <Image
                     src={proofUrl(proof.id)}
-                    alt={`Concept preview, ${proof.side}, version ${proof.version}`}
+                    alt={fill(t.proofAlt, { side: sideWord(proof.side), version: proof.version })}
                     width={480}
                     height={480}
                     unoptimized
@@ -268,7 +269,7 @@ export default async function CustomerRequestPage({
                     className="h-auto w-full rounded border border-outline-variant"
                   />
                   <figcaption className={MUTED}>
-                    Concept preview: {proof.side}, version {proof.version}
+                    {fill(t.proofCaption, { side: sideWord(proof.side), version: proof.version })}
                   </figcaption>
                 </figure>
               ))}
@@ -276,21 +277,20 @@ export default async function CustomerRequestPage({
             {model.canApprove && (
               <form action={approveDesignAction} className="space-y-2">
                 <input type="hidden" name="token" value={token} />
+                {langField}
                 <p className={MUTED}>
-                  {model.personalized
-                    ? PERSONALIZED_APPROVE_NOTE
-                    : "Approving means the names, dates and wording are right. We make the piece from the approved design."}
+                  {model.personalized ? text.PERSONALIZED_APPROVE_NOTE : t.approveNote}
                 </p>
                 <button type="submit" className={PRIMARY_BUTTON}>
-                  {model.personalized ? PERSONALIZED_APPROVE_BUTTON : "Approve design"}
+                  {model.personalized ? text.PERSONALIZED_APPROVE_BUTTON : t.approve}
                 </button>
               </form>
             )}
             {model.photoSwap && (
               <div className="space-y-3 border-t border-outline-variant pt-4">
-                <h3 className="font-label-caps text-label-caps uppercase text-on-surface-variant">{PHOTO_SWAP_BUTTON}</h3>
+                <h3 className="font-label-caps text-label-caps uppercase text-on-surface-variant">{text.PHOTO_SWAP_BUTTON}</h3>
                 <p className={BODY}>
-                  {photoSwapRuleSentence({
+                  {text.photoSwapRuleSentence({
                     freeSwaps: model.photoSwap.freeAllowed,
                     maxSwaps: model.photoSwap.maxSwaps,
                     charged: model.photoSwap.charged,
@@ -298,18 +298,19 @@ export default async function CustomerRequestPage({
                     amount: model.photoSwap.amountMinor !== null ? formatMinor(model.photoSwap.amountMinor) : "",
                   })}
                 </p>
-                <p className={BODY}>{photoSwapsLeftSentence(model.photoSwap.swapsLeft)}</p>
-                {model.photoSwap.notChargedNow && <p className={BODY}>{PHOTO_SWAP_NOT_CHARGED_NOW}</p>}
-                {model.photoSwap.paymentPending && <p className={BODY}>{PAYMENT_PENDING_MESSAGE}</p>}
+                <p className={BODY}>{text.photoSwapsLeftSentence(model.photoSwap.swapsLeft)}</p>
+                {model.photoSwap.notChargedNow && <p className={BODY}>{text.PHOTO_SWAP_NOT_CHARGED_NOW}</p>}
+                {model.photoSwap.paymentPending && <p className={BODY}>{text.PAYMENT_PENDING_MESSAGE}</p>}
                 {model.photoSwap.canSend && swapSession && (
                   <PhotoSwapForm
                     action={swapPhotoAction}
                     token={token}
                     uploadSession={swapSession}
                     maxPhotos={PERSONALIZED_MAX_PHOTOS}
-                    label={PHOTO_SWAP_PHOTO_LABEL}
-                    help={`${PHOTO_SWAP_HELP} ${PERSONALIZE_PHOTO_HELP}`}
-                    button={PHOTO_SWAP_SEND_BUTTON}
+                    label={text.PHOTO_SWAP_PHOTO_LABEL}
+                    help={`${text.PHOTO_SWAP_HELP} ${text.PERSONALIZE_PHOTO_HELP}`}
+                    button={text.PHOTO_SWAP_SEND_BUTTON}
+                    lang={keptLang}
                   />
                 )}
               </div>
@@ -317,8 +318,9 @@ export default async function CustomerRequestPage({
             {model.canRequestChange && (
               <form action={requestChangeAction} className="space-y-3">
                 <input type="hidden" name="token" value={token} />
+                {langField}
                 <label htmlFor="comment" className="block font-label-caps text-label-caps uppercase text-on-surface-variant">
-                  Request a change
+                  {t.requestChange}
                 </label>
                 <textarea
                   id="comment"
@@ -329,20 +331,20 @@ export default async function CustomerRequestPage({
                   className="w-full rounded border border-outline-variant bg-surface-container-lowest px-3 py-2 font-body-md text-body-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
                 />
                 <button type="submit" className={QUIET_BUTTON}>
-                  Request a change
+                  {t.requestChange}
                 </button>
               </form>
             )}
             {model.changeDeposit && model.depositPercent !== null && (
               <div className="space-y-1">
                 <p className={BODY}>
-                  {changeDepositSentence(
+                  {text.changeDepositSentence(
                     model.depositPercent,
                     formatMinor(model.changeDeposit.amountMinor),
                     model.changeDeposit.credited
                   )}
                 </p>
-                <p className={BODY}>{PAYMENT_PENDING_MESSAGE}</p>
+                <p className={BODY}>{text.PAYMENT_PENDING_MESSAGE}</p>
               </div>
             )}
           </Card>
@@ -351,13 +353,13 @@ export default async function CustomerRequestPage({
         {model.earlierProofs.length > 0 && (
           <Card className="p-6 md:p-8">
             <details>
-              <summary className={`${BODY} cursor-pointer`}>Earlier concept previews</summary>
+              <summary className={`${BODY} cursor-pointer`}>{t.earlier}</summary>
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
                 {model.earlierProofs.map((proof) => (
                   <figure key={proof.id} className="space-y-2">
                     <Image
                       src={proofUrl(proof.id)}
-                      alt={`Earlier concept preview, ${proof.side}, version ${proof.version}`}
+                      alt={fill(t.earlierAlt, { side: sideWord(proof.side), version: proof.version })}
                       width={480}
                       height={480}
                       unoptimized
@@ -365,7 +367,7 @@ export default async function CustomerRequestPage({
                       className="h-auto w-full rounded border border-outline-variant"
                     />
                     <figcaption className={MUTED}>
-                      Version {proof.version}, {proof.side}
+                      {fill(t.earlierCaption, { side: sideWord(proof.side), version: proof.version })}
                     </figcaption>
                   </figure>
                 ))}
@@ -374,9 +376,23 @@ export default async function CustomerRequestPage({
           </Card>
         )}
 
-        <p className={`${MUTED} text-center`}>
-          This page is private to you. Please do not share or forward its address.
-        </p>
+        <p className={`${MUTED} text-center`}>{t.privateNote}</p>
+        {released && (
+          // The same private address in the other language. A plain link (a full page load):
+          // the header and <html lang> are drawn once per load. It changes nothing stored.
+          <p className="text-center">
+            <a
+              href={privatePageAddress(token, { lang: other })}
+              lang={other}
+              hrefLang={other}
+              referrerPolicy="no-referrer"
+              className="inline-flex items-center justify-center min-h-11 px-4 font-body-md text-body-md text-on-surface-variant underline underline-offset-4 hover:text-primary"
+            >
+              {getDictionary(other).language.switchLabel}
+              <span className="sr-only"> ({LOCALE_NAMES[other]})</span>
+            </a>
+          </p>
+        )}
       </div>
     </main>
   );

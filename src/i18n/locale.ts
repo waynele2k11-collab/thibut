@@ -219,6 +219,22 @@ export function decideProxy(pathname: string): ProxyDecision {
   return { kind: "rewrite", locale: "vi", path };
 }
 
+/** The customer's private order page itself: "/r/<one segment>". Its files are not pages. */
+export function isPrivatePagePath(path: string): boolean {
+  return /^\/r\/[^/]+\/?$/.test(path);
+}
+
+/**
+ * The language the private order page is drawn in. It has one address and no /vi form, so
+ * the language travels in the address as `?lang=vi` (the page itself adds it for a request
+ * that was sent in Vietnamese: src/app/r/[token]/page.tsx). Only that exact value, only on
+ * the page itself, and only while its section is released; anything else is English. The
+ * value chooses wording and nothing more: it grants nothing and it is not stored.
+ */
+export function privatePageLocale(path: string, lang: string | null | undefined, released: boolean): Locale {
+  return released && lang === "vi" && isPrivatePagePath(path) ? "vi" : "en";
+}
+
 /** Whether the one-time suggestion line is offered on this request. */
 export function shouldSuggestVietnamese(input: {
   locale: Locale;

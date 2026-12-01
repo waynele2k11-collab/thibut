@@ -33,13 +33,8 @@ import {
   settingsProblems,
   type CustomOrderSettingsValues,
 } from "./settings";
-import {
-  HELD_LINK_MESSAGE,
-  PAYMENT_PENDING_MESSAGE,
-  PHOTO_SWAP_CAP_REACHED,
-  customerHeadline,
-  personalizedHeadline,
-} from "./customer-text";
+import { PAYMENT_PENDING_MESSAGE, PHOTO_SWAP_CAP_REACHED } from "./customer-text";
+import { customerText, type CustomerText } from "./customer-words";
 import { PENDING_OBJECT_PREFIX, type NewRequestFile } from "./ports";
 import { PERSONALIZED_MAX_PHOTOS } from "./template-rules";
 import { openSwapUploadSession, openUploadTicket, type SwapBinding, type UploadTicketPayload } from "./upload-ticket";
@@ -49,8 +44,6 @@ import {
   canTransition,
   customerView,
   isClosedStatus,
-  DESIGN_STATUS_LABEL,
-  ORDER_STATUS_LABEL,
   type DesignRequestStatus,
 } from "./status";
 import {
@@ -299,13 +292,13 @@ export function photoSwapStanding(
 }
 
 /** The page of a request that is still held for review: one neutral sentence, nothing to do. */
-function heldPageModel(detail: RequestDetail): CustomerPageModel {
+function heldPageModel(detail: RequestDetail, text: CustomerText): CustomerPageModel {
   return {
     held: true,
     personalized: detail.tier === "PERSONALIZED",
     photoSwap: null,
     requestNumber: detail.requestNumber,
-    headline: HELD_LINK_MESSAGE,
+    headline: text.HELD_LINK_MESSAGE,
     designStatus: null,
     orderStatus: null,
     closeReason: null,
@@ -325,13 +318,20 @@ function heldPageModel(detail: RequestDetail): CustomerPageModel {
   };
 }
 
-/** Everything the customer's page shows and which buttons it offers. Pure. */
+/**
+ * Everything the customer's page shows and which buttons it offers. Pure.
+ *
+ * `text` is the customer's sentences in the language the page is shown in (customer-words.ts);
+ * English when not given. It changes the headline and the two status words and nothing else:
+ * what is offered, and every amount, are the same in both languages.
+ */
 export function customerPageModel(
   detail: RequestDetail,
   settings: CustomOrderSettingsValues,
-  paymentsConfigured: boolean
+  paymentsConfigured: boolean,
+  text: CustomerText = customerText("en")
 ): CustomerPageModel {
-  if (detail.heldAt) return heldPageModel(detail);
+  if (detail.heldAt) return heldPageModel(detail, text);
   const view = customerView(detail.status);
   const quotes = quoteView(detail);
   const proofs = proofView(detail);
@@ -375,9 +375,11 @@ export function customerPageModel(
     personalized,
     photoSwap,
     requestNumber: detail.requestNumber,
-    headline: personalized ? personalizedHeadline(detail.status, active) : customerHeadline(detail.status, active),
-    designStatus: view.designStatus ? DESIGN_STATUS_LABEL[view.designStatus] : null,
-    orderStatus: view.orderStatus ? ORDER_STATUS_LABEL[view.orderStatus] : null,
+    headline: personalized
+      ? text.personalizedHeadline(detail.status, active)
+      : text.customerHeadline(detail.status, active),
+    designStatus: view.designStatus ? text.DESIGN_STATUS_LABEL[view.designStatus] : null,
+    orderStatus: view.orderStatus ? text.ORDER_STATUS_LABEL[view.orderStatus] : null,
     closeReason: detail.status === "DECLINED" ? detail.closeReason : null,
     quote,
     quoteIsRevised: revised,
