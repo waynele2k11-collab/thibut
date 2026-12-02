@@ -45,7 +45,7 @@ Marks such as `{price}` are filled in by the site and must stay as they are.
 |---|---|---|---|
 | `header.verseLibrary` | Verse Library | Vườn thơ |  |
 | `header.howItWorks` | How It Works | Quy trình |  |
-| `header.businessPartners` | Business Partners | Đối tác |  |
+| `header.businessPartners` | Partners | Đối tác |  |
 | `header.browseDesigns` | Browse designs | Xem các mẫu thiết kế |  |
 | `header.ordersAria` | Orders and downloads | Đơn hàng và tải về |  |
 | `header.orders` | Orders & Downloads | Đơn hàng & tải về |  |
@@ -67,7 +67,7 @@ Marks such as `{price}` are filled in by the site and must stay as they are.
 | `footer.customDesign` | Custom Design | Thiết kế riêng |  |
 | `footer.verseLibrary` | Verse Library | Vườn thơ |  |
 | `footer.howItWorks` | How It Works | Quy trình |  |
-| `footer.businessPartners` | Business Partners | Đối tác |  |
+| `footer.businessPartners` | Partners | Đối tác |  |
 | `footer.legal` | Legal | Pháp lý |  |
 | `footer.terms` | Terms | Điều khoản |  |
 | `footer.support` | Support | Hỗ trợ |  |

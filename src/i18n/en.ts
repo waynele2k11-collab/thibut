@@ -19,7 +19,7 @@ export const en = {
   header: {
     verseLibrary: "Verse Library",
     howItWorks: "How It Works",
-    businessPartners: "Business Partners",
+    businessPartners: "Partners",
     browseDesigns: "Browse designs",
     ordersAria: "Orders and downloads",
     orders: "Orders & Downloads",
@@ -38,7 +38,7 @@ export const en = {
     customDesign: "Custom Design",
     verseLibrary: "Verse Library",
     howItWorks: "How It Works",
-    businessPartners: "Business Partners",
+    businessPartners: "Partners",
     legal: "Legal",
     terms: "Terms",
     support: "Support",
