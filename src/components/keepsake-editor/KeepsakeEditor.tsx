@@ -3,7 +3,9 @@
 // Keepsake editor (docs/KEEPSAKE_EDITOR_PLAN.md). A production tool for the admin: typed text in
 // real fonts, the customer's photo and artwork, placed on up to three film layers, exported as one
 // transparent PNG per film plus a preview. Everything happens in this browser tab. The photo is
-// read from the file input, kept in memory and never sent anywhere.
+// read from the file input, kept in memory and never sent anywhere. The one thing that leaves
+// the tab is typed by the admin: the Background panel (a separate admin component) sends a
+// mood line, a style, colours and the piece size to make a text-free background.
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { blocksExport, describeIssues, sceneIssues, warningKey, warningsOf } from "@/lib/keepsake-editor/issues";
 import { initialEditorState, reduceEditor } from "@/lib/keepsake-editor/reducer";
@@ -13,7 +15,9 @@ import {
   MAX_NAME_CHARS,
   MAX_PROJECT_FILE_CHARS,
   PROJECT_FILE_ERROR,
+  canSetBackground,
   emptyScene,
+  isGeneratedBackground,
   parseProjectFile,
   type LayerId,
 } from "@/lib/keepsake-editor/scene";
@@ -34,6 +38,7 @@ import {
   fetchRequestFile,
   fetchTemplateProjectText,
 } from "@/components/admin/RequestContextPanel";
+import { BackgroundGenerator, type BackgroundPanelInfo } from "@/components/admin/BackgroundGenerator";
 import { BlockPanel } from "./BlockPanel";
 import { ExportPanel } from "./ExportPanel";
 import { PreviewCanvas } from "./PreviewCanvas";
@@ -119,10 +124,13 @@ function startingScene(request: ToolRequestContext | null) {
 export function KeepsakeEditor({
   fonts,
   request = null,
+  designHelp = null,
 }: {
   fonts: EditorFont[];
   /** The customer request the editor was opened from (Prepare Films), if any. */
   request?: ToolRequestContext | null;
+  /** What the Background panel is told by the server; absent, the panel is not drawn. */
+  designHelp?: BackgroundPanelInfo | null;
 }) {
   const [state, dispatch] = useReducer(reduceEditor, undefined, () => initialEditorState(startingScene(request)));
   const scene = state.scene;
@@ -359,6 +367,37 @@ export function KeepsakeEditor({
     }
   };
 
+  // ── Background panel ──────────────────────────────────────────────────────
+  // A generated background arrives as a file in this tab's memory, like one chosen from the
+  // computer. It goes on the Back layer edge to edge, in place of an earlier generated
+  // background only; "Undo last change" brings back what was there.
+  const paletteSource = useMemo(() => {
+    const pictures = scene.blocks.filter((block) => block.kind === "image" && !isGeneratedBackground(block));
+    const first = pictures.find((block) => block.kind === "image" && block.isCustomerPhoto) ?? pictures[0];
+    return first ? (liveImages.get(first.id)?.bitmap ?? null) : null;
+  }, [scene.blocks, liveImages]);
+
+  const setBackground = async (file: File) => {
+    if (busy) return;
+    if (!canSetBackground(scene)) {
+      setMessage({ kind: "error", text: "This design already holds three pictures you added. Remove one before using a generated background." });
+      return;
+    }
+    setBusy(true);
+    try {
+      const image = await readImage(file);
+      const id = newId("i");
+      setImages((prev) => new Map(prev).set(id, image));
+      dispatch({ type: "setBackground", id, fileName: file.name, sourceAspect: image.h / image.w });
+      setSelectedId(id);
+      setMessage({ kind: "ok", text: "Background placed on the Back layer, edge to edge. “Undo last change” brings back what was there." });
+    } catch (error) {
+      fail(error, "That background could not be used.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const fillFilm = (blockId: string) => {
     const image = liveImages.get(blockId);
     if (!image) return;
@@ -591,6 +630,19 @@ export function KeepsakeEditor({
         {/* Leaving a field ends its run of edits, so the next edit is its own undo step. */}
         <div className="space-y-4" onBlur={() => dispatch({ type: "endRun" })}>
           <SizePanel scene={scene} sheet={sheet} dispatch={dispatch} />
+          {designHelp && (
+            <BackgroundGenerator
+              info={designHelp}
+              pieceWmm={scene.pieceWmm}
+              pieceHmm={scene.pieceHmm}
+              filmWmm={scene.pieceWmm - 2 * scene.marginMm}
+              filmHmm={scene.pieceHmm - 2 * scene.marginMm}
+              paletteSource={paletteSource}
+              canUse={canSetBackground(scene)}
+              busy={busy}
+              onUse={setBackground}
+            />
+          )}
           <BlockPanel
             scene={scene}
             selectedId={selectedId}

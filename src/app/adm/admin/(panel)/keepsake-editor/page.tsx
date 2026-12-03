@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { KeepsakeEditorLoader } from "@/components/keepsake-editor/KeepsakeEditorLoader";
 import { loadToolRequestContext } from "@/lib/custom-orders/tool-context.server";
+import { loadDesignHelpPanelInfo } from "@/lib/design-help/runtime.server";
 import { getEligibleFonts } from "@/lib/keepsake-editor/eligible-fonts.server";
 import { requireAdmin } from "@/utils/admin/auth";
 
@@ -20,6 +21,10 @@ export default async function AdminKeepsakeEditorPage({
   // Prepare Films on a custom order: the id is checked and read here, behind the guard.
   const { request } = await searchParams;
   const loaded = await loadToolRequestContext(request);
+  // The Background panel: whether image generation is set up, today's limit, kept concepts.
+  const designHelp = await loadDesignHelpPanelInfo(
+    loaded.context ? { requestId: loaded.context.requestId, tier: loaded.context.tier } : null
+  );
   const fonts = (await getEligibleFonts()).map(({ id, name, covered, note }) => ({
     id,
     name,
@@ -50,6 +55,11 @@ export default async function AdminKeepsakeEditorPage({
           </li>
           <li>Add the customer&apos;s photo and any artwork. The files stay on this computer.</li>
           <li>
+            Optional: under Background, describe a mood and press &quot;Generate background&quot; for three
+            text-free backgrounds. Only your mood line, the style, colours and the piece size are sent to
+            the image service; no photo is sent.
+          </li>
+          <li>
             Give each block a film layer: Back, Middle or Front. Drag blocks in the preview to place them.
             Keep everything inside the dashed film edge; a block that runs off the film stops the export.
           </li>
@@ -61,7 +71,8 @@ export default async function AdminKeepsakeEditorPage({
         </ol>
         <p className="mt-2 font-body-md text-sm text-on-surface-variant">
           Clear film has no white ink: light colours print faint, and the look must be checked on a real
-          film. Nothing is saved on the server; closing the page loses unsaved work.
+          film. The project is not saved on the server; closing the page loses unsaved work. Generated
+          backgrounds are kept only when the editor was opened from a Custom request.
         </p>
       </section>
       {loaded.notice && (
@@ -69,7 +80,7 @@ export default async function AdminKeepsakeEditorPage({
           {loaded.notice}
         </p>
       )}
-      <KeepsakeEditorLoader fonts={fonts} request={loaded.context} />
+      <KeepsakeEditorLoader fonts={fonts} request={loaded.context} designHelp={designHelp} />
     </div>
   );
 }

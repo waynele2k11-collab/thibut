@@ -1,5 +1,6 @@
 // Keepsake editor: state changes. Pure.
 import {
+  GENERATED_BACKGROUND_PREFIX,
   MAX_IMAGE_BLOCKS,
   MAX_IMAGE_WIDTH_MM,
   MAX_SAFE_ZONE_MM,
@@ -9,6 +10,7 @@ import {
   MIN_IMAGE_WIDTH_MM,
   MIN_TEXT_SIZE_MM,
   POSITION_LIMIT_MM,
+  isGeneratedBackground,
   normalizeName,
   normalizeText,
   truncateText,
@@ -41,6 +43,11 @@ export type Action =
   | { type: "setSafeZone"; safeZoneMm: number }
   /** Centre-crops an image to the film's proportions and places it edge to edge. */
   | { type: "fillFilm"; id: string; sourceAspect: number }
+  /**
+   * Puts a generated background on the Back layer, edge to edge, behind everything. It takes
+   * the place of an earlier generated background and of no other block. One undo step.
+   */
+  | { type: "setBackground"; id: string; fileName: string; sourceAspect: number }
   /** Ends a run of coalesced updates (pointer released, field left), so the next one is its own undo step. */
   | { type: "endRun" }
   | { type: "setMirror"; mirror: boolean }
@@ -230,6 +237,39 @@ export function reduce(state: Scene, action: Action): Scene {
       if (crop.w < 0.01 || crop.h < 0.01) return state;
       const filled: ImageBlock = { ...current, xMm: 0, yMm: 0, widthMm: filmW, rotationDeg: 0, crop };
       return { ...state, blocks: state.blocks.map((b, i) => (i === index ? filled : b)) };
+    }
+    case "setBackground": {
+      if (typeof action.id !== "string" || !/^[a-z0-9-]{1,40}$/.test(action.id)) return state;
+      const source = action.sourceAspect;
+      if (typeof source !== "number" || !Number.isFinite(source) || source <= 0) return state;
+      // Only an earlier generated background goes; a block added by hand always stays.
+      const kept = state.blocks.filter((b) => !isGeneratedBackground(b));
+      if (kept.some((b) => b.id === action.id)) return state;
+      if (kept.filter((b) => b.kind === "image").length >= MAX_IMAGE_BLOCKS) return state;
+      const filmW = state.pieceWmm - 2 * state.marginMm;
+      const filmH = state.pieceHmm - 2 * state.marginMm;
+      const film = filmH / filmW;
+      // The same trim as "Fill the film".
+      const crop =
+        source > film
+          ? { x: 0, y: (1 - film / source) / 2, w: 1, h: film / source }
+          : { x: (1 - source / film) / 2, y: 0, w: source / film, h: 1 };
+      if (crop.w < 0.01 || crop.h < 0.01) return state;
+      const given = typeof action.fileName === "string" ? cleanFileName(action.fileName) : "image";
+      const block: ImageBlock = {
+        id: action.id,
+        kind: "image",
+        layer: "back",
+        fileName: given.startsWith(GENERATED_BACKGROUND_PREFIX) ? given : cleanFileName(`${GENERATED_BACKGROUND_PREFIX}${given}`),
+        isCustomerPhoto: false,
+        xMm: 0,
+        yMm: 0,
+        widthMm: clamp(filmW, MIN_IMAGE_WIDTH_MM, MAX_IMAGE_WIDTH_MM),
+        rotationDeg: 0,
+        crop,
+      };
+      // First in the list: drawn before every other block of its layer.
+      return { ...state, blocks: [block, ...kept] };
     }
     case "setMirror":
       return { ...state, mirror: action.mirror === true };

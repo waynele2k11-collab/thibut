@@ -486,8 +486,12 @@ test("submit: the request's language is the wording that was ticked, never the a
 
 test("migration 0012 adds one table and alters no other; the hand-typed names match the schema", () => {
   const migrations = fs.readdirSync(path.join(ROOT, "prisma/migrations")).filter((name) => /^\d{4}_/.test(name)).sort();
-  assert.equal(migrations[migrations.length - 1], "0012_request_locale");
-  assert.equal(migrations[migrations.length - 2], "0011_vietnamese_text");
+  // 0012 follows 0011 directly. It was the newest migration when written; 0013 (design help)
+  // came after it and does not touch this table (tests/design-help.test.ts).
+  assert.equal(migrations[migrations.indexOf("0011_vietnamese_text") + 1], "0012_request_locale");
+  for (const later of migrations.slice(migrations.indexOf("0012_request_locale") + 1)) {
+    assert.equal(/DesignRequestLocale/.test(read(`prisma/migrations/${later}/migration.sql`)), false, later);
+  }
   const sql = read("prisma/migrations/0012_request_locale/migration.sql").replace(/^\s*--.*$/gm, "");
   assert.deepEqual([...sql.matchAll(/CREATE TABLE "(\w+)"/g)].map((m) => m[1]), ["DesignRequestLocale"]);
   // The only ALTER is the new table's own foreign key; nothing existing is touched.

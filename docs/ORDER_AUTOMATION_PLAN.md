@@ -1,6 +1,6 @@
 # Plan: design help for custom orders (AI background concepts, background removal, one-image export)
 
-Date: 3 Dec 2026. Status: plan, nothing built. Source: the founder's decisions by voice on
+Date: 3 Dec 2026. Status: AU-3 is built (see "As built: AU-3" at the end); AU-1 and AU-2 are not. Source: the founder's decisions by voice on
 3 Dec 2026 ("Thi Bút order automation: decisions from 3 Dec call").
 
 ## Rules that do not change
@@ -73,6 +73,13 @@ Built first because the print-shop test needs it.
 | D4 | Daily limits, to cap cost and mistakes. | 10 concept runs (30 images) and 30 background removals a day, editable in Custom Orders, Settings. |
 | D5 | Personalized requests. Only custom orders were discussed. | Part 2 (remove background) on both; Part 3 (concepts) on custom only, since a Personalized design is fixed. |
 
+**Defaults taken for AU-3, not the founder's stated choices.** On 3 Dec 2026 the founder
+asked for the generator to be put in the keepsake editor ("add button to regenerate
+background") without answering this table. AU-3 was built with the recommendations for D1
+(colours only; the photo is not sent), D4 (10 runs a day, editable) and D5 (concepts kept for
+Custom requests only). Each can be changed. D2 and D3 are untouched: nothing that sends a
+customer's photo anywhere has been built.
+
 ## Provider and cost (to confirm before Part 2)
 
 - fal.ai is already in the code and has both an image generator and background-removal models,
@@ -123,3 +130,117 @@ Each phase: DEV builds, an independent reviewer checks, the founder tests by han
 - AI-written text, AI-chosen verses, AI redrawing or "improving" a customer's photo.
 - Anything automatic on arrival of a request, and anything the customer sees without approval.
 - Sending files to a print shop automatically.
+
+## As built: AU-3 (background generator in the editor)
+
+Branch `feat/design-help`. Built 3 Dec 2026. Nothing here has been tried against the image
+service (no key and no network where it was built) or seen in a browser: it is checked by the
+type check, the lint and tests only.
+
+The plan placed "Generate concepts" on the request page and opened the result in the Studio.
+The founder then asked for it in the keepsake editor (Prepare Films), so that is where it is.
+
+### What was built
+
+| Part | What | Where |
+|---|---|---|
+| Panel | "Background" panel in the editor: a mood line, a style list (six fixed styles), "Match the colours of the photo in this design", and "Generate background" (reads "Regenerate background" once a set is shown). Three thumbnails a run; earlier sets of the visit stay in a strip (the last three). | `src/components/admin/BackgroundGenerator.tsx` |
+| Use / Discard | "Use as background" puts the image on the Back layer, edge to edge (the Fill the film trim), behind everything. It replaces an earlier generated background and never a block added by hand; "Undo last change" brings back what was there. "Discard" drops a thumbnail (and deletes the kept concept, if it was kept). | `reducer.ts` action `setBackground`; `scene.ts` `isGeneratedBackground` (a Back-layer image whose file name starts `ai-background-`) |
+| States | Generating; failed (one sentence, nothing counted); limit reached (the limit, and that it starts again at midnight Central); not set up (no key: an explanation and no button); migration missing (an explanation and no button). | the panel; `config.ts` |
+| Server | One admin-only POST, `/api/admin/design-help/backgrounds`: admin session, same-site check, JSON only, body at most 4 KB, 4 presses a minute, one run at a time per admin, 45 s for the service, 60 s for the route. | `route.ts`, `generate.ts` |
+| Prompt | Written on the server from the checked fields: the fixed sentence of the chosen style, the mood line, colour words (hex is turned into words such as "deep red"), "keep the centre calm", then the two rules: no text of any kind, and no people or faces. | `background-request.ts` |
+| Storage | Opened from a Custom request: each image is stored privately (folder `custom-request-concepts`), recorded in its own table, and a line is written on the request's history (`BACKGROUND_CONCEPTS_MADE`: model, style, mood line, colours, piece size, counts; no image). The request page lists them under Design tools with "Open in Prepare Films" and "Discard". Opened without a request, or from a Personalized request: nothing is stored, and the panel says so. | `access.ts`, `runtime.server.ts`, request page |
+| Limit | "Runs allowed per day" (default 10, 0 to 100, 0 switches it off) on Custom Orders, Settings, in its own small form. Counted for the whole site by calendar day in America/Chicago. A run that fails is not counted. The panel shows runs left. | `limits.ts`, settings page |
+| Deleting | Concept files go with the request's other files: "Delete this request's files now" (closed requests), and "Delete expired files" by the same retention rule (30 days after closing without an order, 365 after delivery). | `actions.ts`, `runtime.server.ts` |
+| Print check | The largest size is asked for first (1536 px on the long side, in the piece's shape), then the service's own preset if that is refused. Each thumbnail shows its pixel size, and says so when it is under 150 pixels per inch at this piece size. The block's own pixels-per-inch note appears once it is used. No AI enlarging. | `chooseImageSize`, `backgroundPpi` |
+
+### Exactly what leaves the server for the image service on one run
+
+One HTTPS POST to `https://fal.run/fal-ai/flux/schnell` with the key in a header and this body:
+`prompt` (the sentence described above), `image_size` (a width and height, or a preset name),
+`num_images: 3`, `output_format: "jpeg"`, `enable_safety_checker: true`, `sync_mode: true`.
+
+Not sent: any picture or link, the customer's name, email, wording, names, dates or notes, the
+request id or number. `sync_mode` asks the service to answer with the images themselves and, by
+fal's documentation, not to keep the output in its request history; the server never fetches,
+stores or passes on an address of the service.
+
+The mood line is typed by the founder and is sent as typed (letters, digits and plain
+punctuation only; an address or a file is refused). The panel asks him not to paste a
+customer's wording there; the server cannot tell whose words they are.
+
+"Match the colours" reads a small copy (48 by 48 px) of a picture already in the design, in
+the browser tab, and sends up to six colours. The picture is not uploaded.
+
+### Defaults taken (not the founder's stated choices)
+
+| Decision | Taken | To change it |
+|---|---|---|
+| D1 | Colours only; the photo is never sent to the generator | A code change, and the consent sentence (D3) first |
+| D4 | 10 runs a day (30 images) | Custom Orders, Settings |
+| D5 | Concepts kept for Custom requests only | `keepsConcepts` in `generate.ts` |
+
+### Database: migration 0013_design_help
+
+Three new tables (`DesignHelpSettings`, `DesignHelpRun`, `DesignRequestConcept`); no existing
+table is altered. Apply it before this code is deployed: `migrate deploy`, then
+`prisma generate`, then restart.
+
+A database without it is safe: every page works, the editor's panel shows "needs database
+migration 0013" in place of the button, and the settings form says the limit could not be
+saved. Generation is refused, because a run could not be counted against the limit.
+
+Concepts have a table of their own, not a new kind of `DesignRequestFile`. The plan said "file
+kinds"; this was changed on purpose. The customer's order page, the photo swap and the tools
+read `DesignRequestFile` rows as the customer's photos and references (anything that is not a
+reference is treated as a photo), so a concept stored there would have been shown as one. No
+customer page, route or store reads the new table; a test holds that. Concepts are read
+through their own admin-only route, `/api/admin/custom-orders/<id>/concepts/<conceptId>`,
+not the existing file route, for the same reason.
+
+### What the founder must do before it works
+
+1. Create an account at fal.ai.
+2. Read fal's current terms on how long request data is kept and on training. No customer
+   photo is sent by this feature, but the mood line and the generated images are.
+3. Create a key and put it in `.env.local` and in Vercel (Preview and Production) as
+   `FAL_KEY`, yourself. Do not paste it into a chat. The placeholder in `.env.example` is
+   treated as "no key".
+4. Apply migration 0013 (above) and restart.
+
+Cost: fal's page for this model listed $0.003 per megapixel on 3 Dec 2026, which is about
+half a cent per image at the largest size asked for. Confirm on fal's pricing page; it is
+not a figure this code enforces. The daily limit bounds it.
+
+### Not built, and why
+
+| Item | Why |
+|---|---|
+| A "Generate concepts" button on the request page itself | The founder asked for it in the editor. The request page lists what was made and links to the editor. |
+| Opening a concept in the Studio (Design) | The same reason. A concept can be downloaded from the editor's preview, or used in Prepare Films. |
+| Sending the customer's photo to the generator | D1 default, and the consent wording (D3) is not agreed. |
+| Background removal (AU-2) and the one-image export (AU-1) | Not part of this work. |
+| A check that an image really has no text | The prompt forbids it; the founder's eye is the check, as the plan says. |
+| A lock across servers for "one run at a time" | One run at a time is held per server; across servers the 4-a-minute limit and the daily limit bound it. |
+
+### Hand tests
+
+1. Without `FAL_KEY`: open Prepare Films. The Background panel explains that image generation
+   is not set up and shows no button.
+2. With the key, before migration 0013: the panel says the migration is needed.
+3. After the migration: type a mood, choose a style, press "Generate background". Three
+   thumbnails appear with their pixel sizes; "9 of 10 runs left today".
+4. Look at each image for anything that reads as writing, a seal or a person. Discard those.
+5. Press "Use as background": it fills the film on the Back layer, behind the text and photo.
+   Press it on another thumbnail: the first is replaced. "Undo last change" brings it back.
+6. Add your own background by hand, then use a generated one: yours stays.
+7. Add a photo, tick "Match the colours", generate again: the set follows the photo's colours.
+   In the browser's network tab the request body holds colours and no picture.
+8. Open Prepare Films from a Custom request and generate: the request page lists the three
+   concepts under Design tools; the customer's private page shows nothing new. Discard one
+   there; it is gone from the editor's list too.
+9. Open it from a Personalized request, and with no request: the panel says nothing is kept.
+10. Set the limit to 1 in Custom Orders, Settings; the second press says the limit is used.
+    Set it to 0: the button is disabled and the panel says it is switched off.
+11. Close a request that has concepts and press "Delete this request's files now": the count
+    includes the concepts and they are gone from its page.

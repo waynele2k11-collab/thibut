@@ -13,8 +13,10 @@ import { customOrderEmailConfigured } from "@/lib/custom-orders/emails";
 import { paymentsConfigured, readAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
 import { FLOOD_SETTING_RANGE, MAX_REFERENCES_LIMIT, depositStateText } from "@/lib/custom-orders/settings";
 import { formatLimits } from "@/lib/custom-orders/size";
+import { DAILY_RUNS_MAX, DAILY_RUNS_MIN } from "@/lib/design-help/limits";
+import { designHelp, imageGenerationConfigured } from "@/lib/design-help/runtime.server";
 import { requireAdmin } from "@/utils/admin/auth";
-import { saveSettingsAction } from "../actions";
+import { saveDesignHelpSettingsAction, saveSettingsAction } from "../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +35,8 @@ export default async function AdminCustomOrderSettingsPage({
   const email = customOrderEmailConfigured();
   const settingsPath = adminPath("/custom-orders/settings");
   const range = FLOOD_SETTING_RANGE;
+  const dailyRuns = await designHelp.loadDailyRuns();
+  const imagesSetUp = imageGenerationConfigured();
 
   const number = (name: string, label: string, value: number, min: number, max: number) => (
     <div>
@@ -135,6 +139,41 @@ export default async function AdminCustomOrderSettingsPage({
           <div className="md:col-span-2">
             <button type="submit" className={ADMIN_BUTTON}>
               Save settings
+            </button>
+          </div>
+        </form>
+      </Card>
+
+      <Card className="p-6 space-y-4">
+        <h2 className="font-headline-sm text-headline-sm text-on-background">Background generation</h2>
+        <p className={MUTED}>
+          The keepsake editor&apos;s &quot;Generate background&quot; button makes three text-free backgrounds a
+          run, through an outside image service that charges for each image. Image service:{" "}
+          {imagesSetUp ? "set up on this site." : "not set up on this site (no FAL_KEY); the button is not shown."}
+        </p>
+        <form action={saveDesignHelpSettingsAction} className="grid gap-4 md:grid-cols-2">
+          <div>
+            <label htmlFor="dailyRuns" className={ADMIN_LABEL}>
+              Runs allowed per day (0 switches it off)
+            </label>
+            <input
+              id="dailyRuns"
+              name="dailyRuns"
+              type="number"
+              required
+              min={DAILY_RUNS_MIN}
+              max={DAILY_RUNS_MAX}
+              step={1}
+              defaultValue={dailyRuns}
+              className={ADMIN_FIELD}
+            />
+          </div>
+          <p className={`${MUTED} md:col-span-2`}>
+            Counted for the whole site, by calendar day in Central time. A run that fails is not counted.
+          </p>
+          <div className="md:col-span-2">
+            <button type="submit" className={ADMIN_BUTTON}>
+              Save the daily limit
             </button>
           </div>
         </form>

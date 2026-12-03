@@ -27,6 +27,13 @@ import {
   withdrawQuote,
   type SendResult,
 } from "@/lib/custom-orders/workflow";
+import { DAILY_RUNS_MAX, DAILY_RUNS_MIN, isValidDailyRuns } from "@/lib/design-help/limits";
+import {
+  deleteConceptFilesOf,
+  deleteExpiredConceptFiles,
+  designHelp,
+  discardConcept,
+} from "@/lib/design-help/runtime.server";
 import { requireAdmin } from "@/utils/admin/auth";
 import { quoteLinesFromForm } from "./quote-input";
 
@@ -243,6 +250,10 @@ export async function deleteRequestFilesAction(formData: FormData) {
   if (formData.get("confirm") !== "on") finish(detailPath(id), "error", "Tick the box to confirm.");
   const result = await deleteRequestFilesNow(workflowDeps(), id);
   if (!result.ok) finish(detailPath(id), "error", result.message);
+  // The request is closed (checked above): its generated background concepts go too.
+  const concepts = await deleteConceptFilesOf(id);
+  result.result.files += concepts.deleted;
+  result.result.failed += concepts.failed;
   finish(
     detailPath(id),
     result.result.failed > 0 ? "error" : "notice",
@@ -265,11 +276,40 @@ export async function closeExpiredAction() {
 export async function deleteExpiredFilesAction() {
   await requireAdmin();
   const result = await deleteExpiredFiles(workflowDeps());
+  // Generated background concepts of requests past their retention date, by the same rule.
+  const concepts = await deleteExpiredConceptFiles();
+  result.files += concepts.deleted;
+  result.failed += concepts.failed;
   finish(
     QUEUE_PATH,
     result.failed > 0 ? "error" : "notice",
     `${result.files} files of ${result.requests} closed requests deleted, and ${result.orphans} images from forms that were never sent${result.failed > 0 ? `; ${result.failed} could not be deleted and will be tried again` : ""}. Remaining: ${result.remaining}${result.remaining > 0 ? ". Press again to continue" : ""}.`
   );
+}
+
+/** Custom Orders, Settings: how many background generation runs a day (0 switches it off). */
+export async function saveDesignHelpSettingsAction(formData: FormData) {
+  await requireAdmin();
+  const raw = formData.get("dailyRuns");
+  const value = typeof raw === "string" && /^\d{1,3}$/.test(raw.trim()) ? Number.parseInt(raw.trim(), 10) : Number.NaN;
+  if (!isValidDailyRuns(value)) {
+    finish(SETTINGS_PATH, "error", `The daily limit must be a whole number from ${DAILY_RUNS_MIN} to ${DAILY_RUNS_MAX}.`);
+  }
+  const saved = await designHelp.saveDailyRuns(value);
+  if (!saved) {
+    finish(SETTINGS_PATH, "error", "The daily limit could not be saved. Database migration 0013 (design help) may not be applied yet.");
+  }
+  finish(SETTINGS_PATH, "notice", `Background generation: ${value} run${value === 1 ? "" : "s"} a day.`);
+}
+
+/** The request page's "Discard" on a generated background concept. */
+export async function discardConceptAction(formData: FormData) {
+  await requireAdmin();
+  const id = requestIdFrom(formData);
+  const conceptId = formData.get("conceptId");
+  if (typeof conceptId !== "string" || !UUID.test(conceptId)) finish(detailPath(id), "error", "That concept was not found.");
+  const done = await discardConcept(id, conceptId);
+  finish(detailPath(id), done ? "notice" : "error", done ? "Concept discarded." : "That concept was not found.");
 }
 
 export async function saveSettingsAction(formData: FormData) {

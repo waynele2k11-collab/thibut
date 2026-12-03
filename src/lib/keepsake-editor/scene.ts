@@ -76,6 +76,23 @@ export const POSITION_LIMIT_MM = 2000;
 export const DEFAULT_SAFE_ZONE_MM = 3;
 export const MAX_SAFE_ZONE_MM = 50;
 
+/**
+ * A background made by the background generator carries this file-name prefix. "Use as
+ * background" replaces a block with this prefix on the Back layer and never any other block,
+ * so a picture the admin added by hand is not removed by it.
+ */
+export const GENERATED_BACKGROUND_PREFIX = "ai-background-";
+
+export function isGeneratedBackground(block: Block): boolean {
+  return block.kind === "image" && block.layer === "back" && block.fileName.startsWith(GENERATED_BACKGROUND_PREFIX);
+}
+
+/** True when "Use as background" has room: a generated background to replace, or a free image place. */
+export function canSetBackground(scene: Scene): boolean {
+  const others = scene.blocks.filter((block) => block.kind === "image" && !isGeneratedBackground(block)).length;
+  return others < MAX_IMAGE_BLOCKS;
+}
+
 export const PROJECT_FILE_ERROR = "This is not a valid keepsake project file.";
 
 const idSchema = z.string().regex(/^[a-z0-9-]{1,40}$/);

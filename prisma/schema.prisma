@@ -1806,6 +1806,9 @@ model DesignRequest {
   /// The language of the address the request was sent from (migration 0012). A relation only:
   /// it adds no column to this table.
   siteLocale DesignRequestLocale?
+  /// Background concepts made for this request in the admin's editor (migration 0013). A
+  /// relation only: it adds no column to this table.
+  concepts   DesignRequestConcept[]
 
   @@index([status, createdAt])
   @@index([tier, status])
@@ -1820,6 +1823,45 @@ model DesignRequest {
 /// A table of its own so that nothing which reads DesignRequest breaks before the migration
 /// is applied. The database also holds CHECK ("locale" IN ('en', 'vi')), written in the
 /// migration (Prisma has no syntax for it).
+/// The background generator's daily limit (migration 0013). Single row (id 1), edited on the
+/// Custom Orders settings page. A table of its own so no existing settings row gains a column.
+model DesignHelpSettings {
+  id        Int      @id @default(1)
+  dailyRuns Int      @default(10)
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+/// One counted run of the background generator. `day` is the calendar day in America/Chicago.
+model DesignHelpRun {
+  id        String   @id @default(uuid())
+  adminId   String
+  /// The request the editor was opened from, if any. Not a foreign key: the count stays.
+  requestId String?
+  day       String
+  createdAt DateTime @default(now())
+
+  @@index([day])
+}
+
+/// A generated background kept with a Custom request. Admin only: no customer page or route
+/// reads this table. The file is in private storage and is deleted with the request's files.
+model DesignRequestConcept {
+  id          String        @id @default(uuid())
+  requestId   String
+  request     DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  runId       String
+  objectKey   String        @unique
+  mimeType    String
+  width       Int
+  height      Int
+  sizeBytes   Int
+  discardedAt DateTime?
+  deletedAt   DateTime?
+  createdAt   DateTime      @default(now())
+
+  @@index([requestId, createdAt])
+}
+
 model DesignRequestLocale {
   requestId String        @id
   request   DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)

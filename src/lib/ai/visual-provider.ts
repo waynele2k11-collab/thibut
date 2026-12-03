@@ -2,8 +2,51 @@ import "server-only";
 import { z } from "zod";
 import { deterministicUid, escapeXml } from "@/lib/security/xml";
 import { PolicyGuard } from "@/lib/services/PolicyGuard";
+import { imageKeyUsable } from "@/lib/design-help/config";
+import { decodeImageDataUri, type DecodedImage } from "@/lib/design-help/image-data";
 
 export const VISUAL_AI_TIMEOUT_MS = 15_000;
+/** A set of three larger images takes longer than one small one. */
+export const BACKGROUND_SET_TIMEOUT_MS = 45_000;
+export const BACKGROUND_SET_MODEL = "fal-ai/flux/schnell";
+/** One returned image is never larger than this; a larger one is dropped. */
+export const BACKGROUND_IMAGE_MAX_BYTES = 2_500_000;
+/** The whole answer of the image service is never read past this. */
+const BACKGROUND_SET_MAX_RESPONSE_BYTES = 12 * 1024 * 1024;
+
+export interface BackgroundSetInput {
+  /** Written by this server (design-help/background-request.ts). Never a customer's words. */
+  prompt: string;
+  size: { custom: { width: number; height: number }; preset: string };
+  count: number;
+}
+
+export type BackgroundSetImage = DecodedImage;
+
+const FalBackgroundSetSchema = z.object({
+  images: z.array(z.object({ url: z.string().min(1), content_type: z.string().optional() })).min(1),
+  has_nsfw_concepts: z.array(z.boolean()).optional(),
+});
+
+async function readJsonCapped(response: Response, maxBytes: number): Promise<unknown> {
+  const declared = Number.parseInt(response.headers.get("content-length") ?? "", 10);
+  if (Number.isFinite(declared) && declared > maxBytes) throw new Error("ResponseTooLarge");
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("NoBody");
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error("ResponseTooLarge");
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
 
 export interface AtmosphericBackgroundInput {
   styleTheme: string;
@@ -174,6 +217,57 @@ export class VisualAIProvider {
       styleTheme: input.styleTheme,
       seed,
     });
+  }
+
+  /**
+   * A set of text-free backgrounds for the admin's keepsake editor (docs/ORDER_AUTOMATION_PLAN.md,
+   * AU-3). Sends the prompt and the image size, and nothing else: no picture, no link.
+   *
+   * `sync_mode` asks the service to answer with the images themselves (data URIs) and not to
+   * keep the output in its request history, so no address of the service is ever fetched,
+   * stored or handed to a browser. Returns null when there is no usable key, the service
+   * fails, or nothing usable comes back; there is no placeholder image here.
+   */
+  public async generateTextFreeBackgroundSet(
+    input: BackgroundSetInput
+  ): Promise<{ images: BackgroundSetImage[]; model: string } | null> {
+    const key = process.env.FAL_KEY?.trim();
+    if (!imageKeyUsable(key)) return null;
+    const count = Math.max(1, Math.min(4, Math.floor(input.count)));
+    const call = (imageSize: unknown) =>
+      fetch(`https://fal.run/${BACKGROUND_SET_MODEL}`, {
+        method: "POST",
+        headers: { Authorization: `Key ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: input.prompt,
+          image_size: imageSize,
+          num_images: count,
+          output_format: "jpeg",
+          enable_safety_checker: true,
+          sync_mode: true,
+        }),
+        redirect: "error",
+        cache: "no-store",
+        signal: AbortSignal.timeout(BACKGROUND_SET_TIMEOUT_MS),
+      });
+    try {
+      // The largest size for the piece's shape first; the service's own preset if it refuses that.
+      let response = await call(input.size.custom);
+      if (response.status === 400 || response.status === 422) response = await call(input.size.preset);
+      if (!response.ok) throw new Error(`FAL HTTP ${response.status}`);
+      const parsed = FalBackgroundSetSchema.parse(await readJsonCapped(response, BACKGROUND_SET_MAX_RESPONSE_BYTES));
+      const images: BackgroundSetImage[] = [];
+      parsed.images.forEach((image, index) => {
+        // A flagged image comes back blacked out: it is not shown.
+        if (parsed.has_nsfw_concepts?.[index]) return;
+        const decoded = decodeImageDataUri(image.url, BACKGROUND_IMAGE_MAX_BYTES);
+        if (decoded) images.push(decoded);
+      });
+      return images.length > 0 ? { images, model: BACKGROUND_SET_MODEL } : null;
+    } catch (err: unknown) {
+      console.warn("[VisualAI] Background set failed:", err instanceof Error ? err.name : "UnknownError");
+      return null;
+    }
   }
 
   /**

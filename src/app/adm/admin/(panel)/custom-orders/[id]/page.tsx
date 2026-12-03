@@ -38,10 +38,13 @@ import {
   quoteView,
 } from "@/lib/custom-orders/workflow";
 import type { ProofRow, QuoteRow } from "@/lib/custom-orders/workflow-ports";
+import { conceptUrl } from "@/lib/design-help/routes";
+import { designHelp } from "@/lib/design-help/runtime.server";
 import { formatMinor, minorToDecimalInput } from "@/lib/money";
 import { requireAdmin } from "@/utils/admin/auth";
 import {
   deleteRequestFilesAction,
+  discardConceptAction,
   discardProofAction,
   grantPhotoSwapAction,
   moveRequestAction,
@@ -126,6 +129,8 @@ export default async function AdminCustomOrderPage({
   const fileUrl = (fileId: string) => `/api/admin/custom-orders/${detail.id}/files/${fileId}`;
   // A Personalized request follows its template: no brief to edit, no quote to write.
   const personalized = detail.tier === "PERSONALIZED";
+  // Generated background concepts are kept for Custom requests only, and only the admin sees them.
+  const concepts = personalized ? [] : await designHelp.listConcepts(detail.id);
   // From the terms written on the request when it was sent, not from today's settings.
   const swaps = photoSwapStanding(detail, settings);
   const canGrantSwap =
@@ -257,6 +262,44 @@ export default async function AdminCustomOrderPage({
           Both open with this request: its size, wording and photos are there to use, and Design can
           attach the finished image back here. Nothing is sent to the customer from either tool.
         </p>
+        {concepts.length > 0 && (
+          <div className="space-y-3 border-t border-surface-variant pt-4">
+            <h3 className="font-label-caps text-label-caps uppercase text-on-surface-variant">
+              Background concepts ({concepts.length})
+            </h3>
+            <p className={MUTED}>
+              Made in Prepare Films with &quot;Generate background&quot;. Only you can see them: the customer
+              sees a design only when you attach it and press Send design. They are deleted with this
+              request&apos;s other files.
+            </p>
+            <ul className="grid grid-cols-2 gap-4 md:grid-cols-4">
+              {concepts.map((concept) => (
+                <li key={concept.id} className="space-y-2">
+                  <Image
+                    src={conceptUrl(detail.id, concept.id)}
+                    alt="Background concept, no text"
+                    width={concept.width}
+                    height={concept.height}
+                    unoptimized
+                    className="w-full rounded border border-surface-variant"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Link href={`${adminPath("/keepsake-editor")}?request=${detail.id}`} className={ADMIN_TAB}>
+                      Open in Prepare Films
+                    </Link>
+                    <form action={discardConceptAction}>
+                      <input type="hidden" name="requestId" value={detail.id} />
+                      <input type="hidden" name="conceptId" value={concept.id} />
+                      <button type="submit" className={ADMIN_TAB}>
+                        Discard
+                      </button>
+                    </form>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </Card>
 
       {personalized && (
