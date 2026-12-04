@@ -47,6 +47,12 @@ export type Action =
    * the place of an earlier generated background and of no other block. One undo step.
    */
   | { type: "setBackground"; id: string; fileName: string; sourceAspect: number }
+  /**
+   * Puts another file (the upscaled version) in the generated background that is already in
+   * the design. Its place, size in millimetres, crop and layer stay as they are, and it stays
+   * a generated background. Does nothing when the design has none. One undo step.
+   */
+  | { type: "swapBackground"; id: string; fileName: string }
   /** Ends a run of coalesced updates (pointer released, field left), so the next one is its own undo step. */
   | { type: "endRun" }
   | { type: "setMirror"; mirror: boolean }
@@ -274,6 +280,17 @@ export function reduce(state: Scene, action: Action): Scene {
       };
       // First in the list: drawn before every other block of its layer.
       return { ...state, blocks: [block, ...kept] };
+    }
+    case "swapBackground": {
+      if (typeof action.id !== "string" || !/^[a-z0-9-]{1,40}$/.test(action.id)) return state;
+      if (typeof action.fileName !== "string" || action.fileName.length === 0) return state;
+      // Only the block "Use as background" placed; a picture added by hand is never touched.
+      const index = state.blocks.findIndex((b) => isGeneratedBackground(b));
+      if (index < 0 || state.blocks.some((b) => b.id === action.id)) return state;
+      const current = state.blocks[index] as ImageBlock;
+      // A new id, so "Undo last change" brings back the earlier file with the earlier block.
+      const swapped: ImageBlock = { ...current, id: action.id, fileName: cleanFileName(action.fileName), generated: true };
+      return { ...state, blocks: state.blocks.map((b, i) => (i === index ? swapped : b)) };
     }
     case "setMirror":
       return { ...state, mirror: action.mirror === true };

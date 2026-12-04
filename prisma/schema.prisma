@@ -1879,6 +1879,40 @@ model DesignHelpTempImage {
   @@index([createdAt])
 }
 
+/// The daily limit on AI upscales of generated backgrounds (migration 0016). One row, id 1.
+/// A table of its own, so nothing else changes on a database without that migration.
+model DesignHelpUpscaleSettings {
+  id              Int      @id @default(1)
+  dailyAiUpscales Int      @default(10)
+  updatedAt       DateTime @default(now()) @updatedAt
+}
+
+/// One upscale of a generated background (migration 0016): the source it was made from and
+/// the image it made. `mode` is "ai" (sent to the outside upscaler, counted per Chicago day)
+/// or "free" (resampled on this server, never counted). The ids are not foreign keys: the
+/// record stays when an image is discarded. Never a picture, never anything about a customer.
+model DesignHelpUpscale {
+  id           String   @id @default(uuid())
+  adminId      String
+  day          String
+  mode         String
+  /// "concept" (a Custom request's concept) or "temp" (a temporary image).
+  sourceKind   String
+  sourceId     String
+  requestId    String?
+  model        String?
+  sourceWidth  Int
+  sourceHeight Int
+  resultKind   String?
+  resultId     String?
+  resultWidth  Int?
+  resultHeight Int?
+  createdAt    DateTime @default(now())
+
+  @@index([day, mode])
+  @@index([sourceId])
+}
+
 /// A generated background kept with a Custom request. Admin only: no customer page or route
 /// reads this table. The file is in private storage and is deleted with the request's files.
 model DesignRequestConcept {

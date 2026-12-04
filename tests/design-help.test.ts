@@ -1276,8 +1276,11 @@ test("the panel posts fields to one address and deletes by address; it never sen
   // AU3-L11: everything the panel imports is listed here; none of it can send anything
   // except this file's own two calls (fetchPrivateImage is a read).
   const imports = [...panel.matchAll(/from "([^"]+)";/g)].map((m) => m[1]).sort();
+  // AU-3c: one more, the Upscale controls. That file makes its own single POST (an id and a
+  // mode, never a file); tests/design-help-upscale.test.ts holds it to exactly that.
   assert.deepEqual(imports, [
     "@/components/admin/AdminNotice",
+    "@/components/admin/BackgroundUpscale",
     "@/components/admin/RequestContextPanel",
     "@/components/keepsake-editor/fields",
     "@/lib/design-help/background-request",

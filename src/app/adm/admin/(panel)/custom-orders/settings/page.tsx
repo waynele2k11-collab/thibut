@@ -25,8 +25,9 @@ import {
 } from "@/lib/design-help/providers";
 import { IMAGES_PER_RUN } from "@/lib/design-help/background-request";
 import { designHelp, loadImageServiceState } from "@/lib/design-help/runtime.server";
+import { DAILY_AI_UPSCALES_MAX, DAILY_AI_UPSCALES_MIN, UPSCALE_MODEL, UPSCALE_RATE_TEXT } from "@/lib/design-help/upscale";
 import { requireAdmin } from "@/utils/admin/auth";
-import { saveDesignHelpSettingsAction, saveImageServiceAction, saveSettingsAction } from "../actions";
+import { saveDesignHelpSettingsAction, saveImageServiceAction, saveSettingsAction, saveUpscaleSettingsAction } from "../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,7 @@ export default async function AdminCustomOrderSettingsPage({
   const range = FLOOD_SETTING_RANGE;
   const dailyRuns = await designHelp.loadDailyRuns();
   const images = await loadImageServiceState();
+  const dailyAiUpscales = await designHelp.loadDailyAiUpscales();
 
   const number = (name: string, label: string, value: number, min: number, max: number) => (
     <div>
@@ -239,6 +241,34 @@ export default async function AdminCustomOrderSettingsPage({
           <div className="md:col-span-2">
             <button type="submit" className={ADMIN_BUTTON}>
               Save the daily limit
+            </button>
+          </div>
+        </form>
+        <form action={saveUpscaleSettingsAction} className="grid gap-4 md:grid-cols-2">
+          <div>
+            <label htmlFor="dailyAiUpscales" className={ADMIN_LABEL}>
+              AI upscales allowed per day (0 switches them off)
+            </label>
+            <input
+              id="dailyAiUpscales"
+              name="dailyAiUpscales"
+              type="number"
+              required
+              min={DAILY_AI_UPSCALES_MIN}
+              max={DAILY_AI_UPSCALES_MAX}
+              step={1}
+              defaultValue={dailyAiUpscales}
+              className={ADMIN_FIELD}
+            />
+          </div>
+          <p className={`${MUTED} md:col-span-2`}>
+            “Upscale 2x with AI” in the editor sends one AI-made background (never a customer&apos;s photo) to fal,
+            model {UPSCALE_MODEL}. {UPSCALE_RATE_TEXT} An upscale is counted once fal accepted it, even if
+            nothing usable came back. “Enlarge 2x (free)” is done on this site and is never counted.
+          </p>
+          <div className="md:col-span-2">
+            <button type="submit" className={ADMIN_BUTTON}>
+              Save the AI upscale limit
             </button>
           </div>
         </form>

@@ -848,6 +848,8 @@ test("the page is admin-only and loads the editor in the browser only", () => {
 // reachable from the editor that SENDS anything, and what it may send is listed below.
 // tests/design-help.test.ts holds that file to exactly these sends (one POST, and one delete
 // helper that is only ever given one of the two addresses below) and to no file upload.
+// Since AU-3c the panel also draws src/components/admin/BackgroundUpscale.tsx, which makes the
+// one upscale POST listed below; tests/design-help-upscale.test.ts holds that file to it.
 const EDITOR_SENDS: Record<string, string> = {
   // The mood line the admin typed, a style id, up to six colours, the piece size in mm, an
   // optional request id and (AU-3b) an optional image-service name ("google" or "fal") for
@@ -858,6 +860,12 @@ const EDITOR_SENDS: Record<string, string> = {
   // Discards a temporary generated background of this admin's own (a run with no Custom
   // request; added with the AU-3b review fixes). The address names it; there is no body.
   "DELETE /api/admin/design-help/images/<image>": "no body",
+  // AU-3c, "Upscale": which generated background (its id, and the Custom request's id for a
+  // concept), where it is kept ("concept" or "temp"), the mode ("free" or "ai") and the film's
+  // size in mm, as JSON of at most 512 bytes. An id and a mode, never a file, a picture or an
+  // address: the server reads the image from private storage itself. Sent by the Upscale
+  // controls (src/components/admin/BackgroundUpscale.tsx), which the Background panel draws.
+  "POST /api/admin/design-help/upscale": "fields only",
 };
 
 test("the editor's own files send nothing and make no request: no fetch, upload, storage or server action", () => {
@@ -921,7 +929,19 @@ test("the editor's own files send nothing and make no request: no fetch, upload,
   assert.match(panel, /const removeStored = async \(address: string\): Promise<boolean> => \{/);
   const deletes = [...panel.matchAll(/removeStored\(([^;]*?)\)(?: : false)?;/g)].map((m) => m[1]);
   assert.deepEqual(deletes, ["conceptUrl(info.requestId, conceptId)", "tempImageUrl(item.tempId)"]);
-  assert.equal(1 + deletes.length, Object.keys(EDITOR_SENDS).length);
+  // AU-3c: the panel draws the Upscale controls, a file of their own with exactly one send.
+  // (Changed from `1 + deletes.length`: the list gained that one POST, pinned just below.)
+  const upscale = code("src/components/admin/BackgroundUpscale.tsx");
+  const upscaleSends = [...upscale.matchAll(/fetch\((.+?), \{\s*method: "(POST|PUT|PATCH|DELETE)"/g)].map((m) => `${m[2]} ${m[1]!.trim()}`);
+  assert.deepEqual(upscaleSends, ["POST UPSCALE_ROUTE"]);
+  assert.equal((upscale.match(/\bfetch\(/g) ?? []).length, 1);
+  assert.match(upscale, /body: upscaleRequestBody\(\{ source: source\.kind, id: source\.id, requestId: source\.kind === "concept" \? source\.requestId : null, mode, filmWmm, filmHmm \}\)/);
+  assert.equal(/FormData|\.toDataURL\(|toBlob\(|createObjectURL|\bFile\b/.test(upscale), false, "the Upscale controls never hold or build a file");
+  assert.match(code("src/lib/design-help/routes.ts"), /UPSCALE_ROUTE = "\/api\/admin\/design-help\/upscale"/);
+  // The panel imports no other admin component that could send anything.
+  const panelAdminImports = [...panel.matchAll(/from "@\/components\/admin\/([A-Za-z]+)"/g)].map((m) => m[1]).sort();
+  assert.deepEqual(panelAdminImports, ["AdminNotice", "BackgroundUpscale", "RequestContextPanel"]);
+  assert.equal(1 + deletes.length + upscaleSends.length, Object.keys(EDITOR_SENDS).length);
   assert.match(code("src/lib/design-help/routes.ts"), /`\/api\/admin\/design-help\/images\/\$\{imageId\}`/);
   assert.match(code("src/lib/design-help/routes.ts"), /BACKGROUNDS_ROUTE = "\/api\/admin\/design-help\/backgrounds"/);
   assert.match(code("src/lib/design-help/routes.ts"), /`\/api\/admin\/custom-orders\/\$\{requestId\}\/concepts\/\$\{conceptId\}`/);

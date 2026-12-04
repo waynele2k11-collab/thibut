@@ -641,3 +641,183 @@ Blob store (migration 0015 is checked against the schema by a test, not applied)
 real JPEG encode did not run where this was built, because sharp does not load there (its
 test is reported as skipped). On the founder's Mac `npm test` runs it.
 
+
+## As built: AU-3c (upscale)
+
+The founder asked for "an option for upscale" on AI backgrounds. Built on `feat/design-help`
+on top of AU-3b. Nothing here has been run against fal, a real database, Blob storage or a
+browser, and the real resampling could not run in the build VM (sharp does not load there).
+It is checked by type check, lint and tests. This work has not been independently reviewed.
+
+Nothing customer-facing changed: no customer page, email, checkout, price or workflow step.
+
+### What was built
+
+| Part | What it does | Where |
+|---|---|---|
+| "Upscale…" under each generated background | Opens a small area with the pixels per inch now and at twice the size, and two buttons | `src/components/admin/BackgroundUpscale.tsx`, drawn by the Background panel |
+| "Enlarge 2x (free)" | Plain Lanczos resampling to exactly twice the size and one JPEG encode (quality 88), on this server. No outside service. Never counted | `src/lib/design-help/enlarge.server.ts` |
+| "Upscale 2x with AI (fal)" | Sends that one AI-made background to fal's `fal-ai/esrgan` and stores what comes back. Counted against its own daily limit | `src/lib/design-help/upscale.ts`, `runtime.server.ts` (`callFalUpscale`) |
+| The route | `POST /api/admin/design-help/upscale`: admin session first, same-site check, JSON only, 512-byte body, 6 presses a minute, one upscale at a time per admin on one server | `src/app/api/admin/design-help/upscale/route.ts` |
+| "Use upscaled version" | Puts the result in the generated background that is already in the design: same position, size in mm, crop and layer; it stays a generated background; one step of undo. If the design has no generated background it is placed as a new one | reducer action `swapBackground`, `KeepsakeEditor.tsx` |
+| Daily limit | "AI upscales allowed per day" (default 10, 0 to 100, 0 switches AI off) in Custom Orders, Settings. Chicago calendar day, as for runs | settings page, `saveUpscaleSettingsAction` |
+| Request history | An AI upscale of a Custom request's concept writes one event, `BACKGROUND_UPSCALED`: service, model, factor, source and result pixel sizes. No picture. A free enlargement writes none | `upscaleEventDetail` |
+
+### The two modes, and when each makes sense
+
+- 2K from Google is 2048 px on the long side: about 340 pixels per inch on a 4 × 6 inch piece
+  and about 205 on an 8 × 10. Upscaling matters mainly for the largest piece, or after a
+  heavy crop.
+- **Enlarge 2x (free)** adds pixels, not detail. It is enough for a soft background, costs
+  nothing and sends nothing anywhere.
+- **Upscale 2x with AI** is for when the enlarged image looks soft. `fal-ai/esrgan` is a
+  faithful upscaler: it sharpens what is there and is not asked to invent anything. The
+  generative upscalers on fal (clarity, creative and the like) are not used.
+- Both are refused, with the reason, when the image already has 300 pixels per inch or more
+  at this piece size, or when twice its size would pass 8192 px on a side.
+- The result is one stored image of at most 4 MB (the host's limit on one response is about
+  4.5 MB): fal's own bytes when they are a JPEG or PNG under that, otherwise ONE JPEG encode
+  at quality 88 and the same pixel size. If it is still over, the admin is told; nothing loops
+  and nothing is made smaller.
+
+### What can be upscaled, and how that is enforced
+
+Only an image the background generator made and still holds:
+
+- a concept of an **open Custom** request, looked up inside that request, or
+- a temporary image of the **admin who asks**.
+
+The browser sends an id; the server reads the bytes from private storage itself. The request
+body is exactly `source` ("concept" or "temp"), `id`, `requestId` (for a concept), `mode`
+("free" or "ai"), `filmWmm`, `filmHmm`. Any other field refuses it, and so does any value that
+is not a UUID, one of those words or a number, so a picture, a data address or a link cannot
+be carried in. The lookup reads two tables only (`DesignRequestConcept`, `DesignHelpTempImage`):
+a customer's photo, a cutout or a proof can never be a source.
+
+Deviation from the directive, kept deliberately small: the buttons are under every generated
+thumbnail that still has a stored copy (used in the design or not) and under the kept concepts
+of a request, not only under the one that is in the design. The editor keeps no link between a
+block and its stored image (using a background copies the file into the tab), so "the one in
+the design" cannot be told apart on the server. What matters is held either way: only generated
+images, by id.
+
+Not offered: earlier sets whose stored temporary copies were replaced by a newer set; older
+concepts stored as WebP (before the AU-3b fixes); anything for a closed request.
+
+### Exactly what leaves the server for fal on one AI upscale
+
+One POST to `https://fal.run/fal-ai/esrgan`, the key in the `Authorization` header, no
+redirect followed, with this body and nothing else:
+
+```
+{ "image_url": "data:image/jpeg;base64,<the stored bytes of that one generated background>", "scale": 2 }
+```
+
+- The image is an AI-made background. No customer photo, no customer text, no request id, no
+  file name and no address of ours is sent.
+- No public or signed address to our private store is made. fal's upload-to-storage call is
+  not used, so no extra copy is left in fal's storage by us.
+- A source over 4 MB is not sent.
+- The key is never logged or returned. A refusal is shown as its status class and fal's own
+  cleaned sentence (addresses and long key-like runs removed, 200 characters at most).
+
+### The one place a returned link is fetched
+
+The background generator still never follows a link in a provider's answer. The upscaler is
+the one, narrow exception, because fal returns upscaled images as links unless told otherwise:
+
+- A `data:` address in fal's answer is used as it is.
+- A link is fetched only when its host is exactly one of `fal.media`, `v2.fal.media`,
+  `v3.fal.media`, `v3b.fal.media` (`FAL_MEDIA_HOSTS` in `upscale.ts`), over https, with no user
+  name, no port and the host written exactly so (no trailing dot, no look-alike).
+- The fetch sends nothing of ours (no cookie, no key), follows no redirect at all, accepts only
+  `image/jpeg` or `image/png` whose bytes match, stops reading at 40 MB, and runs inside the
+  upscale's time limit.
+- The image must be twice the source's pixel size (to within a pixel) or it is not kept.
+- A link on any other host is not fetched; the panel names the host so the list can be
+  corrected. The upscale stays counted, because fal accepted the call.
+
+### Counting and time limits
+
+- An AI upscale takes one of the day's places before fal is called. It is given back only
+  when the call never reached fal or fal refused it. A 200 answer, or a time-out after the
+  call was sent, keeps it counted whatever could be used (the AU3-M1 rule). The panel says so.
+- One clock per upscale: fal must answer by 34 s, a linked result must be read by 42 s,
+  enlarging or re-encoding must be done by 48 s, and a write to storage still going at 52 s is
+  given up (its file is removed if it lands). The route may run for 60 s.
+- Not covered: if the platform ends the function in the middle of a storage write, a file with
+  no row can remain, as for generated images.
+
+### Database: migration `0016_design_help_upscale`
+
+Two new tables; no existing table is altered and no row is changed.
+
+- `DesignHelpUpscaleSettings`: one row, the daily limit on AI upscales.
+- `DesignHelpUpscale`: one row per upscale: who, the Chicago day, the mode, the source (kind,
+  id, pixel size), the result (kind, id, pixel size) and the model. It is the day's count of AI
+  upscales and the link from a result to its source. Ids are not foreign keys; no picture, no
+  storage key and nothing about a customer is in it.
+
+The result itself is an ordinary concept or temporary image (same tables, same routes, same
+retention as any generated image), so nothing else needed a new column.
+
+On a database without 0016 the Upscale area shows "needs database migration 0016" in place of
+the buttons, the route refuses before anything is sent or counted, the settings form says the
+limit could not be saved, and everything else works as before.
+
+### Cost
+
+fal bills `fal-ai/esrgan` by processing time: $0.00111 per compute second, as listed on fal's
+page for the model on 4 Dec 2026, to be checked on fal's pricing page. That is a rate, not a
+price per image; what one upscale of a 2K image costs is unknown until one is run (hand test
+C1). The daily limit bounds the number of calls, not the seconds.
+
+### UNVERIFIED (nothing was run against fal)
+
+1. That `fal-ai/esrgan` accepts the image inline as a `data:` address in `image_url`. Other fal
+   upscalers document "the URL or data URI"; this model's page does not say.
+2. That `scale` is the name of the factor and that 2 is accepted.
+3. The shape of the answer (`image.url`) and whether it is a link or a data address.
+4. The hosts fal serves results from. The list is from memory of fal's addresses.
+5. The result's format and file size (a 4096 px PNG may be tens of megabytes; it is then
+   re-written once as a JPEG and must come under 4 MB to be shown).
+6. How long an upscale of a 2K image takes, including a cold start, against the 34 s limit.
+7. What fal charges for it, and whether a refused or timed-out call is charged.
+8. fal's request size limit for a body of about 5.4 MB (a 4 MB image as base64).
+9. The real resampling and its file sizes: sharp does not load in the build VM. `npm test` on
+   the founder's Mac runs that test; in the VM it is visibly skipped.
+
+### What the founder must do
+
+1. `node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy` (applies 0016,
+   and 0013 to 0015 if they are not applied yet), then `npx prisma generate`, `rm -rf .next`,
+   and restart `npm run dev`.
+2. Nothing new to set up: `FAL_KEY` is already in his `.env` (remove the empty duplicate line
+   if it is still there). For the preview site the key must also be in Vercel.
+3. Run `npm test` once on the Mac: the two image tests that cannot run in the build VM run there.
+
+### Hand tests
+
+The first real AI upscale comes first: it answers the UNVERIFIED list.
+
+- C1. On an 8 × 10 inch piece, generate a set, open "Upscale…" under one and press "Upscale 2x
+  with AI (fal)". Did fal accept the inline image? What came back, how long did it take, and
+  what does fal's dashboard show was billed? If the panel says fal refused the image address,
+  or names a host that is not on the list, send the developer that sentence.
+- C2. The result appears under "Upscaled versions" at twice the pixel size, and the status
+  line gives the pixels per inch before and after. "AI upscales left today" went down by one.
+- C3. Press "Use as background" on the original, move and crop it, then "Use upscaled version":
+  the background stays in the same place, size and crop. "Undo last change" brings back the
+  earlier file.
+- C4. "Enlarge 2x (free)" on another image: a result appears, nothing is counted, and fal's
+  dashboard shows no call.
+- C5. On a 4 × 6 inch piece with a 2K image, "Upscale…" says the image already has about 340
+  pixels per inch and offers no button.
+- C6. From a Custom request: the upscaled image is listed with the request's concepts, and the
+  request's history has a "background upscaled" line for the AI one only.
+- C7. Set "AI upscales allowed per day" to 0: the AI button is disabled with the reason; the
+  free one still works.
+- C8. Generate a new set without a request, then try "Upscale…" on an image of the earlier
+  set: it has no Upscale button (its stored copy was replaced).
+- C9. Signed out, POST to `/api/admin/design-help/upscale`: Not found.
+- C10. Discard an upscaled version: it goes from the list, and from the request's concepts.

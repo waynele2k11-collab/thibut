@@ -28,6 +28,7 @@ import {
   type SendResult,
 } from "@/lib/custom-orders/workflow";
 import { DAILY_RUNS_MAX, DAILY_RUNS_MIN, isValidDailyRuns } from "@/lib/design-help/limits";
+import { DAILY_AI_UPSCALES_MAX, DAILY_AI_UPSCALES_MIN, isValidDailyAiUpscales } from "@/lib/design-help/upscale";
 import { GOOGLE_OFFERED_SIZES, PROVIDER_SETTINGS, PROVIDER_SETTING_LABELS, type ProviderSetting } from "@/lib/design-help/providers";
 import {
   deleteConceptFilesOf,
@@ -308,6 +309,21 @@ export async function saveDesignHelpSettingsAction(formData: FormData) {
     finish(SETTINGS_PATH, "error", "The daily limit could not be saved. Database migration 0013 (design help) may not be applied yet.");
   }
   finish(SETTINGS_PATH, "notice", `Background generation: ${value} run${value === 1 ? "" : "s"} a day.`);
+}
+
+/** Custom Orders, Settings: how many AI upscales a day (0 switches them off; free enlarging is not counted). */
+export async function saveUpscaleSettingsAction(formData: FormData) {
+  await requireAdmin();
+  const raw = formData.get("dailyAiUpscales");
+  const value = typeof raw === "string" && /^\d{1,3}$/.test(raw.trim()) ? Number.parseInt(raw.trim(), 10) : Number.NaN;
+  if (!isValidDailyAiUpscales(value)) {
+    finish(SETTINGS_PATH, "error", `The AI upscale limit must be a whole number from ${DAILY_AI_UPSCALES_MIN} to ${DAILY_AI_UPSCALES_MAX}.`);
+  }
+  const saved = await designHelp.saveDailyAiUpscales(value);
+  if (!saved) {
+    finish(SETTINGS_PATH, "error", "The AI upscale limit could not be saved. Database migration 0016 (design help upscale) may not be applied yet.");
+  }
+  finish(SETTINGS_PATH, "notice", `AI upscales: ${value} a day.`);
 }
 
 /** Custom Orders, Settings: which image service makes the backgrounds, and Google's image size. */

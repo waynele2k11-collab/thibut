@@ -15,6 +15,7 @@ import { sweepExpiredConcepts } from "./concept-retention";
 import { imageKeyUsable } from "./config";
 import { keepsConcepts, type GenerateDeps } from "./generate";
 import { encodeJpegOnce } from "./encode.server";
+import { enlargeOnce } from "./enlarge.server";
 import {
   GOOGLE_DEBUG_REFUSAL_TEXT,
   googleClientOptions,
@@ -26,6 +27,15 @@ import { generateGoogleSet } from "./google-set";
 import { writePrivateImage } from "./image-store.server";
 import { SETTINGS_UNREADABLE_TEXT } from "./generate";
 import { TEMP_IMAGE_KEEP_HOURS, sweepOldTempImages } from "./temp-images";
+import { statusClass } from "./outcome";
+import {
+  UPSCALE_MODEL,
+  UPSCALE_RESULT_MAX_BYTES,
+  falErrorDetail,
+  fetchAllowedImage,
+  type FalUpscaleOutcome,
+  type UpscaleDeps,
+} from "./upscale";
 import { chicagoDay, runsLeft } from "./limits";
 import {
   providerInfo,
@@ -71,6 +81,12 @@ export function googleBlockedText(): string | null {
   return googleDebugOn(process.env.GOOGLE_GENAI_DEBUG) ? GOOGLE_DEBUG_REFUSAL_TEXT : null;
 }
 
+/** A request's id, tier and status only. The brief, the wording and the contact details are not read. */
+async function findRequestTier(requestId: string): Promise<{ id: string; tier: string; status: string } | null> {
+  const row = await prisma.designRequest.findUnique({ where: { id: requestId }, select: { id: true, tier: true, status: true } });
+  return row ? { id: row.id, tier: row.tier, status: row.status } : null;
+}
+
 /** One run at a time for one admin on this server; the rate limit covers other servers. */
 const running = new Set<string>();
 
@@ -101,11 +117,7 @@ export function generateDeps(): GenerateDeps {
     loadDailyRuns: () => access.loadDailyRuns(),
     reserveRun: (input) => access.reserveRun(input),
     cancelRun: (runId) => access.cancelRun(runId),
-    async findRequest(requestId) {
-      // The id, the tier and the status only. The brief, the wording and the contact details are not read.
-      const row = await prisma.designRequest.findUnique({ where: { id: requestId }, select: { id: true, tier: true, status: true } });
-      return row ? { id: row.id, tier: row.tier, status: row.status } : null;
-    },
+    findRequest: findRequestTier,
     // One service per run. Only the fields named here are handed to it.
     generate: (input) =>
       input.provider === "google"
@@ -212,6 +224,26 @@ export interface DesignHelpPanelInfo {
   requestClosed: boolean;
   requestId: string | null;
   concepts: { id: string; width: number; height: number }[];
+  /** "Upscale" on a generated background (AU-3c). */
+  upscale: UpscalePanelInfo;
+}
+
+export interface UpscalePanelInfo {
+  /** False when upscales cannot be written down yet (migration 0016). */
+  ready: boolean;
+  /** True when FAL_KEY is set, so "Upscale 2x with AI" can be offered. */
+  aiConfigured: boolean;
+  dailyAi: number;
+  /** Null when today's AI upscales cannot be counted. */
+  aiLeft: number | null;
+}
+
+/** What the Background panel is told about upscaling. Never throws. */
+export async function loadUpscalePanelInfo(): Promise<UpscalePanelInfo> {
+  const ready = await access.upscaleAvailable();
+  const dailyAi = await access.loadDailyAiUpscales();
+  const used = ready ? await access.aiUpscalesUsedOn(chicagoDay(new Date())) : null;
+  return { ready, aiConfigured: imageProviderKeys().fal, dailyAi, aiLeft: used === null ? null : runsLeft(dailyAi, used) };
 }
 
 /** What the editor's Background panel is told when the page is opened. Never throws. */
@@ -243,6 +275,7 @@ export async function loadDesignHelpPanelInfo(
     requestClosed,
     requestId: request?.requestId ?? null,
     concepts: concepts.map(({ id, width, height }) => ({ id, width, height })),
+    upscale: await loadUpscalePanelInfo(),
   };
 }
 
@@ -341,4 +374,122 @@ export function deleteExpiredTempImages(): Promise<{ deleted: number; failed: nu
     now: () => new Date(),
     keepHours: TEMP_IMAGE_KEEP_HOURS,
   });
+}
+
+// ── Upscale (AU-3c) ─────────────────────────────────────────────────────────
+
+/** Reads at most `max` bytes of an answer as text; null when it is longer or unreadable. */
+async function readAnswerCapped(response: Response, max: number): Promise<string | null> {
+  const declared = Number.parseInt(response.headers.get("content-length") ?? "", 10);
+  if (Number.isFinite(declared) && declared > max) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * The one call to fal's upscaler. The body is exactly what `falUpscaleBody` built: the AI-made
+ * background as a `data:` address, and the factor. The key goes in a header and is never
+ * logged; fal's own error sentence is cleaned before it is passed on; no redirect is followed.
+ */
+async function callFalUpscale(body: { image_url: string; scale: number }, deadlineAt: number): Promise<FalUpscaleOutcome> {
+  const key = process.env.FAL_KEY?.trim();
+  if (!imageKeyUsable(key)) return { reached: false, why: "network", statusClass: null, detail: null };
+  const remaining = deadlineAt - Date.now();
+  if (remaining <= 0) return { reached: false, why: "network", statusClass: null, detail: null };
+  const signal = AbortSignal.timeout(Math.max(1, remaining));
+  let response: Response;
+  try {
+    response = await fetch(`https://fal.run/${UPSCALE_MODEL}`, {
+      method: "POST",
+      headers: { Authorization: `Key ${key}`, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+      redirect: "error",
+      cache: "no-store",
+      signal,
+    });
+  } catch (error: unknown) {
+    // Cut off by the time limit, fal may already be working (and charging): counted.
+    const timedOut = signal.aborted || (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
+    console.warn("[DesignHelp] Upscale: no answer,", timedOut ? "time limit" : "network");
+    return timedOut ? { reached: true, answer: null, problem: "deadline" } : { reached: false, why: "network", statusClass: null, detail: null };
+  }
+  if (!response.ok) {
+    console.warn("[DesignHelp] Upscale: refused,", statusClass(response.status));
+    const text = await readAnswerCapped(response, 4_000).catch(() => null);
+    return { reached: false, why: "refused", statusClass: statusClass(response.status), detail: text ? falErrorDetail(text) : null };
+  }
+  try {
+    // A data address holds the image as base64 (four characters for three bytes), plus a little JSON.
+    const text = await readAnswerCapped(response, Math.ceil(UPSCALE_RESULT_MAX_BYTES / 3) * 4 + 4_096);
+    if (text === null) return { reached: true, answer: null, problem: "answer-too-large" };
+    return { reached: true, answer: JSON.parse(text) as unknown, problem: null };
+  } catch {
+    return { reached: true, answer: null, problem: signal.aborted ? "deadline" : "unexpected" };
+  }
+}
+
+/** One upscale at a time for one admin on this server. */
+const upscaling = new Set<string>();
+
+export function upscaleDeps(): UpscaleDeps {
+  return {
+    falKeyUsable: imageProviderKeys().fal,
+    available: () => access.upscaleAvailable(),
+    begin(adminId) {
+      if (upscaling.has(adminId)) return false;
+      upscaling.add(adminId);
+      return true;
+    },
+    end(adminId) {
+      upscaling.delete(adminId);
+    },
+    async allowNow(adminId) {
+      const result = await checkDistributedRateLimit({ bucket: "design-help-upscale", key: adminId, limit: 6, windowMs: 60_000 });
+      return result.allowed;
+    },
+    loadDailyAi: () => access.loadDailyAiUpscales(),
+    findSource: (kind, id, adminId, requestId) => access.findUpscaleSource(kind, id, adminId, requestId),
+    findRequest: findRequestTier,
+    readFile: (objectKey) => privateFileStore.read(objectKey),
+    start: (input) => access.startUpscale(input),
+    cancel: (upscaleId) => access.cancelUpscale(upscaleId),
+    finish: (upscaleId, result) => access.finishUpscale(upscaleId, result),
+    enlarge: enlargeOnce,
+    callFal: callFalUpscale,
+    // Only ever given an address that passed `allowedFalMediaUrl` (upscale.ts).
+    fetchResult: (url, msLeft) => fetchAllowedImage(url, { fetchFn: (address, init) => fetch(address, init), maxBytes: UPSCALE_RESULT_MAX_BYTES, msLeft }),
+    encodeJpeg: encodeJpegOnce,
+    storeImage: (kind, image) =>
+      writePrivateImage(kind === "concept" ? "custom-request-concepts" : "design-help-temp", image.bytes, image.mimeType, {
+        blobToken: process.env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.VERCEL_BLOB_READ_WRITE_TOKEN?.trim() || null,
+        production: process.env.NODE_ENV === "production",
+      }),
+    saveConcept: (input) => access.saveConcept(input),
+    saveTempImage: (input) => access.saveTempImage(input),
+    async removeFile(objectKey) {
+      await removeStoredFile(objectKey);
+    },
+    async addEvent(requestId, detail) {
+      await prisma.designRequestEvent.create({
+        data: { requestId, actor: "ADMIN", type: "BACKGROUND_UPSCALED", detail: detail as object },
+      });
+    },
+    now: () => new Date(),
+  };
 }

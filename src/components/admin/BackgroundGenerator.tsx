@@ -11,6 +11,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { ADMIN_FIELD, ADMIN_LABEL } from "@/components/admin/AdminNotice";
+import { UpscaleControls, type UpscaleInfo, type UpscaleSourceRef, type UpscaledImage } from "@/components/admin/BackgroundUpscale";
 import { fetchPrivateImage } from "@/components/admin/RequestContextPanel";
 import { CheckField, HELP, PANEL, PANEL_TITLE, SMALL_BUTTON, SelectField } from "@/components/keepsake-editor/fields";
 import {
@@ -50,6 +51,8 @@ export interface BackgroundPanelInfo {
   requestClosed: boolean;
   requestId: string | null;
   concepts: { id: string; width: number; height: number }[];
+  /** "Upscale" on a generated background (AU-3c); absent, it is not offered. */
+  upscale?: UpscaleInfo;
 }
 
 interface Made {
@@ -163,6 +166,8 @@ export function BackgroundGenerator({
   canUse,
   busy,
   onUse,
+  hasGenerated = false,
+  onSwap,
 }: {
   info: BackgroundPanelInfo;
   pieceWmm: number;
@@ -175,6 +180,10 @@ export function BackgroundGenerator({
   canUse: boolean;
   busy: boolean;
   onUse: (file: File) => void | Promise<void>;
+  /** True when the design holds a generated background (placed by "Use as background"). */
+  hasGenerated?: boolean;
+  /** Puts the upscaled version in that background's place: same position, size and crop. */
+  onSwap?: (file: File) => void | Promise<void>;
 }) {
   const moodId = useId();
   const moodHelpId = useId();
@@ -192,6 +201,9 @@ export function BackgroundGenerator({
   const [stored, setStored] = useState(info.concepts);
   // Set when a press failed and the other image service is set up: offered for the next press only.
   const [offerOther, setOfferOther] = useState(false);
+  // Upscaled versions made in this visit, newest first, and the AI upscales left today.
+  const [upscaled, setUpscaled] = useState<Made[]>([]);
+  const [aiLeft, setAiLeft] = useState<number | null>(info.upscale?.aiLeft ?? null);
   const urls = useRef(new Set<string>());
 
   // Leaving the editor frees every picture this panel made.
@@ -272,6 +284,8 @@ export function BackgroundGenerator({
         }
         return next.slice(0, EARLIER_SETS_KEPT + 1);
       });
+      // The same goes for upscaled temporary images: their stored copies went with the earlier set.
+      setUpscaled((before) => before.map((item) => (item.tempId ? { ...item, tempId: null } : item)));
       setNotes([
         typeof answer.providerLabel === "string" && typeof answer.model === "string"
           ? `Made by ${answer.providerLabel} (${answer.model}${typeof answer.imageSize === "string" ? `, ${answer.imageSize}` : ""}).`
@@ -291,6 +305,14 @@ export function BackgroundGenerator({
   };
 
   const dropFromSets = (key: string) => {
+    setUpscaled((before) =>
+      before.filter((item) => {
+        if (item.key !== key) return true;
+        URL.revokeObjectURL(item.url);
+        urls.current.delete(item.url);
+        return false;
+      })
+    );
     setSets((before) =>
       before
         .map((group) =>
@@ -381,7 +403,60 @@ export function BackgroundGenerator({
     setStatus("Concept discarded.");
   };
 
-  const shownIds = new Set(sets.flat().map((item) => item.conceptId).filter((id): id is string => id !== null));
+  // ── Upscale (AU-3c) ──────────────────────────────────────────────────────
+  // The stored image a thumbnail stands for, by id; null once its stored copy is gone.
+  const sourceOf = (item: { conceptId: string | null; tempId: string | null }): UpscaleSourceRef | null =>
+    item.conceptId && info.requestId
+      ? { kind: "concept", id: item.conceptId, requestId: info.requestId }
+      : item.tempId
+        ? { kind: "temp", id: item.tempId, requestId: null }
+        : null;
+
+  const upscaleOf = (source: UpscaleSourceRef | null, name: string, w: number, h: number) =>
+    info.upscale && source && !info.requestClosed ? (
+      <UpscaleControls
+        source={source}
+        name={name}
+        width={w}
+        height={h}
+        filmWmm={filmWmm}
+        filmHmm={filmHmm}
+        info={info.upscale}
+        aiLeft={aiLeft}
+        disabled={locked}
+        onBusy={(on, line) => {
+          setWorking(on);
+          if (on) {
+            setProblem(null);
+            setStatus(line);
+          }
+        }}
+        onAiLeft={setAiLeft}
+        onFail={(message, counted) => {
+          setProblem(message);
+          setStatus(counted ? "No upscaled image came back. The AI upscale was counted." : "No upscaled image was made.");
+        }}
+        onDone={async (image: UpscaledImage, summary) => {
+          const made = await toMade(image, info.requestId);
+          if (!made) {
+            setProblem("The upscaled image was made but could not be read back or opened in this browser.");
+            setStatus("The upscaled image could not be opened.");
+            return;
+          }
+          urls.current.add(made.url);
+          setUpscaled((before) => [made, ...before]);
+          setNotes(summary.notes);
+          setStatus(
+            `Upscaled version ready: ${made.w} × ${made.h} px, about ${summary.ppiAfter} pixels per inch at this piece size (it was ${summary.ppiBefore}).`
+          );
+        }}
+      />
+    ) : null;
+
+  /** In the generated background's own place when the design has one; else as a new background. */
+  const placeUpscaled = (item: Made) => void (hasGenerated && onSwap ? onSwap(item.file) : onUse(item.file));
+
+  const shownIds = new Set([...sets.flat(), ...upscaled].map((item) => item.conceptId).filter((id): id is string => id !== null));
   const keptBefore = stored.filter((concept) => !shownIds.has(concept.id));
   const useHint = canUse
     ? null
@@ -417,6 +492,7 @@ export function BackgroundGenerator({
         <p className={HELP}>
           {item.w} × {item.h} px{low ? `. ${low}` : ""}
         </p>
+        {upscaleOf(sourceOf(item), name, item.w, item.h)}
       </li>
     );
   };
@@ -540,6 +616,49 @@ export function BackgroundGenerator({
         ))}
         {useHint && (current.length > 0 || keptBefore.length > 0) && <p className={HELP}>{useHint}</p>}
       </div>
+      {upscaled.length > 0 && (
+        <div className="space-y-2">
+          <h3 className={ADMIN_LABEL}>Upscaled versions</h3>
+          <ul className="grid grid-cols-1 gap-4">
+            {upscaled.map((item, index) => {
+              const name = `upscaled background ${index + 1} of ${upscaled.length}`;
+              return (
+                <li key={item.key} className="space-y-2">
+                  {/* A picture held in this tab's memory: shown as it is, never through the image optimizer. */}
+                  <Image
+                    src={item.url}
+                    alt={`${name}, no text`}
+                    width={item.w}
+                    height={item.h}
+                    unoptimized
+                    className="aspect-[4/3] w-full rounded border border-outline-variant object-cover"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className={SMALL_BUTTON}
+                      disabled={locked || (!hasGenerated && !canUse)}
+                      aria-label={`Use ${name} in the design`}
+                      onClick={() => placeUpscaled(item)}
+                    >
+                      Use upscaled version
+                    </button>
+                    <button type="button" className={SMALL_BUTTON} disabled={locked} aria-label={`Discard ${name}`} onClick={() => void discard(item)}>
+                      Discard
+                    </button>
+                  </div>
+                  <p className={HELP}>
+                    {item.w} × {item.h} px, about {backgroundPpi(item.w, item.h, filmWmm, filmHmm)} pixels per inch at this piece size.{" "}
+                    {hasGenerated
+                      ? "It takes the place of the background in the design: same position, size and crop."
+                      : "The design has no generated background, so it is placed as a new one."}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
       {current.length > 0 && (
         <ul className="grid grid-cols-1 gap-4">
           {current.map((item, index) => thumb(item, "large", `background ${index + 1} of ${current.length}`))}
@@ -590,6 +709,7 @@ export function BackgroundGenerator({
                       Discard
                     </button>
                   </div>
+                  {upscaleOf({ kind: "concept", id: concept.id, requestId: info.requestId! }, name, concept.width, concept.height)}
                 </li>
               );
             })}

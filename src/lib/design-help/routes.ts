@@ -1,5 +1,7 @@
 /** The addresses of design help, in one place for the routes, the panel and the tests. */
 export const BACKGROUNDS_ROUTE = "/api/admin/design-help/backgrounds";
+/** Upscales one generated background, named by id (AU-3c). */
+export const UPSCALE_ROUTE = "/api/admin/design-help/upscale";
 
 export function conceptUrl(requestId: string, conceptId: string): string {
   return `/api/admin/custom-orders/${requestId}/concepts/${conceptId}`;

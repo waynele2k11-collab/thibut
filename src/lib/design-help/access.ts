@@ -9,6 +9,7 @@
  * inside another write's transaction.
  */
 import { dailyRunsOrDefault, isValidDailyRuns } from "./limits";
+import { dailyAiUpscalesOrDefault, isValidDailyAiUpscales, type StartUpscale, type UpscaleMode, type UpscaleSource, type UpscaleSourceKind } from "./upscale";
 import {
   DEFAULT_GOOGLE_IMAGE_SIZE,
   DEFAULT_PROVIDER_SETTING,
@@ -69,6 +70,9 @@ export interface DesignHelpDb {
   designHelpTempImage?: Delegate;
   designHelpRun?: Delegate;
   designRequestConcept?: Delegate;
+  /** Migration 0016: the daily limit on AI upscales, and each upscale that was made. */
+  designHelpUpscaleSettings?: Delegate;
+  designHelpUpscale?: Delegate;
 }
 
 export interface StoredConcept {
@@ -103,6 +107,18 @@ function tableMissing(error: unknown): boolean {
 function errorCode(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === "string" && /^[A-Z0-9]{1,10}$/.test(code) ? code : error instanceof Error ? error.name : "UnknownError";
+}
+
+function sourceOf(row: Row): Omit<UpscaleSource, "kind" | "requestId"> {
+  return {
+    id: String(row.id),
+    runId: String(row.runId),
+    objectKey: String(row.objectKey),
+    mimeType: String(row.mimeType),
+    width: Number(row.width),
+    height: Number(row.height),
+    sizeBytes: Number(row.sizeBytes),
+  };
 }
 
 export function designHelpAccess(getDb: () => DesignHelpDb, log: (line: string) => void) {
@@ -259,6 +275,142 @@ export function designHelpAccess(getDb: () => DesignHelpDb, log: (line: string) 
       } catch (error) {
         if (!tableMissing(error)) note(what, error);
         return [];
+      }
+    },
+
+    // ── Upscale (migration 0016) ─────────────────────────────────────────────
+
+    /** True when upscales can be written down (migration 0016 is applied). */
+    async upscaleAvailable(): Promise<boolean> {
+      try {
+        const table = getDb().designHelpUpscale;
+        if (!table?.count || !table.create || !table.delete) return false;
+        await table.count({ where: { day: "0000-00-00" } });
+        return true;
+      } catch (error) {
+        if (!tableMissing(error)) note("looking for the upscale table", error);
+        return false;
+      }
+    },
+
+    /** The daily limit on AI upscales; the default when none is stored or it cannot be read. */
+    async loadDailyAiUpscales(): Promise<number> {
+      try {
+        const row = await getDb().designHelpUpscaleSettings?.findUnique?.({ where: { id: 1 }, select: { dailyAiUpscales: true } });
+        return dailyAiUpscalesOrDefault(row?.dailyAiUpscales);
+      } catch (error) {
+        if (!tableMissing(error)) note("reading the AI upscale limit", error);
+        return dailyAiUpscalesOrDefault(undefined);
+      }
+    },
+
+    async saveDailyAiUpscales(value: number): Promise<boolean> {
+      if (!isValidDailyAiUpscales(value)) return false;
+      try {
+        const table = getDb().designHelpUpscaleSettings;
+        if (!table?.upsert) return false;
+        await table.upsert({ where: { id: 1 }, create: { id: 1, dailyAiUpscales: value }, update: { dailyAiUpscales: value }, select: { id: true } });
+        return true;
+      } catch (error) {
+        note("saving the AI upscale limit", error);
+        return false;
+      }
+    },
+
+    /** AI upscales counted for `day`, or null when they cannot be counted. */
+    async aiUpscalesUsedOn(day: string): Promise<number | null> {
+      try {
+        const table = getDb().designHelpUpscale;
+        if (!table?.count) return null;
+        return await table.count({ where: { day, mode: "ai" } });
+      } catch (error) {
+        if (!tableMissing(error)) note("counting today's AI upscales", error);
+        return null;
+      }
+    },
+
+    /**
+     * Writes an upscale down before anything is made. An AI one takes one of the day's places
+     * the same way a run does (written first, counted after, so two presses at once cannot both
+     * slip under the limit); a free one is written down and never counted.
+     */
+    async startUpscale(input: {
+      adminId: string;
+      day: string;
+      mode: UpscaleMode;
+      sourceKind: UpscaleSourceKind;
+      sourceId: string;
+      requestId: string | null;
+      sourceWidth: number;
+      sourceHeight: number;
+      model: string | null;
+      cap: number | null;
+    }): Promise<StartUpscale> {
+      try {
+        const table = getDb().designHelpUpscale;
+        if (!table?.count || !table.create || !table.delete) return { ok: false, reason: "unavailable" };
+        const counts = input.mode === "ai" && input.cap !== null;
+        const where = { day: input.day, mode: "ai" };
+        if (counts && (await table.count({ where })) >= input.cap!) return { ok: false, reason: "limit" };
+        const { cap: _cap, ...data } = input;
+        void _cap;
+        const row = await table.create({ data, select: { id: true } });
+        const upscaleId = String(row.id);
+        if (!counts) return { ok: true, upscaleId, usedToday: 0 };
+        const used = await table.count({ where });
+        if (used > input.cap!) {
+          await table.delete({ where: { id: upscaleId } });
+          return { ok: false, reason: "limit" };
+        }
+        return { ok: true, upscaleId, usedToday: used };
+      } catch (error) {
+        note("writing an upscale down", error);
+        return { ok: false, reason: "unavailable" };
+      }
+    },
+
+    /** Takes an upscale back when nothing was made and nothing was charged. Never throws. */
+    async cancelUpscale(upscaleId: string): Promise<void> {
+      try {
+        await getDb().designHelpUpscale?.delete?.({ where: { id: upscaleId } });
+      } catch (error) {
+        note("taking an upscale back", error);
+      }
+    },
+
+    /** Links an upscale to the image it made. Never throws. */
+    async finishUpscale(
+      upscaleId: string,
+      result: { resultKind: UpscaleSourceKind; resultId: string; resultWidth: number; resultHeight: number }
+    ): Promise<void> {
+      try {
+        await getDb().designHelpUpscale?.update?.({ where: { id: upscaleId }, data: result, select: { id: true } });
+      } catch (error) {
+        note("recording an upscale's result", error);
+      }
+    },
+
+    /**
+     * A generated image as the source of an upscale: a concept of that request that can still
+     * be shown, or a temporary image of that admin's own. Anything else is null. These are the
+     * only two tables read, so a customer's photo, a proof or a cutout can never be a source.
+     */
+    async findUpscaleSource(kind: UpscaleSourceKind, id: string, adminId: string, requestId: string | null): Promise<UpscaleSource | null> {
+      const select = { id: true, runId: true, objectKey: true, mimeType: true, width: true, height: true, sizeBytes: true };
+      try {
+        if (kind === "concept") {
+          if (!requestId) return null;
+          const row = await getDb().designRequestConcept?.findFirst?.({
+            where: { id, requestId, discardedAt: null, deletedAt: null },
+            select: { ...select, requestId: true },
+          });
+          return row ? { ...sourceOf(row), kind: "concept", requestId: String(row.requestId) } : null;
+        }
+        const row = await getDb().designHelpTempImage?.findFirst?.({ where: { id, adminId, deletedAt: null }, select });
+        return row ? { ...sourceOf(row), kind: "temp", requestId: null } : null;
+      } catch (error) {
+        note("reading an upscale's source", error);
+        return null;
       }
     },
 

@@ -398,6 +398,30 @@ export function KeepsakeEditor({
     }
   };
 
+  // The upscaled version of the background that is already in the design: the same block in
+  // the same place, size and crop, with more pixels. "Undo last change" brings back the earlier file.
+  const hasGeneratedBackground = scene.blocks.some((block) => isGeneratedBackground(block));
+  const swapBackground = async (file: File) => {
+    if (busy) return;
+    if (!hasGeneratedBackground) {
+      await setBackground(file);
+      return;
+    }
+    setBusy(true);
+    try {
+      const image = await readImage(file);
+      const id = newId("i");
+      setImages((prev) => new Map(prev).set(id, image));
+      dispatch({ type: "swapBackground", id, fileName: file.name });
+      setSelectedId(id);
+      setMessage({ kind: "ok", text: "The upscaled version is in the design, in the same place, size and crop. “Undo last change” brings back the earlier one." });
+    } catch (error) {
+      fail(error, "That background could not be used.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const fillFilm = (blockId: string) => {
     const image = liveImages.get(blockId);
     if (!image) return;
@@ -641,6 +665,8 @@ export function KeepsakeEditor({
               canUse={canSetBackground(scene)}
               busy={busy}
               onUse={setBackground}
+              hasGenerated={hasGeneratedBackground}
+              onSwap={swapBackground}
             />
           )}
           <BlockPanel
