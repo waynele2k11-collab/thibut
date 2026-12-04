@@ -41,6 +41,12 @@ export type ImageBlock = {
   rotationDeg: number;
   /** Crop rectangle as fractions (0..1) of the source image. */
   crop: { x: number; y: number; w: number; h: number };
+  /**
+   * Present (true) only on a background placed by "Use as background". It is kept through
+   * undo and in the project file, and it is dropped when the admin attaches a file of his own
+   * to the block. Never set for a picture added by hand.
+   */
+  generated?: true;
 };
 
 export type Block = TextBlock | ImageBlock;
@@ -76,15 +82,16 @@ export const POSITION_LIMIT_MM = 2000;
 export const DEFAULT_SAFE_ZONE_MM = 3;
 export const MAX_SAFE_ZONE_MM = 50;
 
-/**
- * A background made by the background generator carries this file-name prefix. "Use as
- * background" replaces a block with this prefix on the Back layer and never any other block,
- * so a picture the admin added by hand is not removed by it.
- */
+/** The file name a generated background is given. A name only: it decides nothing. */
 export const GENERATED_BACKGROUND_PREFIX = "ai-background-";
 
+/**
+ * True for the block "Use as background" placed: it carries the `generated` flag, which only
+ * that action sets. A picture the admin added by hand never has it, whatever its file name
+ * or layer, so it can never be taken for one and replaced.
+ */
 export function isGeneratedBackground(block: Block): boolean {
-  return block.kind === "image" && block.layer === "back" && block.fileName.startsWith(GENERATED_BACKGROUND_PREFIX);
+  return block.kind === "image" && block.generated === true;
 }
 
 /** True when "Use as background" has room: a generated background to replace, or a free image place. */
@@ -133,6 +140,7 @@ const imageBlockSchema = z.strictObject({
   crop: z
     .strictObject({ x: fractionSchema, y: fractionSchema, w: fractionSchema, h: fractionSchema })
     .refine((c) => c.w >= 0.01 && c.h >= 0.01 && c.x + c.w <= 1.000001 && c.y + c.h <= 1.000001),
+  generated: z.literal(true).optional(),
 });
 
 export const SceneSchema = z

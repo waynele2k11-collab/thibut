@@ -26,20 +26,26 @@ import {
   chooseImageSize,
   cleanMood,
   describeColour,
+  imageExtension,
   lowPpiNote,
   paletteWords,
   parseBackgroundRequest,
 } from "@/lib/design-help/background-request";
 import { MIGRATION_NEEDED_TEXT, NOT_CONFIGURED_TEXT, imageKeyUsable } from "@/lib/design-help/config";
+import { CONCEPT_SWEEP_MAX_PAGES, conceptRetentionCutoffs, sweepExpiredConcepts } from "@/lib/design-help/concept-retention";
 import {
   ANSWER_IMAGE_BUDGET_BYTES,
   GENERATION_BUSY_TEXT,
   GENERATION_FAILED_TEXT,
+  REQUEST_CLOSED_TEXT,
+  RUN_TIME_MS,
   conceptEventDetail,
+  countedNothingText,
   generateBackgrounds,
   keepsConcepts,
   type GenerateDeps,
 } from "@/lib/design-help/generate";
+import { droppedNotes, nothingUsableReason, notReached, statusClass, type BackgroundSetOutcome } from "@/lib/design-help/outcome";
 import { decodeImageDataUri } from "@/lib/design-help/image-data";
 import {
   DEFAULT_DAILY_RUNS,
@@ -58,6 +64,8 @@ import {
   canSetBackground,
   emptyScene,
   isGeneratedBackground,
+  parseProjectFile,
+  serializeProject,
   type ImageBlock,
   type Scene,
 } from "@/lib/keepsake-editor/scene";
@@ -115,6 +123,17 @@ test("the mood line: one bounded line of letters and plain punctuation, never an
   assert.equal(cleanMood("calm" + String.fromCharCode(0, 7, 27, 0x200b, 0x202e) + "light"), "calm light");
   assert.equal(cleanMood("gold <script>alert(1)</script> {x} `y` \"z\""), "gold script alert 1 script x y z");
   assert.ok((cleanMood("m".repeat(500)) ?? "").length <= MOOD_MAX_CHARS);
+  // What is plainly not a mood goes: email-shaped words, and four or more digits in a row
+  // (a year, a phone or an order number), with or without separators. Short numbers stay.
+  assert.equal(cleanMood("warm gold for lan.nguyen@example.net please"), null, "an address ending is refused outright");
+  assert.equal(cleanMood("warm gold for lan@home please"), "warm gold for please");
+  assert.equal(cleanMood("gold 1975 lotus"), "gold lotus");
+  assert.equal(cleanMood("call 214-555-0199 now"), "call now");
+  assert.equal(cleanMood("order TBR 12 34 56"), "order TBR");
+  assert.equal(cleanMood("3 lotus flowers, 2 birds"), "3 lotus flowers, 2 birds");
+  assert.equal(imageExtension("image/webp"), "webp");
+  assert.equal(imageExtension("image/png"), "png");
+  assert.equal(imageExtension("image/jpeg"), "jpg");
   for (const address of [
     "see https://example.com/a.png",
     "http://x",
@@ -302,7 +321,7 @@ function fakeDb(options: { cap?: number; missing?: boolean; lateRows?: number } 
   return { access: designHelpAccess(() => db, (line) => lines.push(line)), runs, concepts, lines };
 }
 
-test("the daily limit is taken before the service is called, and two presses cannot both slip under it", async () => {
+test("the daily limit is taken before the service is called; two presses at once never both get past it (both may be refused)", async () => {
   const { access, runs } = fakeDb({ cap: 2 });
   assert.equal(await access.loadDailyRuns(), 2);
   const day = "2026-12-03";
@@ -335,7 +354,7 @@ test("without migration 0013 nothing throws: the default limit, and generation s
   assert.deepEqual(await access.listConcepts(REQUEST_ID), []);
   assert.equal(await access.findConcept(REQUEST_ID, REQUEST_ID), null);
   assert.deepEqual(await access.listFilesOf(REQUEST_ID), []);
-  assert.deepEqual(await access.listFilesOfClosed(new Date(), 10), []);
+  assert.deepEqual(await access.listDueFiles(conceptRetentionCutoffs(new Date()), 0, 10), []);
   await access.cancelRun("x");
   await access.markDeleted("x", new Date());
 
@@ -359,17 +378,39 @@ test("without migration 0013 nothing throws: the default limit, and generation s
 
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 
+type Reached = Extract<BackgroundSetOutcome, { reached: true }>;
+const reached = (patch: Partial<Reached> = {}): Reached => ({
+  reached: true,
+  model: "test-model",
+  images: [],
+  flagged: 0,
+  tooLarge: 0,
+  links: 0,
+  unreadable: 0,
+  problem: null,
+  ...patch,
+});
+
 function setup(options: {
   key?: boolean;
   tier?: string | null;
+  status?: string;
   cap?: number;
-  made?: number | "fail" | "throw";
-  storage?: boolean;
+  made?: number;
+  outcome?: BackgroundSetOutcome | "throw";
+  storage?: boolean | "never";
   imageBytes?: number;
 } = {}) {
   const db = fakeDb({ cap: options.cap ?? 10 });
-  const calls = { generate: [] as { prompt: string; count: number }[], stored: 0, removed: [] as string[], events: [] as Record<string, unknown>[], found: [] as string[] };
+  const calls = {
+    generate: [] as { prompt: string; count: number; deadlineAt: number; retryNeedsMs: number }[],
+    stored: 0,
+    removed: [] as string[],
+    events: [] as Record<string, unknown>[],
+    found: [] as string[],
+  };
   const running = new Set<string>();
+  const clock = { at: new Date("2026-12-03T18:00:00Z").getTime() };
   const deps: GenerateDeps = {
     keyUsable: options.key ?? true,
     begin: (id) => (running.has(id) ? false : (running.add(id), true)),
@@ -380,32 +421,33 @@ function setup(options: {
     cancelRun: (id) => db.access.cancelRun(id),
     findRequest: async (id) => {
       calls.found.push(id);
-      return options.tier === null ? null : { id, tier: options.tier ?? "CUSTOM" };
+      return options.tier === null ? null : { id, tier: options.tier ?? "CUSTOM", status: options.status ?? "IN_DESIGN" };
     },
     generate: async (input) => {
-      calls.generate.push({ prompt: input.prompt, count: input.count });
-      if (options.made === "throw") throw new Error("boom");
-      if (options.made === "fail") return null;
+      calls.generate.push({ prompt: input.prompt, count: input.count, deadlineAt: input.deadlineAt, retryNeedsMs: input.retryNeedsMs });
+      if (options.outcome === "throw") throw new Error("boom");
+      if (options.outcome) return options.outcome;
       const bytes = options.imageBytes ? new Uint8Array(options.imageBytes).fill(7) : JPEG;
-      return { images: Array.from({ length: options.made ?? 3 }, () => ({ bytes, mimeType: "image/jpeg" as const })), model: "test-model" };
+      return reached({ images: Array.from({ length: options.made ?? 3 }, () => ({ bytes, mimeType: "image/jpeg" as const })) });
     },
     storeConcept: async () => {
       if (options.storage === false) return null;
+      if (options.storage === "never") return new Promise(() => undefined);
       calls.stored += 1;
-      return { objectKey: `local-private://custom-request-concepts/${calls.stored}.png`, mimeType: "image/png", width: 1024, height: 1536, sizeBytes: 8 };
+      return { objectKey: `local-private://custom-request-concepts/${calls.stored}.webp`, mimeType: "image/webp", width: 1024, height: 1536, sizeBytes: 8 };
     },
     removeFile: async (key) => void calls.removed.push(key),
     saveConcept: (input) => db.access.saveConcept(input),
     addEvent: async (_requestId, detail) => void calls.events.push(detail),
-    now: () => new Date("2026-12-03T18:00:00Z"),
+    now: () => new Date(clock.at),
   };
-  return { deps, db, calls, running };
+  return { deps, db, calls, running, clock };
 }
 
 test("no key: generation says it is not set up, and nothing is counted or called", async () => {
   const { deps, db, calls } = setup({ key: false });
   const result = await generateBackgrounds(deps, { id: "admin" }, VALID);
-  assert.deepEqual(result, { ok: false, status: 503, code: "not-configured", message: NOT_CONFIGURED_TEXT });
+  assert.deepEqual(result, { ok: false, status: 503, code: "not-configured", message: NOT_CONFIGURED_TEXT, counted: false });
   assert.match(NOT_CONFIGURED_TEXT, /not set up.*FAL_KEY/);
   assert.equal(db.runs.length, 0);
   assert.equal(calls.generate.length, 0);
@@ -427,11 +469,22 @@ test("nothing a customer wrote, and no picture, can reach the prompt", async () 
   assert.deepEqual(calls.found, [REQUEST_ID]);
   assert.equal(calls.generate.length, 1);
   assert.equal(calls.generate[0]!.count, 3);
+  // One time limit for the run: the service must answer inside it.
+  assert.equal(calls.generate[0]!.deadlineAt, new Date("2026-12-03T18:00:00Z").getTime() + RUN_TIME_MS.service);
+  assert.equal(calls.generate[0]!.retryNeedsMs, RUN_TIME_MS.retryNeeds);
   assert.equal(calls.generate[0]!.prompt, buildBackgroundPrompt({ mood: VALID.mood, style: "lotus", palette: ["#c8a96e", "#3a2a12"] }));
   const runtime = withoutComments(read("src/lib/design-help/runtime.server.ts"));
-  assert.match(runtime, /designRequest\.findUnique\(\{ where: \{ id: requestId \}, select: \{ id: true, tier: true \} \}\)/);
+  assert.match(runtime, /designRequest\.findUnique\(\{ where: \{ id: requestId \}, select: \{ id: true, tier: true, status: true \} \}\)/);
+  // Every read of a request in design help selects named columns, and never the brief.
+  const selects = [...runtime.matchAll(/designRequest\s*\.findUnique\(\{[^)]*select: \{([^}]*)\}/g)].map((m) => m[1]!.trim());
+  assert.deepEqual(selects.sort(), ["id: true, tier: true, status: true", "status: true"]);
   for (const file of listFiles("src/lib/design-help")) {
-    assert.equal(/verseText|customerName|internalNotes|\bnotes\b|\bnames\b|\bemail\b|\bphone\b/.test(withoutComments(read(file))), false, file);
+    // No file of design help reads a field of the customer's brief or contact details.
+    assert.equal(
+      /verseText|customerName|internalNotes|eventDate|\.(?:notes|names|email|phone)\b|\b(?:notes|names|email|phone): true/.test(withoutComments(read(file))),
+      false,
+      file
+    );
   }
 });
 
@@ -497,24 +550,16 @@ test("storage down: the images still come back in the answer, and no file is lef
   assert.ok(1_500_000 * 2 <= ANSWER_IMAGE_BUDGET_BYTES && 1_500_000 * 3 > ANSWER_IMAGE_BUDGET_BYTES);
 });
 
-test("the limit, a failure, and one run at a time", async () => {
+test("the limit, and one run at a time", async () => {
   const limited = setup({ cap: 1 });
   assert.ok((await generateBackgrounds(limited.deps, { id: "admin" }, VALID)).ok);
   const over = await generateBackgrounds(limited.deps, { id: "admin" }, VALID);
-  assert.deepEqual(over, { ok: false, status: 429, code: "limit", message: limitReachedText(1) });
+  assert.deepEqual(over, { ok: false, status: 429, code: "limit", message: limitReachedText(1), counted: false });
   assert.equal(limited.calls.generate.length, 1, "the service is not called past the limit");
-
-  for (const made of ["fail", "throw", 0] as const) {
-    const failing = setup({ made });
-    const result = await generateBackgrounds(failing.deps, { id: "admin" }, VALID);
-    assert.deepEqual(result, { ok: false, status: 502, code: "failed", message: GENERATION_FAILED_TEXT });
-    assert.equal(failing.db.runs.length, 0, "a run that made nothing is not counted");
-    assert.equal(failing.running.size, 0, "the admin can press again");
-  }
 
   const busy = setup();
   busy.running.add("admin");
-  assert.deepEqual(await generateBackgrounds(busy.deps, { id: "admin" }, VALID), { ok: false, status: 409, code: "busy", message: GENERATION_BUSY_TEXT });
+  assert.deepEqual(await generateBackgrounds(busy.deps, { id: "admin" }, VALID), { ok: false, status: 409, code: "busy", message: GENERATION_BUSY_TEXT, counted: false });
   assert.equal(busy.db.runs.length, 0);
   const fast = setup();
   fast.deps.allowNow = async () => false;
@@ -522,8 +567,214 @@ test("the limit, a failure, and one run at a time", async () => {
 
   const unmigrated = setup();
   unmigrated.deps.reserveRun = async () => ({ ok: false, reason: "unavailable" });
-  assert.deepEqual(await generateBackgrounds(unmigrated.deps, { id: "admin" }, VALID), { ok: false, status: 503, code: "migration", message: MIGRATION_NEEDED_TEXT });
+  assert.deepEqual(await generateBackgrounds(unmigrated.deps, { id: "admin" }, VALID), { ok: false, status: 503, code: "migration", message: MIGRATION_NEEDED_TEXT, counted: false });
   assert.equal(unmigrated.calls.generate.length, 0);
+});
+
+test("AU3-M1: a run is given back only when the service was never reached or refused the call", async () => {
+  // Not reached, or refused with another status: nothing was charged, so nothing is counted.
+  for (const outcome of [notReached("network"), notReached("refused", "4xx"), notReached("refused", "5xx"), notReached("no-key"), "throw"] as const) {
+    const failing = setup({ outcome });
+    const result = await generateBackgrounds(failing.deps, { id: "admin" }, VALID);
+    assert.deepEqual(result, { ok: false, status: 502, code: "failed", message: GENERATION_FAILED_TEXT, counted: false });
+    assert.match(GENERATION_FAILED_TEXT, /was not counted/);
+    assert.equal(failing.db.runs.length, 0, "the run is given back");
+    assert.equal(failing.running.size, 0, "the admin can press again");
+  }
+
+  // The service accepted the call: the run is counted whatever could be used, and the admin is told why.
+  const cases: [Partial<Reached>, RegExp, number, string][] = [
+    [{ flagged: 3 }, /safety check held back every image/, 502, "counted-nothing"],
+    [{ tooLarge: 3 }, /every image was larger than this site accepts/, 502, "counted-nothing"],
+    [{ links: 3 }, /provider returned links, not the images themselves; that is not supported/, 502, "counted-nothing"],
+    [{ unreadable: 2, flagged: 1 }, /no image in the answer could be read/, 502, "counted-nothing"],
+    [{ problem: "unexpected" }, /not in the expected form/, 502, "counted-nothing"],
+    [{ problem: "answer-too-large" }, /answer was larger than this site accepts/, 502, "counted-nothing"],
+    [{ problem: "deadline" }, /took too long and was stopped at the time limit/, 504, "deadline"],
+  ];
+  for (const [patch, why, status, code] of cases) {
+    const counted = setup({ cap: 10, outcome: reached(patch) });
+    const result = await generateBackgrounds(counted.deps, { id: "admin" }, VALID);
+    assert.equal(result.ok, false);
+    const refused = result as { status: number; code: string; message: string; counted: boolean; runsLeft?: number };
+    assert.deepEqual([refused.status, refused.code, refused.counted, refused.runsLeft], [status, code, true, 9], JSON.stringify(patch));
+    assert.match(refused.message, why);
+    assert.match(refused.message, /^This run is counted, because the image service accepted it and may have charged for it/);
+    assert.equal(counted.db.runs.length, 1, "the run stays counted");
+    assert.equal(counted.running.size, 0);
+  }
+  assert.equal(countedNothingText("x").endsWith("came back: x."), true);
+  assert.equal(nothingUsableReason(reached({ links: 1, flagged: 2 })).includes("links"), true);
+
+  // With the limit at 2, two counted-but-empty runs use it up: the limit bounds what is spent.
+  const spent = setup({ cap: 2, outcome: reached({ links: 3 }) });
+  await generateBackgrounds(spent.deps, { id: "admin" }, VALID);
+  await generateBackgrounds(spent.deps, { id: "admin" }, VALID);
+  assert.equal(((await generateBackgrounds(spent.deps, { id: "admin" }, VALID)) as { code: string }).code, "limit");
+  assert.equal(spent.calls.generate.length, 2);
+
+  // Some images usable, some not: the set comes back with one sentence for each kind left out.
+  const partial = setup({ outcome: reached({ images: [{ bytes: JPEG, mimeType: "image/jpeg" }], flagged: 1, links: 1 }) });
+  const some = await generateBackgrounds(partial.deps, { id: "admin" }, VALID);
+  assert.ok(some.ok);
+  assert.equal(some.images.length, 1);
+  assert.deepEqual(some.notes, ["1 image was held back by the service's safety check.", "1 image came as a link, which is not supported, and was left out."]);
+  assert.deepEqual(droppedNotes({ flagged: 0, tooLarge: 1, links: 0, unreadable: 2, overBudget: 1 }), [
+    "2 images were left out for size. The run is counted in full.",
+    "2 images could not be read.",
+  ]);
+  assert.deepEqual(droppedNotes({ flagged: 0, tooLarge: 0, links: 0, unreadable: 0, overBudget: 0 }), []);
+  assert.deepEqual([statusClass(401), statusClass(422), statusClass(503), statusClass(0)], ["4xx", "4xx", "5xx", "other"]);
+});
+
+test("AU3-M3: one time limit for the run; keeping stops when it runs out and no file is left without a row", async () => {
+  // The times fit inside the route's own limit with room for the answer.
+  const route = read("src/app/api/admin/design-help/backgrounds/route.ts");
+  const maxDuration = Number(/export const maxDuration = (\d+);/.exec(route)![1]);
+  assert.ok(RUN_TIME_MS.service < RUN_TIME_MS.storeStartBy && RUN_TIME_MS.storeStartBy < RUN_TIME_MS.storeEndBy);
+  assert.ok(RUN_TIME_MS.storeEndBy / 1000 <= maxDuration - 8, "at least eight seconds are left for the answer");
+  assert.ok(RUN_TIME_MS.retryNeeds < RUN_TIME_MS.service);
+
+  // The service used up the time: nothing is kept, the images still come back, and the admin is told.
+  const slow = setup({ tier: "CUSTOM" });
+  const generate = slow.deps.generate;
+  slow.deps.generate = async (input) => {
+    slow.clock.at += RUN_TIME_MS.storeStartBy;
+    return generate(input);
+  };
+  const late = await generateBackgrounds(slow.deps, { id: "admin" }, { ...VALID, requestId: REQUEST_ID });
+  assert.ok(late.ok);
+  assert.equal(late.stored, 0);
+  assert.equal(slow.calls.stored, 0, "no write is started after the time to start one");
+  assert.equal(late.images.every((image) => typeof image.base64 === "string"), true);
+  assert.deepEqual(late.notes, ["3 of these were not kept with the request (storage was unavailable or the time ran out). Use them now, or generate again."]);
+
+  // A write that is still going at the end is given up; the images still come back. (The
+  // write itself moves the clock here: 20 ms of the time is left when it starts.)
+  const stuck = setup({ tier: "CUSTOM" });
+  const stuckStart = stuck.clock.at;
+  stuck.deps.storeConcept = () => {
+    stuck.calls.stored += 1;
+    stuck.clock.at = stuckStart + RUN_TIME_MS.storeEndBy - 20;
+    return new Promise(() => undefined);
+  };
+  const gaveUp = await generateBackgrounds(stuck.deps, { id: "admin" }, { ...VALID, requestId: REQUEST_ID });
+  assert.ok(gaveUp.ok);
+  assert.equal(gaveUp.stored, 0);
+  assert.equal(stuck.calls.stored, 1, "after the first write ran out the time, no other is started");
+  assert.equal(stuck.db.concepts.length, 0);
+  assert.equal(gaveUp.images.length, 3);
+
+  // A write that lands after we stopped waiting has no row: its file is removed when it lands.
+  const landed = setup({ tier: "CUSTOM" });
+  const landedStart = landed.clock.at;
+  let release: (file: { objectKey: string; mimeType: string; width: number; height: number; sizeBytes: number }) => void = () => undefined;
+  landed.deps.storeConcept = () => {
+    landed.clock.at = landedStart + RUN_TIME_MS.storeEndBy - 20;
+    return new Promise((resolve) => {
+      release = resolve;
+    });
+  };
+  const answered = await generateBackgrounds(landed.deps, { id: "admin" }, { ...VALID, requestId: REQUEST_ID });
+  assert.ok(answered.ok);
+  assert.equal(landed.db.concepts.length, 0);
+  release({ objectKey: "local-private://custom-request-concepts/late.webp", mimeType: "image/webp", width: 1, height: 1, sizeBytes: 1 });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(landed.calls.removed, ["local-private://custom-request-concepts/late.webp"]);
+});
+
+test("AU3-L6: nothing is made or kept for a closed request", async () => {
+  for (const status of ["CANCELLED", "DECLINED", "EXPIRED", "DELIVERED"]) {
+    const closed = setup({ tier: "CUSTOM", status });
+    const result = await generateBackgrounds(closed.deps, { id: "admin" }, { ...VALID, requestId: REQUEST_ID });
+    assert.deepEqual(result, { ok: false, status: 409, code: "closed", message: REQUEST_CLOSED_TEXT, counted: false }, status);
+    assert.equal(closed.calls.generate.length, 0);
+    assert.equal(closed.db.runs.length, 0);
+    assert.equal(closed.calls.stored, 0);
+  }
+  for (const status of ["SUBMITTED", "IN_DESIGN", "AWAITING_APPROVAL"]) {
+    const open = setup({ tier: "CUSTOM", status });
+    assert.ok((await generateBackgrounds(open.deps, { id: "admin" }, { ...VALID, requestId: REQUEST_ID })).ok, status);
+  }
+  // Without a request the editor may still generate; nothing is kept.
+  const none = setup({ status: "CANCELLED" });
+  const made = await generateBackgrounds(none.deps, { id: "admin" }, VALID);
+  assert.ok(made.ok);
+  assert.equal(none.calls.found.length, 0);
+  // The panel is told, and shows the sentence in place of the button.
+  const runtime = read("src/lib/design-help/runtime.server.ts");
+  assert.match(runtime, /requestClosed = row \? isClosedStatus\(row\.status as DesignRequestStatus\) : false;/);
+  assert.match(runtime, /keeps: custom && !requestClosed,/);
+  const panel = read("src/components/admin/BackgroundGenerator.tsx");
+  assert.match(panel, /\) : info\.requestClosed \? \(\s*<p className=\{HELP\}>\{REQUEST_CLOSED_PANEL_TEXT\}<\/p>/);
+});
+
+test("AU3-M2: the retention sweep selects what is due in the query, page by page, and failures cannot hold up the rest", async () => {
+  const now = new Date("2026-12-03T18:00:00Z");
+  const cutoffs = conceptRetentionCutoffs(now);
+  assert.equal(cutoffs.withoutOrderBefore.toISOString(), "2026-11-03T18:00:00.000Z");
+  assert.equal(cutoffs.deliveredBefore.toISOString(), "2025-12-03T18:00:00.000Z");
+  // The query itself carries the rule: closed without an order before one date, or delivered before another.
+  const access = read("src/lib/design-help/access.ts");
+  assert.match(access, /\{ request: \{ status: \{ in: \["CANCELLED", "DECLINED", "EXPIRED"\] \}, closedAt: \{ lt: cutoffs\.withoutOrderBefore \} \} \},/);
+  assert.match(access, /\{ request: \{ status: "DELIVERED", closedAt: \{ lt: cutoffs\.deliveredBefore \} \} \},/);
+  assert.match(access, /orderBy: \[\{ createdAt: "asc" \}, \{ id: "asc" \}\],\s+skip,\s+take,/);
+
+  // 250 due files, and the three oldest will not delete. Page size 100.
+  type Row = { id: string; requestId: string; objectKey: string; mimeType: string; status: string; closedAt: Date | null; deleted: boolean };
+  const rows: Row[] = Array.from({ length: 250 }, (_, index) => ({
+    id: `c${String(index).padStart(3, "0")}`,
+    requestId: "r",
+    objectKey: `key-${index}`,
+    mimeType: "image/webp",
+    status: index % 2 === 0 ? "CANCELLED" : "DELIVERED",
+    closedAt: new Date(index % 2 === 0 ? "2026-10-01T00:00:00Z" : "2025-10-01T00:00:00Z"),
+    deleted: false,
+  }));
+  const pages: [number, number][] = [];
+  const deps = {
+    listDue: async (_cutoffs: unknown, skip: number, take: number) => {
+      pages.push([skip, take]);
+      return rows.filter((row) => !row.deleted).slice(skip, skip + take);
+    },
+    removeFile: async (key: string) => !["key-0", "key-1", "key-2"].includes(key),
+    markDeleted: async (id: string) => {
+      rows.find((row) => row.id === id)!.deleted = true;
+    },
+    now: () => now,
+  };
+  const result = await sweepExpiredConcepts(deps, 100, CONCEPT_SWEEP_MAX_PAGES);
+  assert.deepEqual(result, { deleted: 247, failed: 3, remaining: false });
+  assert.deepEqual(pages, [[0, 100], [3, 100], [3, 100]], "later pages step past the files that would not go");
+  assert.deepEqual(rows.filter((row) => !row.deleted).map((row) => row.id), ["c000", "c001", "c002"]);
+
+  // A row that is not past its own date is never deleted, even if a query returned it.
+  const early = {
+    ...deps,
+    listDue: async () => [{ id: "x", requestId: "r", objectKey: "k", mimeType: "image/webp", status: "DELIVERED", closedAt: new Date("2026-11-01T00:00:00Z") }],
+    removeFile: async () => {
+      throw new Error("must not be called");
+    },
+  };
+  assert.deepEqual(await sweepExpiredConcepts(early, 100, 1), { deleted: 0, failed: 1, remaining: false });
+  // The page limit stops one press; the button says there is more.
+  const endless = { ...deps, listDue: async (_c: unknown, _s: number, take: number) => rows.slice(0, take).map((row) => ({ ...row })), removeFile: async () => false };
+  assert.equal((await sweepExpiredConcepts(endless, 10, 2)).remaining, true);
+  const actions = read("src/app/adm/admin/(panel)/custom-orders/actions.ts");
+  assert.match(actions, /if \(concepts\.remaining\) result\.remaining \+= 1;/);
+});
+
+test("AU3-L7: Discard marks the row first, then removes the file", () => {
+  const runtime = read("src/lib/design-help/runtime.server.ts");
+  const discard = runtime.slice(runtime.indexOf("export async function discardConcept"), runtime.indexOf("export async function deleteConceptFilesOf"));
+  const mark = discard.indexOf("access.markDiscarded(concept.id, now, false)");
+  const remove = discard.indexOf("removeStoredFile(concept.objectKey)");
+  assert.ok(mark > 0 && remove > mark);
+  assert.match(discard, /if \(!\(await access\.markDiscarded\(concept\.id, now, false\)\)\) return false;/);
+  assert.match(discard, /if \(gone\) await access\.markDeleted\(concept\.id, now\);/);
+  // A file that will not go is written down, so the retention button tries it again.
+  const store = read("src/lib/custom-orders/runtime.ts");
+  assert.match(store, /if \(!gone\) await prismaCustomRequestStore\.trackOrphan\(objectKey\)\.catch\(\(\) => undefined\);\s+return gone;/);
 });
 
 // ─────────────────────────────────────────────────────────── the image service call
@@ -555,12 +806,30 @@ test("an image is taken only from the answer itself: a checked data address, nev
   );
   assert.match(method, /sync_mode: true/);
   assert.match(method, /enable_safety_checker: true/);
-  assert.equal(/image_url|imageUrl|\.url\b(?!,)/.test(method.replace("decodeImageDataUri(image.url", "")), false, "no link is sent, fetched or returned");
+  // A link in the answer is counted and left out: it is never sent on, fetched or returned.
+  const linkUses = [...method.matchAll(/image\.url/g)].length;
+  assert.equal(linkUses, 3);
+  assert.match(method, /else if \(\/\^https\?:\/i\.test\(image\.url\)\) outcome\.links \+= 1;/);
+  assert.match(method, /const decoded = decodeImageDataUri\(image\.url, BACKGROUND_IMAGE_MAX_BYTES\);/);
+  assert.equal(/image_url|imageUrl/.test(method), false);
   assert.equal((method.match(/fetch\(/g) ?? []).length, 1, "one address is called: the image service");
-  assert.match(method, /if \(!imageKeyUsable\(key\)\) return null;/);
-  assert.match(method, /AbortSignal\.timeout\(BACKGROUND_SET_TIMEOUT_MS\)/);
+  assert.match(method, /fetch\(`https:\/\/fal\.run\/\$\{BACKGROUND_SET_MODEL\}`/);
+  assert.match(method, /if \(!imageKeyUsable\(key\)\) return notReached\("no-key"\);/);
   assert.match(method, /redirect: "error"/);
-  assert.match(method, /has_nsfw_concepts\?\.\[index\]\) return;/);
+  assert.match(method, /if \(parsed\.has_nsfw_concepts\?\.\[index\]\) outcome\.flagged \+= 1;/);
+  // AU3-M3: every call ends at the run's one time limit, and a second try needs time left.
+  assert.match(method, /signal: AbortSignal\.timeout\(Math\.max\(1, remaining\(\)\)\)/);
+  assert.match(method, /const remaining = \(\) => input\.deadlineAt - Date\.now\(\);/);
+  assert.match(method, /if \(\(response\.status === 400 \|\| response\.status === 422\) && remaining\(\) >= input\.retryNeedsMs\) \{/);
+  assert.equal((method.match(/await call\(/g) ?? []).length, 2, "at most one retry");
+  // AU3-M1: only "never got there" and "refused" give the run back; a time limit after the
+  // call was sent, or any 200 answer, is reported as reached.
+  assert.match(method, /return timedOut\(err\) \? counted\("deadline"\) : notReached\("network"\);/);
+  assert.match(method, /if \(!response\.ok\) \{[\s\S]*?return notReached\("refused", statusClass\(response\.status\)\);/);
+  // AU3-L9: the status class is logged, never the body or the key, and unread bodies are released.
+  assert.equal((method.match(/await release\(response\)/g) ?? []).length, 3);
+  assert.match(method, /console\.warn\("\[VisualAI\] Background set: refused,", statusClass\(response\.status\)\);/);
+  assert.equal(/\.text\(\)|response\.json\(\)/.test(method), false);
   // The key is never logged and the paused public Studio's method is unchanged in what it sends.
   assert.equal(/console\.\w+\([^)]*key/i.test(provider), false);
   assert.match(provider, /image_size: "portrait_4_3",\s+num_images: 1,\s+seed,\s+enable_safety_checker: true,/);
@@ -596,19 +865,29 @@ test("the route: admin first, same site, a small JSON body, never a form or a fi
 // ─────────────────────────────────────────────────────────── concepts stay with the admin
 
 test("concepts have a table of their own, which no customer page, route or store reads", () => {
+  // Everything outside the admin area and the admin API: every public page and every public
+  // API folder, whatever it is called, plus the proxy and the sentences shown to customers.
   const customerSide = [
-    ...listFiles("src/app/r"),
-    ...listFiles("src/app/custom"),
-    ...listFiles("src/app/design"),
-    ...listFiles("src/app/api/custom-requests"),
-    ...listFiles("src/app/cart"),
-    ...listFiles("src/app/checkout"),
-    ...listFiles("src/app/orders"),
+    ...listFiles("src/app").filter((file) => !file.startsWith("src/app/adm/") && !file.startsWith("src/app/api/admin/")),
     ...listFiles("src/i18n"),
+    "src/proxy.ts",
   ];
-  assert.ok(customerSide.length > 20);
+  assert.ok(customerSide.length > 80, String(customerSide.length));
+  for (const folder of ["src/app/r/", "src/app/api/custom-requests/", "src/app/api/download/", "src/app/catalog-image/", "src/app/checkout/"]) {
+    assert.ok(customerSide.some((file) => file.startsWith(folder)), folder);
+  }
   for (const file of customerSide) {
     assert.equal(/designRequestConcept|DesignRequestConcept|design-help|conceptUrl|\/concepts\//.test(read(file)), false, file);
+  }
+  // AU3-L11: no database query anywhere pulls concepts in through the request (an
+  // `include` or `select` of the relation would not name the table).
+  // The two files that describe the panel's own list of kept concepts (a type, not a query)
+  // are held to having no `include` at all.
+  const describesPanel = ["src/lib/design-help/runtime.server.ts", "src/components/admin/BackgroundGenerator.tsx"];
+  for (const file of [...listFiles("src/lib"), ...listFiles("src/app"), ...listFiles("src/components"), ...listFiles("src/utils")]) {
+    const source = withoutComments(read(file));
+    if (describesPanel.includes(file)) assert.equal(/\binclude\s*:/.test(source), false, file);
+    else assert.equal(/\bconcepts\s*:\s*(?:true|\{)/.test(source), false, file);
   }
   // The stores behind the customer's page and the tools never name the table, and a concept
   // is never written as a "DesignRequestFile" (where it would read as a customer's photo).
@@ -647,7 +926,8 @@ test("concepts have a table of their own, which no customer page, route or store
   assert.ok(actions.indexOf("await deleteConceptFilesOf(id)") > actions.indexOf("await deleteRequestFilesNow(workflowDeps(), id)"));
   assert.ok(actions.indexOf("await deleteExpiredConceptFiles()") > actions.indexOf("await deleteExpiredFiles(workflowDeps())"));
   const runtime = read("src/lib/design-help/runtime.server.ts");
-  assert.match(runtime, /if \(!isPastRetention\(concept\.status as DesignRequestStatus, concept\.closedAt, now\)\) continue;/);
+  assert.match(runtime, /return sweepExpiredConcepts\(\{/);
+  assert.match(read("src/lib/design-help/concept-retention.ts"), /if \(!isPastRetention\(concept\.status as DesignRequestStatus, concept\.closedAt, now\)\) \{/);
 });
 
 test("migration 0013 adds three tables and alters no other; names match the schema", () => {
@@ -695,10 +975,29 @@ test("Use as background: on the Back layer, edge to edge, behind everything", ()
   const filled = reduce({ ...scene, blocks: [image("i-x", { layer: "back" })] }, { type: "fillFilm", id: "i-x", sourceAspect: 1536 / 1024 }).blocks[0] as ImageBlock;
   assert.deepEqual(background.crop, filled.crop);
   assert.equal(isGeneratedBackground(background), true);
+  assert.equal(background.generated, true);
   assert.equal((next.blocks[1] as ImageBlock).isCustomerPhoto, true, "the customer photo is untouched");
-  // A name without the prefix is given it, so the block is recognised later.
-  const named = reduce(scene, { type: "setBackground", id: "i-bg2", fileName: "picture.jpg", sourceAspect: 1 }).blocks[0] as ImageBlock;
-  assert.equal(named.fileName, `${GENERATED_BACKGROUND_PREFIX}picture.jpg`);
+  // AU3-L4: the flag marks it, not its name. The name is kept as given.
+  const named = reduce(scene, { type: "setBackground", id: "i-bg2", fileName: "picture.webp", sourceAspect: 1 }).blocks[0] as ImageBlock;
+  assert.equal(named.fileName, "picture.webp");
+  assert.equal(isGeneratedBackground(named), true);
+  // The flag is kept in the project file and comes back when it is opened.
+  const reopened = parseProjectFile(serializeProject(next));
+  assert.equal(isGeneratedBackground(reopened.blocks[0]!), true);
+  assert.equal(isGeneratedBackground(reopened.blocks[1]!), false);
+  // Only `true` is a valid flag, and only on an image.
+  const forged = JSON.parse(serializeProject(next));
+  forged.blocks[1].generated = "yes";
+  assert.throws(() => parseProjectFile(JSON.stringify(forged)));
+  // Moving or resizing keeps the flag; attaching a file of his own makes the block his.
+  const moved = reduce(next, { type: "update", id: "i-bg1", patch: { xMm: 4, layer: "middle" } });
+  assert.equal(isGeneratedBackground(moved.blocks[0]!), true);
+  const attached = reduce(next, { type: "update", id: "i-bg1", patch: { fileName: "retouched-by-hand.png" } });
+  assert.equal(isGeneratedBackground(attached.blocks[0]!), false);
+  assert.equal("generated" in attached.blocks[0]!, false);
+  // A patch cannot set the flag.
+  const patched = reduce(next, { type: "update", id: "i-photo", patch: { generated: true } as never });
+  assert.equal(isGeneratedBackground(patched.blocks.find((b) => b.id === "i-photo")!), false);
   for (const bad of [
     { type: "setBackground", id: "BAD ID", fileName: "x", sourceAspect: 1 },
     { type: "setBackground", id: "i-photo", fileName: "x", sourceAspect: 1 },
@@ -711,10 +1010,11 @@ test("Use as background: on the Back layer, edge to edge, behind everything", ()
 
 test("it replaces a generated background only, never a block added by hand; one undo brings back what was there", () => {
   const handBack = image("i-hand", { layer: "back", fileName: "my-own-background.png" });
-  const handNamed = image("i-named", { layer: "middle", fileName: `${GENERATED_BACKGROUND_PREFIX}kept-as-overlay.png` });
+  // AU3-L4: a hand-added picture on the Back layer with a generated-looking name is still his.
+  const handNamed = image("i-named", { layer: "back", fileName: `${GENERATED_BACKGROUND_PREFIX}ab12.jpg` });
   const start: Scene = { ...emptyScene(102, 152, 3), blocks: [handBack, handNamed] };
   assert.equal(isGeneratedBackground(handBack), false);
-  assert.equal(isGeneratedBackground(handNamed), false, "only a Back-layer block with the prefix counts");
+  assert.equal(isGeneratedBackground(handNamed), false, "the name decides nothing; only the flag does");
 
   let state = initialEditorState(start);
   state = reduceEditor(state, { type: "setBackground", id: "i-bg1", fileName: `${GENERATED_BACKGROUND_PREFIX}one.jpg`, sourceAspect: 1.5 });
@@ -755,7 +1055,49 @@ test("the panel posts fields to one address and deletes by address; it never sen
   assert.equal(/FormData|\.toDataURL\(|toBlob\(|sendBeacon|XMLHttpRequest|WebSocket|"use server"|@\/app\/actions|localStorage|sessionStorage/.test(panel), false);
   // The colours are found in this tab from a small copy of the picture; only they are sent.
   assert.match(panel, /paletteFromPixels\(ctx\.getImageData\(0, 0, SAMPLE_SIDE_PX, SAMPLE_SIDE_PX\)\.data\)/);
-  assert.match(panel, /const palette = matchColours && paletteSource \? coloursOf\(paletteSource\) : \[\];/);
+  assert.match(panel, /const palette = useMemo\(\(\) => \(matchColours && paletteSource \? coloursOf\(paletteSource\) : \[\]\), \[matchColours, paletteSource\]\);/);
+  // Q4: off until ticked, and the panel says exactly what is sent and shows it first.
+  assert.match(panel, /const \[matchColours, setMatchColours\] = useState\(false\);/);
+  assert.match(panel, /Only colour names such as “warm gold, deep red” are sent; never the photo\./);
+  assert.match(panel, /Colours that will be sent: \$\{colourWords\.join\(", "\)\}\./);
+  assert.match(panel, /No usable colours were found in the picture, so none will be sent\./);
+  // Q5: the mood field says what not to type.
+  assert.match(panel, /Do not type customer names or details here\./);
+  // AU3-L10: a status line that is read out, a busy state, names that tell the buttons apart,
+  // and the error shown in every state of the panel.
+  assert.match(panel, /<p role="status" aria-live="polite"/);
+  assert.match(panel, /aria-busy=\{working\}/);
+  assert.match(panel, /aria-label=\{`Use \$\{name\} as the background`\}/);
+  assert.match(panel, /aria-label=\{`Discard \$\{name\}`\}/);
+  assert.match(panel, /`background \$\{index \+ 1\} of \$\{current\.length\}`/);
+  const branches = panel.indexOf("{!info.configured ? (");
+  const closing = panel.indexOf("</>\n      )}", branches);
+  assert.ok(closing > branches && panel.indexOf("{problem && (") > closing, "the error is drawn after, and outside, the branches");
+  // AU3-L5: a file's name ends in what the file is, for kept (WebP) concepts too.
+  assert.match(panel, /`\$\{GENERATED_BACKGROUND_PREFIX\}\$\{key\}\.\$\{imageExtension\(mimeType\)\}`/);
+  assert.equal(/\.jpg|"jpg"|"png"/.test(panel), false);
+  // AU3-L8: what was left out is said, from the server's sentences.
+  assert.match(panel, /Array\.isArray\(answer\.notes\)/);
+  assert.match(panel, /if \(typeof answer\?\.runsLeft === "number"\) setLeft\(answer\.runsLeft\);/);
+  // AU3-L11: everything the panel imports is listed here; none of it can send anything
+  // except this file's own two calls (fetchPrivateImage is a read).
+  const imports = [...panel.matchAll(/from "([^"]+)";/g)].map((m) => m[1]).sort();
+  assert.deepEqual(imports, [
+    "@/components/admin/AdminNotice",
+    "@/components/admin/RequestContextPanel",
+    "@/components/keepsake-editor/fields",
+    "@/lib/design-help/background-request",
+    "@/lib/design-help/config",
+    "@/lib/design-help/palette",
+    "@/lib/design-help/routes",
+    "@/lib/keepsake-editor/scene",
+    "next/image",
+    "react",
+  ]);
+  assert.match(panel, /import \{ fetchPrivateImage \} from "@\/components\/admin\/RequestContextPanel";/);
+  for (const pure of ["background-request", "config", "palette", "routes"]) {
+    assert.equal(/\bfetch\(|XMLHttpRequest|sendBeacon|"use server"/.test(read(`src/lib/design-help/${pure}.ts`)), false, pure);
+  }
   // The four states the admin can meet.
   assert.match(panel, /\{NOT_CONFIGURED_TEXT\}/);
   assert.match(panel, /\{MIGRATION_NEEDED_TEXT\}/);

@@ -133,9 +133,11 @@ Each phase: DEV builds, an independent reviewer checks, the founder tests by han
 
 ## As built: AU-3 (background generator in the editor)
 
-Branch `feat/design-help`. Built 3 Dec 2026. Nothing here has been tried against the image
-service (no key and no network where it was built) or seen in a browser: it is checked by the
-type check, the lint and tests only.
+Branch `feat/design-help`. Built 3 Dec 2026, then changed after an independent review
+(`docs/DESIGN_HELP_AU3_REVIEW.md`); this section describes the code after those fixes, and
+the table "Fixes after review" at its end lists them. Nothing here has been tried against the
+image service (no key and no network where it was built) or seen in a browser: it is checked
+by the type check, the lint and tests only.
 
 The plan placed "Generate concepts" on the request page and opened the result in the Studio.
 The founder then asked for it in the keepsake editor (Prepare Films), so that is where it is.
@@ -145,14 +147,34 @@ The founder then asked for it in the keepsake editor (Prepare Films), so that is
 | Part | What | Where |
 |---|---|---|
 | Panel | "Background" panel in the editor: a mood line, a style list (six fixed styles), "Match the colours of the photo in this design", and "Generate background" (reads "Regenerate background" once a set is shown). Three thumbnails a run; earlier sets of the visit stay in a strip (the last three). | `src/components/admin/BackgroundGenerator.tsx` |
-| Use / Discard | "Use as background" puts the image on the Back layer, edge to edge (the Fill the film trim), behind everything. It replaces an earlier generated background and never a block added by hand; "Undo last change" brings back what was there. "Discard" drops a thumbnail (and deletes the kept concept, if it was kept). | `reducer.ts` action `setBackground`; `scene.ts` `isGeneratedBackground` (a Back-layer image whose file name starts `ai-background-`) |
-| States | Generating; failed (one sentence, nothing counted); limit reached (the limit, and that it starts again at midnight Central); not set up (no key: an explanation and no button); migration missing (an explanation and no button). | the panel; `config.ts` |
-| Server | One admin-only POST, `/api/admin/design-help/backgrounds`: admin session, same-site check, JSON only, body at most 4 KB, 4 presses a minute, one run at a time per admin, 45 s for the service, 60 s for the route. | `route.ts`, `generate.ts` |
+| Use / Discard | "Use as background" puts the image on the Back layer, edge to edge (the Fill the film trim), behind everything. It replaces an earlier generated background and never a block added by hand; "Undo last change" brings back what was there. "Discard" drops a thumbnail (and deletes the kept concept, if it was kept). | `reducer.ts` action `setBackground`; `scene.ts` `isGeneratedBackground`: the block carries a `generated` flag that only this action sets. The flag is kept through undo and in the project file, and is dropped when you attach a file of your own to the block. A file name decides nothing. |
+| States | Generating (also read out by screen readers); not reached or refused (one sentence, not counted); counted but nothing usable (says it was counted and why: safety check, size, links, unexpected answer, time limit); limit reached (the limit, and that it starts again at midnight Central); not set up (no key: an explanation and no button); migration missing; request closed (an explanation and no button). | the panel; `config.ts`; `outcome.ts` |
+| Server | One admin-only POST, `/api/admin/design-help/backgrounds`: admin session, same-site check, JSON only, body at most 4 KB, 4 presses a minute, one run at a time per admin (per server). One time limit for the whole run: see "Time limits". | `route.ts`, `generate.ts` |
 | Prompt | Written on the server from the checked fields: the fixed sentence of the chosen style, the mood line, colour words (hex is turned into words such as "deep red"), "keep the centre calm", then the two rules: no text of any kind, and no people or faces. | `background-request.ts` |
-| Storage | Opened from a Custom request: each image is stored privately (folder `custom-request-concepts`), recorded in its own table, and a line is written on the request's history (`BACKGROUND_CONCEPTS_MADE`: model, style, mood line, colours, piece size, counts; no image). The request page lists them under Design tools with "Open in Prepare Films" and "Discard". Opened without a request, or from a Personalized request: nothing is stored, and the panel says so. | `access.ts`, `runtime.server.ts`, request page |
-| Limit | "Runs allowed per day" (default 10, 0 to 100, 0 switches it off) on Custom Orders, Settings, in its own small form. Counted for the whole site by calendar day in America/Chicago. A run that fails is not counted. The panel shows runs left. | `limits.ts`, settings page |
-| Deleting | Concept files go with the request's other files: "Delete this request's files now" (closed requests), and "Delete expired files" by the same retention rule (30 days after closing without an order, 365 after delivery). | `actions.ts`, `runtime.server.ts` |
+| Storage | Opened from an open Custom request: each image is stored privately (folder `custom-request-concepts`), recorded in its own table, and a line is written on the request's history (`BACKGROUND_CONCEPTS_MADE`: model, style, mood line, colours, piece size, counts; no image). The request page lists them under Design tools with "Open in Prepare Films" and "Discard". Opened without a request, or from a Personalized request: nothing is stored, and the panel says so. Opened from a closed request (cancelled, declined, expired or delivered): nothing is made or kept, and the panel says why; concepts made earlier stay listed until that request's files are deleted. Kept concepts are stored as WebP by the site's upload service, so a kept copy is a second lossy copy of what the service made; file names end in what the file is. | `access.ts`, `runtime.server.ts`, request page |
+| Limit | "Runs allowed per day" (default 10, 0 to 100, 0 switches it off) on Custom Orders, Settings, in its own small form. Counted for the whole site by calendar day in America/Chicago. A run is counted whenever the image service accepted the call (it has probably charged), whatever could be used from its answer; it is given back only when the call never reached the service or was refused with an error status. The panel shows runs left, and says when a counted run produced nothing. | `limits.ts`, `generate.ts`, settings page |
+| Deleting | Concept files go with the request's other files: "Delete this request's files now" (closed requests), and "Delete expired files" by the same retention rule (30 days after closing without an order, 365 after delivery). Both are buttons you press; **nothing deletes concepts on a schedule**. The expired sweep selects what is due in its query and works through up to 500 files a press; the notice says when more remain. "Discard" marks the concept first and then deletes its file; a file that will not delete is written down and tried again by "Delete expired files". | `actions.ts`, `concept-retention.ts`, `runtime.server.ts` |
 | Print check | The largest size is asked for first (1536 px on the long side, in the piece's shape), then the service's own preset if that is refused. Each thumbnail shows its pixel size, and says so when it is under 150 pixels per inch at this piece size. The block's own pixels-per-inch note appears once it is used. No AI enlarging. | `chooseImageSize`, `backgroundPpi` |
+
+### Time limits
+
+The route may run for 60 seconds. One clock starts with the press:
+
+| By | What |
+|---|---|
+| 36 s | The image service's answer must be in. A second try (the service's preset size, after a refused size) is made only if at least 15 s of that are left. |
+| 44 s | Keeping an image with the request may still start. |
+| 52 s | A storage write still going is given up. The image still comes back to the editor, with a note that it was not kept. |
+
+What this guarantees, and what it does not:
+
+- A run that hits the limit is reported as such and is counted (the service may have charged).
+- A stored file never stays without its row in the cases the code can see: if the row cannot be
+  written the file is removed, and a write that lands after it was given up is removed when it
+  lands. A file that cannot be removed is written down and tried again by "Delete expired files".
+- Not covered: if the hosting platform ends the function during a storage write (it should not,
+  with 8 seconds to spare), a stored file with no row can remain. Nothing lists the store to
+  find such a file.
 
 ### Exactly what leaves the server for the image service on one run
 
@@ -163,14 +185,23 @@ One HTTPS POST to `https://fal.run/fal-ai/flux/schnell` with the key in a header
 Not sent: any picture or link, the customer's name, email, wording, names, dates or notes, the
 request id or number. `sync_mode` asks the service to answer with the images themselves and, by
 fal's documentation, not to keep the output in its request history; the server never fetches,
-stores or passes on an address of the service.
+stores or passes on an address of the service. If the service answers with links instead of
+the images themselves, the links are not fetched: the run is counted and the panel says "the
+provider returned links, not the images themselves; that is not supported".
 
-The mood line is typed by the founder and is sent as typed (letters, digits and plain
-punctuation only; an address or a file is refused). The panel asks him not to paste a
-customer's wording there; the server cannot tell whose words they are.
+The mood line is typed by the founder. The server keeps letters, short numbers and plain
+punctuation; removes email-shaped words and runs of four or more digits (a year, a phone or
+an order number); cuts it at 120 characters; and refuses a web address or a file. Under the
+field the panel says "Do not type customer names or details here." The server cannot tell
+whose words they are. The cleaned line is also written in the request's history, which
+retention does not delete.
 
-"Match the colours" reads a small copy (48 by 48 px) of a picture already in the design, in
-the browser tab, and sends up to six colours. The picture is not uploaded.
+"Match the colours" is off until ticked. It reads a small copy (48 by 48 px) of a picture
+already in the design, in the browser tab, and sends up to six colours, which the server turns
+into colour names such as "warm gold, deep red". The picture is not uploaded. The panel shows
+the names that will be sent before the press. **Awaiting the founder's confirmation:** the
+names are derived from the customer's photo; whether that is within his "no customer photo"
+rule is his call (review question 4).
 
 ### Defaults taken (not the founder's stated choices)
 
@@ -208,39 +239,100 @@ not the existing file route, for the same reason.
    treated as "no key".
 4. Apply migration 0013 (above) and restart.
 
-Cost: fal's page for this model listed $0.003 per megapixel on 3 Dec 2026, which is about
-half a cent per image at the largest size asked for. Confirm on fal's pricing page; it is
-not a figure this code enforces. The daily limit bounds it.
+Cost: no price is stated here as checked. Read the price per megapixel for this model on
+fal's pricing page, then: megapixels per image × that rate × 3 images a run. The largest image
+asked for is 1536 × 1536 px (2.36 megapixels) for a square piece and 1024 × 1536 px (1.57)
+for a 4 × 6. As an example of the arithmetic only: at a rate of $0.003 per megapixel, a square
+set of three would be about 2 cents and ten runs about 21 cents. A refused first size that is
+tried again with the preset may be charged as two calls; that is not known (hand test A2).
+The daily limit bounds the number of counted runs.
 
 ### Not built, and why
 
 | Item | Why |
 |---|---|
 | A "Generate concepts" button on the request page itself | The founder asked for it in the editor. The request page lists what was made and links to the editor. |
-| Opening a concept in the Studio (Design) | The same reason. A concept can be downloaded from the editor's preview, or used in Prepare Films. |
+| Opening a concept in the Studio (Design) | The same reason. A concept can be used in Prepare Films. There is no download button for a single concept. |
 | Sending the customer's photo to the generator | D1 default, and the consent wording (D3) is not agreed. |
 | Background removal (AU-2) and the one-image export (AU-1) | Not part of this work. |
 | A check that an image really has no text | The prompt forbids it; the founder's eye is the check, as the plan says. |
-| A lock across servers for "one run at a time" | One run at a time is held per server; across servers the 4-a-minute limit and the daily limit bound it. |
+| A lock across servers for "one run at a time" | One run at a time is held per server; across servers the 4-a-minute limit and the daily limit bound it. Two presses that arrive together when one run is left can both be refused (the limit is never passed); press again. |
+| Storing kept concepts without a second lossy copy | The upload service re-writes every stored image as WebP. Changing that for concepts is a separate decision. |
+| Deleting concepts on a schedule | Retention for every custom-order file is a button today; concepts follow it. |
 
 ### Hand tests
+
+First, with a real key, three things nobody has observed yet (review questions 1 to 3). Watch
+the server log and fal's dashboard while pressing once:
+
+- **A1.** Does the run return three images? If the panel says "the provider returned links",
+  fal is not honouring `sync_mode` for this model and the feature cannot work as built.
+- **A2.** Is the largest size accepted? The log line "first size refused, 4xx" means every run
+  makes two calls. Check on fal's dashboard whether the refused call was charged.
+- **A3.** In fal's request history, is the output of the run absent (as `sync_mode` promises)?
+  And is a run whose images were all flagged charged?
+
+Then:
 
 1. Without `FAL_KEY`: open Prepare Films. The Background panel explains that image generation
    is not set up and shows no button.
 2. With the key, before migration 0013: the panel says the migration is needed.
 3. After the migration: type a mood, choose a style, press "Generate background". Three
    thumbnails appear with their pixel sizes; "9 of 10 runs left today".
-4. Look at each image for anything that reads as writing, a seal or a person. Discard those.
+4. Look at each image for anything that reads as writing, a seal or a person. Discard those
+   (the Discard button under the thumbnail in the panel).
 5. Press "Use as background": it fills the film on the Back layer, behind the text and photo.
    Press it on another thumbnail: the first is replaced. "Undo last change" brings it back.
-6. Add your own background by hand, then use a generated one: yours stays.
-7. Add a photo, tick "Match the colours", generate again: the set follows the photo's colours.
-   In the browser's network tab the request body holds colours and no picture.
-8. Open Prepare Films from a Custom request and generate: the request page lists the three
-   concepts under Design tools; the customer's private page shows nothing new. Discard one
-   there; it is gone from the editor's list too.
-9. Open it from a Personalized request, and with no request: the panel says nothing is kept.
-10. Set the limit to 1 in Custom Orders, Settings; the second press says the limit is used.
+6. Add your own background by hand, then use a generated one: yours stays, whatever its name.
+   Save the project, open it again, use another generated one: it replaces the generated one.
+7. Add a photo, tick "Match the colours": the panel lists the colour names it will send.
+   Generate. In the browser's network tab the request body holds colours and no picture.
+8. Type a Vietnamese mood line ("sen vàng dịu, ấm áp"): the request body shows it kept. Add
+   a phone number: it is gone from the body. Add an email address: the panel refuses the
+   line (a web address is not allowed), or the address is gone from the body.
+9. Open Prepare Films from a Custom request and generate: the request page lists the three
+   concepts under Design tools; the customer's private page shows nothing new. Discard one on
+   the request page; after reloading the editor it is gone from its list too.
+10. Open it from a Personalized request, and with no request: the panel says nothing is kept.
+11. Cancel a request, open Prepare Films from it: the panel says the request is closed and
+    shows no button.
+12. Put a wrong key in `.env.local` and press: "could not be reached, or refused... not
+    counted", and the runs left do not move. The log says "refused, 4xx".
+13. A slow run with a Custom request: if the panel says images were not kept because the
+    time ran out, they are still usable in the tab and the run is counted once.
+14. Sign out in another tab, then press Generate: the panel says you may be signed out.
+15. Two tabs, press in both at once: one runs; the other says a set is still being made, or
+    that it was too quick.
+16. Set the limit to 1 in Custom Orders, Settings; the second press says the limit is used.
     Set it to 0: the button is disabled and the panel says it is switched off.
-11. Close a request that has concepts and press "Delete this request's files now": the count
+17. Close a request that has concepts and press "Delete this request's files now": the count
     includes the concepts and they are gone from its page.
+18. "Delete expired files" on Custom Orders: concepts of requests past their retention date
+    are counted in the notice. (To try it, a request closed more than 30 days ago is needed.)
+
+### Fixes after review (`docs/DESIGN_HELP_AU3_REVIEW.md`)
+
+| Finding | What changed |
+|---|---|
+| AU3-M1 | A run is counted whenever the service accepted the call; only "never reached" or a refusal gives it back. A counted run with nothing usable says so and why. |
+| AU3-M2 | The expired sweep selects by status and date in the query and pages (100 a page, 5 pages a press), stepping past files that will not delete. |
+| AU3-M3 | One time limit for the run (36 s service, 44 s to start keeping, 52 s to finish), inside the route's 60 s. At most one retry, only with time left. A late or failed write leaves no file without a row in the cases the code can see; the remaining case is stated under "Time limits". |
+| AU3-L1 | The cost note states no checked price; it gives the formula and an example marked as one. |
+| AU3-L2 | The download claim is removed. |
+| AU3-L3 | Noted under "Not built": two presses together can both be refused. |
+| AU3-L4 | A generated background is known by a flag on the block, kept through undo and project files, never by its file name. |
+| AU3-L5 | File names end in the stored format (WebP for kept concepts). The second lossy copy is noted, not changed. |
+| AU3-L6 | Nothing is made or kept for a closed request; the panel says why. |
+| AU3-L7 | Discard marks the row first, then deletes the file; a failed deletion is retried by the retention button. |
+| AU3-L8 | Images left out (safety check, size, links, unreadable) and images not kept are each said in one sentence; an empty palette is said. |
+| AU3-L9 | The log line carries the status class ("4xx", "5xx"), never a body; unread answers are released. |
+| AU3-L10 | A status line read out by screen readers, a busy state, distinct names on every Use and Discard button, and the error shown in every state of the panel. |
+| AU3-L11 | The panel's imports are pinned; the customer-side scan covers every public page and API folder; no query may pull concepts in through the request. |
+| AU3-L12 | The schema comment is back on `DesignRequestLocale`. |
+| AU3-L13 | Hand tests extended (above). |
+| Q4 | Colour matching stays, off by default, with the exact words shown; awaiting the founder's confirmation. |
+| Q5 | Email-shaped words and runs of four or more digits are removed from the mood line; the field says what not to type. |
+| Q6 | Answered by AU3-L6. |
+| Q7 | Checked without printing the value: the `FAL_KEY` line in `.env.example` is treated as "no key". |
+| Q8 | Stated above: concept retention runs with the existing button and is not automatic. |
+| Q1 to Q3 | Still open; they are hand tests A1 to A3. |

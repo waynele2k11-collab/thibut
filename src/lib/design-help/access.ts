@@ -230,16 +230,29 @@ export function designHelpAccess(getDb: () => DesignHelpDb, log: (line: string) 
     },
 
     /**
-     * Stored concept files of requests closed before `closedBefore`, oldest first, with what
-     * the retention rule needs. The rule decides; this only narrows.
+     * Stored concept files whose request is past its retention date, oldest first. The status
+     * and date rule is in the query itself (closed without an order before one date, or
+     * delivered before another), so a block of files that are not yet due can never hide the
+     * ones that are. `skip` steps past files that would not delete.
      */
-    async listFilesOfClosed(closedBefore: Date, batch: number): Promise<ClosedConcept[]> {
+    async listDueFiles(
+      cutoffs: { withoutOrderBefore: Date; deliveredBefore: Date },
+      skip: number,
+      take: number
+    ): Promise<ClosedConcept[]> {
       try {
         const rows =
           (await getDb().designRequestConcept?.findMany?.({
-            where: { deletedAt: null, request: { closedAt: { lt: closedBefore } } },
-            orderBy: { createdAt: "asc" },
-            take: batch,
+            where: {
+              deletedAt: null,
+              OR: [
+                { request: { status: { in: ["CANCELLED", "DECLINED", "EXPIRED"] }, closedAt: { lt: cutoffs.withoutOrderBefore } } },
+                { request: { status: "DELIVERED", closedAt: { lt: cutoffs.deliveredBefore } } },
+              ],
+            },
+            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+            skip,
+            take,
             select: {
               id: true,
               requestId: true,

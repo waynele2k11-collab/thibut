@@ -4,10 +4,9 @@ import { deterministicUid, escapeXml } from "@/lib/security/xml";
 import { PolicyGuard } from "@/lib/services/PolicyGuard";
 import { imageKeyUsable } from "@/lib/design-help/config";
 import { decodeImageDataUri, type DecodedImage } from "@/lib/design-help/image-data";
+import { notReached, statusClass, type BackgroundSetOutcome } from "@/lib/design-help/outcome";
 
 export const VISUAL_AI_TIMEOUT_MS = 15_000;
-/** A set of three larger images takes longer than one small one. */
-export const BACKGROUND_SET_TIMEOUT_MS = 45_000;
 export const BACKGROUND_SET_MODEL = "fal-ai/flux/schnell";
 /** One returned image is never larger than this; a larger one is dropped. */
 export const BACKGROUND_IMAGE_MAX_BYTES = 2_500_000;
@@ -19,6 +18,10 @@ export interface BackgroundSetInput {
   prompt: string;
   size: { custom: { width: number; height: number }; preset: string };
   count: number;
+  /** Milliseconds since 1970 by which the service must have answered. */
+  deadlineAt: number;
+  /** A second try is made only with at least this many milliseconds left. */
+  retryNeedsMs: number;
 }
 
 export type BackgroundSetImage = DecodedImage;
@@ -224,16 +227,30 @@ export class VisualAIProvider {
    * AU-3). Sends the prompt and the image size, and nothing else: no picture, no link.
    *
    * `sync_mode` asks the service to answer with the images themselves (data URIs) and not to
-   * keep the output in its request history, so no address of the service is ever fetched,
-   * stored or handed to a browser. Returns null when there is no usable key, the service
-   * fails, or nothing usable comes back; there is no placeholder image here.
+   * keep the output in its request history. An address in the answer is never fetched, stored
+   * or handed to a browser: an image that comes as a link is counted as a link and left out.
+   *
+   * The answer says whether the service accepted the call (`reached`), because an accepted
+   * call has probably been charged for whatever we can use of it. Everything is done by
+   * `deadlineAt`; a second try with the service's own preset size is made only for a
+   * refused size and only when `retryNeedsMs` of the time is left. Never throws.
    */
-  public async generateTextFreeBackgroundSet(
-    input: BackgroundSetInput
-  ): Promise<{ images: BackgroundSetImage[]; model: string } | null> {
+  public async generateTextFreeBackgroundSet(input: BackgroundSetInput): Promise<BackgroundSetOutcome> {
     const key = process.env.FAL_KEY?.trim();
-    if (!imageKeyUsable(key)) return null;
+    if (!imageKeyUsable(key)) return notReached("no-key");
     const count = Math.max(1, Math.min(4, Math.floor(input.count)));
+    const remaining = () => input.deadlineAt - Date.now();
+    const timedOut = (err: unknown) => err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
+    const counted = (problem: "deadline" | "unexpected" | "answer-too-large"): BackgroundSetOutcome => ({
+      reached: true,
+      model: BACKGROUND_SET_MODEL,
+      images: [],
+      flagged: 0,
+      tooLarge: 0,
+      links: 0,
+      unreadable: 0,
+      problem,
+    });
     const call = (imageSize: unknown) =>
       fetch(`https://fal.run/${BACKGROUND_SET_MODEL}`, {
         method: "POST",
@@ -248,26 +265,59 @@ export class VisualAIProvider {
         }),
         redirect: "error",
         cache: "no-store",
-        signal: AbortSignal.timeout(BACKGROUND_SET_TIMEOUT_MS),
+        signal: AbortSignal.timeout(Math.max(1, remaining())),
       });
+    const release = (response: Response) => response.body?.cancel().catch(() => undefined);
+
+    if (remaining() <= 0) return notReached("network");
+    let response: Response;
     try {
-      // The largest size for the piece's shape first; the service's own preset if it refuses that.
-      let response = await call(input.size.custom);
-      if (response.status === 400 || response.status === 422) response = await call(input.size.preset);
-      if (!response.ok) throw new Error(`FAL HTTP ${response.status}`);
-      const parsed = FalBackgroundSetSchema.parse(await readJsonCapped(response, BACKGROUND_SET_MAX_RESPONSE_BYTES));
-      const images: BackgroundSetImage[] = [];
-      parsed.images.forEach((image, index) => {
-        // A flagged image comes back blacked out: it is not shown.
-        if (parsed.has_nsfw_concepts?.[index]) return;
-        const decoded = decodeImageDataUri(image.url, BACKGROUND_IMAGE_MAX_BYTES);
-        if (decoded) images.push(decoded);
-      });
-      return images.length > 0 ? { images, model: BACKGROUND_SET_MODEL } : null;
+      // The largest size for the piece's shape first.
+      response = await call(input.size.custom);
+      if ((response.status === 400 || response.status === 422) && remaining() >= input.retryNeedsMs) {
+        // Refused, most likely for the size: once more with the service's own preset.
+        console.warn("[VisualAI] Background set: first size refused,", statusClass(response.status));
+        await release(response);
+        response = await call(input.size.preset);
+      }
     } catch (err: unknown) {
-      console.warn("[VisualAI] Background set failed:", err instanceof Error ? err.name : "UnknownError");
-      return null;
+      // Cut off by the time limit, the service may already be working (and charging): counted.
+      // Any other failure means the call never got there.
+      console.warn("[VisualAI] Background set: no answer,", timedOut(err) ? "time limit" : "network");
+      return timedOut(err) ? counted("deadline") : notReached("network");
     }
+    if (!response.ok) {
+      console.warn("[VisualAI] Background set: refused,", statusClass(response.status));
+      await release(response);
+      return notReached("refused", statusClass(response.status));
+    }
+
+    let parsed: z.infer<typeof FalBackgroundSetSchema>;
+    try {
+      parsed = FalBackgroundSetSchema.parse(await readJsonCapped(response, BACKGROUND_SET_MAX_RESPONSE_BYTES));
+    } catch (err: unknown) {
+      await release(response);
+      const problem = timedOut(err)
+        ? "deadline"
+        : err instanceof Error && err.message === "ResponseTooLarge"
+          ? "answer-too-large"
+          : "unexpected";
+      console.warn("[VisualAI] Background set: answer not usable,", problem);
+      return counted(problem);
+    }
+    const outcome = { ...counted("unexpected"), problem: null } as Extract<BackgroundSetOutcome, { reached: true }>;
+    parsed.images.forEach((image, index) => {
+      // A flagged image comes back blacked out: it is not shown.
+      if (parsed.has_nsfw_concepts?.[index]) outcome.flagged += 1;
+      else if (/^https?:/i.test(image.url)) outcome.links += 1;
+      else {
+        const decoded = decodeImageDataUri(image.url, BACKGROUND_IMAGE_MAX_BYTES);
+        if (decoded) outcome.images.push(decoded);
+        else if (image.url.length > Math.ceil(BACKGROUND_IMAGE_MAX_BYTES / 3) * 4) outcome.tooLarge += 1;
+        else outcome.unreadable += 1;
+      }
+    });
+    return outcome;
   }
 
   /**

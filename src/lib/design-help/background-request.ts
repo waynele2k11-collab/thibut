@@ -50,15 +50,21 @@ export function looksLikeAddressOrFile(text: string): boolean {
 }
 
 /**
- * The mood line as it may enter a prompt: letters (any language), digits, spaces and plain
- * punctuation only, one line, bounded. Null when it holds an address or an embedded file.
+ * The mood line as it may enter a prompt: letters (any language), short numbers, spaces and
+ * plain punctuation only, one line, bounded. Email-shaped words and runs of four or more
+ * digits are taken out. Null when it holds a web address or an embedded file. The server
+ * cannot tell whose words these are; this only removes what is plainly not a mood.
  */
 export function cleanMood(raw: string): string | null {
   if (looksLikeAddressOrFile(raw)) return null;
   const cleaned = raw
     .normalize("NFC")
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g, " ")
+    // Anything shaped like an email address or a handle goes whole.
+    .replace(/\S*@\S*/g, " ")
     .replace(/[^\p{L}\p{N} ,.'-]/gu, " ")
+    // Four or more digits, with or without separators: a year, a phone or an order number.
+    .replace(/(?:\p{N}[ .,'-]?){4,}/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
   return cleaned.slice(0, MOOD_MAX_CHARS).trim();
@@ -210,6 +216,11 @@ export function chooseImageSize(pieceWmm: number, pieceHmm: number): ImageSizeCh
   const preset =
     ratio >= 1.55 ? "landscape_16_9" : ratio >= 1.15 ? "landscape_4_3" : ratio > 0.87 ? "square_hd" : ratio > 0.65 ? "portrait_4_3" : "portrait_16_9";
   return { custom, preset };
+}
+
+/** The file extension for a picture of that type, so a name always matches what the file is. */
+export function imageExtension(mimeType: string): "jpg" | "png" | "webp" {
+  return mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
 }
 
 export const LOW_PPI = 150;

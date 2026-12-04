@@ -1,6 +1,5 @@
 // Keepsake editor: state changes. Pure.
 import {
-  GENERATED_BACKGROUND_PREFIX,
   MAX_IMAGE_BLOCKS,
   MAX_IMAGE_WIDTH_MM,
   MAX_SAFE_ZONE_MM,
@@ -23,7 +22,7 @@ import {
 import { MAX_PIECE_MM, MIN_FILM_MM, MIN_PIECE_MM } from "./units";
 
 export type TextPatch = Partial<Omit<TextBlock, "id" | "kind">>;
-export type ImagePatch = Partial<Omit<ImageBlock, "id" | "kind">>;
+export type ImagePatch = Partial<Omit<ImageBlock, "id" | "kind" | "generated">>;
 
 export type Action =
   | { type: "addText"; id: string; preset: "hero" | "verse"; fontId: string }
@@ -86,7 +85,11 @@ function applyTextPatch(block: TextBlock, patch: TextPatch): TextBlock {
 
 function applyImagePatch(block: ImageBlock, patch: ImagePatch): ImageBlock {
   const next: ImageBlock = { ...block };
-  if (typeof patch.fileName === "string" && patch.fileName.length > 0) next.fileName = cleanFileName(patch.fileName);
+  if (typeof patch.fileName === "string" && patch.fileName.length > 0) {
+    next.fileName = cleanFileName(patch.fileName);
+    // A file of the admin's own was attached: the block is his now, not a generated background.
+    delete next.generated;
+  }
   if (typeof patch.isCustomerPhoto === "boolean") next.isCustomerPhoto = patch.isCustomerPhoto;
   if (patch.widthMm !== undefined) next.widthMm = clamp(finiteOr(patch.widthMm, block.widthMm), MIN_IMAGE_WIDTH_MM, MAX_IMAGE_WIDTH_MM);
   if (patch.xMm !== undefined) next.xMm = clamp(finiteOr(patch.xMm, block.xMm), -POSITION_LIMIT_MM, POSITION_LIMIT_MM);
@@ -260,13 +263,14 @@ export function reduce(state: Scene, action: Action): Scene {
         id: action.id,
         kind: "image",
         layer: "back",
-        fileName: given.startsWith(GENERATED_BACKGROUND_PREFIX) ? given : cleanFileName(`${GENERATED_BACKGROUND_PREFIX}${given}`),
+        fileName: given,
         isCustomerPhoto: false,
         xMm: 0,
         yMm: 0,
         widthMm: clamp(filmW, MIN_IMAGE_WIDTH_MM, MAX_IMAGE_WIDTH_MM),
         rotationDeg: 0,
         crop,
+        generated: true,
       };
       // First in the list: drawn before every other block of its layer.
       return { ...state, blocks: [block, ...kept] };

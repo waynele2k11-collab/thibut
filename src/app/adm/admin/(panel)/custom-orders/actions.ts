@@ -280,6 +280,7 @@ export async function deleteExpiredFilesAction() {
   const concepts = await deleteExpiredConceptFiles();
   result.files += concepts.deleted;
   result.failed += concepts.failed;
+  if (concepts.remaining) result.remaining += 1;
   finish(
     QUEUE_PATH,
     result.failed > 0 ? "error" : "notice",

@@ -6,7 +6,10 @@ import { generateDeps } from "@/lib/design-help/runtime.server";
 import { AdminAuthError, assertAdminApi } from "@/utils/admin/auth";
 
 export const runtime = "nodejs";
-/** Three images take a while; the image service is given 45 seconds. */
+/**
+ * The platform's limit for this route. The run's own time limit (RUN_TIME_MS in
+ * design-help/generate.ts) ends everything by 52 seconds, inside this with room for the answer.
+ */
 export const maxDuration = 60;
 
 const NOT_FOUND = () => new NextResponse("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
@@ -68,13 +71,25 @@ export async function POST(request: Request) {
   if (body === null) return answer({ ok: false, code: "bad-input", message: "That request could not be read." }, 400);
 
   const result = await generateBackgrounds(generateDeps(), { id: admin.id }, body);
-  if (!result.ok) return answer({ ok: false, code: result.code, message: result.message }, result.status);
+  if (!result.ok) {
+    return answer(
+      {
+        ok: false,
+        code: result.code,
+        message: result.message,
+        counted: result.counted,
+        ...(result.runsLeft === undefined ? {} : { runsLeft: result.runsLeft }),
+      },
+      result.status
+    );
+  }
   return answer(
     {
       ok: true,
       images: result.images,
       stored: result.stored,
       keeps: result.keeps,
+      notes: result.notes,
       runsLeft: result.runsLeft,
       dailyRuns: result.dailyRuns,
     },

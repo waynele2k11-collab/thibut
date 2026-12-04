@@ -5,7 +5,7 @@
 // colours, piece size, optional request id) to the admin-only background route and gets a set
 // of text-free images back. It never sends a file: the "match the colours" option reads a
 // picture already in the design in this browser tab and sends only the colours it found.
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { ADMIN_FIELD, ADMIN_LABEL } from "@/components/admin/AdminNotice";
 import { fetchPrivateImage } from "@/components/admin/RequestContextPanel";
@@ -16,7 +16,9 @@ import {
   backgroundPpi,
   backgroundRequestBody,
   cleanMood,
+  imageExtension,
   lowPpiNote,
+  paletteWords,
   type BackgroundStyleId,
 } from "@/lib/design-help/background-request";
 import { MIGRATION_NEEDED_TEXT, NOT_CONFIGURED_TEXT } from "@/lib/design-help/config";
@@ -29,6 +31,7 @@ export interface BackgroundPanelInfo {
   dailyRuns: number;
   runsLeft: number | null;
   keeps: boolean;
+  requestClosed: boolean;
   requestId: string | null;
   concepts: { id: string; width: number; height: number }[];
 }
@@ -42,9 +45,23 @@ interface Made {
   conceptId: string | null;
 }
 
+interface Answer {
+  ok?: boolean;
+  message?: string;
+  code?: string;
+  counted?: boolean;
+  images?: { mimeType: string; base64: string | null; conceptId: string | null }[];
+  stored?: number;
+  notes?: string[];
+  runsLeft?: number;
+  dailyRuns?: number;
+}
+
 const STYLE_OPTIONS = BACKGROUND_STYLES.map((style) => ({ value: style.id, label: style.label }));
 const SAMPLE_SIDE_PX = 48;
 const EARLIER_SETS_KEPT = 3;
+export const REQUEST_CLOSED_PANEL_TEXT =
+  "This request is closed, so backgrounds are not made or kept for it. Reopen the request first, or open the editor without a request.";
 
 /** The colours of a picture that is already in the design, found in this tab. Nothing is sent. */
 function coloursOf(bitmap: ImageBitmap): string[] {
@@ -67,21 +84,26 @@ function shortId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** A generated background's file name; the extension is what the file really is. */
+function backgroundName(key: string, mimeType: string): string {
+  return `${GENERATED_BACKGROUND_PREFIX}${key}.${imageExtension(mimeType)}`;
+}
+
 async function toMade(
   image: { mimeType: string; base64: string | null; conceptId: string | null },
   requestId: string | null
 ): Promise<Made | null> {
   if (image.mimeType !== "image/jpeg" && image.mimeType !== "image/png") return null;
   const key = shortId();
-  const name = `${GENERATED_BACKGROUND_PREFIX}${key}.${image.mimeType === "image/png" ? "png" : "jpg"}`;
   let file: File;
   try {
     if (image.base64 !== null) {
       const bytes = new Uint8Array(Array.from(atob(image.base64), (ch) => ch.charCodeAt(0)));
-      file = new File([bytes], name, { type: image.mimeType });
+      file = new File([bytes], backgroundName(key, image.mimeType), { type: image.mimeType });
     } else if (image.conceptId && requestId) {
-      // Kept with the request: read back through the admin-only concept route.
-      file = await fetchPrivateImage(conceptUrl(requestId, image.conceptId), () => name);
+      // Kept with the request: read back through the admin-only concept route, in the format
+      // it was stored in.
+      file = await fetchPrivateImage(conceptUrl(requestId, image.conceptId), (type) => backgroundName(key, type));
     } else {
       return null;
     }
@@ -118,12 +140,15 @@ export function BackgroundGenerator({
   onUse: (file: File) => void | Promise<void>;
 }) {
   const moodId = useId();
+  const moodHelpId = useId();
   const [mood, setMood] = useState("");
   const [style, setStyle] = useState<BackgroundStyleId>(BACKGROUND_STYLES[0].id);
+  // Off until the admin ticks it: colours taken from a customer's photo are sent only by choice.
   const [matchColours, setMatchColours] = useState(false);
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  const [status, setStatus] = useState("");
+  const [notes, setNotes] = useState<string[]>([]);
   const [sets, setSets] = useState<Made[][]>([]);
   const [left, setLeft] = useState<number | null>(info.runsLeft);
   const [dailyRuns, setDailyRuns] = useState(info.dailyRuns);
@@ -139,18 +164,22 @@ export function BackgroundGenerator({
     };
   }, []);
 
+  // What "match the colours" would send, worked out in this tab and shown before it is sent.
+  const palette = useMemo(() => (matchColours && paletteSource ? coloursOf(paletteSource) : []), [matchColours, paletteSource]);
+  const colourWords = paletteWords(palette);
   const moodProblem = cleanMood(mood) === null ? "The mood line cannot hold a web address or a file." : null;
   const current = sets[0] ?? [];
   const earlier = sets.slice(1);
   const locked = working || busy;
+  const canGenerate = info.configured && left !== null && !info.requestClosed;
 
   const generate = async () => {
-    if (locked || moodProblem) return;
+    if (locked || moodProblem || !canGenerate) return;
     setWorking(true);
     setProblem(null);
-    setNote(null);
+    setNotes([]);
+    setStatus("Making three backgrounds. This can take up to a minute.");
     try {
-      const palette = matchColours && paletteSource ? coloursOf(paletteSource) : [];
       const response = await fetch(BACKGROUNDS_ROUTE, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -158,31 +187,27 @@ export function BackgroundGenerator({
         cache: "no-store",
         credentials: "same-origin",
       });
-      const answer = (await response.json().catch(() => null)) as
-        | {
-            ok?: boolean;
-            message?: string;
-            code?: string;
-            images?: { mimeType: string; base64: string | null; conceptId: string | null }[];
-            stored?: number;
-            runsLeft?: number;
-            dailyRuns?: number;
-          }
-        | null;
+      const answer = (await response.json().catch(() => null)) as Answer | null;
+      if (typeof answer?.runsLeft === "number") setLeft(answer.runsLeft);
+      if (typeof answer?.dailyRuns === "number") setDailyRuns(answer.dailyRuns);
       if (!response.ok || !answer?.ok || !Array.isArray(answer.images)) {
         if (answer?.code === "limit") setLeft(0);
         setProblem(
           typeof answer?.message === "string" && answer.message
             ? answer.message
             : response.status === 404
-              ? "You may be signed out. Reload the page and sign in again."
-              : "The backgrounds could not be made. Try again."
+              ? "You may be signed out. Reload the page and sign in again. Nothing was counted."
+              : "The backgrounds could not be made. If the run was counted, the number of runs left will show it after a reload."
         );
+        setStatus(answer?.counted ? "No backgrounds came back. The run was counted." : "No backgrounds were made.");
         return;
       }
-      const made = (await Promise.all(answer.images.map((image) => toMade(image, info.requestId)))).filter((item): item is Made => item !== null);
+      const opened = await Promise.all(answer.images.map((image) => toMade(image, info.requestId)));
+      const made = opened.filter((item): item is Made => item !== null);
+      const unopened = opened.length - made.length;
       if (made.length === 0) {
-        setProblem("The backgrounds came back but could not be opened. Try again.");
+        setProblem("The backgrounds came back but could not be opened in this browser. The run was counted.");
+        setStatus("No backgrounds could be opened. The run was counted.");
         return;
       }
       for (const item of made) urls.current.add(item.url);
@@ -194,17 +219,16 @@ export function BackgroundGenerator({
         }
         return next.slice(0, EARLIER_SETS_KEPT + 1);
       });
-      if (typeof answer.runsLeft === "number") setLeft(answer.runsLeft);
-      if (typeof answer.dailyRuns === "number") setDailyRuns(answer.dailyRuns);
-      if (info.keeps) {
-        setNote(
-          (answer.stored ?? 0) === made.length
-            ? "Kept with this request as concepts. Only you can see them."
-            : "Made, but not all could be kept with the request. Use the one you want now."
-        );
-      }
+      setNotes([
+        ...(Array.isArray(answer.notes) ? answer.notes.filter((line): line is string => typeof line === "string") : []),
+        unopened > 0 ? `${unopened} more could not be opened in this browser.` : "",
+        matchColours && palette.length === 0 ? "No usable colours were found in the picture, so none were sent." : "",
+        info.keeps && (answer.stored ?? 0) > 0 ? "Kept with this request as concepts. Only you can see them." : "",
+      ].filter(Boolean));
+      setStatus(`${made.length} background${made.length === 1 ? "" : "s"} ready.`);
     } catch {
-      setProblem("The backgrounds could not be made. Check the connection and try again.");
+      setProblem("The answer did not arrive. Check the connection. If the run was counted, the number of runs left will show it after a reload.");
+      setStatus("No backgrounds were made.");
     } finally {
       setWorking(false);
     }
@@ -242,6 +266,7 @@ export function BackgroundGenerator({
 
   const discard = async (item: Made) => {
     if (locked) return;
+    setProblem(null);
     if (item.conceptId) {
       setWorking(true);
       const gone = await discardStored(item.conceptId);
@@ -253,6 +278,7 @@ export function BackgroundGenerator({
       setStored((before) => before.filter((concept) => concept.id !== item.conceptId));
     }
     dropFromSets(item.key);
+    setStatus("Background discarded.");
   };
 
   const applyStored = async (conceptId: string) => {
@@ -260,10 +286,7 @@ export function BackgroundGenerator({
     setWorking(true);
     setProblem(null);
     try {
-      const file = await fetchPrivateImage(
-        conceptUrl(info.requestId, conceptId),
-        (type) => `${GENERATED_BACKGROUND_PREFIX}${conceptId.slice(0, 8)}.${type === "image/png" ? "png" : "jpg"}`
-      );
+      const file = await fetchPrivateImage(conceptUrl(info.requestId, conceptId), (type) => backgroundName(conceptId.slice(0, 8), type));
       await onUse(file);
     } catch (error) {
       setProblem(error instanceof Error && error.message ? error.message : "That concept could not be loaded.");
@@ -274,6 +297,7 @@ export function BackgroundGenerator({
 
   const discardKept = async (conceptId: string) => {
     if (locked) return;
+    setProblem(null);
     setWorking(true);
     const gone = await discardStored(conceptId);
     setWorking(false);
@@ -284,6 +308,7 @@ export function BackgroundGenerator({
     setStored((before) => before.filter((concept) => concept.id !== conceptId));
     const shown = sets.flat().find((item) => item.conceptId === conceptId);
     if (shown) dropFromSets(shown.key);
+    setStatus("Concept discarded.");
   };
 
   const shownIds = new Set(sets.flat().map((item) => item.conceptId).filter((id): id is string => id !== null));
@@ -292,24 +317,30 @@ export function BackgroundGenerator({
     ? null
     : "This design already holds three pictures you added. Remove one before using a generated background.";
 
-  const thumb = (item: Made, size: "large" | "small") => {
+  const thumb = (item: Made, size: "large" | "small", name: string) => {
     const low = lowPpiNote(backgroundPpi(item.w, item.h, filmWmm, filmHmm));
     return (
       <li key={item.key} className="space-y-2">
         {/* A picture held in this tab's memory: shown as it is, never through the image optimizer. */}
         <Image
           src={item.url}
-          alt="Generated background, no text"
+          alt={`${name}, no text`}
           width={item.w}
           height={item.h}
           unoptimized
           className={`w-full rounded border border-outline-variant object-cover ${size === "large" ? "aspect-[4/3]" : "aspect-square"}`}
         />
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={SMALL_BUTTON} disabled={locked || !canUse} onClick={() => void onUse(item.file)}>
+          <button
+            type="button"
+            className={SMALL_BUTTON}
+            disabled={locked || !canUse}
+            aria-label={`Use ${name} as the background`}
+            onClick={() => void onUse(item.file)}
+          >
             Use as background
           </button>
-          <button type="button" className={SMALL_BUTTON} disabled={locked} onClick={() => void discard(item)}>
+          <button type="button" className={SMALL_BUTTON} disabled={locked} aria-label={`Discard ${name}`} onClick={() => void discard(item)}>
             Discard
           </button>
         </div>
@@ -321,7 +352,7 @@ export function BackgroundGenerator({
   };
 
   return (
-    <section aria-labelledby="ke-background-title" className={PANEL}>
+    <section aria-labelledby="ke-background-title" aria-busy={working} className={PANEL}>
       <h2 id="ke-background-title" className={PANEL_TITLE}>
         Background
       </h2>
@@ -329,6 +360,8 @@ export function BackgroundGenerator({
         <p className={HELP}>{NOT_CONFIGURED_TEXT}</p>
       ) : left === null ? (
         <p className={HELP}>{MIGRATION_NEEDED_TEXT}</p>
+      ) : info.requestClosed ? (
+        <p className={HELP}>{REQUEST_CLOSED_PANEL_TEXT}</p>
       ) : (
         <>
           <div>
@@ -344,7 +377,12 @@ export function BackgroundGenerator({
               onChange={(event) => setMood(event.target.value)}
               className={ADMIN_FIELD}
               aria-invalid={moodProblem ? true : undefined}
+              aria-describedby={moodHelpId}
             />
+            <p id={moodHelpId} className={`${HELP} mt-1`}>
+              Do not type customer names or details here. This line is sent to the image service and, for a
+              Custom request, kept in its history. Email addresses and long numbers are removed.
+            </p>
             {moodProblem && (
               <p role="alert" className="mt-1 text-sm text-error">
                 {moodProblem}
@@ -359,17 +397,23 @@ export function BackgroundGenerator({
           />
           <p className={HELP}>
             {paletteSource
-              ? "The colours are worked out in this browser tab. Only the colours are sent, never the photo."
-              : "Add a photo or picture to the design first to match its colours."}{" "}
-            Describe the mood yourself; do not paste a customer&apos;s wording, names or notes. The mood line,
-            the style, the colours and the piece size are sent to the image service. No picture is sent,
-            and the images come back with no text and no people.
+              ? "Off unless you tick it. Only colour names such as “warm gold, deep red” are sent; never the photo. The colours are worked out in this browser tab."
+              : "Add a photo or picture to the design first to match its colours."}
+            {matchColours && paletteSource
+              ? colourWords.length > 0
+                ? ` Colours that will be sent: ${colourWords.join(", ")}.`
+                : " No usable colours were found in the picture, so none will be sent."
+              : ""}
+          </p>
+          <p className={HELP}>
+            What is sent to the image service: the mood line, the style, the colour names and the piece&apos;s shape.
+            No picture is sent, and the images are asked for with no text and no people. Look at each one before using it.
           </p>
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" className={SMALL_BUTTON} disabled={locked || left <= 0 || moodProblem !== null} onClick={() => void generate()}>
               {working ? "Making three backgrounds…" : sets.length > 0 ? "Regenerate background" : "Generate background"}
             </button>
-            <p className={HELP} aria-live="polite">
+            <p className={HELP}>
               {left > 0
                 ? `${left} of ${dailyRuns} runs left today.`
                 : dailyRuns === 0
@@ -384,49 +428,78 @@ export function BackgroundGenerator({
                 ? "Opened from a Personalized request: backgrounds are not kept. They stay in this tab until you leave."
                 : "Opened without a request: backgrounds are not kept. They stay in this tab until you leave."}
           </p>
-          <div aria-live="polite" className="space-y-2">
-            {problem && (
-              <p role="alert" className="rounded border border-error bg-error-container px-3 py-2 text-sm text-on-error-container">
-                {problem}
-              </p>
-            )}
-            {note && <p className={HELP}>{note}</p>}
-            {useHint && (current.length > 0 || keptBefore.length > 0) && <p className={HELP}>{useHint}</p>}
-          </div>
-          {current.length > 0 && <ul className="grid grid-cols-1 gap-4">{current.map((item) => thumb(item, "large"))}</ul>}
-          {earlier.length > 0 && (
-            <div className="space-y-2 border-t border-surface-variant pt-3">
-              <h3 className={ADMIN_LABEL}>Earlier sets from this visit</h3>
-              <ul className="grid grid-cols-3 gap-3">{earlier.flat().map((item) => thumb(item, "small"))}</ul>
-            </div>
-          )}
         </>
+      )}
+      {/* Shown in every state of the panel, so a failed Use or Discard is never silent. */}
+      <div className="space-y-2">
+        <p role="status" aria-live="polite" className={status ? HELP : "sr-only"}>
+          {status}
+        </p>
+        {problem && (
+          <p role="alert" className="rounded border border-error bg-error-container px-3 py-2 text-sm text-on-error-container">
+            {problem}
+          </p>
+        )}
+        {notes.map((line) => (
+          <p key={line} className={HELP}>
+            {line}
+          </p>
+        ))}
+        {useHint && (current.length > 0 || keptBefore.length > 0) && <p className={HELP}>{useHint}</p>}
+      </div>
+      {current.length > 0 && (
+        <ul className="grid grid-cols-1 gap-4">
+          {current.map((item, index) => thumb(item, "large", `background ${index + 1} of ${current.length}`))}
+        </ul>
+      )}
+      {earlier.length > 0 && (
+        <div className="space-y-2 border-t border-surface-variant pt-3">
+          <h3 className={ADMIN_LABEL}>Earlier sets from this visit</h3>
+          <ul className="grid grid-cols-3 gap-3">
+            {earlier.flat().map((item, index) => thumb(item, "small", `earlier background ${index + 1} of ${earlier.flat().length}`))}
+          </ul>
+        </div>
       )}
       {info.requestId && keptBefore.length > 0 && (
         <div className="space-y-2 border-t border-surface-variant pt-3">
           <h3 className={ADMIN_LABEL}>Concepts kept with this request</h3>
           <ul className="grid grid-cols-3 gap-3">
-            {keptBefore.map((concept) => (
-              <li key={concept.id} className="space-y-2">
-                {/* An admin-only address; shown as stored, not through the image optimizer. */}
-                <Image
-                  src={conceptUrl(info.requestId!, concept.id)}
-                  alt="Kept background concept, no text"
-                  width={concept.width}
-                  height={concept.height}
-                  unoptimized
-                  className="aspect-square w-full rounded border border-outline-variant object-cover"
-                />
-                <div className="flex flex-col gap-2">
-                  <button type="button" className={SMALL_BUTTON} disabled={locked || !canUse} onClick={() => void applyStored(concept.id)}>
-                    Use as background
-                  </button>
-                  <button type="button" className={SMALL_BUTTON} disabled={locked} onClick={() => void discardKept(concept.id)}>
-                    Discard
-                  </button>
-                </div>
-              </li>
-            ))}
+            {keptBefore.map((concept, index) => {
+              const name = `kept concept ${index + 1} of ${keptBefore.length}`;
+              return (
+                <li key={concept.id} className="space-y-2">
+                  {/* An admin-only address; shown as stored, not through the image optimizer. */}
+                  <Image
+                    src={conceptUrl(info.requestId!, concept.id)}
+                    alt={`${name}, no text`}
+                    width={concept.width}
+                    height={concept.height}
+                    unoptimized
+                    className="aspect-square w-full rounded border border-outline-variant object-cover"
+                  />
+                  <div className="flex flex-col gap-2">
+                    <button
+                      type="button"
+                      className={SMALL_BUTTON}
+                      disabled={locked || !canUse}
+                      aria-label={`Use ${name} as the background`}
+                      onClick={() => void applyStored(concept.id)}
+                    >
+                      Use as background
+                    </button>
+                    <button
+                      type="button"
+                      className={SMALL_BUTTON}
+                      disabled={locked}
+                      aria-label={`Discard ${name}`}
+                      onClick={() => void discardKept(concept.id)}
+                    >
+                      Discard
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
