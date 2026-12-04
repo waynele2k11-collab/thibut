@@ -28,6 +28,7 @@ import {
   type SendResult,
 } from "@/lib/custom-orders/workflow";
 import { DAILY_RUNS_MAX, DAILY_RUNS_MIN, isValidDailyRuns } from "@/lib/design-help/limits";
+import { GOOGLE_IMAGE_SIZES, PROVIDER_SETTINGS, PROVIDER_SETTING_LABELS, type ProviderSetting } from "@/lib/design-help/providers";
 import {
   deleteConceptFilesOf,
   deleteExpiredConceptFiles,
@@ -301,6 +302,25 @@ export async function saveDesignHelpSettingsAction(formData: FormData) {
     finish(SETTINGS_PATH, "error", "The daily limit could not be saved. Database migration 0013 (design help) may not be applied yet.");
   }
   finish(SETTINGS_PATH, "notice", `Background generation: ${value} run${value === 1 ? "" : "s"} a day.`);
+}
+
+/** Custom Orders, Settings: which image service makes the backgrounds, and Google's image size. */
+export async function saveImageServiceAction(formData: FormData) {
+  await requireAdmin();
+  const provider = formData.get("imageProvider");
+  const imageSize = formData.get("imageSize");
+  if (!(PROVIDER_SETTINGS as readonly unknown[]).includes(provider) || !(GOOGLE_IMAGE_SIZES as readonly unknown[]).includes(imageSize)) {
+    finish(SETTINGS_PATH, "error", "Choose one of the listed image providers and sizes.");
+  }
+  const saved = await designHelp.saveImageSettings({ provider, imageSize });
+  if (!saved) {
+    finish(
+      SETTINGS_PATH,
+      "error",
+      "The image provider could not be saved. Database migration 0014 (design help provider) may not be applied yet. Until it is, Automatic and 2K are used."
+    );
+  }
+  finish(SETTINGS_PATH, "notice", `Image provider: ${PROVIDER_SETTING_LABELS[provider as ProviderSetting]}. Google image size: ${String(imageSize)}.`);
 }
 
 /** The request page's "Discard" on a generated background concept. */

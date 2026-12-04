@@ -2,8 +2,8 @@
 
 // The keepsake editor's "Background" panel (docs/ORDER_AUTOMATION_PLAN.md, AU-3). Admin only.
 // This file, not the editor, talks to the server: it posts a few FIELDS (mood line, style,
-// colours, piece size, optional request id) to the admin-only background route and gets a set
-// of text-free images back. It never sends a file: the "match the colours" option reads a
+// colours, piece size, optional request id, and for "Try with ..." the name of the image
+// service) to the admin-only background route and gets a set of text-free images back. It never sends a file: the "match the colours" option reads a
 // picture already in the design in this browser tab and sends only the colours it found.
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Image from "next/image";
@@ -23,11 +23,21 @@ import {
 } from "@/lib/design-help/background-request";
 import { MIGRATION_NEEDED_TEXT, NOT_CONFIGURED_TEXT } from "@/lib/design-help/config";
 import { paletteFromPixels } from "@/lib/design-help/palette";
+import type { ImageProviderId } from "@/lib/design-help/providers";
 import { BACKGROUNDS_ROUTE, conceptUrl } from "@/lib/design-help/routes";
 import { GENERATED_BACKGROUND_PREFIX } from "@/lib/keepsake-editor/scene";
 
 export interface BackgroundPanelInfo {
   configured: boolean;
+  /** The image service the next press uses, named before the press. */
+  provider: {
+    id: ImageProviderId;
+    label: string;
+    model: string;
+    imageSize: string | null;
+    other: { id: ImageProviderId; label: string } | null;
+  } | null;
+  providerProblem: string | null;
   dailyRuns: number;
   runsLeft: number | null;
   keeps: boolean;
@@ -55,6 +65,11 @@ interface Answer {
   notes?: string[];
   runsLeft?: number;
   dailyRuns?: number;
+  provider?: ImageProviderId;
+  providerLabel?: string;
+  model?: string;
+  imageSize?: string | null;
+  other?: ImageProviderId | null;
 }
 
 const STYLE_OPTIONS = BACKGROUND_STYLES.map((style) => ({ value: style.id, label: style.label }));
@@ -153,6 +168,8 @@ export function BackgroundGenerator({
   const [left, setLeft] = useState<number | null>(info.runsLeft);
   const [dailyRuns, setDailyRuns] = useState(info.dailyRuns);
   const [stored, setStored] = useState(info.concepts);
+  // Set when a press failed and the other image service is set up: offered for the next press only.
+  const [offerOther, setOfferOther] = useState(false);
   const urls = useRef(new Set<string>());
 
   // Leaving the editor frees every picture this panel made.
@@ -173,17 +190,19 @@ export function BackgroundGenerator({
   const locked = working || busy;
   const canGenerate = info.configured && left !== null && !info.requestClosed;
 
-  const generate = async () => {
+  /** `press` names the image service for this one press ("Try with ..."); null uses the setting. */
+  const generate = async (press: ImageProviderId | null = null) => {
     if (locked || moodProblem || !canGenerate) return;
     setWorking(true);
     setProblem(null);
     setNotes([]);
+    setOfferOther(false);
     setStatus("Making three backgrounds. This can take up to a minute.");
     try {
       const response = await fetch(BACKGROUNDS_ROUTE, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: backgroundRequestBody({ mood: cleanMood(mood) ?? "", style, palette, pieceWmm, pieceHmm, requestId: info.requestId }),
+        body: backgroundRequestBody({ mood: cleanMood(mood) ?? "", style, palette, pieceWmm, pieceHmm, requestId: info.requestId, provider: press }),
         cache: "no-store",
         credentials: "same-origin",
       });
@@ -200,6 +219,8 @@ export function BackgroundGenerator({
               : "The backgrounds could not be made. If the run was counted, the number of runs left will show it after a reload."
         );
         setStatus(answer?.counted ? "No backgrounds came back. The run was counted." : "No backgrounds were made.");
+        // The other service is never tried by itself; it is offered for the next press.
+        setOfferOther(press === null && answer?.provider === info.provider?.id && answer?.other === info.provider?.other?.id && Boolean(info.provider?.other));
         return;
       }
       const opened = await Promise.all(answer.images.map((image) => toMade(image, info.requestId)));
@@ -220,6 +241,9 @@ export function BackgroundGenerator({
         return next.slice(0, EARLIER_SETS_KEPT + 1);
       });
       setNotes([
+        typeof answer.providerLabel === "string" && typeof answer.model === "string"
+          ? `Made by ${answer.providerLabel} (${answer.model}${typeof answer.imageSize === "string" ? `, ${answer.imageSize}` : ""}).`
+          : "",
         ...(Array.isArray(answer.notes) ? answer.notes.filter((line): line is string => typeof line === "string") : []),
         unopened > 0 ? `${unopened} more could not be opened in this browser.` : "",
         matchColours && palette.length === 0 ? "No usable colours were found in the picture, so none were sent." : "",
@@ -357,7 +381,7 @@ export function BackgroundGenerator({
         Background
       </h2>
       {!info.configured ? (
-        <p className={HELP}>{NOT_CONFIGURED_TEXT}</p>
+        <p className={HELP}>{info.providerProblem ?? NOT_CONFIGURED_TEXT}</p>
       ) : left === null ? (
         <p className={HELP}>{MIGRATION_NEEDED_TEXT}</p>
       ) : info.requestClosed ? (
@@ -406,6 +430,11 @@ export function BackgroundGenerator({
               : ""}
           </p>
           <p className={HELP}>
+            {info.provider
+              ? `Image service: ${info.provider.label}, model ${info.provider.model}${info.provider.imageSize ? `, size ${info.provider.imageSize}` : ""}. It is chosen in Custom Orders, Settings.`
+              : ""}
+          </p>
+          <p className={HELP}>
             What is sent to the image service: the mood line, the style, the colour names and the piece&apos;s shape.
             No picture is sent, and the images are asked for with no text and no people. Look at each one before using it.
           </p>
@@ -439,6 +468,21 @@ export function BackgroundGenerator({
           <p role="alert" className="rounded border border-error bg-error-container px-3 py-2 text-sm text-on-error-container">
             {problem}
           </p>
+        )}
+        {offerOther && info.provider?.other && canGenerate && (left ?? 0) > 0 && (
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              className={SMALL_BUTTON}
+              disabled={locked || moodProblem !== null}
+              onClick={() => void generate(info.provider!.other!.id)}
+            >
+              Try with {info.provider.other.label}
+            </button>
+            <p className={HELP}>
+              A separate run on the other image service, which charges on its own account. Nothing was sent there yet.
+            </p>
+          </div>
         )}
         {notes.map((line) => (
           <p key={line} className={HELP}>

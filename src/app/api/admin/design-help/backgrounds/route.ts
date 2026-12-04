@@ -45,7 +45,8 @@ async function readTextCapped(request: Request, max: number): Promise<string | n
 /**
  * Admin only: makes a set of text-free backgrounds for the keepsake editor
  * (docs/ORDER_AUTOMATION_PLAN.md, AU-3). The body is a few fields as JSON (mood, style,
- * colours, piece size, optional request id); a form, a file or any other field is refused, so
+ * colours, piece size, optional request id, optional image service for this press); a form, a
+ * file or any other field is refused, so
  * no picture can be sent through here. The images come back in the answer, and for a Custom
  * request are also kept as private concepts of that request.
  */
@@ -79,6 +80,7 @@ export async function POST(request: Request) {
         message: result.message,
         counted: result.counted,
         ...(result.runsLeft === undefined ? {} : { runsLeft: result.runsLeft }),
+        ...(result.provider === undefined ? {} : { provider: result.provider, other: result.other ?? null }),
       },
       result.status
     );
@@ -92,6 +94,10 @@ export async function POST(request: Request) {
       notes: result.notes,
       runsLeft: result.runsLeft,
       dailyRuns: result.dailyRuns,
+      provider: result.provider,
+      providerLabel: result.providerLabel,
+      model: result.model,
+      imageSize: result.imageSize,
     },
     200
   );

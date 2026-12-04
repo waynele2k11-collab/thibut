@@ -848,8 +848,9 @@ test("the page is admin-only and loads the editor in the browser only", () => {
 // reachable from the editor that SENDS anything, and what it may send is listed below.
 // tests/design-help.test.ts holds that file to exactly these two calls and to no file upload.
 const EDITOR_SENDS: Record<string, string> = {
-  // The mood line the admin typed, a style id, up to six colours, the piece size in mm and an
-  // optional request id, as JSON. Never a file, a picture, or a customer's words.
+  // The mood line the admin typed, a style id, up to six colours, the piece size in mm, an
+  // optional request id and (AU-3b) an optional image-service name ("google" or "fal") for
+  // one press, as JSON. Never a file, a picture, or a customer's words.
   "POST /api/admin/design-help/backgrounds": "fields only",
   // Discards a kept concept. The address names it; there is no body.
   "DELETE /api/admin/custom-orders/<request>/concepts/<concept>": "no body",

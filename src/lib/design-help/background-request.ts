@@ -7,6 +7,8 @@
  * notes) and no picture is ever part of it; a request carrying any other field is refused.
  */
 
+import { isProviderId, type ImageProviderId } from "./providers";
+
 export const BACKGROUND_STYLES = [
   { id: "soft-wash", label: "Soft colour wash", prompt: "a soft watercolour wash with gentle gradients" },
   { id: "floral", label: "Flowers and branches", prompt: "delicate flowers and branches around the edges" },
@@ -28,7 +30,7 @@ export const IMAGES_PER_RUN = 3;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX = /^#[0-9a-f]{6}$/i;
-const ALLOWED_KEYS = ["mood", "style", "palette", "pieceWmm", "pieceHmm", "requestId"] as const;
+const ALLOWED_KEYS = ["mood", "style", "palette", "pieceWmm", "pieceHmm", "requestId", "provider"] as const;
 
 export interface BackgroundRequest {
   mood: string;
@@ -38,6 +40,11 @@ export interface BackgroundRequest {
   pieceWmm: number;
   pieceHmm: number;
   requestId: string | null;
+  /**
+   * The image service the admin chose for this one press ("Try with fal"), or null for the
+   * site's setting. One of two fixed names; never an address.
+   */
+  provider: ImageProviderId | null;
 }
 
 export type ParsedBackgroundRequest = { ok: true; value: BackgroundRequest } | { ok: false; message: string };
@@ -77,7 +84,7 @@ function pieceSide(value: unknown): number | null {
 }
 
 /**
- * Checks the body of a generate request. Only the six named fields are accepted; any other
+ * Checks the body of a generate request. Only the seven named fields are accepted; any other
  * key (an image, a file, a link, a prompt of the caller's own, customer wording) refuses the
  * whole request, so nothing unexpected can be forwarded.
  */
@@ -111,6 +118,8 @@ export function parseBackgroundRequest(raw: unknown): ParsedBackgroundRequest {
   if (requestRaw !== null && (typeof requestRaw !== "string" || !UUID.test(requestRaw))) {
     return refuse("That request was not found.");
   }
+  const providerRaw = body.provider ?? null;
+  if (providerRaw !== null && !isProviderId(providerRaw)) return refuse("Choose one of the listed image services.");
   return {
     ok: true,
     value: {
@@ -120,6 +129,7 @@ export function parseBackgroundRequest(raw: unknown): ParsedBackgroundRequest {
       pieceWmm,
       pieceHmm,
       requestId: typeof requestRaw === "string" ? requestRaw.toLowerCase() : null,
+      provider: providerRaw,
     },
   };
 }
@@ -133,6 +143,7 @@ export function backgroundRequestBody(fields: BackgroundRequest): string {
     pieceWmm: fields.pieceWmm,
     pieceHmm: fields.pieceHmm,
     requestId: fields.requestId,
+    provider: fields.provider,
   });
 }
 
@@ -179,12 +190,18 @@ export function paletteWords(palette: readonly string[]): string[] {
 export const NO_TEXT_RULE =
   "Strictly no text: do NOT render any letters, words, numbers, characters, calligraphy strokes, signatures, seals, logos or watermarks.";
 export const NO_PEOPLE_RULE = "No people, no faces, no hands, no human or animal figures.";
+/** Added for Google's model, which draws writing well and so needs telling twice. */
+export const NO_LETTERING_RULE =
+  "No lettering of any script (Latin, Vietnamese, Chinese, Japanese, Korean or any other), no calligraphy, no seals or stamps with characters, no borders, banners, scrolls or plaques with writing.";
 
 /**
  * The prompt sent to the image service. Built only from a checked request: the fixed style
- * sentence, the admin's mood line, colour words and the two fixed rules.
+ * sentence, the admin's mood line, colour words and the fixed rules (one more for Google).
  */
-export function buildBackgroundPrompt(fields: Pick<BackgroundRequest, "mood" | "style" | "palette">): string {
+export function buildBackgroundPrompt(
+  fields: Pick<BackgroundRequest, "mood" | "style" | "palette">,
+  provider: ImageProviderId = "fal"
+): string {
   const style = BACKGROUND_STYLES.find((item) => item.id === fields.style) ?? BACKGROUND_STYLES[0];
   const colours = paletteWords(fields.palette);
   return [
@@ -193,6 +210,7 @@ export function buildBackgroundPrompt(fields: Pick<BackgroundRequest, "mood" | "
     colours.length > 0 ? `Colours: ${colours.join(", ")}.` : "",
     "Keep the centre calm and uncluttered, so a portrait and lettering can be placed over it later.",
     NO_TEXT_RULE,
+    provider === "google" ? NO_LETTERING_RULE : "",
     NO_PEOPLE_RULE,
   ]
     .filter(Boolean)

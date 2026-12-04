@@ -1837,6 +1837,30 @@ model DesignHelpRun {
   @@index([day])
 }
 
+/// The image service and size of the background generator (migration 0014). One row, id 1.
+/// A table of its own, so a database without 0014 keeps working with "auto" and "2K".
+model DesignHelpImageSettings {
+  id        Int      @id @default(1)
+  /// "auto", "google" or "fal".
+  provider  String   @default("auto")
+  /// Google's image size: "1K", "2K" or "4K".
+  imageSize String   @default("2K")
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+/// What one counted run used, for reckoning cost: never a prompt or an image. `runId` is the
+/// id of its DesignHelpRun; not a foreign key, so a missing row never blocks a run.
+model DesignHelpRunDetail {
+  runId         String   @id
+  provider      String
+  model         String
+  imageSize     String?
+  callsAccepted Int
+  callsTimedOut Int      @default(0)
+  imagesMade    Int
+  createdAt     DateTime @default(now())
+}
+
 /// A generated background kept with a Custom request. Admin only: no customer page or route
 /// reads this table. The file is in private storage and is deleted with the request's files.
 model DesignRequestConcept {

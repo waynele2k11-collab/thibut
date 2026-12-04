@@ -1,6 +1,6 @@
 # Plan: design help for custom orders (AI background concepts, background removal, one-image export)
 
-Date: 3 Dec 2026. Status: AU-3 is built (see "As built: AU-3" at the end); AU-1 and AU-2 are not. Source: the founder's decisions by voice on
+Date: 3 Dec 2026. Status: AU-3 is built (see "As built: AU-3"), and Google's Nano Banana was added as its default image service (see "As built: AU-3b" at the end); AU-1 and AU-2 are not. Source: the founder's decisions by voice on
 3 Dec 2026 ("Thi Bút order automation: decisions from 3 Dec call").
 
 ## Rules that do not change
@@ -336,3 +336,156 @@ Then:
 | Q7 | Checked without printing the value: the `FAL_KEY` line in `.env.example` is treated as "no key". |
 | Q8 | Stated above: concept retention runs with the existing button and is not automatic. |
 | Q1 to Q3 | Still open; they are hand tests A1 to A3. |
+
+## As built: AU-3b (Google Nano Banana provider)
+
+Branch `feat/design-help`, 4 Dec 2026. The founder asked for Google's "Nano Banana" as the
+default image service of "Generate background", with fal as the fallback. Everything in
+"As built: AU-3" and its "Fixes after review" still holds for both services; this section
+says what changed. **Nothing here has been tried against Google or fal** (no network where it
+was built, and the keys were not looked at) **or seen in a browser.** It is checked by the
+type check, the lint and tests only. The first real press is hand test B1.
+
+### What was built
+
+| Part | What |
+|---|---|
+| Two services, one at a time | `src/lib/design-help/providers.ts`. "Automatic" uses Google when `GEMINI_API_KEY` is a real key, else fal when `FAL_KEY` is, else "not set up". A service chosen by name is never swapped for the other: without its key the panel says "not set up for ..." and shows no button. |
+| The admin sees which | The panel names the service, model and size before the press, and "Made by ..." after it. Custom Orders, Settings shows which keys are set (never a key), what is in use, and the two choices. |
+| No fallback by itself | A run that fails on one service is never sent to the other in the same press (it would hide the failure and could charge twice). After a failure the panel offers "Try with fal Flux" (or the reverse) as the admin's next press: a run of its own. The choice travels as a seventh field of the request, `provider`, which is `"google"`, `"fal"` or absent. |
+| Settings | "Image provider": Automatic / Google Nano Banana / fal Flux. "Image size (Google only)": 1K / 2K / 4K, default 2K. Saved by `saveImageServiceAction`, behind the admin check. |
+| Google's call | Model `gemini-nano-banana-2.1`, written once (`GOOGLE_IMAGE_MODEL`). One image per call, so a run is three calls, side by side (at most three at a time), all inside the run's one time limit: the 36 seconds of AU3-M3. What finishes is used; the rest is reported in one sentence each. No retry. |
+| Shape | The accepted shape nearest the piece's (`nearestGoogleAspect`: 4 x 6 in gives 2:3, 6 x 8 gives 3:4, 8 x 10 gives 4:5), then the existing fill-the-film trim. |
+| Thinking | `thinking_level: "minimal"`, to keep the billed thinking as small as the service allows. |
+| Counting | The run is counted when at least one call was accepted, or was cut off by our time limit after it was sent (either may be charged). It is given back only when every call was refused or never got there. |
+| What a run used | Each counted run writes the service, model, size, calls accepted, calls timed out and images made (`DesignHelpRunDetail`). A Custom request's history line carries the same. |
+| Refusals in plain words | A refused call shows the status class, Google's error code and its sentence ("4xx, INVALID_ARGUMENT: ..."), cleaned of anything shaped like a key or an address, never the whole answer. An accepted call with no image says so, with the status Google reported. |
+| Prompt for Google | The same server-written prompt as for fal, plus one rule: "No lettering of any script (...), no calligraphy, no seals or stamps with characters, no borders, banners, scrolls or plaques with writing." fal's prompt is unchanged. |
+| Large images in the answer | Images that are not kept with a request travel in one answer of about 3 MB. A 2K or 4K image is larger than its share, so it is re-written as a smaller JPEG file first, and as a smaller picture only if that is not enough; the panel says how many were compressed and shows the real pixel size. Kept concepts (Custom requests) are stored whole, as before. |
+
+### Which Google call the code uses, and how that was established
+
+The installed SDK is `@google/genai` 2.17.1. Its type file on disk
+(`node_modules/@google/genai/dist/genai.d.ts`) declares:
+
+- `get interactions(): GeminiNextGenInteractions` on the client, with
+  `create(params: CreateModelInteractionParamsNonStreaming, options?: GoogleGenAIRequestOptions): Promise<GoogleGenAIInteraction>`;
+- `CreateModelInteraction` with `model`, `input`, `store`, `response_format`, `generation_config`;
+- `ImageResponseFormat_2 = { aspect_ratio?, delivery?, image_size?, mime_type?, type: "image" }`,
+  with `image_size` of `"512" | "1K" | "2K" | "4K"`, `mime_type` of `"image/jpeg"`,
+  `delivery` of `"inline" | "uri"`, and the aspect ratios used here;
+- `thinking_level?: "minimal" | "low" | "medium" | "high"` in the generation config;
+- `output_image?: ImageContent` on the answer, where `ImageContent` has `data`, `uri`, `mime_type`.
+
+So the code calls `ai.interactions.create(params, { timeout, maxRetries: 0, fetchOptions })`
+through the SDK (in `src/lib/design-help/runtime.server.ts`), and the type check passes
+against those declarations. The SDK's source shows it posts to `/{api_version}/interactions`
+with the key in the `x-goog-api-key` header, and that by default it retries; retries are
+switched off here.
+
+**Verified:** the request and answer shapes against the installed SDK's types.
+**UNVERIFIED** (no call could be made):
+
+1. That the service accepts the model code `gemini-nano-banana-2.1`. It is the code on
+   Google's model page on 4 Dec 2026; the installed SDK's own list of model names predates
+   it (it accepts any string).
+2. That the service accepts every field sent, in particular `store: false`,
+   `delivery: "inline"` and `thinking_level: "minimal"` for this model. If one is refused, the
+   panel shows Google's sentence naming it (hand test B1), and the fix is one line in
+   `googleInteractionParams`.
+3. That the image comes back inside the answer as JPEG or PNG. A link is never fetched: it is
+   counted and reported as "not supported". WebP would be reported as unreadable.
+4. How long a 2K image takes. Three calls run together inside 36 seconds; a slow one is
+   reported as not finished and the run is still counted.
+5. What a refused prompt looks like (an error, or an answer with no image). Both are handled
+   in words; neither has been seen.
+6. That `maxRetries: 0` and the abort signal behave as the SDK's source suggests.
+
+### Exactly what leaves the server for Google on one run
+
+Three calls, each a POST to the SDK's interactions address (`/{api_version}/interactions` on
+`generativelanguage.googleapis.com`, with the SDK's default API version) with the key in the
+`x-goog-api-key` header and this body, and nothing else:
+
+```
+{
+  "model": "gemini-nano-banana-2.1",
+  "input": "<the prompt this server wrote>",
+  "store": false,
+  "response_format": { "type": "image", "mime_type": "image/jpeg", "aspect_ratio": "2:3", "image_size": "2K", "delivery": "inline" },
+  "generation_config": { "thinking_level": "minimal" }
+}
+```
+
+The prompt is the fixed style sentence, the admin's cleaned mood line, colour words (only if
+he ticked the box), "keep the centre calm", and the three rules (no text, no lettering, no
+people). No picture, file, link, reference image, tool, earlier conversation, request id,
+token or customer field. `store: false` asks Google not to keep the request for later
+retrieval. A test holds the body to exactly these keys. For fal nothing changed.
+
+### Cost
+
+Listed on Google's pricing page on 4 Dec 2026, to be checked there: about $0.0336 for a 1K
+image, $0.0504 for 2K, $0.113 for 4K, paid tier only, with thinking billed on top (kept to
+"minimal" here). One run = three calls, so about **$0.15 at 2K** (3 x $0.0504), $0.10 at 1K,
+$0.34 at 4K, plus thinking. Ten runs a day at 2K is about $1.50. A call cut off by the time
+limit may still be charged. The settings page prints the same sum for the chosen size.
+fal's price is still to be read from fal's pricing page (see AU-3).
+
+### SynthID
+
+Google says every image its model generates carries an invisible SynthID watermark. A
+background used in a piece therefore carries it. It is not visible and is not removed here.
+
+### Database: migration 0014_design_help_provider
+
+Two new tables, `DesignHelpImageSettings` (one row: provider, image size) and
+`DesignHelpRunDetail` (what each counted run used). No existing table is altered; 0013 was
+not edited, because it may already be applied. **A database without 0014 is safe:**
+generation works as Automatic at 2K, the provider form says it could not be saved and why,
+and runs are counted without their detail. Nothing here is read or written inside another
+write's transaction. Apply it before or after deploying; before is tidier.
+
+### What the founder must do
+
+1. **Replace the Gemini key.** The one in the 4 Dec screenshot was shown in full in a chat.
+   In Google AI Studio delete it, create a new one, and put the new value on the
+   `GEMINI_API_KEY=` line of `.env` (or `.env.local`) yourself.
+2. Turn on billing for that Google project: the image model has no free tier.
+3. Read Google's terms for the paid Gemini API on how long requests are kept and on training.
+   Only a text prompt is sent by this feature.
+4. In `.env`, delete the empty `FAL_KEY=` line (there are two; keep the one with a value).
+5. For the preview site, add `GEMINI_API_KEY` (and `FAL_KEY` if you want the fallback) in
+   Vercel, Environment Variables, Preview, yourself.
+6. Apply the migrations and restart:
+   `node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy`,
+   `npx prisma generate`, `rm -rf .next`, `npm run dev`.
+
+### Hand tests (the first real run comes first)
+
+B1. Open Prepare Films with a 4 x 6 in piece. The Background panel says "Image service:
+    Google Nano Banana, model gemini-nano-banana-2.1, size 2K". Press Generate background.
+    Does an image arrive? If the panel shows "Google Nano Banana refused the call (4xx, ...)",
+    copy that sentence (it holds no key) and send it: it names what to fix.
+B2. Under each thumbnail, read the pixel size. At 2K a 2:3 image should be about
+    1365 x 2048 px, roughly 340 pixels per inch on a 4 x 6.
+B3. Time the press with a watch. If the panel says images "were not finished at the time
+    limit", note how many came back.
+B4. In Google's console (AI Studio, usage or billing), see what the run was billed: three
+    image outputs, and how much thinking.
+B5. Look closely at each image for anything like writing, a seal with characters, or a figure.
+B6. Without a request, the panel should say images "were compressed to travel in the answer";
+    check that the picture still looks clean when used as the background.
+B7. From a Custom request: three concepts are kept; the request page lists them; its history
+    line names Google, 2K and the calls accepted.
+B8. Custom Orders, Settings: choose fal Flux, save, reopen the editor: the panel names fal.
+    Choose Google, set size 1K, save: the panel says 1K and the thumbnails are about 1024 px.
+B9. Make Google fail on purpose (choose Google, put a wrong value in `GEMINI_API_KEY`,
+    restart): the press says Google refused, the runs left do not move, and "Try with fal
+    Flux" appears. Press it: fal makes the set, as a run of its own.
+B10. Remove `GEMINI_API_KEY` with "Image provider" set to Google: the panel says image
+     generation is not set up for Google Nano Banana and shows no button. Set it to
+     Automatic: fal is used and named.
+B11. On a database without 0014, saving the provider says the migration may not be applied;
+     generation still works as Automatic at 2K.
+

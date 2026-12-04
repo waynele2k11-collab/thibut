@@ -14,7 +14,17 @@ import { designHelpAccess, type DesignHelpDb, type StoredConcept } from "./acces
 import { sweepExpiredConcepts } from "./concept-retention";
 import { imageKeyUsable } from "./config";
 import { keepsConcepts, type GenerateDeps } from "./generate";
+import { generateGoogleSet, type GoogleCreate } from "./google-set";
+import type { DecodedImage } from "./image-data";
 import { chicagoDay, runsLeft } from "./limits";
+import {
+  providerInfo,
+  resolveProvider,
+  type GoogleImageSize,
+  type ImageProviderId,
+  type ProviderKeys,
+  type ProviderSetting,
+} from "./providers";
 
 const access = designHelpAccess(
   () => prisma as unknown as DesignHelpDb,
@@ -23,9 +33,52 @@ const access = designHelpAccess(
 
 export const designHelp = access;
 
-/** True when an image-service key that could work is configured. Never returns the key. */
+/** Which image services have a key that could work. Never returns a key. */
+export function imageProviderKeys(): ProviderKeys {
+  return { google: imageKeyUsable(process.env.GEMINI_API_KEY), fal: imageKeyUsable(process.env.FAL_KEY) };
+}
+
+/** True when at least one image service has a key that could work. */
 export function imageGenerationConfigured(): boolean {
-  return imageKeyUsable(process.env.FAL_KEY);
+  const keys = imageProviderKeys();
+  return keys.google || keys.fal;
+}
+
+/**
+ * One call to Google's image model through the installed SDK (@google/genai, the Interactions
+ * API: `ai.interactions.create`). The key is read here, on the server, and goes only into the
+ * SDK's client. No retry (a retried call could be charged twice and would outlast the run's
+ * time limit), no redirect, nothing cached. The SDK is loaded only when Google is used.
+ */
+const googleCreate: GoogleCreate = async (params, { timeoutMs }) => {
+  const { GoogleGenAI } = await import("@google/genai");
+  const ai = new GoogleGenAI({ apiKey: (process.env.GEMINI_API_KEY ?? "").trim() });
+  return ai.interactions.create(params, {
+    timeout: timeoutMs,
+    maxRetries: 0,
+    fetchOptions: { signal: AbortSignal.timeout(Math.max(1, timeoutMs)), cache: "no-store", redirect: "error" },
+  });
+};
+
+/** Images that are not kept share one answer: a large one is re-written as a smaller JPEG. */
+async function fitForAnswer(bytes: Uint8Array, maxBytes: number): Promise<DecodedImage | null> {
+  try {
+    const sharp = (await import("sharp")).default;
+    // The same picture first, at falling quality; then smaller pictures.
+    for (const [scale, quality] of [[1, 88], [1, 80], [1, 72], [0.75, 78], [0.6, 76], [0.5, 74]] as const) {
+      let pipeline = sharp(bytes, { failOn: "error", limitInputPixels: 40_000_000 }).rotate();
+      if (scale < 1) {
+        const meta = await sharp(bytes, { limitInputPixels: 40_000_000 }).metadata();
+        if (!meta.width) return null;
+        pipeline = pipeline.resize({ width: Math.max(256, Math.round(meta.width * scale)), withoutEnlargement: true });
+      }
+      const out = await pipeline.jpeg({ quality, mozjpeg: true }).toBuffer();
+      if (out.byteLength <= maxBytes) return { bytes: new Uint8Array(out), mimeType: "image/jpeg" };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 /** One run at a time for one admin on this server; the rate limit covers other servers. */
@@ -33,7 +86,8 @@ const running = new Set<string>();
 
 export function generateDeps(): GenerateDeps {
   return {
-    keyUsable: imageGenerationConfigured(),
+    keys: imageProviderKeys(),
+    loadImageSettings: () => access.loadImageSettings(),
     begin(adminId) {
       if (running.has(adminId)) return false;
       running.add(adminId);
@@ -59,7 +113,22 @@ export function generateDeps(): GenerateDeps {
       const row = await prisma.designRequest.findUnique({ where: { id: requestId }, select: { id: true, tier: true, status: true } });
       return row ? { id: row.id, tier: row.tier, status: row.status } : null;
     },
-    generate: (input) => visualAI.generateTextFreeBackgroundSet(input),
+    // One service per run. Only the fields named here are handed to it.
+    generate: (input) =>
+      input.provider === "google"
+        ? generateGoogleSet(
+            { prompt: input.prompt, aspect: input.google.aspect, size: input.google.imageSize, count: input.count, deadlineAt: input.deadlineAt },
+            googleCreate
+          )
+        : visualAI.generateTextFreeBackgroundSet({
+            prompt: input.prompt,
+            size: input.size,
+            count: input.count,
+            deadlineAt: input.deadlineAt,
+            retryNeedsMs: input.retryNeedsMs,
+          }),
+    recordRun: (runId, detail) => access.recordRun(runId, detail),
+    fitForAnswer,
     async storeConcept(bytes) {
       const stored = await storeConceptImage(bytes);
       return stored.ok ? stored.image : null;
@@ -77,8 +146,56 @@ export function generateDeps(): GenerateDeps {
   };
 }
 
+/** The image service a press would use, as the panel shows it before the press. */
+export interface PanelProvider {
+  id: ImageProviderId;
+  label: string;
+  model: string;
+  /** Google's size setting; null for fal. */
+  imageSize: GoogleImageSize | null;
+  /** The other service, when it is set up too. */
+  other: { id: ImageProviderId; label: string } | null;
+}
+
+/** What Custom Orders, Settings shows about the image services. Never a key. */
+export async function loadImageServiceState(): Promise<{
+  keys: ProviderKeys;
+  setting: ProviderSetting;
+  imageSize: GoogleImageSize;
+  inUse: PanelProvider | null;
+  problem: string | null;
+}> {
+  const keys = imageProviderKeys();
+  const settings = await access.loadImageSettings();
+  const choice = resolveProvider(settings.provider, keys);
+  return {
+    keys,
+    setting: settings.provider,
+    imageSize: settings.imageSize,
+    inUse: choice.ok ? panelProvider(choice, settings.imageSize) : null,
+    problem: choice.ok ? null : choice.message,
+  };
+}
+
+function panelProvider(
+  choice: Extract<ReturnType<typeof resolveProvider>, { ok: true }>,
+  imageSize: GoogleImageSize
+): PanelProvider {
+  return {
+    id: choice.provider,
+    label: choice.label,
+    model: choice.model,
+    imageSize: choice.provider === "google" ? imageSize : null,
+    other: choice.other ? { id: choice.other, label: providerInfo(choice.other).label } : null,
+  };
+}
+
 export interface DesignHelpPanelInfo {
   configured: boolean;
+  /** The service the next press uses; null when none, or the chosen one, is set up. */
+  provider: PanelProvider | null;
+  /** Why there is none, in one sentence. */
+  providerProblem: string | null;
   dailyRuns: number;
   /** Null when today's runs cannot be counted (migration 0013 not applied). */
   runsLeft: number | null;
@@ -107,8 +224,11 @@ export async function loadDesignHelpPanelInfo(
   const custom = request !== null && keepsConcepts(request.tier === "Custom" ? "CUSTOM" : "PERSONALIZED");
   // Concepts made while the request was open stay listed (to use or discard) until its files are deleted.
   const concepts: StoredConcept[] = custom && request ? await access.listConcepts(request.requestId) : [];
+  const service = await loadImageServiceState();
   return {
-    configured: imageGenerationConfigured(),
+    configured: service.inUse !== null,
+    provider: service.inUse,
+    providerProblem: service.problem,
     dailyRuns,
     runsLeft: used === null ? null : runsLeft(dailyRuns, used),
     keeps: custom && !requestClosed,

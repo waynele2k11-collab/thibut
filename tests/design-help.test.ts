@@ -36,12 +36,12 @@ import { CONCEPT_SWEEP_MAX_PAGES, conceptRetentionCutoffs, sweepExpiredConcepts 
 import {
   ANSWER_IMAGE_BUDGET_BYTES,
   GENERATION_BUSY_TEXT,
-  GENERATION_FAILED_TEXT,
   REQUEST_CLOSED_TEXT,
   RUN_TIME_MS,
   conceptEventDetail,
   countedNothingText,
   generateBackgrounds,
+  generationFailedText,
   keepsConcepts,
   type GenerateDeps,
 } from "@/lib/design-help/generate";
@@ -84,11 +84,12 @@ function listFiles(dir: string): string[] {
 }
 
 const REQUEST_ID = "11111111-2222-4333-8444-555555555555";
-const VALID = { mood: "soft gold lotus, calm, warm light", style: "lotus", palette: ["#C8A96E", "#3a2a12"], pieceWmm: 102, pieceHmm: 152, requestId: null };
+// AU-3b: a seventh field, the image service for one press ("Try with ..."); null is the setting.
+const VALID = { mood: "soft gold lotus, calm, warm light", style: "lotus", palette: ["#C8A96E", "#3a2a12"], pieceWmm: 102, pieceHmm: 152, requestId: null, provider: null };
 
 // ─────────────────────────────────────────────────────────── what may be sent
 
-test("a generate request is six named fields; anything else refuses the whole request", () => {
+test("a generate request is seven named fields; anything else refuses the whole request", () => {
   const ok = parseBackgroundRequest(VALID);
   assert.ok(ok.ok);
   assert.deepEqual(ok.value, { ...VALID, palette: ["#c8a96e", "#3a2a12"] });
@@ -115,6 +116,20 @@ test("a generate request is six named fields; anything else refuses the whole re
   assert.equal(parseBackgroundRequest({ ...VALID, mood: "x".repeat(MOOD_MAX_CHARS * 4 + 1) }).ok, false);
   // An empty mood is allowed: the style alone makes a prompt.
   assert.ok(parseBackgroundRequest({ ...VALID, mood: "" }).ok);
+  // The image service for one press is one of two fixed names, or absent; never an address.
+  for (const provider of ["google", "fal", null]) {
+    const chosen = parseBackgroundRequest({ ...VALID, provider });
+    assert.ok(chosen.ok);
+    assert.equal(chosen.value.provider, provider);
+  }
+  const { provider: _omitted, ...withoutProvider } = VALID;
+  void _omitted;
+  const absent = parseBackgroundRequest(withoutProvider);
+  assert.ok(absent.ok);
+  assert.equal(absent.value.provider, null);
+  for (const bad of ["openai", "Google", "https://example.com", "", 1, {}, ["fal"]]) {
+    assert.equal(parseBackgroundRequest({ ...VALID, provider: bad }).ok, false, JSON.stringify(bad));
+  }
 });
 
 test("the mood line: one bounded line of letters and plain punctuation, never an address or a file", () => {
@@ -153,7 +168,7 @@ test("the body the panel posts is those fields and nothing else", () => {
   const parsed = parseBackgroundRequest(VALID);
   assert.ok(parsed.ok);
   const body = JSON.parse(backgroundRequestBody({ ...parsed.value, extra: "x" } as never));
-  assert.deepEqual(Object.keys(body).sort(), ["mood", "palette", "pieceHmm", "pieceWmm", "requestId", "style"]);
+  assert.deepEqual(Object.keys(body).sort(), ["mood", "palette", "pieceHmm", "pieceWmm", "provider", "requestId", "style"]);
   assert.ok(backgroundRequestBody(parsed.value).length < BACKGROUND_REQUEST_MAX_BYTES);
   // The longest allowed request still fits the route's body limit.
   const longest = backgroundRequestBody({
@@ -163,6 +178,7 @@ test("the body the panel posts is those fields and nothing else", () => {
     pieceWmm: 1000,
     pieceHmm: 1000,
     requestId: REQUEST_ID,
+    provider: "google",
   });
   assert.ok(Buffer.byteLength(longest) < BACKGROUND_REQUEST_MAX_BYTES);
 });
@@ -393,6 +409,11 @@ const reached = (patch: Partial<Reached> = {}): Reached => ({
 
 function setup(options: {
   key?: boolean;
+  /** AU-3b: which services have a key, and the settings. By default fal only, as before. */
+  keys?: { google: boolean; fal: boolean };
+  setting?: "auto" | "google" | "fal";
+  imageSize?: "1K" | "2K" | "4K";
+  fit?: boolean;
   tier?: string | null;
   status?: string;
   cap?: number;
@@ -403,7 +424,9 @@ function setup(options: {
 } = {}) {
   const db = fakeDb({ cap: options.cap ?? 10 });
   const calls = {
-    generate: [] as { prompt: string; count: number; deadlineAt: number; retryNeedsMs: number }[],
+    generate: [] as { prompt: string; count: number; deadlineAt: number; retryNeedsMs: number; provider: string; google: { aspect: string; imageSize: string } }[],
+    recorded: [] as Record<string, unknown>[],
+    fitted: 0,
     stored: 0,
     removed: [] as string[],
     events: [] as Record<string, unknown>[],
@@ -412,7 +435,17 @@ function setup(options: {
   const running = new Set<string>();
   const clock = { at: new Date("2026-12-03T18:00:00Z").getTime() };
   const deps: GenerateDeps = {
-    keyUsable: options.key ?? true,
+    keys: options.keys ?? { google: false, fal: options.key ?? true },
+    loadImageSettings: async () => ({ provider: options.setting ?? "auto", imageSize: options.imageSize ?? "2K" }),
+    recordRun: async (runId, detail) => void calls.recorded.push({ runId, ...detail }),
+    ...(options.fit
+      ? {
+          fitForAnswer: async (_bytes: Uint8Array, maxBytes: number) => {
+            calls.fitted += 1;
+            return { bytes: new Uint8Array(Math.min(maxBytes, 1000)).fill(9), mimeType: "image/jpeg" as const };
+          },
+        }
+      : {}),
     begin: (id) => (running.has(id) ? false : (running.add(id), true)),
     end: (id) => void running.delete(id),
     allowNow: async () => true,
@@ -424,7 +457,7 @@ function setup(options: {
       return options.tier === null ? null : { id, tier: options.tier ?? "CUSTOM", status: options.status ?? "IN_DESIGN" };
     },
     generate: async (input) => {
-      calls.generate.push({ prompt: input.prompt, count: input.count, deadlineAt: input.deadlineAt, retryNeedsMs: input.retryNeedsMs });
+      calls.generate.push({ prompt: input.prompt, count: input.count, deadlineAt: input.deadlineAt, retryNeedsMs: input.retryNeedsMs, provider: input.provider, google: input.google });
       if (options.outcome === "throw") throw new Error("boom");
       if (options.outcome) return options.outcome;
       const bytes = options.imageBytes ? new Uint8Array(options.imageBytes).fill(7) : JPEG;
@@ -449,6 +482,7 @@ test("no key: generation says it is not set up, and nothing is counted or called
   const result = await generateBackgrounds(deps, { id: "admin" }, VALID);
   assert.deepEqual(result, { ok: false, status: 503, code: "not-configured", message: NOT_CONFIGURED_TEXT, counted: false });
   assert.match(NOT_CONFIGURED_TEXT, /not set up.*FAL_KEY/);
+  assert.match(NOT_CONFIGURED_TEXT, /GEMINI_API_KEY/);
   assert.equal(db.runs.length, 0);
   assert.equal(calls.generate.length, 0);
 });
@@ -501,9 +535,15 @@ test("a Custom request keeps its concepts and gets a line in its history; nothin
   assert.equal(custom.db.concepts[0]!.requestId, REQUEST_ID);
   assert.equal(custom.calls.events.length, 1);
   const detail = custom.calls.events[0]!;
-  assert.deepEqual(Object.keys(detail).sort(), ["made", "model", "mood", "palette", "pieceHmm", "pieceWmm", "stored", "style"]);
+  // AU-3b adds which service made them, Google's size, and how many calls it accepted.
+  assert.deepEqual(Object.keys(detail).sort(), ["callsAccepted", "imageSize", "made", "model", "mood", "palette", "pieceHmm", "pieceWmm", "provider", "stored", "style"]);
+  assert.deepEqual([detail.provider, detail.imageSize, detail.callsAccepted], ["fal", null, 1]);
   assert.equal(JSON.stringify(detail).includes("base64"), false);
-  assert.deepEqual(conceptEventDetail({ ...VALID, style: "lotus" }, "m", 3, 2), { model: "m", style: "lotus", mood: VALID.mood, palette: VALID.palette, pieceWmm: 102, pieceHmm: 152, made: 3, stored: 2 });
+  assert.deepEqual(conceptEventDetail({ ...VALID, style: "lotus" }, "m", 3, 2), { provider: "fal", model: "m", imageSize: null, callsAccepted: 1, style: "lotus", mood: VALID.mood, palette: VALID.palette, pieceWmm: 102, pieceHmm: 152, made: 3, stored: 2 });
+  assert.deepEqual(
+    conceptEventDetail({ ...VALID, style: "lotus" }, "g", 2, 2, { provider: "google", imageSize: "2K", callsAccepted: 3 }),
+    { provider: "google", model: "g", imageSize: "2K", callsAccepted: 3, style: "lotus", mood: VALID.mood, palette: VALID.palette, pieceWmm: 102, pieceHmm: 152, made: 2, stored: 2 }
+  );
 
   assert.equal(keepsConcepts("CUSTOM"), true);
   for (const tier of ["PERSONALIZED", "", null, undefined, "custom"]) assert.equal(keepsConcepts(tier), false);
@@ -576,8 +616,14 @@ test("AU3-M1: a run is given back only when the service was never reached or ref
   for (const outcome of [notReached("network"), notReached("refused", "4xx"), notReached("refused", "5xx"), notReached("no-key"), "throw"] as const) {
     const failing = setup({ outcome });
     const result = await generateBackgrounds(failing.deps, { id: "admin" }, VALID);
-    assert.deepEqual(result, { ok: false, status: 502, code: "failed", message: GENERATION_FAILED_TEXT, counted: false });
-    assert.match(GENERATION_FAILED_TEXT, /was not counted/);
+    // AU-3b: the sentence names the service and what it answered, and the answer says which
+    // service this was (so the other is only ever offered, never tried by itself).
+    const given = outcome === "throw" ? notReached("network") : outcome;
+    const message = generationFailedText("fal Flux", given as Extract<BackgroundSetOutcome, { reached: false }>);
+    assert.deepEqual(result, { ok: false, status: 502, code: "failed", message, counted: false, provider: "fal", other: null });
+    assert.match(message, /^fal Flux (?:refused the call|could not be reached)/);
+    assert.match(message, /was not counted/);
+    assert.equal(failing.calls.recorded.length, 0);
     assert.equal(failing.db.runs.length, 0, "the run is given back");
     assert.equal(failing.running.size, 0, "the admin can press again");
   }
@@ -1045,7 +1091,10 @@ test("the panel posts fields to one address and deletes by address; it never sen
   const post = /fetch\(BACKGROUNDS_ROUTE, \{([\s\S]*?)\}\);/.exec(panel);
   assert.ok(post);
   assert.match(post[1]!, /method: "POST"/);
-  assert.match(post[1]!, /body: backgroundRequestBody\(\{ mood: cleanMood\(mood\) \?\? "", style, palette, pieceWmm, pieceHmm, requestId: info\.requestId \}\)/);
+  // AU-3b: `press` is null, or the name of the image service for this one press.
+  assert.match(post[1]!, /body: backgroundRequestBody\(\{ mood: cleanMood\(mood\) \?\? "", style, palette, pieceWmm, pieceHmm, requestId: info\.requestId, provider: press \}\)/);
+  assert.match(panel, /const generate = async \(press: ImageProviderId \| null = null\) => \{/);
+  assert.deepEqual([...panel.matchAll(/void generate\(([^)]*)\)/g)].map((m) => m[1]), ["", "info.provider!.other!.id"]);
   assert.equal((panel.match(/body:/g) ?? []).length, 1, "nothing else is ever sent as a body");
   // The one DELETE names a concept in its address and carries nothing.
   const del = /fetch\(conceptUrl\(info\.requestId, conceptId\), \{([\s\S]*?)\}\);/.exec(panel);
@@ -1089,17 +1138,20 @@ test("the panel posts fields to one address and deletes by address; it never sen
     "@/lib/design-help/background-request",
     "@/lib/design-help/config",
     "@/lib/design-help/palette",
+    "@/lib/design-help/providers",
     "@/lib/design-help/routes",
     "@/lib/keepsake-editor/scene",
     "next/image",
     "react",
   ]);
   assert.match(panel, /import \{ fetchPrivateImage \} from "@\/components\/admin\/RequestContextPanel";/);
-  for (const pure of ["background-request", "config", "palette", "routes"]) {
+  assert.match(panel, /import type \{ ImageProviderId \} from "@\/lib\/design-help\/providers";/);
+  for (const pure of ["background-request", "config", "palette", "providers", "routes"]) {
     assert.equal(/\bfetch\(|XMLHttpRequest|sendBeacon|"use server"/.test(read(`src/lib/design-help/${pure}.ts`)), false, pure);
   }
   // The four states the admin can meet.
-  assert.match(panel, /\{NOT_CONFIGURED_TEXT\}/);
+  // AU-3b: with no service set up it says which key is missing (the chosen one's, or both).
+  assert.match(panel, /\{info\.providerProblem \?\? NOT_CONFIGURED_TEXT\}/);
   assert.match(panel, /\{MIGRATION_NEEDED_TEXT\}/);
   assert.match(panel, /"Regenerate background" : "Generate background"/);
   assert.match(panel, /Making three backgrounds/);

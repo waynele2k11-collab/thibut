@@ -9,6 +9,31 @@
  * inside another write's transaction.
  */
 import { dailyRunsOrDefault, isValidDailyRuns } from "./limits";
+import {
+  DEFAULT_GOOGLE_IMAGE_SIZE,
+  DEFAULT_PROVIDER_SETTING,
+  GOOGLE_IMAGE_SIZES,
+  PROVIDER_SETTINGS,
+  googleImageSizeOrDefault,
+  providerSettingOrDefault,
+  type GoogleImageSize,
+  type ProviderSetting,
+} from "./providers";
+
+export interface ImageSettings {
+  provider: ProviderSetting;
+  imageSize: GoogleImageSize;
+}
+
+/** What one counted run used, for reckoning cost afterwards. Never a prompt or an image. */
+export interface RunDetail {
+  provider: string;
+  model: string;
+  imageSize: string | null;
+  callsAccepted: number;
+  callsTimedOut: number;
+  imagesMade: number;
+}
 
 type Row = Record<string, unknown>;
 interface Delegate {
@@ -23,6 +48,9 @@ interface Delegate {
 }
 export interface DesignHelpDb {
   designHelpSettings?: Delegate;
+  /** Migration 0014: the image service and size, and what each run used. */
+  designHelpImageSettings?: Delegate;
+  designHelpRunDetail?: Delegate;
   designHelpRun?: Delegate;
   designRequestConcept?: Delegate;
 }
@@ -80,6 +108,44 @@ export function designHelpAccess(getDb: () => DesignHelpDb, log: (line: string) 
       } catch (error) {
         note("saving the daily limit", error);
         return false;
+      }
+    },
+
+    /**
+     * The image service and size (migration 0014). "Automatic" and 2K when nothing is stored,
+     * or when the table is not there yet: generation works the same without that migration.
+     */
+    async loadImageSettings(): Promise<ImageSettings> {
+      try {
+        const row = await getDb().designHelpImageSettings?.findUnique?.({ where: { id: 1 }, select: { provider: true, imageSize: true } });
+        return { provider: providerSettingOrDefault(row?.provider), imageSize: googleImageSizeOrDefault(row?.imageSize) };
+      } catch (error) {
+        note("reading the image service setting", error);
+        return { provider: DEFAULT_PROVIDER_SETTING, imageSize: DEFAULT_GOOGLE_IMAGE_SIZE };
+      }
+    },
+
+    async saveImageSettings(value: { provider: unknown; imageSize: unknown }): Promise<boolean> {
+      if (!(PROVIDER_SETTINGS as readonly unknown[]).includes(value.provider)) return false;
+      if (!(GOOGLE_IMAGE_SIZES as readonly unknown[]).includes(value.imageSize)) return false;
+      const data = { provider: value.provider as string, imageSize: value.imageSize as string };
+      try {
+        const table = getDb().designHelpImageSettings;
+        if (!table?.upsert) return false;
+        await table.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data, select: { id: true } });
+        return true;
+      } catch (error) {
+        note("saving the image service setting", error);
+        return false;
+      }
+    },
+
+    /** Writes down what a counted run used. Never throws; without migration 0014 it is skipped. */
+    async recordRun(runId: string, detail: RunDetail): Promise<void> {
+      try {
+        await getDb().designHelpRunDetail?.create?.({ data: { runId, ...detail }, select: { runId: true } });
+      } catch (error) {
+        note("writing down what a run used", error);
       }
     },
 

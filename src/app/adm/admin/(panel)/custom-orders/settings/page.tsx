@@ -14,9 +14,18 @@ import { paymentsConfigured, readAdminNotice, workflowDeps } from "@/lib/custom-
 import { FLOOD_SETTING_RANGE, MAX_REFERENCES_LIMIT, depositStateText } from "@/lib/custom-orders/settings";
 import { formatLimits } from "@/lib/custom-orders/size";
 import { DAILY_RUNS_MAX, DAILY_RUNS_MIN } from "@/lib/design-help/limits";
-import { designHelp, imageGenerationConfigured } from "@/lib/design-help/runtime.server";
+import {
+  GOOGLE_IMAGE_SIZES,
+  GOOGLE_LONG_SIDE_PX,
+  IMAGE_PROVIDERS,
+  PROVIDER_SETTINGS,
+  PROVIDER_SETTING_LABELS,
+  googleListedCostText,
+} from "@/lib/design-help/providers";
+import { IMAGES_PER_RUN } from "@/lib/design-help/background-request";
+import { designHelp, loadImageServiceState } from "@/lib/design-help/runtime.server";
 import { requireAdmin } from "@/utils/admin/auth";
-import { saveDesignHelpSettingsAction, saveSettingsAction } from "../actions";
+import { saveDesignHelpSettingsAction, saveImageServiceAction, saveSettingsAction } from "../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +45,7 @@ export default async function AdminCustomOrderSettingsPage({
   const settingsPath = adminPath("/custom-orders/settings");
   const range = FLOOD_SETTING_RANGE;
   const dailyRuns = await designHelp.loadDailyRuns();
-  const imagesSetUp = imageGenerationConfigured();
+  const images = await loadImageServiceState();
 
   const number = (name: string, label: string, value: number, min: number, max: number) => (
     <div>
@@ -148,9 +157,58 @@ export default async function AdminCustomOrderSettingsPage({
         <h2 className="font-headline-sm text-headline-sm text-on-background">Background generation</h2>
         <p className={MUTED}>
           The keepsake editor&apos;s &quot;Generate background&quot; button makes three text-free backgrounds a
-          run, through an outside image service that charges for each image. Image service:{" "}
-          {imagesSetUp ? "set up on this site." : "not set up on this site (no FAL_KEY); the button is not shown."}
+          run, through an outside image service that charges for each image. Only a text description
+          (your mood line, a style, colour names and the piece&apos;s shape) is sent; never a picture.
         </p>
+        <ul className={`${MUTED} list-disc pl-5`}>
+          {IMAGE_PROVIDERS.map((provider) => (
+            <li key={provider.id}>
+              {provider.label} ({provider.model}): {images.keys[provider.id] ? "key set on this site" : `no key (${provider.keyName})`}.
+            </li>
+          ))}
+        </ul>
+        <p className={MUTED}>
+          {images.inUse
+            ? `In use now: ${images.inUse.label}, model ${images.inUse.model}${images.inUse.imageSize ? `, size ${images.inUse.imageSize}` : ""}.`
+            : (images.problem ?? "No image service is set up; the button is not shown.")}
+        </p>
+        <form action={saveImageServiceAction} className="grid gap-4 md:grid-cols-2">
+          <div>
+            <label htmlFor="imageProvider" className={ADMIN_LABEL}>
+              Image provider
+            </label>
+            <select id="imageProvider" name="imageProvider" defaultValue={images.setting} className={ADMIN_FIELD}>
+              {PROVIDER_SETTINGS.map((value) => (
+                <option key={value} value={value}>
+                  {PROVIDER_SETTING_LABELS[value]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="imageSize" className={ADMIN_LABEL}>
+              Image size (Google only)
+            </label>
+            <select id="imageSize" name="imageSize" defaultValue={images.imageSize} className={ADMIN_FIELD}>
+              {GOOGLE_IMAGE_SIZES.map((value) => (
+                <option key={value} value={value}>
+                  {value} (about {GOOGLE_LONG_SIDE_PX[value]} px on the long side)
+                </option>
+              ))}
+            </select>
+          </div>
+          <p className={`${MUTED} md:col-span-2`}>
+            A provider chosen by name is never swapped for the other one: if its key is missing, the button
+            says so. A failed run is never sent to the other service by itself. Google makes one image per
+            call, so a run is {IMAGES_PER_RUN} calls: {googleListedCostText(images.imageSize, IMAGES_PER_RUN)}. Google&apos;s
+            images carry its invisible SynthID watermark. fal&apos;s price is on fal&apos;s pricing page.
+          </p>
+          <div className="md:col-span-2">
+            <button type="submit" className={ADMIN_BUTTON}>
+              Save the image provider
+            </button>
+          </div>
+        </form>
         <form action={saveDesignHelpSettingsAction} className="grid gap-4 md:grid-cols-2">
           <div>
             <label htmlFor="dailyRuns" className={ADMIN_LABEL}>
@@ -169,7 +227,8 @@ export default async function AdminCustomOrderSettingsPage({
             />
           </div>
           <p className={`${MUTED} md:col-span-2`}>
-            Counted for the whole site, by calendar day in Central time. A run that fails is not counted.
+            Counted for the whole site, by calendar day in Central time. A run is counted once the image
+            service accepted it, even if nothing usable came back; a run it refused is not counted.
           </p>
           <div className="md:col-span-2">
             <button type="submit" className={ADMIN_BUTTON}>

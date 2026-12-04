@@ -5,9 +5,10 @@ import { PolicyGuard } from "@/lib/services/PolicyGuard";
 import { imageKeyUsable } from "@/lib/design-help/config";
 import { decodeImageDataUri, type DecodedImage } from "@/lib/design-help/image-data";
 import { notReached, statusClass, type BackgroundSetOutcome } from "@/lib/design-help/outcome";
+import { FAL_IMAGE_MODEL } from "@/lib/design-help/providers";
 
 export const VISUAL_AI_TIMEOUT_MS = 15_000;
-export const BACKGROUND_SET_MODEL = "fal-ai/flux/schnell";
+export const BACKGROUND_SET_MODEL = FAL_IMAGE_MODEL;
 /** One returned image is never larger than this; a larger one is dropped. */
 export const BACKGROUND_IMAGE_MAX_BYTES = 2_500_000;
 /** The whole answer of the image service is never read past this. */
