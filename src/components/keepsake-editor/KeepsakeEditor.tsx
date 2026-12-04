@@ -8,7 +8,7 @@
 // mood line, a style, colours and the piece size to make a text-free background.
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { blocksExport, describeIssues, sceneIssues, warningKey, warningsOf } from "@/lib/keepsake-editor/issues";
-import { initialEditorState, reduceEditor } from "@/lib/keepsake-editor/reducer";
+import { initialEditorState, reduceEditor, sameAspect } from "@/lib/keepsake-editor/reducer";
 import {
   LAYER_IDS,
   LAYER_LABELS,
@@ -20,6 +20,7 @@ import {
   isGeneratedBackground,
   parseProjectFile,
   type LayerId,
+  type SwapDetail,
 } from "@/lib/keepsake-editor/scene";
 import { DEFAULT_MARGIN_MM, KEEPSAKE_SIZES } from "@/lib/keepsake-editor/sizes";
 import { MAX_PIECE_MM, MIN_PIECE_MM, resolveSheet, type SheetSpec } from "@/lib/keepsake-editor/units";
@@ -377,7 +378,7 @@ export function KeepsakeEditor({
     return first ? (liveImages.get(first.id)?.bitmap ?? null) : null;
   }, [scene.blocks, liveImages]);
 
-  const setBackground = async (file: File) => {
+  const setBackground = async (file: File, storedId?: string | null) => {
     if (busy) return;
     if (!canSetBackground(scene)) {
       setMessage({ kind: "error", text: "This design already holds three pictures you added. Remove one before using a generated background." });
@@ -388,7 +389,7 @@ export function KeepsakeEditor({
       const image = await readImage(file);
       const id = newId("i");
       setImages((prev) => new Map(prev).set(id, image));
-      dispatch({ type: "setBackground", id, fileName: file.name, sourceAspect: image.h / image.w });
+      dispatch({ type: "setBackground", id, fileName: file.name, sourceAspect: image.h / image.w, storedId: storedId ?? null });
       setSelectedId(id);
       setMessage({ kind: "ok", text: "Background placed on the Back layer, edge to edge. “Undo last change” brings back what was there." });
     } catch (error) {
@@ -400,19 +401,32 @@ export function KeepsakeEditor({
 
   // The upscaled version of the background that is already in the design: the same block in
   // the same place, size and crop, with more pixels. "Undo last change" brings back the earlier file.
-  const hasGeneratedBackground = scene.blocks.some((block) => isGeneratedBackground(block));
-  const swapBackground = async (file: File) => {
+  const placedBackground = scene.blocks.find((block) => isGeneratedBackground(block));
+  const placedBackgroundId = placedBackground?.kind === "image" ? (placedBackground.storedId ?? null) : null;
+  const swapBackground = async (file: File, detail: SwapDetail) => {
     if (busy) return;
-    if (!hasGeneratedBackground) {
-      await setBackground(file);
+    // Only for the background this version was made from; anything else goes the usual way.
+    if (!placedBackground || placedBackgroundId === null || placedBackgroundId !== detail.sourceId) {
+      await setBackground(file, detail.storedId);
       return;
     }
     setBusy(true);
     try {
       const image = await readImage(file);
+      // The shape of the picture in the block now: its own file when it is open here, else the stored size.
+      const now = liveImages.get(placedBackground.id);
+      const fromAspect = now ? now.h / now.w : detail.sourceH / detail.sourceW;
+      const toAspect = image.h / image.w;
+      if (!sameAspect(fromAspect, toAspect)) {
+        setMessage({
+          kind: "error",
+          text: "The upscaled version does not have the same shape as the background in the design, so it was not put in its place. Nothing was changed.",
+        });
+        return;
+      }
       const id = newId("i");
       setImages((prev) => new Map(prev).set(id, image));
-      dispatch({ type: "swapBackground", id, fileName: file.name });
+      dispatch({ type: "swapBackground", id, fileName: file.name, sourceId: detail.sourceId, storedId: detail.storedId, fromAspect, toAspect });
       setSelectedId(id);
       setMessage({ kind: "ok", text: "The upscaled version is in the design, in the same place, size and crop. “Undo last change” brings back the earlier one." });
     } catch (error) {
@@ -665,7 +679,7 @@ export function KeepsakeEditor({
               canUse={canSetBackground(scene)}
               busy={busy}
               onUse={setBackground}
-              hasGenerated={hasGeneratedBackground}
+              placedId={placedBackgroundId}
               onSwap={swapBackground}
             />
           )}

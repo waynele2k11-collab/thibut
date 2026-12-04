@@ -25,7 +25,7 @@ import {
 } from "@/lib/design-help/providers";
 import { IMAGES_PER_RUN } from "@/lib/design-help/background-request";
 import { designHelp, loadImageServiceState } from "@/lib/design-help/runtime.server";
-import { DAILY_AI_UPSCALES_MAX, DAILY_AI_UPSCALES_MIN, UPSCALE_MODEL, UPSCALE_RATE_TEXT } from "@/lib/design-help/upscale";
+import { DAILY_AI_UPSCALES_MAX, DAILY_AI_UPSCALES_MIN, DEFAULT_DAILY_AI_UPSCALES, UPSCALE_MODEL, UPSCALE_RATE_TEXT } from "@/lib/design-help/upscale";
 import { requireAdmin } from "@/utils/admin/auth";
 import { saveDesignHelpSettingsAction, saveImageServiceAction, saveSettingsAction, saveUpscaleSettingsAction } from "../actions";
 
@@ -257,14 +257,20 @@ export default async function AdminCustomOrderSettingsPage({
               min={DAILY_AI_UPSCALES_MIN}
               max={DAILY_AI_UPSCALES_MAX}
               step={1}
-              defaultValue={dailyAiUpscales}
+              defaultValue={dailyAiUpscales ?? ""}
               className={ADMIN_FIELD}
             />
           </div>
           <p className={`${MUTED} md:col-span-2`}>
             “Upscale 2x with AI” in the editor sends one AI-made background (never a customer&apos;s photo) to fal,
-            model {UPSCALE_MODEL}. {UPSCALE_RATE_TEXT} An upscale is counted once fal accepted it, even if
-            nothing usable came back. “Enlarge 2x (free)” is done on this site and is never counted.
+            model {UPSCALE_MODEL}. {UPSCALE_RATE_TEXT} An upscale is counted unless fal refused it
+            outright or was never reached, even if nothing usable came back. Before anything is sent, this site checks
+            that the result would fit in what it can store. “Enlarge 2x (free)” is done on this site and is never counted.
+            The limit starts at {DEFAULT_DAILY_AI_UPSCALES} a day, kept low until a first bill shows what one upscale
+            costs; raise it here once you know.
+            {dailyAiUpscales === null
+              ? " The saved limit could not be read just now, so AI upscales are off until it can be; saving a number here sets it."
+              : ""}
           </p>
           <div className="md:col-span-2">
             <button type="submit" className={ADMIN_BUTTON}>

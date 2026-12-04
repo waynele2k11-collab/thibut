@@ -59,6 +59,8 @@ interface Delegate {
   findFirst?(args: Row): Promise<Row | null>;
   findMany?(args: Row): Promise<Row[]>;
   update?(args: Row): Promise<unknown>;
+  updateMany?(args: Row): Promise<{ count: number }>;
+  deleteMany?(args: Row): Promise<{ count: number }>;
   upsert?(args: Row): Promise<unknown>;
 }
 export interface DesignHelpDb {
@@ -293,14 +295,21 @@ export function designHelpAccess(getDb: () => DesignHelpDb, log: (line: string) 
       }
     },
 
-    /** The daily limit on AI upscales; the default when none is stored or it cannot be read. */
-    async loadDailyAiUpscales(): Promise<number> {
+    /**
+     * The daily limit on AI upscales. The default when none was ever saved or the table is not
+     * there yet (then no upscale is possible anyway); a stored 0 is 0, which means off. Null
+     * when it could not be read for any other reason: the caller then makes no AI upscale,
+     * so a failed read can never raise a limit the admin lowered.
+     */
+    async loadDailyAiUpscales(): Promise<number | null> {
       try {
         const row = await getDb().designHelpUpscaleSettings?.findUnique?.({ where: { id: 1 }, select: { dailyAiUpscales: true } });
-        return dailyAiUpscalesOrDefault(row?.dailyAiUpscales);
+        if (!row) return dailyAiUpscalesOrDefault(undefined);
+        return isValidDailyAiUpscales(row.dailyAiUpscales) ? row.dailyAiUpscales : null;
       } catch (error) {
-        if (!tableMissing(error)) note("reading the AI upscale limit", error);
-        return dailyAiUpscalesOrDefault(undefined);
+        if (tableMissing(error)) return dailyAiUpscalesOrDefault(undefined);
+        note("reading the AI upscale limit", error);
+        return null;
       }
     },
 
@@ -387,6 +396,41 @@ export function designHelpAccess(getDb: () => DesignHelpDb, log: (line: string) 
         await getDb().designHelpUpscale?.update?.({ where: { id: upscaleId }, data: result, select: { id: true } });
       } catch (error) {
         note("recording an upscale's result", error);
+      }
+    },
+
+    /**
+     * With "Delete expired files": the notes of upscales older than `before` go. They hold ids,
+     * sizes and names only; today's count never needs them that long. Never throws.
+     */
+    async pruneUpscales(before: Date): Promise<number> {
+      try {
+        const result = await getDb().designHelpUpscale?.deleteMany?.({ where: { createdAt: { lt: before } } });
+        return result?.count ?? 0;
+      } catch (error) {
+        if (!tableMissing(error)) note("removing old upscale notes", error);
+        return 0;
+      }
+    },
+
+    /** A request's files were deleted: its upscale notes no longer name the request. Never throws. */
+    async detachUpscalesOfRequest(requestId: string): Promise<void> {
+      try {
+        await getDb().designHelpUpscale?.updateMany?.({ where: { requestId }, data: { requestId: null } });
+      } catch (error) {
+        if (!tableMissing(error)) note("detaching a request's upscale notes", error);
+      }
+    },
+
+    /** A concept's file was deleted: upscale notes made from it or as it no longer name its request. Never throws. */
+    async detachUpscalesOfConcept(conceptId: string): Promise<void> {
+      try {
+        await getDb().designHelpUpscale?.updateMany?.({
+          where: { requestId: { not: null }, OR: [{ sourceId: conceptId }, { resultId: conceptId }] },
+          data: { requestId: null },
+        });
+      } catch (error) {
+        if (!tableMissing(error)) note("detaching a concept's upscale notes", error);
       }
     },
 

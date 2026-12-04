@@ -47,6 +47,13 @@ export type ImageBlock = {
    * to the block. Never set for a picture added by hand.
    */
   generated?: true;
+  /**
+   * The id of the stored generated image this background was placed from (a concept or a
+   * temporary image), when it is known. An id only, never an address. "Use upscaled version"
+   * is offered only for the background whose id is the upscale's source. Dropped with
+   * `generated` when the admin attaches a file of his own.
+   */
+  storedId?: string;
 };
 
 export type Block = TextBlock | ImageBlock;
@@ -123,6 +130,19 @@ const textBlockSchema = z.strictObject({
   rotationDeg: rotationSchema,
 });
 
+/** What "Use upscaled version" hands the editor besides the file. Ids and sizes only. */
+export interface SwapDetail {
+  /** The stored image the upscaled version was made from. */
+  sourceId: string;
+  /** The upscaled version's own stored id, when its stored copy is still there. */
+  storedId: string | null;
+  sourceW: number;
+  sourceH: number;
+}
+
+/** The shape of a stored generated image's id. */
+export const STORED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 const imageBlockSchema = z.strictObject({
   id: idSchema,
   kind: z.literal("image"),
@@ -141,6 +161,7 @@ const imageBlockSchema = z.strictObject({
     .strictObject({ x: fractionSchema, y: fractionSchema, w: fractionSchema, h: fractionSchema })
     .refine((c) => c.w >= 0.01 && c.h >= 0.01 && c.x + c.w <= 1.000001 && c.y + c.h <= 1.000001),
   generated: z.literal(true).optional(),
+  storedId: z.string().regex(STORED_ID).optional(),
 });
 
 export const SceneSchema = z

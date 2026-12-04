@@ -9,7 +9,7 @@
 -- CreateTable
 CREATE TABLE "DesignHelpUpscaleSettings" (
     "id" INTEGER NOT NULL DEFAULT 1,
-    "dailyAiUpscales" INTEGER NOT NULL DEFAULT 10,
+    "dailyAiUpscales" INTEGER NOT NULL DEFAULT 5,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "DesignHelpUpscaleSettings_pkey" PRIMARY KEY ("id"),

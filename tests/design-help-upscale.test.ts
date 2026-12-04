@@ -11,20 +11,27 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import test from "node:test";
 import { designHelpAccess, type DesignHelpDb } from "@/lib/design-help/access";
 import { backgroundPpi } from "@/lib/design-help/background-request";
 import { enlargeOnce } from "@/lib/design-help/enlarge.server";
 import { imagePixelSize } from "@/lib/design-help/image-data";
-import { STORED_IMAGE_MAX_BYTES, STORED_JPEG_QUALITY } from "@/lib/design-help/prepare";
+import { IMAGE_ENCODER_MAX_PIXELS, STORED_IMAGE_MAX_BYTES, STORED_JPEG_QUALITY } from "@/lib/design-help/prepare";
 import { UPSCALE_ROUTE } from "@/lib/design-help/routes";
 import {
   DEFAULT_DAILY_AI_UPSCALES,
   FAL_MEDIA_HOSTS,
+  GENERATED_FOLDERS,
   UPSCALE_ENOUGH_PPI,
+  UPSCALE_LIMIT_UNREADABLE_TEXT,
+  UPSCALE_MAX_PIXELS,
   UPSCALE_MAX_SIDE_PX,
   UPSCALE_MIGRATION_TEXT,
+  UPSCALE_SECOND_QUALITY,
+  UPSCALE_SIZE_NOTE,
+  UPSCALE_TOO_LARGE_TEXT,
   UPSCALE_MODEL,
   UPSCALE_NO_KEY_TEXT,
   UPSCALE_RATE_TEXT,
@@ -40,16 +47,20 @@ import {
   fetchAllowedImage,
   imageDataUri,
   isValidDailyAiUpscales,
+  keyInGeneratedFolder,
   parseUpscaleRequest,
   readFalUpscaleAnswer,
+  sendToFal,
   upscaleBackground,
   upscaleRequestBody,
+  type FalFetch,
+  type FalUpscaleBody,
   type FalUpscaleOutcome,
   type FetchedImage,
   type UpscaleDeps,
   type UpscaleSource,
 } from "@/lib/design-help/upscale";
-import { initialEditorState, reduce, reduceEditor } from "@/lib/keepsake-editor/reducer";
+import { SAME_ASPECT_MARGIN, initialEditorState, reduce, reduceEditor, sameAspect } from "@/lib/keepsake-editor/reducer";
 import { emptyScene, isGeneratedBackground, parseProjectFile, serializeProject, type ImageBlock, type Scene } from "@/lib/keepsake-editor/scene";
 
 const ROOT = process.cwd();
@@ -147,7 +158,11 @@ test("pixels per inch before and after; nothing to gain at 300, nothing over 819
   assert.equal(!big.ok && big.why, "too-big");
   assert.match(!big.ok ? big.message : "", /8194 × 6000 px\. The most this site makes is 8192 px on a side\./);
   assert.equal(UPSCALE_MAX_SIDE_PX, 8192);
-  assert.equal(checkUpscale(4096, 3000, 2000, 1500).ok, true);
+  // (Changed with review L1: 8192 × 6000 is under the side limit but over the encoder's pixel limit.)
+  assert.equal(checkUpscale(4096, 2400, 2000, 1500).ok, true);
+  const many = checkUpscale(4096, 3000, 2000, 1500);
+  assert.equal(!many.ok && many.why, "too-big");
+  assert.match(!many.ok ? many.message : "", /8192 × 6000 px, about 49 million pixels\. The most this site can re-write is 40 million\./);
   assert.equal(checkUpscale(0, 0, 100, 100).ok, false);
 });
 
@@ -156,7 +171,8 @@ test("pixels per inch before and after; nothing to gain at 300, nothing over 819
 test("what is sent to fal: the image itself as a data address and the factor, nothing else", () => {
   const uri = imageDataUri(SOURCE, "image/jpeg");
   assert.equal(uri, `data:image/jpeg;base64,${Buffer.from(SOURCE).toString("base64")}`);
-  assert.deepEqual(falUpscaleBody(uri), { image_url: uri, scale: 2 });
+  // (Changed with review M1: a JPEG is asked for, so the result is small enough to keep.)
+  assert.deepEqual(falUpscaleBody(uri), { image_url: uri, scale: 2, output_format: "jpeg" });
   // A faithful upscaler, not one that invents detail.
   assert.equal(UPSCALE_MODEL, "fal-ai/esrgan");
   assert.equal(/clarity|creative|generative|aura/i.test(UPSCALE_MODEL), false);
@@ -164,26 +180,29 @@ test("what is sent to fal: the image itself as a data address and the factor, no
   assert.match(UPSCALE_RATE_TEXT, /\$0\.00111 per compute second, as listed on 4 Dec 2026, to be checked/);
   assert.equal(/per image/.test(UPSCALE_RATE_TEXT), false);
 
+  // (Changed with review M2: the call itself moved to `sendToFal` in upscale.ts so that what
+  // each answer means for counting can be tested; the site's file only reads the key.)
   const runtime = withoutComments(read("src/lib/design-help/runtime.server.ts"));
   const call = runtime.slice(runtime.indexOf("async function callFalUpscale"), runtime.indexOf("const upscaling = new Set"));
-  assert.match(call, /fetch\(`https:\/\/fal\.run\/\$\{UPSCALE_MODEL\}`, \{/);
-  assert.match(call, /body: JSON\.stringify\(body\),/);
+  assert.match(call, /if \(!key \|\| !imageKeyUsable\(key\)\) return \{ reached: false/);
+  assert.match(call, /return sendToFal\(\{\s+fetchFn: \(address, init\) => fetch\(address, init\),\s+key,\s+body,\s+deadlineAt,/);
   assert.equal((call.match(/\bfetch\(/g) ?? []).length, 1, "one address is called: the upscaler");
-  assert.match(call, /redirect: "error"/);
-  assert.match(call, /if \(!imageKeyUsable\(key\)\) return \{ reached: false/);
-  // The key is in a header only and never logged; fal's body is never logged either.
   assert.equal(/console\.\w+\([^)]*(?:key|text|body)/i.test(call), false);
-  assert.match(call, /console\.warn\("\[DesignHelp\] Upscale: refused,", statusClass\(response\.status\)\);/);
-  // A time limit after the call was sent is counted; a refusal or no connection is not.
-  assert.match(call, /return timedOut \? \{ reached: true, answer: null, problem: "deadline" \} : \{ reached: false, why: "network"/);
-  assert.match(call, /return \{ reached: false, why: "refused", statusClass: statusClass\(response\.status\), detail: text \? falErrorDetail\(text\) : null \};/);
+  const upscaleSource = withoutComments(read("src/lib/design-help/upscale.ts"));
+  const send = upscaleSource.slice(upscaleSource.indexOf("export async function sendToFal"), upscaleSource.indexOf("export interface UpscaleSource"));
+  assert.match(send, /options\.fetchFn\(`https:\/\/fal\.run\/\$\{UPSCALE_MODEL\}`, \{/);
+  assert.match(send, /body: JSON\.stringify\(options\.body\),/);
+  assert.equal((send.match(/fetchFn\(/g) ?? []).length, 1);
+  assert.match(send, /redirect: "error"/);
+  // The key is in a header only and never logged; fal's body is never logged either.
+  assert.equal(/log\?\.\([^)]*(?:key|text|detail|body)/i.test(send), false);
   // No copy is left in fal's own storage, and no address to our private store is ever made.
   for (const file of listFiles("src/lib/design-help")) {
     const source = withoutComments(read(file));
     assert.equal(/fal\.storage|storage\.upload|@fal-ai\/client|getDownloadUrl|generatePresignedUrl|access: "public"|signedUrl/i.test(source), false, file);
   }
   // The body the orchestrator hands over is built by falUpscaleBody from the stored bytes.
-  const upscale = withoutComments(read("src/lib/design-help/upscale.ts"));
+  const upscale = upscaleSource;
   assert.match(upscale, /deps\.callFal\(falUpscaleBody\(imageDataUri\(bytes, source\.mimeType\)\), startedAt \+ UPSCALE_TIME_MS\.service\)/);
   assert.equal((upscale.match(/deps\.callFal\(/g) ?? []).length, 1);
 });
@@ -332,7 +351,9 @@ interface Harness {
     cancelled: string[];
     finished: Record<string, unknown>[];
     enlarged: [number, number, number][];
-    fal: { image_url: string; scale: number }[];
+    fal: FalUpscaleBody[];
+    qualities: number[];
+    later: (() => Promise<void>)[];
     falDeadlines: number[];
     fetched: string[];
     encoded: number;
@@ -357,12 +378,13 @@ function harness(
     start?: Awaited<ReturnType<UpscaleDeps["start"]>>;
     storeKey?: string | null;
     saveId?: string | null;
-    dailyAi?: number;
+    dailyAi?: number | null;
     allow?: boolean;
+    encode?: (quality: number) => Uint8Array | null;
   } = {}
 ): Harness {
   const calls: Harness["calls"] = {
-    found: [], read: [], started: [], cancelled: [], finished: [], enlarged: [], fal: [], falDeadlines: [], fetched: [], encoded: 0,
+    found: [], read: [], started: [], cancelled: [], finished: [], enlarged: [], fal: [], qualities: [], later: [], falDeadlines: [], fetched: [], encoded: 0,
     stored: [], concepts: [], temps: [], removed: [], events: [],
   };
   const tempSource: UpscaleSource = {
@@ -377,7 +399,7 @@ function harness(
     begin: (adminId) => (running.has(adminId) ? false : (running.add(adminId), true)),
     end: (adminId) => void running.delete(adminId),
     allowNow: async () => options.allow ?? true,
-    loadDailyAi: async () => options.dailyAi ?? 10,
+    loadDailyAi: async () => (options.dailyAi === undefined ? 10 : options.dailyAi),
     findSource: async (kind, id, adminId, requestId) => {
       calls.found.push([kind, id, adminId, requestId]);
       return options.source === undefined ? tempSource : options.source;
@@ -406,9 +428,10 @@ function harness(
       calls.fetched.push(url.href);
       return options.fetched ?? { ok: true, image: { bytes: pngOf(3276, 4096, 8_000), mimeType: "image/png" } };
     },
-    encodeJpeg: async () => {
+    encodeJpeg: async (_bytes, quality) => {
       calls.encoded += 1;
-      return jpegOf(3276, 4096, 2_000_000);
+      calls.qualities.push(quality);
+      return options.encode ? options.encode(quality) : jpegOf(3276, 4096, 2_000_000);
     },
     storeImage: async (kind, image) => {
       calls.stored.push([kind, image.mimeType, image.width, image.height]);
@@ -423,6 +446,7 @@ function harness(
       return options.saveId === undefined ? "temp-new" : options.saveId;
     },
     removeFile: async (objectKey) => void calls.removed.push(objectKey),
+    afterAnswer: (work) => void calls.later.push(work),
     addEvent: async (requestId, detail) => void calls.events.push([requestId, detail]),
     now: () => clock,
   };
@@ -504,7 +528,8 @@ test("Upscale 2x with AI: one AI-made background goes to fal, it is counted once
   if (!result.ok) return;
   // Exactly what left for fal: the stored bytes of that one image, and the factor.
   assert.equal(calls.fal.length, 1);
-  assert.deepEqual(Object.keys(calls.fal[0]!).sort(), ["image_url", "scale"]);
+  assert.deepEqual(Object.keys(calls.fal[0]!).sort(), ["image_url", "output_format", "scale"]);
+  assert.equal(calls.fal[0]!.output_format, "jpeg");
   assert.equal(calls.fal[0]!.image_url, `data:image/jpeg;base64,${Buffer.from(SOURCE).toString("base64")}`);
   assert.equal(calls.fal[0]!.scale, 2);
   assert.equal(calls.falDeadlines[0], new Date("2026-12-04T18:00:00Z").getTime() + UPSCALE_TIME_MS.service);
@@ -583,11 +608,12 @@ test("AI upscale counting: counted once fal accepted the call; a refusal or no c
   const two = await upscaleBackground(down.deps, ADMIN, tempBody("ai"));
   assert.deepEqual([!two.ok && two.counted, down.calls.cancelled], [false, ["up-1"]]);
   // Cut off by the time limit after it was sent, or an answer that cannot be used: counted.
-  for (const problem of ["deadline", "unexpected", "answer-too-large"] as const) {
+  for (const problem of ["deadline", "unexpected", "answer-too-large", "server-error", "connection-lost"] as const) {
     const late = harness({ fal: { reached: true, answer: null, problem } });
     const result = await upscaleBackground(late.deps, ADMIN, tempBody("ai"));
     assert.deepEqual([!result.ok && result.code, !result.ok && result.counted, !result.ok && result.aiLeft, late.calls.cancelled.length], ["counted-nothing", true, 7, 0], problem);
-    assert.match(!result.ok ? result.message : "", /The upscale was counted, because fal accepted it\./);
+    // (Wording changed with review M2: counted because fal may have started, not because it "accepted".)
+    assert.match(!result.ok ? result.message : "", /The upscale was counted, because fal may have started the work\./);
   }
   const empty = harness({ fal: { reached: true, problem: null, answer: { image: {} } } });
   const three = await upscaleBackground(empty.deps, ADMIN, tempBody("ai"));
@@ -604,8 +630,9 @@ test("AI upscale counting: counted once fal accepted the call; a refusal or no c
   const six = await upscaleBackground(full.deps, ADMIN, tempBody("ai"));
   assert.deepEqual([!six.ok && six.code, !six.ok && six.status, !six.ok && six.message, full.calls.fal.length], ["limit", 429, aiLimitReachedText(2), 0]);
   assert.match(aiLimitReachedText(0), /switched off.*“Enlarge 2x \(free\)” still works/);
-  assert.equal(DEFAULT_DAILY_AI_UPSCALES, 10);
-  assert.deepEqual([isValidDailyAiUpscales(0), isValidDailyAiUpscales(100), isValidDailyAiUpscales(101), isValidDailyAiUpscales(1.5), dailyAiUpscalesOrDefault("7")], [true, true, false, false, 10]);
+  // (Changed with review Q9: the default is 5 a day until a real bill shows the cost.)
+  assert.equal(DEFAULT_DAILY_AI_UPSCALES, 5);
+  assert.deepEqual([isValidDailyAiUpscales(0), isValidDailyAiUpscales(100), isValidDailyAiUpscales(101), isValidDailyAiUpscales(1.5), dailyAiUpscalesOrDefault("7")], [true, true, false, false, 5]);
 });
 
 test("one time limit covers an upscale: when it has run out nothing more is started, and an accepted AI upscale stays counted", async () => {
@@ -814,7 +841,7 @@ test("a source is looked up in the two tables of generated images only, inside i
 test("AI upscales are counted per Chicago day and capped; free ones are written down and never counted", async () => {
   const { access, upscales } = upscaleDb();
   assert.equal(await access.upscaleAvailable(), true);
-  assert.equal(await access.loadDailyAiUpscales(), 10);
+  assert.equal(await access.loadDailyAiUpscales(), 5);
   assert.equal(await access.saveDailyAiUpscales(2), true);
   assert.equal(await access.saveDailyAiUpscales(101), false);
   assert.equal(await access.loadDailyAiUpscales(), 2);
@@ -870,7 +897,7 @@ test("without migration 0016 nothing throws: upscaling says what is missing and 
   const lines: string[] = [];
   const missing = designHelpAccess(() => ({}) as DesignHelpDb, (line) => lines.push(line));
   assert.equal(await missing.upscaleAvailable(), false);
-  assert.equal(await missing.loadDailyAiUpscales(), 10);
+  assert.equal(await missing.loadDailyAiUpscales(), 5);
   assert.equal(await missing.saveDailyAiUpscales(5), false);
   assert.equal(await missing.aiUpscalesUsedOn("2026-12-04"), null);
   const start = { adminId: "a", day: "2026-12-04", mode: "free" as const, sourceKind: "temp" as const, sourceId: TEMP_ID, requestId: null, sourceWidth: 1, sourceHeight: 1, model: null, cap: null };
@@ -883,7 +910,7 @@ test("without migration 0016 nothing throws: upscaling says what is missing and 
     (line) => lines.push(line)
   );
   assert.equal(await unmigrated.upscaleAvailable(), false);
-  assert.equal(await unmigrated.loadDailyAiUpscales(), 10);
+  assert.equal(await unmigrated.loadDailyAiUpscales(), 5);
   assert.equal(await unmigrated.aiUpscalesUsedOn("2026-12-04"), null);
   assert.equal(lines.length, 0, "a table that is not there yet is not an error to log on every page");
   assert.deepEqual(await unmigrated.startUpscale(start), { ok: false, reason: "unavailable" });
@@ -979,7 +1006,8 @@ test("the Upscale controls post six fields to one address and never a file; the 
   assert.match(controls, /disabled=\{disabled \|\| aiProblem !== null\}/);
   assert.match(controls, /const aiProblem = !info\.aiConfigured\s+\? UPSCALE_NO_KEY_TEXT/);
   assert.match(controls, /aria-expanded=\{open\}/);
-  assert.match(controls, /aria-label=\{`Upscale \$\{name\} 2x with AI, sent to fal`\}/);
+  // (Changed with review L6: the name a screen reader says starts with the words on the button.)
+  assert.match(controls, /aria-label=\{`Upscale 2x with AI \(fal\): \$\{name\}`\}/);
 
   // The panel: a source is only ever a stored generated image (a concept of this request, or
   // a temporary image), named by id. Nothing else in the editor can reach the controls.
@@ -994,11 +1022,13 @@ test("the Upscale controls post six fields to one address and never a file; the 
   // The result is read back by its own GET, like every generated image, and listed apart.
   assert.match(panel, /const made = await toMade\(image, info\.requestId\);/);
   assert.match(panel, /Use upscaled version/);
-  assert.match(panel, /const placeUpscaled = \(item: Made\) => void \(hasGenerated && onSwap \? onSwap\(item\.file\) : onUse\(item\.file\)\);/);
+  // (Changed with review L5: swapped only into the background it was made from.)
+  assert.match(panel, /const swaps = \(item: Made\): boolean => Boolean\(onSwap && item\.from && placedId !== null && placedId === item\.from\.id\);/);
+  assert.match(panel, /\{swaps\(item\) \? "Use upscaled version" : "Use as background"\}/);
   // The editor hands the panel no file to send; it gets a file back to place.
   const editor = withoutComments(read("src/components/keepsake-editor/KeepsakeEditor.tsx"));
-  assert.match(editor, /hasGenerated=\{hasGeneratedBackground\}\s+onSwap=\{swapBackground\}/);
-  assert.match(editor, /dispatch\(\{ type: "swapBackground", id, fileName: file\.name \}\);/);
+  assert.match(editor, /placedId=\{placedBackgroundId\}\s+onSwap=\{swapBackground\}/);
+  assert.match(editor, /dispatch\(\{ type: "swapBackground", id, fileName: file\.name, sourceId: detail\.sourceId, storedId: detail\.storedId, fromAspect, toAspect \}\);/);
   assert.equal(/BackgroundUpscale|UPSCALE_ROUTE|upscaleRequestBody/.test(editor), false);
   // No customer page, route or sentence knows about upscaling.
   const customerSide = [
@@ -1031,38 +1061,95 @@ function image(id: string, patch: Partial<ImageBlock> = {}): ImageBlock {
   return { id, kind: "image", layer: "middle", fileName: `${id}.jpg`, isCustomerPhoto: false, xMm: 5, yMm: 6, widthMm: 40, rotationDeg: 0, crop: { x: 0, y: 0, w: 1, h: 1 }, ...patch };
 }
 
+const STORED_A = "aaaaaaaa-1111-4ccc-8ddd-eeeeeeeeeeee";
+const STORED_B = "bbbbbbbb-2222-4ccc-8ddd-eeeeeeeeeeee";
+const SHAPE = 2048 / 1638;
+
+// (Rewritten with review L5: a swap now names the stored image the upscaled version was made
+// from and both shapes; what it keeps of the block is asserted exactly as before.)
 test("Use upscaled version: the same block in the same place, size, crop and layer, still a generated background; one undo", () => {
   const start: Scene = { ...emptyScene(203, 254, 3), blocks: [image("i-photo", { isCustomerPhoto: true })] };
-  const placed = reduce(start, { type: "setBackground", id: "i-bg1", fileName: "ai-background-ab12.jpg", sourceAspect: 2048 / 1638 });
+  const placed = reduce(start, { type: "setBackground", id: "i-bg1", fileName: "ai-background-ab12.jpg", sourceAspect: SHAPE, storedId: STORED_A });
+  assert.equal((placed.blocks[0] as ImageBlock).storedId, STORED_A);
   // The admin moved and trimmed it by hand since.
   const moved = reduce(placed, { type: "update", id: "i-bg1", patch: { xMm: 2, yMm: -3, widthMm: 180, rotationDeg: 4, crop: { x: 0.1, y: 0.05, w: 0.8, h: 0.9 } } });
   const before = moved.blocks[0] as ImageBlock;
-  const swapped = reduce(moved, { type: "swapBackground", id: "i-bg2", fileName: "ai-background-cd34.jpg" });
+  const swap = { type: "swapBackground", id: "i-bg2", fileName: "ai-background-cd34.jpg", sourceId: STORED_A, storedId: STORED_B, fromAspect: SHAPE, toAspect: 4096 / 3276 } as const;
+  const swapped = reduce(moved, swap);
   const after = swapped.blocks[0] as ImageBlock;
   assert.equal(swapped.blocks.length, 2);
-  assert.deepEqual(after, { ...before, id: "i-bg2", fileName: "ai-background-cd34.jpg" });
+  assert.deepEqual(after, { ...before, id: "i-bg2", fileName: "ai-background-cd34.jpg", storedId: STORED_B });
   assert.deepEqual([after.xMm, after.yMm, after.widthMm, after.rotationDeg, after.layer], [2, -3, 180, 4, "back"]);
   assert.deepEqual(after.crop, { x: 0.1, y: 0.05, w: 0.8, h: 0.9 });
   assert.equal(isGeneratedBackground(after), true);
   assert.deepEqual(swapped.blocks[1], moved.blocks[1], "the customer photo is untouched");
-  // Kept in the project file.
-  assert.equal(isGeneratedBackground(parseProjectFile(serializeProject(swapped)).blocks[0]!), true);
+  // Kept in the project file, with the id it was placed from.
+  const reopened = parseProjectFile(serializeProject(swapped)).blocks[0] as ImageBlock;
+  assert.deepEqual([isGeneratedBackground(reopened), reopened.storedId], [true, STORED_B]);
   // One undo brings back the earlier file with the earlier block.
-  const editor = reduceEditor(initialEditorState(moved), { type: "swapBackground", id: "i-bg2", fileName: "ai-background-cd34.jpg" });
+  const editor = reduceEditor(initialEditorState(moved), swap);
   assert.equal((editor.scene.blocks[0] as ImageBlock).id, "i-bg2");
   assert.deepEqual(reduceEditor(editor, { type: "undo" }).scene, moved);
   // No generated background in the design: nothing changes, and a picture added by hand
   // (whatever its name or layer) is never the one that is swapped.
   const byHand: Scene = { ...start, blocks: [image("i-own", { layer: "back", fileName: "ai-background-mine.jpg" }), image("i-photo", { isCustomerPhoto: true })] };
-  assert.equal(reduce(byHand, { type: "swapBackground", id: "i-new", fileName: "x.jpg" }), byHand);
+  assert.equal(reduce(byHand, { ...swap, id: "i-new" }), byHand);
   // An id already in use, a bad id, or no file name: nothing changes.
-  assert.equal(reduce(moved, { type: "swapBackground", id: "i-photo", fileName: "x.jpg" }), moved);
-  assert.equal(reduce(moved, { type: "swapBackground", id: "Not An Id", fileName: "x.jpg" }), moved);
-  assert.equal(reduce(moved, { type: "swapBackground", id: "i-new", fileName: "" }), moved);
+  assert.equal(reduce(moved, { ...swap, id: "i-photo" }), moved);
+  assert.equal(reduce(moved, { ...swap, id: "Not An Id" }), moved);
+  assert.equal(reduce(moved, { ...swap, fileName: "" }), moved);
   // A file of his own attached to the block afterwards makes it his: it can no longer be swapped.
   const own = reduce(swapped, { type: "update", id: "i-bg2", patch: { fileName: "my-own.jpg" } });
-  assert.equal(isGeneratedBackground(own.blocks[0]!), false);
-  assert.equal(reduce(own, { type: "swapBackground", id: "i-bg3", fileName: "x.jpg" }), own);
+  assert.deepEqual([isGeneratedBackground(own.blocks[0]!), (own.blocks[0] as ImageBlock).storedId], [false, undefined]);
+  assert.equal(reduce(own, { ...swap, id: "i-bg3", sourceId: STORED_B }), own);
+});
+
+test("review L5: an upscaled version is swapped only into the background it was made from, and only when the shape is the same", () => {
+  const start: Scene = { ...emptyScene(203, 254, 3), blocks: [image("i-photo", { isCustomerPhoto: true })] };
+  const placedA = reduce(start, { type: "setBackground", id: "i-bg1", fileName: "ai-background-a.jpg", sourceAspect: SHAPE, storedId: STORED_A });
+  const swap = { type: "swapBackground", id: "i-bg2", fileName: "up.jpg", sourceId: STORED_A, storedId: STORED_B, fromAspect: SHAPE, toAspect: SHAPE } as const;
+  // Made from another image than the one in the design (the reviewer's case: A is upscaled,
+  // then B is placed, then "Use upscaled version" is pressed on A's result): nothing changes.
+  const placedB = reduce(placedA, { type: "setBackground", id: "i-bg9", fileName: "ai-background-b.jpg", sourceAspect: 1, storedId: STORED_B });
+  assert.equal(reduce(placedB, swap), placedB);
+  // A background whose stored image is not known (an older project file, or a file whose
+  // stored copy was already gone) is never swapped.
+  const unknown = reduce(start, { type: "setBackground", id: "i-bg1", fileName: "ai-background-a.jpg", sourceAspect: SHAPE });
+  assert.equal((unknown.blocks[0] as ImageBlock).storedId, undefined);
+  assert.equal(reduce(unknown, swap), unknown);
+  for (const storedId of [null, "", "not-an-id", "https://example.com/a.jpg", STORED_A.toUpperCase()]) {
+    const odd = reduce(start, { type: "setBackground", id: "i-bg1", fileName: "a.jpg", sourceAspect: SHAPE, storedId });
+    assert.equal((odd.blocks[0] as ImageBlock).storedId, undefined, String(storedId));
+  }
+  for (const sourceId of ["", "nope", "../x", STORED_B]) assert.equal(reduce(placedA, { ...swap, sourceId }), placedA, sourceId);
+  // Another shape would not fit the block's crop: refused. A rounding difference is fine.
+  assert.equal(reduce(placedA, { ...swap, toAspect: 1 }), placedA);
+  assert.equal(reduce(placedA, { ...swap, toAspect: SHAPE * 1.02 }), placedA);
+  assert.equal(reduce(placedA, { ...swap, toAspect: Number.NaN }), placedA);
+  assert.equal(reduce(placedA, { ...swap, fromAspect: 0 }), placedA);
+  assert.notEqual(reduce(placedA, { ...swap, toAspect: 4097 / 3276 }), placedA);
+  assert.deepEqual([sameAspect(1.25, 1.25), sameAspect(1.25, 1.2504), sameAspect(1.25, 1.27), sameAspect(1, 0), sameAspect(Number.NaN, 1)], [true, true, false, false, false]);
+  assert.equal(SAME_ASPECT_MARGIN, 0.005);
+  // The new version's own stored id is carried when it is one; otherwise none is kept.
+  const noId = reduce(placedA, { ...swap, storedId: null });
+  assert.deepEqual([isGeneratedBackground(noId.blocks[0]!), (noId.blocks[0] as ImageBlock).storedId], [true, undefined]);
+  // The project file takes an id only in the shape of one, and no other new field.
+  const file = JSON.parse(serializeProject(placedA)) as { scene: { blocks: Record<string, unknown>[] } };
+  const holder = file.scene ?? (file as unknown as { blocks: Record<string, unknown>[] });
+  holder.blocks[0]!.storedId = "https://example.com/a.jpg";
+  assert.throws(() => parseProjectFile(JSON.stringify(file)));
+
+  // The panel offers the swap only for a matching background; otherwise the button is the usual one.
+  const panel = withoutComments(read("src/components/admin/BackgroundGenerator.tsx"));
+  assert.match(panel, /made\.from = \{ id: source\.id, w, h \};/);
+  assert.match(panel, /\? onSwap\(item\.file, \{ sourceId: item\.from\.id, storedId: storedIdOf\(item\), sourceW: item\.from\.w, sourceH: item\.from\.h \}\)\s+: onUse\(item\.file, storedIdOf\(item\)\)\);/);
+  assert.match(panel, /aria-label=\{swaps\(item\) \? `Use upscaled version: \$\{name\}` : `Use as background: \$\{name\}`\}/);
+  assert.match(panel, /await onUse\(file, conceptId\);/);
+  assert.equal(/hasGenerated/.test(panel), false);
+  const editor = withoutComments(read("src/components/keepsake-editor/KeepsakeEditor.tsx"));
+  assert.match(editor, /if \(!placedBackground \|\| placedBackgroundId === null \|\| placedBackgroundId !== detail\.sourceId\) \{\s+await setBackground\(file, detail\.storedId\);\s+return;/);
+  assert.match(editor, /if \(!sameAspect\(fromAspect, toAspect\)\) \{/);
+  assert.match(editor, /sourceAspect: image\.h \/ image\.w, storedId: storedId \?\? null \}\);/);
 });
 
 test("the real free enlargement: plain resampling to exactly twice the size, one JPEG (runs where sharp loads)", async (t) => {
@@ -1097,15 +1184,557 @@ test("the free enlargement is one pass on this server: no outside call, no loop,
   assert.match(enlarge, /\.resize\(width, height, \{ kernel: "lanczos3", fit: "fill" \}\)\s+\.jpeg\(\{ quality \}\)/);
   assert.equal((enlarge.match(/\.jpeg\(/g) ?? []).length, 1);
   assert.equal(/\bfor \(|\bwhile \(|\bfetch\(|https?:|quality -|quality \*/.test(enlarge), false);
-  assert.match(enlarge, /limitInputPixels: 40_000_000/);
+  assert.match(enlarge, /limitInputPixels: IMAGE_ENCODER_MAX_PIXELS/);
   // The use case asks for it once, and only in the free mode.
   const upscale = withoutComments(read("src/lib/design-help/upscale.ts"));
   assert.equal((upscale.match(/deps\.enlarge\(/g) ?? []).length, 1);
-  assert.ok(upscale.indexOf("if (!ai) {") < upscale.indexOf("deps.enlarge(") && upscale.indexOf("deps.enlarge(") < upscale.indexOf("deps.callFal("));
+  // (Changed with review M1: it is also the size check before an AI upscale, so it now comes
+  // before the two modes part; it is still asked for once, and always before fal is called.)
+  assert.ok(upscale.indexOf("deps.enlarge(") < upscale.indexOf("if (!ai) {") && upscale.indexOf("deps.enlarge(") < upscale.indexOf("deps.callFal("));
   assert.equal(/\bfor \(;;\)|\bwhile \(/.test(upscale.slice(upscale.indexOf("export async function upscaleBackground"))), false);
   // The background generator's own rule is unchanged: it never follows a returned link.
   const generator = withoutComments(read("src/lib/ai/visual-provider.ts"));
   assert.equal(/allowedFalMediaUrl|fetchAllowedImage|fal\.media/.test(generator), false);
   assert.equal(/allowedFalMediaUrl|fetchAllowedImage|fetchResult/.test(withoutComments(read("src/lib/design-help/generate.ts"))), false);
   assert.equal(/allowedFalMediaUrl|fetchAllowedImage/.test(withoutComments(read("src/lib/design-help/google-set.ts"))), false);
+});
+
+// ─────────────────────────────────────────────────────────── fixes after the AU-3c review
+
+test("review M1: an AI upscale whose result could not be kept is refused before anything is sent or counted", async () => {
+  // The plain enlargement of the same source, at the stored quality, is over 4 MB: fal is not called.
+  const heavy = harness({ enlarge: (_bytes, width, height) => jpegOf(width, height, STORED_IMAGE_MAX_BYTES + 1) });
+  const one = await upscaleBackground(heavy.deps, ADMIN, tempBody("ai"));
+  assert.deepEqual([one.ok, !one.ok && one.code, !one.ok && one.status, !one.ok && one.counted], [false, "too-large", 409, false]);
+  assert.equal(!one.ok && one.message, UPSCALE_TOO_LARGE_TEXT);
+  assert.match(UPSCALE_TOO_LARGE_TEXT, /too large for this picture.*over 4 MB.*Crop it or use a smaller piece size\. Nothing was sent or counted\./);
+  assert.deepEqual([heavy.calls.fal.length, heavy.calls.fetched.length, heavy.calls.stored.length], [0, 0, 0]);
+  assert.deepEqual(heavy.calls.enlarged, [[3276, 4096, STORED_JPEG_QUALITY]], "the estimate is one enlargement at the stored quality");
+  assert.deepEqual(heavy.calls.cancelled, ["up-1"], "the day's place is given back");
+  // Exactly at the cap it goes ahead.
+  const edge = harness({ enlarge: (_bytes, width, height) => jpegOf(width, height, STORED_IMAGE_MAX_BYTES) });
+  assert.equal((await upscaleBackground(edge.deps, ADMIN, tempBody("ai"))).ok, true);
+  assert.equal(edge.calls.fal.length, 1);
+  // The check itself could not be made (the enlarger failed, or gave something else): nothing is sent.
+  for (const enlarge of [() => null, () => jpegOf(1638, 2048, 100), () => pngOf(3276, 4096, 100)]) {
+    const blind = harness({ enlarge });
+    const result = await upscaleBackground(blind.deps, ADMIN, tempBody("ai"));
+    assert.deepEqual([!result.ok && result.code, !result.ok && result.counted, blind.calls.fal.length, blind.calls.cancelled], ["failed", false, 0, ["up-1"]]);
+    assert.match(!result.ok ? result.message : "", /could not be checked on this server, so nothing was sent to fal.*Nothing was sent or counted\./);
+  }
+  // The check has its own, short time limit; out of time, nothing is sent.
+  const slow = harness();
+  slow.deps.enlarge = () => new Promise(() => undefined);
+  const start = new Date("2026-12-04T18:00:00Z").getTime();
+  slow.deps.now = () => new Date(start + UPSCALE_TIME_MS.preflightBy - 20);
+  const late = await upscaleBackground(slow.deps, ADMIN, tempBody("ai"));
+  assert.deepEqual([!late.ok && late.code, slow.calls.fal.length], ["failed", 0]);
+  assert.ok(UPSCALE_TIME_MS.preflightBy < UPSCALE_TIME_MS.service);
+  // In the source: the check and its two refusals come before the one call to fal.
+  const upscale = withoutComments(read("src/lib/design-help/upscale.ts"));
+  const refusal = upscale.indexOf('return refuse(409, "too-large", UPSCALE_TOO_LARGE_TEXT);');
+  assert.ok(upscale.indexOf("deps.enlarge(") < refusal && refusal < upscale.indexOf("deps.callFal("));
+  // A too-big pixel count never gets this far: it is refused by the eligibility check.
+  const huge = harness({ bytes: jpegOf(3300, 3300, 500) });
+  const two = await upscaleBackground(huge.deps, ADMIN, { ...tempBody("ai"), filmWmm: 900, filmHmm: 900 });
+  assert.deepEqual([!two.ok && two.code, huge.calls.enlarged.length, huge.calls.started.length, huge.calls.fal.length], ["not-eligible", 0, 0, 0]);
+  // Said beside the AI button before the press.
+  const controls = withoutComments(read("src/components/admin/BackgroundUpscale.tsx"));
+  assert.match(controls, /AI upscales left today\. \$\{UPSCALE_SIZE_NOTE\}`\}/);
+  assert.match(UPSCALE_SIZE_NOTE, /A result too large to store \(a file over 4 MB\) cannot be kept\..*before anything is sent or counted\./);
+});
+
+test("review M1: a paid result still over the cap gets ONE more encode at quality 80, then an honest answer", async () => {
+  const link = { reached: true, problem: null, answer: { image: { url: "https://fal.media/files/a.png" } } } as const;
+  const fetched: FetchedImage = { ok: true, image: { bytes: pngOf(3276, 4096, STORED_IMAGE_MAX_BYTES + 5), mimeType: "image/png" } };
+  // Over at 88, under at 80: kept, and said.
+  const saved = harness({ fal: link, fetched, encode: (quality) => jpegOf(3276, 4096, quality === STORED_JPEG_QUALITY ? STORED_IMAGE_MAX_BYTES + 9 : 3_000_000) });
+  const one = await upscaleBackground(saved.deps, ADMIN, tempBody("ai"));
+  assert.equal(one.ok, true);
+  assert.deepEqual(saved.calls.qualities, [STORED_JPEG_QUALITY, UPSCALE_SECOND_QUALITY]);
+  assert.equal(UPSCALE_SECOND_QUALITY, 80);
+  assert.deepEqual(saved.calls.stored, [["temp", "image/jpeg", 3276, 4096]]);
+  assert.match(one.ok ? one.notes.join(" ") : "", /still over 4 MB at quality 88, so it was re-written at quality 80, the same pixel size\./);
+  // Over at both: no third try, counted, and said as it is.
+  const lost = harness({ fal: link, fetched, encode: () => jpegOf(3276, 4096, STORED_IMAGE_MAX_BYTES + 9) });
+  const two = await upscaleBackground(lost.deps, ADMIN, tempBody("ai"));
+  assert.deepEqual([two.ok, !two.ok && two.code, !two.ok && two.counted, lost.calls.encoded, lost.calls.stored.length], [false, "counted-nothing", true, 2, 0]);
+  assert.match(!two.ok ? two.message : "", /still a file over 4 MB after two JPEG encodes \(quality 88, then 80\), so it could not be kept\. The upscale was counted/);
+  // Fine at 88: no second pass. An encode that fails is not tried again either.
+  const fine = harness({ fal: link, fetched });
+  await upscaleBackground(fine.deps, ADMIN, tempBody("ai"));
+  assert.deepEqual(fine.calls.qualities, [STORED_JPEG_QUALITY]);
+  const broken = harness({ fal: link, fetched, encode: () => null });
+  await upscaleBackground(broken.deps, ADMIN, tempBody("ai"));
+  assert.equal(broken.calls.encoded, 1);
+  // The free mode never gets a second pass (asserted above: one enlargement, no encode).
+  const upscale = withoutComments(read("src/lib/design-help/upscale.ts"));
+  assert.equal((upscale.match(/quality: UPSCALE_SECOND_QUALITY/g) ?? []).length, 1);
+  assert.equal((upscale.match(/prepareForStore\(/g) ?? []).length, 2);
+});
+
+/** An answer of fal's as `sendToFal` reads it. */
+function falAnswer(status: number, body: string) {
+  const bytes = new TextEncoder().encode(body);
+  let read = false;
+  return {
+    ok: status >= 200 && status <= 299,
+    status,
+    headers: { get: () => null },
+    body: { getReader: () => ({ read: async () => (read ? { done: true } : ((read = true), { done: false, value: bytes })), cancel: async () => undefined }) },
+  };
+}
+
+test("review M2: the day's place is given back only when fal refused with a 4xx or was never reached", async () => {
+  const body = falUpscaleBody("data:image/jpeg;base64,AAAA");
+  const sent: { url: string; init: Record<string, unknown> }[] = [];
+  const lines: string[] = [];
+  const send = (fetchFn: FalFetch, deadlineAt = 10_000) => sendToFal({ fetchFn, key: "test-key-not-real", body, deadlineAt, nowMs: 9_000, log: (line) => lines.push(line) });
+  const answering = (status: number, text: string): FalFetch => async (url, init) => {
+    sent.push({ url, init });
+    return falAnswer(status, text);
+  };
+  // 4xx: a plain refusal. Not reached, so the orchestrator takes the place back.
+  for (const status of [400, 401, 403, 404, 413, 422, 429]) {
+    const outcome = await send(answering(status, JSON.stringify({ detail: "image_url must be a valid URL" })));
+    assert.deepEqual(outcome, { reached: false, why: "refused", statusClass: "4xx", detail: "image_url must be a valid URL" }, String(status));
+  }
+  // 5xx (504 too) and any other answer that is not a success: fal may have started. Counted.
+  for (const status of [500, 502, 503, 504, 529, 302, 199]) {
+    const outcome = await send(answering(status, "<html>upstream</html>"));
+    assert.equal(outcome.reached, true, String(status));
+    assert.deepEqual(outcome.reached && [outcome.problem, outcome.answer], ["server-error", null], String(status));
+  }
+  assert.deepEqual((await send(answering(503, "{}"))) as unknown, { reached: true, answer: null, problem: "server-error", statusClass: "5xx", detail: null });
+  // The time limit after the call went out: counted.
+  const hangs: FalFetch = (_url, init) => new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)));
+  const keepAlive = setTimeout(() => undefined, 2_000);
+  assert.deepEqual(await send(hangs, 9_030), { reached: true, answer: null, problem: "deadline" });
+  clearTimeout(keepAlive);
+  // Never connected: not reached. A connection that broke for any other reason: counted.
+  for (const code of ["ENOTFOUND", "ECONNREFUSED", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"]) {
+    const down: FalFetch = async () => {
+      throw Object.assign(new TypeError("fetch failed"), { cause: { code } });
+    };
+    assert.deepEqual(await send(down), { reached: false, why: "network", statusClass: null, detail: null }, code);
+  }
+  for (const error of [Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } }), new Error("socket hang up"), new TypeError("fetch failed")]) {
+    const cut: FalFetch = async () => {
+      throw error;
+    };
+    assert.deepEqual(await send(cut), { reached: true, answer: null, problem: "connection-lost" });
+  }
+  // The time for the call had already passed: its own answer, and nothing is sent at all.
+  let called = 0;
+  const counting: FalFetch = async () => ((called += 1), falAnswer(200, "{}"));
+  assert.deepEqual(await send(counting, 9_000), { reached: false, why: "no-time", statusClass: null, detail: null });
+  assert.deepEqual(await send(counting, 8_000), { reached: false, why: "no-time", statusClass: null, detail: null });
+  assert.equal(called, 0);
+  // A success: the answer as it is; one that is not JSON is counted and said.
+  assert.deepEqual(await send(answering(200, JSON.stringify({ image: { url: "https://fal.media/a.jpg" } }))), { reached: true, problem: null, answer: { image: { url: "https://fal.media/a.jpg" } } });
+  assert.deepEqual(await send(answering(200, "not json")), { reached: true, answer: null, problem: "unexpected" });
+  // What went out: one address, the key in a header, the body as built, no redirect followed.
+  const first = sent[0]!;
+  assert.equal(first.url, "https://fal.run/fal-ai/esrgan");
+  const { signal, ...init } = first.init;
+  assert.ok(signal instanceof AbortSignal);
+  assert.deepEqual(init, {
+    method: "POST",
+    headers: { Authorization: "Key test-key-not-real", "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(body),
+    redirect: "error",
+    cache: "no-store",
+  });
+  // Nothing of the key, the body or fal's answer is in a log line.
+  assert.ok(lines.length > 10);
+  for (const line of lines) assert.equal(/test-key|base64|upstream|image_url/.test(line), false, line);
+
+  // The use case: a 4xx and "never reached" are taken back; a 5xx, a 504 and a lost connection stay counted.
+  const refused = harness({ fal: { reached: false, why: "refused", statusClass: "4xx", detail: null } });
+  const one = await upscaleBackground(refused.deps, ADMIN, tempBody("ai"));
+  assert.deepEqual([!one.ok && one.counted, refused.calls.cancelled], [false, ["up-1"]]);
+  const serverError = harness({ fal: { reached: true, answer: null, problem: "server-error", statusClass: "5xx", detail: "Internal error" } });
+  const two = await upscaleBackground(serverError.deps, ADMIN, tempBody("ai"));
+  assert.deepEqual([!two.ok && two.code, !two.ok && two.counted, !two.ok && two.aiLeft, serverError.calls.cancelled], ["counted-nothing", true, 7, []]);
+  assert.match(!two.ok ? two.message : "", /fal answered with an error of its own \(5xx: Internal error\), not a refusal\. The upscale was counted, because fal may have started the work\./);
+  const cut = harness({ fal: { reached: true, answer: null, problem: "connection-lost" } });
+  const three = await upscaleBackground(cut.deps, ADMIN, tempBody("ai"));
+  assert.deepEqual([!three.ok && three.counted, cut.calls.cancelled], [true, []]);
+  assert.match(!three.ok ? three.message : "", /connection to fal was lost after the image was sent/);
+  const timedOut = harness({ fal: { reached: true, answer: null, problem: "deadline" } });
+  const four = await upscaleBackground(timedOut.deps, ADMIN, tempBody("ai"));
+  assert.deepEqual([!four.ok && four.status, !four.ok && four.counted, timedOut.calls.cancelled], [504, true, []]);
+  // Review L8: the time for the call had passed. Its own sentence, nothing sent, nothing counted.
+  const noTime = harness({ fal: { reached: false, why: "no-time", statusClass: null, detail: null } });
+  const five = await upscaleBackground(noTime.deps, ADMIN, tempBody("ai"));
+  assert.deepEqual([!five.ok && five.status, !five.ok && five.counted, noTime.calls.cancelled], [504, false, ["up-1"]]);
+  assert.equal(!five.ok && five.message, "There was no time left to call fal, so nothing was sent. Nothing was counted.");
+});
+
+test("review L1: one number is the largest picture the encoder reads, and eligibility is tied to it", () => {
+  assert.equal(UPSCALE_MAX_PIXELS, IMAGE_ENCODER_MAX_PIXELS);
+  assert.equal(IMAGE_ENCODER_MAX_PIXELS, 40_000_000);
+  // The encoder and the enlarger are given that constant, never a number of their own.
+  for (const file of ["src/lib/design-help/encode.server.ts", "src/lib/design-help/enlarge.server.ts"]) {
+    const source = withoutComments(read(file));
+    assert.match(source, /limitInputPixels: IMAGE_ENCODER_MAX_PIXELS \}/, file);
+    assert.equal(/limitInputPixels: \d/.test(source), false, file);
+    assert.equal(/40_000_000|40000000/.test(source), false, file);
+  }
+  assert.match(withoutComments(read("src/lib/design-help/upscale.ts")), /export const UPSCALE_MAX_PIXELS = IMAGE_ENCODER_MAX_PIXELS;/);
+  // Every size the eligibility check lets through is one the encoder will read, right up to the edge.
+  for (const [width, height] of [[3162, 3162], [3163, 3162], [4096, 2441], [4096, 2442], [2000, 5000], [2001, 5000], [1638, 2048], [4096, 4096]] as [number, number][]) {
+    const check = checkUpscale(width, height, 2000, 2000);
+    const pixels = width * 2 * height * 2;
+    const sidesFit = width * 2 <= UPSCALE_MAX_SIDE_PX && height * 2 <= UPSCALE_MAX_SIDE_PX;
+    assert.equal(check.ok, sidesFit && pixels <= IMAGE_ENCODER_MAX_PIXELS, `${width} × ${height}`);
+    if (check.ok) assert.ok(check.width * check.height <= IMAGE_ENCODER_MAX_PIXELS);
+  }
+});
+
+test("review L2: a limit that could not be read refuses the AI mode; a stored 0 means off", async () => {
+  const lines: string[] = [];
+  const reading = (findUnique: () => Promise<unknown>) =>
+    designHelpAccess(() => ({ designHelpUpscaleSettings: { findUnique } }) as unknown as DesignHelpDb, (line) => lines.push(line));
+  // No row yet: the default. A stored 0: 0, never the default.
+  assert.equal(await reading(async () => null).loadDailyAiUpscales(), 5);
+  assert.equal(await reading(async () => ({ dailyAiUpscales: 0 })).loadDailyAiUpscales(), 0);
+  assert.equal(await reading(async () => ({ dailyAiUpscales: 37 })).loadDailyAiUpscales(), 37);
+  assert.equal(lines.length, 0);
+  // The database did not answer (not "table missing"): null, and it is logged. Never the default.
+  const down = reading(() => Promise.reject(Object.assign(new Error("connection closed"), { code: "P1001" })));
+  assert.equal(await down.loadDailyAiUpscales(), null);
+  assert.equal(lines.length, 1);
+  // A stored value that is not a limit is not trusted either.
+  for (const stored of [500, -1, 2.5, "5", null]) assert.equal(await reading(async () => ({ dailyAiUpscales: stored })).loadDailyAiUpscales(), null, String(stored));
+  // The table is not there yet: the default (no upscale can be made then anyway).
+  assert.equal(await reading(() => Promise.reject(Object.assign(new Error("no table"), { code: "P2021" }))).loadDailyAiUpscales(), 5);
+
+  // The use case: the AI mode stops before anything is written, enlarged or sent.
+  const unread = harness({ dailyAi: null });
+  const one = await upscaleBackground(unread.deps, ADMIN, tempBody("ai"));
+  assert.deepEqual([!one.ok && one.code, !one.ok && one.status, !one.ok && one.message, !one.ok && one.counted], ["limit-unreadable", 503, UPSCALE_LIMIT_UNREADABLE_TEXT, false]);
+  assert.deepEqual([unread.calls.started.length, unread.calls.enlarged.length, unread.calls.fal.length], [0, 0, 0]);
+  assert.match(UPSCALE_LIMIT_UNREADABLE_TEXT, /could not be read, so no AI upscale is made.*Nothing was sent or counted\./);
+  // The free mode needs no limit and still works.
+  const free = harness({ dailyAi: null });
+  const two = await upscaleBackground(free.deps, ADMIN, tempBody("free"));
+  assert.deepEqual([two.ok, two.ok && two.dailyAi], [true, null]);
+  // A stored 0: off, said as off, nothing sent.
+  const off = harness({ dailyAi: 0, start: { ok: false, reason: "limit" } });
+  const three = await upscaleBackground(off.deps, ADMIN, tempBody("ai"));
+  assert.deepEqual([!three.ok && three.message, off.calls.fal.length, { ...off.calls.started[0] }.cap], [aiLimitReachedText(0), 0, 0]);
+  // The panel offers no AI upscale when the limit is not known.
+  const controls = withoutComments(read("src/components/admin/BackgroundUpscale.tsx"));
+  assert.match(controls, /: info\.dailyAi === null\s+\? LIMIT_UNREADABLE_TEXT/);
+  assert.match(withoutComments(read("src/lib/design-help/runtime.server.ts")), /aiLeft: used === null \|\| dailyAi === null \? null : runsLeft\(dailyAi, used\)/);
+});
+
+test("review L3: a source is read only when its storage key lies in the folder of its own kind", async () => {
+  assert.deepEqual(GENERATED_FOLDERS, { concept: "custom-request-concepts", temp: "design-help-temp" });
+  for (const [key, kind] of [
+    ["local-private://custom-request-concepts/2f1c.jpg", "concept"],
+    ["local-private://design-help-temp/2f1c.png", "temp"],
+    ["https://abc123.private.blob.vercel-storage.com/custom-request-concepts/2f1c-AbC_9.jpg", "concept"],
+    ["https://abc123.private.blob.vercel-storage.com/design-help-temp/2f1c-AbC9.png", "temp"],
+  ] as const) {
+    assert.equal(keyInGeneratedFolder(key, kind), true, key);
+    assert.equal(keyInGeneratedFolder(key, kind === "concept" ? "temp" : "concept"), false, `${key} is not a ${kind === "concept" ? "temp" : "concept"}`);
+  }
+  for (const key of [
+    "local-private://custom-request-files/photo.jpg", // a customer's photo
+    "https://abc123.private.blob.vercel-storage.com/custom-request-files/photo.jpg",
+    "https://abc123.private.blob.vercel-storage.com/custom-request-proofs/p.jpg",
+    "local-private://custom-request-concepts/../custom-request-files/photo.jpg",
+    "local-private://custom-request-concepts/sub/photo.jpg",
+    "local-private://custom-request-concepts/",
+    "local-private://custom-request-concepts",
+    "local-private://custom-request-concepts-old/a.jpg",
+    "https://abc123.private.blob.vercel-storage.com/custom-request-concepts/..%2Fcustom-request-files%2Fphoto.jpg",
+    "https://abc123.private.blob.vercel-storage.com/x/custom-request-concepts/a.jpg",
+    "https://abc123.private.blob.vercel-storage.com/custom-request-concepts/a.jpg?download=1",
+    "https://user@abc123.private.blob.vercel-storage.com/custom-request-concepts/a.jpg",
+    "http://abc123.private.blob.vercel-storage.com/custom-request-concepts/a.jpg",
+    "custom-request-concepts/a.jpg",
+    "/custom-request-concepts/a.jpg",
+    "local-private://custom-request-concepts/a b.jpg",
+    "local-private://custom-request-concepts\\a.jpg",
+    "",
+  ]) {
+    assert.equal(keyInGeneratedFolder(key, "concept"), false, key);
+  }
+  for (const key of [null, undefined, 7, {}, "x".repeat(1100)]) assert.equal(keyInGeneratedFolder(key, "temp"), false);
+  // The folder names are the ones generated images are written to.
+  const runtime = read("src/lib/design-help/runtime.server.ts");
+  assert.equal((runtime.match(/writePrivateImage\(kind === "concept" \? "custom-request-concepts" : "design-help-temp",/g) ?? []).length, 2);
+  // The use case: a row pointing anywhere else is not read, whatever the tables said.
+  for (const [source, body] of [
+    [{ ...conceptSource, objectKey: "local-private://custom-request-files/photo.jpg" }, conceptBody("ai")],
+    [{ ...conceptSource, objectKey: "local-private://design-help-temp/a.jpg" }, conceptBody("free")],
+    [{ kind: "temp", id: TEMP_ID, requestId: null, runId: "r", objectKey: "local-private://custom-request-concepts/c.jpg", mimeType: "image/jpeg", width: 1638, height: 2048, sizeBytes: 900 }, tempBody("ai")],
+  ] as [UpscaleSource, Record<string, unknown>][]) {
+    const h = harness({ source });
+    const result = await upscaleBackground(h.deps, ADMIN, body);
+    assert.deepEqual([!result.ok && result.code, !result.ok && result.status, h.calls.read.length, h.calls.started.length, h.calls.fal.length], ["not-found", 404, 0, 0, 0]);
+  }
+  const upscale = withoutComments(read("src/lib/design-help/upscale.ts"));
+  assert.ok(upscale.indexOf("if (!keyInGeneratedFolder(source.objectKey, source.kind)) {") < upscale.indexOf("const bytes = await deps.readFile(source.objectKey);"));
+});
+
+test("review L4: a write to storage that is given up on is waited for and its file removed; later still, after the answer", async () => {
+  const start = new Date("2026-12-04T18:00:00Z").getTime();
+  // Lands just after the limit: removed before the answer goes out.
+  const soon = harness();
+  let clock = start;
+  soon.deps.now = () => new Date(clock);
+  soon.deps.storeImage = () => {
+    // The write starts 20 ms before its limit and lands 40 ms after it.
+    clock = start + UPSCALE_TIME_MS.storeEndBy - 20;
+    return new Promise((resolve) => setTimeout(() => resolve("local-private://design-help-temp/late.jpg"), 60));
+  };
+  const one = await upscaleBackground(soon.deps, ADMIN, tempBody("ai"));
+  assert.deepEqual([one.ok, !one.ok && one.status, !one.ok && one.counted], [false, 504, true]);
+  assert.match(!one.ok ? one.message : "", /Storing the result took too long and was given up/);
+  assert.deepEqual(soon.calls.removed, ["local-private://design-help-temp/late.jpg"]);
+  assert.deepEqual([soon.calls.later.length, soon.calls.temps.length], [0, 0], "no row, and nothing left for later");
+  // Still going when the clean-up time ends: handed to the host to finish after the answer.
+  const never = harness();
+  let at = start;
+  never.deps.now = () => new Date(at);
+  let land: (key: string | null) => void = () => undefined;
+  never.deps.storeImage = () => {
+    at = start + UPSCALE_TIME_MS.storeEndBy - 20;
+    setTimeout(() => (at = start + UPSCALE_TIME_MS.cleanUpBy - 15), 5);
+    return new Promise((resolve) => (land = resolve));
+  };
+  const two = await upscaleBackground(never.deps, ADMIN, tempBody("free"));
+  assert.deepEqual([two.ok, !two.ok && two.counted, never.calls.removed.length, never.calls.later.length], [false, false, 0, 1]);
+  land("local-private://design-help-temp/very-late.jpg");
+  await never.calls.later[0]!();
+  assert.deepEqual(never.calls.removed, ["local-private://design-help-temp/very-late.jpg"]);
+  // A write that failed outright left no file: nothing to remove, nothing for later.
+  const failed = harness({ storeKey: null });
+  const three = await upscaleBackground(failed.deps, ADMIN, tempBody("free"));
+  assert.deepEqual([!three.ok && three.status, failed.calls.removed.length, failed.calls.later.length], [502, 0, 0]);
+  assert.ok(UPSCALE_TIME_MS.storeEndBy < UPSCALE_TIME_MS.cleanUpBy && UPSCALE_TIME_MS.cleanUpBy < 60_000);
+  // No removal is left detached in the use case, and a removal that fails is written down to
+  // be tried again by "Delete expired files" (removeStoredFile does that), and only said by
+  // folder-free words in the log: never the key.
+  const upscale = withoutComments(read("src/lib/design-help/upscale.ts"));
+  assert.equal(/void storing|storing\.then\(/.test(upscale), false);
+  const runtime = withoutComments(read("src/lib/design-help/runtime.server.ts"));
+  const deps = runtime.slice(runtime.indexOf("export function upscaleDeps"));
+  assert.match(deps, /async removeFile\(objectKey\) \{\s+const gone = await removeStoredFile\(objectKey\);/);
+  assert.equal(/console\.\w+\([^)]*objectKey/.test(deps), false);
+  assert.match(deps, /afterAnswer\(work\) \{[\s\S]*?after\(run\);/);
+  assert.match(read("src/lib/custom-orders/runtime.ts"), /if \(!gone\) await prismaCustomRequestStore\.trackOrphan\(objectKey\)/);
+});
+
+test("review L6: each button's name starts with its label, its reason is tied to it, and focus comes back", () => {
+  const controls = withoutComments(read("src/components/admin/BackgroundUpscale.tsx"));
+  // Label in name: what is seen on the button is what its name begins with.
+  for (const [label, name] of [
+    ["Upscale…", "aria-label={`Upscale… ${name}`}"],
+    ["Enlarge 2x (free)", "aria-label={`Enlarge 2x (free): ${name}`}"],
+    ["Upscale 2x with AI (fal)", "aria-label={`Upscale 2x with AI (fal): ${name}`}"],
+  ]) {
+    assert.ok(controls.includes(name), name);
+    assert.ok(new RegExp(`>\\s*${label.replace(/[()…]/g, "\\$&")}\\s*</button>`).test(controls), label);
+  }
+  // The sentence under each button (what it does, or why it is off) is that button's description.
+  assert.match(controls, /aria-describedby=\{freeHelpId\}[\s\S]*?<p id=\{freeHelpId\} className=\{HELP\}>/);
+  assert.match(controls, /disabled=\{disabled \|\| aiProblem !== null\}[\s\S]*?aria-describedby=\{aiHelpId\}[\s\S]*?<p id=\{aiHelpId\} className=\{HELP\}>\s+\{aiProblem \?\?/);
+  // After a press, the keyboard's place goes back to "Upscale…" once the buttons work again.
+  assert.match(controls, /ref=\{toggle\}/);
+  assert.match(controls, /if \(returnFocus\.current && !disabled\) \{\s+returnFocus\.current = false;\s+toggle\.current\?\.focus\(\);/);
+  assert.match(controls, /\} finally \{\s+returnFocus\.current = true;\s+onBusy\(false, ""\);/);
+});
+
+test("review L7: the encoder and the enlarger stop by themselves, and the route has its time and memory on the host", () => {
+  const encode = withoutComments(read("src/lib/design-help/encode.server.ts"));
+  const enlarge = withoutComments(read("src/lib/design-help/enlarge.server.ts"));
+  assert.match(encode, /\.jpeg\(\{ quality \}\)\s+\.timeout\(\{ seconds: ENCODE_TIMEOUT_SECONDS \}\)\s+\.toBuffer\(\)/);
+  assert.match(enlarge, /\.jpeg\(\{ quality \}\)\s+\.timeout\(\{ seconds: ENLARGE_TIMEOUT_SECONDS \}\)\s+\.toBuffer\(\)/);
+  const seconds = (source: string) => Number(/_TIMEOUT_SECONDS = (\d+);/.exec(source)?.[1]);
+  for (const source of [encode, enlarge]) {
+    assert.ok(seconds(source) >= 5 && seconds(source) * 1_000 < UPSCALE_TIME_MS.storeEndBy, "inside the run's own clock");
+  }
+  const vercel = JSON.parse(read("vercel.json")) as { functions: Record<string, { memory?: number; maxDuration?: number }> };
+  const route = vercel.functions["src/app/api/admin/design-help/upscale/route.ts"];
+  assert.deepEqual(route, { memory: 1024, maxDuration: 60 });
+  assert.match(read("src/app/api/admin/design-help/upscale/route.ts"), /export const maxDuration = 60;/);
+  assert.match(read("src/app/api/admin/design-help/backgrounds/route.ts"), /export const maxDuration = 60;/);
+});
+
+test("review L10: hostile addresses never reach another host", () => {
+  // Written in capitals, it is still the same host and nothing else.
+  assert.equal(allowedFalMediaUrl("HTTPS://FAL.MEDIA/files/a.png")?.hostname, "fal.media");
+  assert.equal(allowedFalMediaUrl("https://V3.Fal.Media/files/a.png")?.hostname, "v3.fal.media");
+  // An "@" after the path has started names no host.
+  for (const tail of ["#@evil.example", "?@evil.example", "?next=https://evil.example", "#https://evil.example"]) {
+    const url = allowedFalMediaUrl(`https://fal.media/files/a.png${tail}`);
+    assert.deepEqual([url?.hostname, url?.username, url?.port], ["fal.media", "", ""], tail);
+  }
+  for (const no of [
+    "https://fal%2emedia/files/a.png", // percent-encoded dot
+    "https://fal%2Emedia/files/a.png",
+    "https://fal.media%2eevil.example/files/a.png",
+    "https://fal.media%2fevil.example/files/a.png",
+    "https://%66al.media/files/a.png",
+    "https:/fal.media/files/a.png", // one slash
+    "https:fal.media/files/a.png", // no slash
+    "https:///fal.media/files/a.png",
+    "https://fal.media\u0000/files/a.png", // control characters
+    "https://fal.media\u0000.evil.example/a.png",
+    "https://fal.media/files/a\u0001.png",
+    "https://fal.media/files/a\u007f.png",
+    "https://fal.media\t/files/a.png",
+    "https://fal.media\n.evil.example/a.png",
+    "https://fal。media/files/a.png", // ideographic full stop
+    "https://fal．media/files/a.png", // full-width full stop
+    "https://ｆal.media/files/a.png", // full-width letter
+    "https://fal­.media/files/a.png", // soft hyphen
+    "https://fal​.media/files/a.png", // zero-width space
+    "https://fal.media​/files/a.png",
+    "https://v3.fal.media:/files/a.png", // empty port
+    "https://@fal.media/files/a.png", // empty user info
+    "https://:@fal.media/files/a.png",
+    "https://evil.example#@fal.media/files/a.png",
+    "https://evil.example?@fal.media/files/a.png",
+    "https://evil.example/@fal.media/files/a.png",
+    "https://0x7f.1/files/a.png", // a number that is an address
+    "https://2130706433/files/a.png",
+    "https://xn--fl-5ia.media/files/a.png", // punycode look-alike
+    "https://xn--fal-media.example/files/a.png",
+    "https://fal.media.:443/files/a.png",
+    "https://FAL.MEDIA./files/a.png",
+  ]) {
+    assert.equal(allowedFalMediaUrl(no), null, JSON.stringify(no).slice(0, 70));
+  }
+});
+
+test("review L10: a real redirect is not followed (a stand-in server on this machine only)", async (t) => {
+  let targetHits = 0;
+  const picture = jpegOf(64, 64, 600);
+  const server = http.createServer((request, response) => {
+    if (request.url === "/redirect") {
+      response.writeHead(302, { Location: "/target", "Content-Type": "image/jpeg" });
+      response.end();
+    } else if (request.url === "/target") {
+      targetHits += 1;
+      response.writeHead(200, { "Content-Type": "image/jpeg" });
+      response.end(picture);
+    } else {
+      response.writeHead(200, { "Content-Type": "image/jpeg", "X-Cookie-Seen": request.headers.cookie ?? "", "X-Auth-Seen": request.headers.authorization ?? "" });
+      response.end(picture);
+    }
+  });
+  const port = await new Promise<number | null>((resolve) => {
+    server.once("error", () => resolve(null));
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      resolve(typeof address === "object" && address ? address.port : null);
+    });
+  });
+  if (port === null) {
+    t.skip("this machine does not allow a local server, so the real redirect is NOT tested here");
+    return;
+  }
+  try {
+    // The site's own way of fetching (runtime.server.ts hands `fetch` over exactly like this).
+    const seen: Response[] = [];
+    const fetchFn = (async (address: string, init: RequestInit) => {
+      const response = await fetch(address, init);
+      seen.push(response);
+      return response;
+    }) as unknown as Parameters<typeof fetchAllowedImage>[1]["fetchFn"];
+    const at = (path: string) => fetchAllowedImage(new URL(`http://127.0.0.1:${port}${path}`), { fetchFn, maxBytes: 5_000, msLeft: 3_000 });
+    assert.deepEqual(await at("/redirect"), { ok: false, why: "redirect" });
+    assert.equal(targetHits, 0, "the place the redirect points to was never asked");
+    const plain = await at("/plain");
+    assert.equal(plain.ok, true);
+    assert.equal(plain.ok && plain.image.bytes.byteLength, 600);
+    // Nothing of ours went with the request.
+    assert.deepEqual([seen[1]!.headers.get("x-cookie-seen"), seen[1]!.headers.get("x-auth-seen")], ["", ""]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("review L11: old upscale notes are removed with “Delete expired files”, and a request's notes stop naming it when its files go", async () => {
+  const rows: Record<string, unknown>[] = [
+    { id: "u1", requestId: REQUEST_ID, sourceId: CONCEPT_ID, resultId: "c-up", createdAt: new Date("2026-08-01T00:00:00Z") },
+    { id: "u2", requestId: REQUEST_ID, sourceId: "c-other", resultId: null, createdAt: new Date("2026-12-01T00:00:00Z") },
+    { id: "u3", requestId: OTHER_REQUEST, sourceId: "c-third", resultId: CONCEPT_ID, createdAt: new Date("2026-12-02T00:00:00Z") },
+    { id: "u4", requestId: null, sourceId: TEMP_ID, resultId: "t-up", createdAt: new Date("2026-12-03T00:00:00Z") },
+  ];
+  const calls: Record<string, unknown>[] = [];
+  const db = {
+    designHelpUpscale: {
+      deleteMany: async (args: { where: { createdAt: { lt: Date } } }) => {
+        calls.push(args);
+        const before = rows.length;
+        for (let i = rows.length - 1; i >= 0; i -= 1) if ((rows[i]!.createdAt as Date) < args.where.createdAt.lt) rows.splice(i, 1);
+        return { count: before - rows.length };
+      },
+      updateMany: async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+        calls.push(args);
+        let count = 0;
+        for (const row of rows) {
+          const either = args.where.OR as Record<string, unknown>[] | undefined;
+          const hit = either ? row.requestId !== null && either.some((one) => Object.entries(one).every(([key, value]) => row[key] === value)) : row.requestId === args.where.requestId;
+          if (hit) {
+            Object.assign(row, args.data);
+            count += 1;
+          }
+        }
+        return { count };
+      },
+    },
+  };
+  const lines: string[] = [];
+  const access = designHelpAccess(() => db as unknown as DesignHelpDb, (line) => lines.push(line));
+  // A concept's file was deleted: notes made from it or as it no longer name the request.
+  await access.detachUpscalesOfConcept(CONCEPT_ID);
+  assert.deepEqual(rows.map((row) => row.requestId), [null, REQUEST_ID, null, null]);
+  assert.deepEqual(calls[0], { where: { requestId: { not: null }, OR: [{ sourceId: CONCEPT_ID }, { resultId: CONCEPT_ID }] }, data: { requestId: null } });
+  // "Delete this request's files now": every note of that request.
+  await access.detachUpscalesOfRequest(REQUEST_ID);
+  assert.deepEqual(rows.map((row) => row.requestId), [null, null, null, null]);
+  assert.deepEqual(calls[1], { where: { requestId: REQUEST_ID }, data: { requestId: null } });
+  // Older than the date given: gone. Newer ones stay (today's count needs them).
+  assert.equal(await access.pruneUpscales(new Date("2026-09-05T00:00:00Z")), 1);
+  assert.deepEqual(rows.map((row) => row.id), ["u2", "u3", "u4"]);
+  // Without the table, or with the database down, nothing throws.
+  const missing = designHelpAccess(() => ({}) as DesignHelpDb, (line) => lines.push(line));
+  assert.equal(await missing.pruneUpscales(new Date()), 0);
+  await missing.detachUpscalesOfRequest(REQUEST_ID);
+  await missing.detachUpscalesOfConcept(CONCEPT_ID);
+  const gone = () => Promise.reject(Object.assign(new Error("no table"), { code: "P2021" }));
+  const unmigrated = designHelpAccess(() => ({ designHelpUpscale: { deleteMany: gone, updateMany: gone } }) as unknown as DesignHelpDb, (line) => lines.push(line));
+  assert.equal(await unmigrated.pruneUpscales(new Date()), 0);
+  await unmigrated.detachUpscalesOfRequest(REQUEST_ID);
+  assert.equal(lines.length, 0);
+  // Wired: 90 days, on the retention button; detached where a request's concept files are deleted.
+  const runtime = withoutComments(read("src/lib/design-help/runtime.server.ts"));
+  assert.match(runtime, /export const UPSCALE_NOTES_KEEP_DAYS = 90;/);
+  assert.match(runtime, /access\.pruneUpscales\(new Date\(Date\.now\(\) - UPSCALE_NOTES_KEEP_DAYS \* 24 \* 60 \* 60 \* 1000\)\)/);
+  const deleteNow = runtime.slice(runtime.indexOf("export async function deleteConceptFilesOf"), runtime.indexOf("export function deleteExpiredConceptFiles"));
+  assert.match(deleteNow, /await access\.detachUpscalesOfRequest\(requestId\);/);
+  const expired = runtime.slice(runtime.indexOf("export function deleteExpiredConceptFiles"), runtime.indexOf("export async function readTempImage"));
+  assert.match(expired, /await access\.markDeleted\(conceptId, now\);\s+await access\.detachUpscalesOfConcept\(conceptId\);/);
+  const actions = withoutComments(read("src/app/adm/admin/(panel)/custom-orders/actions.ts"));
+  const button = actions.slice(actions.indexOf("export async function deleteExpiredFilesAction"));
+  assert.ok(button.indexOf("await requireAdmin()") < button.indexOf("await pruneOldUpscaleNotes();"));
+  assert.ok(button.indexOf("await pruneOldUpscaleNotes();") > 0 && button.indexOf("await pruneOldUpscaleNotes();") < button.indexOf("finish("));
+});
+
+test("review Q9: the AI limit starts at 5 a day, in the code, the migration and the schema, and the settings page says so", () => {
+  assert.equal(DEFAULT_DAILY_AI_UPSCALES, 5);
+  assert.match(read("prisma/migrations/0016_design_help_upscale/migration.sql"), /"dailyAiUpscales" INTEGER NOT NULL DEFAULT 5,/);
+  assert.match(read("prisma/schema.prisma"), /dailyAiUpscales Int\s+@default\(5\)/);
+  const page = read("src/app/adm/admin/(panel)/custom-orders/settings/page.tsx");
+  assert.match(page, /The limit starts at \{DEFAULT_DAILY_AI_UPSCALES\} a day, kept low until a first bill shows what one upscale\s+costs; raise it here once you know\./);
+  assert.match(page, /An upscale is counted unless fal refused it\s+outright or was never reached, even if nothing usable came back\./);
+  assert.match(page, /defaultValue=\{dailyAiUpscales \?\? ""\}/);
 });

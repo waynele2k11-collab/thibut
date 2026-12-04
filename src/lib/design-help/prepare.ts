@@ -8,6 +8,8 @@
  *    that is left. There is no second try and the picture is never made smaller.
  *  - If that is still over the cap, the image is not stored and the admin is told to choose
  *    a smaller size.
+ *  - `quality` is for the one caller that has paid work in hand (an AI upscale, upscale.ts): it
+ *    may ask once more at a lower fixed quality. This function itself still encodes once.
  *
  * The cap is under the host's limit on one response, because each image is read back whole
  * through an admin-only route.
@@ -17,6 +19,12 @@ import { imagePixelSize, type DecodedImage } from "./image-data";
 /** One stored image is never larger than this (the host answers at most about 4.5 MB). */
 export const STORED_IMAGE_MAX_BYTES = 4_000_000;
 export const STORED_JPEG_QUALITY = 88;
+/**
+ * The largest picture the encoder reads, in pixels (width times height). The one number: the
+ * encoder and the enlarger are given it, and an upscale whose result would be larger is
+ * refused before anything is made (upscale.ts).
+ */
+export const IMAGE_ENCODER_MAX_PIXELS = 40_000_000;
 
 export interface PreparedImage {
   bytes: Uint8Array;
@@ -36,7 +44,7 @@ export type EncodeJpegOnce = (bytes: Uint8Array, quality: number) => Promise<Uin
 
 export async function prepareForStore(
   image: DecodedImage,
-  options: { encode: EncodeJpegOnce; msLeft: number; capBytes?: number }
+  options: { encode: EncodeJpegOnce; msLeft: number; capBytes?: number; quality?: number }
 ): Promise<PrepareResult> {
   const cap = options.capBytes ?? STORED_IMAGE_MAX_BYTES;
   const size = imagePixelSize(image.bytes);
@@ -48,7 +56,7 @@ export async function prepareForStore(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let encoded: Uint8Array | null | "late";
   try {
-    const work = options.encode(image.bytes, STORED_JPEG_QUALITY).catch(() => null);
+    const work = options.encode(image.bytes, options.quality ?? STORED_JPEG_QUALITY).catch(() => null);
     const limit = new Promise<"late">((resolve) => {
       timer = setTimeout(() => resolve("late"), options.msLeft);
     });

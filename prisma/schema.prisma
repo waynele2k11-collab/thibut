@@ -1883,7 +1883,7 @@ model DesignHelpTempImage {
 /// A table of its own, so nothing else changes on a database without that migration.
 model DesignHelpUpscaleSettings {
   id              Int      @id @default(1)
-  dailyAiUpscales Int      @default(10)
+  dailyAiUpscales Int      @default(5)
   updatedAt       DateTime @default(now()) @updatedAt
 }
 

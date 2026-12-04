@@ -36,6 +36,7 @@ import {
   deleteExpiredTempImages,
   designHelp,
   discardConcept,
+  pruneOldUpscaleNotes,
 } from "@/lib/design-help/runtime.server";
 import { requireAdmin } from "@/utils/admin/auth";
 import { quoteLinesFromForm } from "./quote-input";
@@ -289,6 +290,8 @@ export async function deleteExpiredFilesAction() {
   result.files += temp.deleted;
   result.failed += temp.failed;
   if (temp.remaining) result.remaining += 1;
+  // Notes of upscales older than 90 days (ids and sizes only; no file).
+  await pruneOldUpscaleNotes();
   finish(
     QUEUE_PATH,
     result.failed > 0 ? "error" : "notice",

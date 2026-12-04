@@ -30,7 +30,7 @@ import { MIGRATION_NEEDED_TEXT, NOT_CONFIGURED_TEXT, TEMP_MIGRATION_NEEDED_TEXT 
 import { paletteFromPixels } from "@/lib/design-help/palette";
 import { googleAspectRatio, keptShare, nearestGoogleAspect, trimNote, type ImageProviderId } from "@/lib/design-help/providers";
 import { BACKGROUNDS_ROUTE, conceptUrl, tempImageUrl } from "@/lib/design-help/routes";
-import { GENERATED_BACKGROUND_PREFIX } from "@/lib/keepsake-editor/scene";
+import { GENERATED_BACKGROUND_PREFIX, type SwapDetail } from "@/lib/keepsake-editor/scene";
 
 export interface BackgroundPanelInfo {
   configured: boolean;
@@ -64,7 +64,10 @@ interface Made {
   conceptId: string | null;
   /** Set for a temporary image (no Custom request): kept privately for this admin for a day. */
   tempId: string | null;
+  /** For an upscaled version: the stored image it was made from, and that image's pixel size. */
+  from?: { id: string; w: number; h: number };
 }
+
 
 /** One image of the answer: where to read it from and what it is. Never the picture itself. */
 interface AnswerImage {
@@ -166,7 +169,7 @@ export function BackgroundGenerator({
   canUse,
   busy,
   onUse,
-  hasGenerated = false,
+  placedId = null,
   onSwap,
 }: {
   info: BackgroundPanelInfo;
@@ -179,11 +182,12 @@ export function BackgroundGenerator({
   /** False when the design already holds three pictures the admin added by hand. */
   canUse: boolean;
   busy: boolean;
-  onUse: (file: File) => void | Promise<void>;
-  /** True when the design holds a generated background (placed by "Use as background"). */
-  hasGenerated?: boolean;
-  /** Puts the upscaled version in that background's place: same position, size and crop. */
-  onSwap?: (file: File) => void | Promise<void>;
+  /** `storedId` is the stored generated image the file was read from, when there still is one. */
+  onUse: (file: File, storedId?: string | null) => void | Promise<void>;
+  /** The stored id of the generated background that is in the design; null when there is none or it is not known. */
+  placedId?: string | null;
+  /** Puts the upscaled version in the place of the background it was made from: same position, size and crop. */
+  onSwap?: (file: File, detail: SwapDetail) => void | Promise<void>;
 }) {
   const moodId = useId();
   const moodHelpId = useId();
@@ -379,7 +383,7 @@ export function BackgroundGenerator({
     setProblem(null);
     try {
       const file = await fetchPrivateImage(conceptUrl(info.requestId, conceptId), (type) => backgroundName(conceptId.slice(0, 8), type));
-      await onUse(file);
+      await onUse(file, conceptId);
     } catch (error) {
       setProblem(error instanceof Error && error.message ? error.message : "That concept could not be loaded.");
     } finally {
@@ -444,6 +448,7 @@ export function BackgroundGenerator({
             return;
           }
           urls.current.add(made.url);
+          made.from = { id: source.id, w, h };
           setUpscaled((before) => [made, ...before]);
           setNotes(summary.notes);
           setStatus(
@@ -453,8 +458,14 @@ export function BackgroundGenerator({
       />
     ) : null;
 
-  /** In the generated background's own place when the design has one; else as a new background. */
-  const placeUpscaled = (item: Made) => void (hasGenerated && onSwap ? onSwap(item.file) : onUse(item.file));
+  const storedIdOf = (item: Made): string | null => item.conceptId ?? item.tempId;
+  /** True when the background in the design is the very image this upscaled version was made from. */
+  const swaps = (item: Made): boolean => Boolean(onSwap && item.from && placedId !== null && placedId === item.from.id);
+  /** In the place of the background it was made from when that one is in the design; else as a new background. */
+  const placeUpscaled = (item: Made) =>
+    void (swaps(item) && onSwap && item.from
+      ? onSwap(item.file, { sourceId: item.from.id, storedId: storedIdOf(item), sourceW: item.from.w, sourceH: item.from.h })
+      : onUse(item.file, storedIdOf(item)));
 
   const shownIds = new Set([...sets.flat(), ...upscaled].map((item) => item.conceptId).filter((id): id is string => id !== null));
   const keptBefore = stored.filter((concept) => !shownIds.has(concept.id));
@@ -481,7 +492,7 @@ export function BackgroundGenerator({
             className={SMALL_BUTTON}
             disabled={locked || !canUse}
             aria-label={`Use ${name} as the background`}
-            onClick={() => void onUse(item.file)}
+            onClick={() => void onUse(item.file, storedIdOf(item))}
           >
             Use as background
           </button>
@@ -637,11 +648,11 @@ export function BackgroundGenerator({
                     <button
                       type="button"
                       className={SMALL_BUTTON}
-                      disabled={locked || (!hasGenerated && !canUse)}
-                      aria-label={`Use ${name} in the design`}
+                      disabled={locked || (!swaps(item) && !canUse)}
+                      aria-label={swaps(item) ? `Use upscaled version: ${name}` : `Use as background: ${name}`}
                       onClick={() => placeUpscaled(item)}
                     >
-                      Use upscaled version
+                      {swaps(item) ? "Use upscaled version" : "Use as background"}
                     </button>
                     <button type="button" className={SMALL_BUTTON} disabled={locked} aria-label={`Discard ${name}`} onClick={() => void discard(item)}>
                       Discard
@@ -649,9 +660,9 @@ export function BackgroundGenerator({
                   </div>
                   <p className={HELP}>
                     {item.w} × {item.h} px, about {backgroundPpi(item.w, item.h, filmWmm, filmHmm)} pixels per inch at this piece size.{" "}
-                    {hasGenerated
-                      ? "It takes the place of the background in the design: same position, size and crop."
-                      : "The design has no generated background, so it is placed as a new one."}
+                    {swaps(item)
+                      ? "The background it was made from is in the design. It takes that one's place: same position, size and crop."
+                      : "The background it was made from is not in the design, so it is placed like any generated background: on the Back layer, edge to edge."}
                   </p>
                 </li>
               );

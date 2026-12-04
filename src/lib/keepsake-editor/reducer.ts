@@ -10,6 +10,7 @@ import {
   MIN_TEXT_SIZE_MM,
   POSITION_LIMIT_MM,
   isGeneratedBackground,
+  STORED_ID,
   normalizeName,
   normalizeText,
   truncateText,
@@ -22,7 +23,15 @@ import {
 import { MAX_PIECE_MM, MIN_FILM_MM, MIN_PIECE_MM } from "./units";
 
 export type TextPatch = Partial<Omit<TextBlock, "id" | "kind">>;
-export type ImagePatch = Partial<Omit<ImageBlock, "id" | "kind" | "generated">>;
+export type ImagePatch = Partial<Omit<ImageBlock, "id" | "kind" | "generated" | "storedId">>;
+
+/** How far two shapes (height over width) may differ and still be the same picture, larger. */
+export const SAME_ASPECT_MARGIN = 0.005;
+
+/** True when both shapes are real and differ by no more than a rounding margin. */
+export function sameAspect(a: number, b: number): boolean {
+  return Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0 && Math.abs(a / b - 1) <= SAME_ASPECT_MARGIN;
+}
 
 export type Action =
   | { type: "addText"; id: string; preset: "hero" | "verse"; fontId: string }
@@ -46,13 +55,18 @@ export type Action =
    * Puts a generated background on the Back layer, edge to edge, behind everything. It takes
    * the place of an earlier generated background and of no other block. One undo step.
    */
-  | { type: "setBackground"; id: string; fileName: string; sourceAspect: number }
+  | { type: "setBackground"; id: string; fileName: string; sourceAspect: number; storedId?: string | null }
   /**
    * Puts another file (the upscaled version) in the generated background that is already in
    * the design. Its place, size in millimetres, crop and layer stay as they are, and it stays
    * a generated background. Does nothing when the design has none. One undo step.
    */
-  | { type: "swapBackground"; id: string; fileName: string }
+  /*
+   * `sourceId` names the stored image the new file was upscaled from: only the generated
+   * background placed from that very image is swapped, and only when the new file has the
+   * same shape (`fromAspect` and `toAspect`, height over width), so the crop still fits.
+   */
+  | { type: "swapBackground"; id: string; fileName: string; sourceId: string; storedId?: string | null; fromAspect: number; toAspect: number }
   /** Ends a run of coalesced updates (pointer released, field left), so the next one is its own undo step. */
   | { type: "endRun" }
   | { type: "setMirror"; mirror: boolean }
@@ -95,6 +109,7 @@ function applyImagePatch(block: ImageBlock, patch: ImagePatch): ImageBlock {
     next.fileName = cleanFileName(patch.fileName);
     // A file of the admin's own was attached: the block is his now, not a generated background.
     delete next.generated;
+    delete next.storedId;
   }
   if (typeof patch.isCustomerPhoto === "boolean") next.isCustomerPhoto = patch.isCustomerPhoto;
   if (patch.widthMm !== undefined) next.widthMm = clamp(finiteOr(patch.widthMm, block.widthMm), MIN_IMAGE_WIDTH_MM, MAX_IMAGE_WIDTH_MM);
@@ -277,6 +292,7 @@ export function reduce(state: Scene, action: Action): Scene {
         rotationDeg: 0,
         crop,
         generated: true,
+        ...(typeof action.storedId === "string" && STORED_ID.test(action.storedId) ? { storedId: action.storedId } : {}),
       };
       // First in the list: drawn before every other block of its layer.
       return { ...state, blocks: [block, ...kept] };
@@ -284,12 +300,18 @@ export function reduce(state: Scene, action: Action): Scene {
     case "swapBackground": {
       if (typeof action.id !== "string" || !/^[a-z0-9-]{1,40}$/.test(action.id)) return state;
       if (typeof action.fileName !== "string" || action.fileName.length === 0) return state;
-      // Only the block "Use as background" placed; a picture added by hand is never touched.
-      const index = state.blocks.findIndex((b) => isGeneratedBackground(b));
+      if (typeof action.sourceId !== "string" || !STORED_ID.test(action.sourceId)) return state;
+      // The same picture, larger: another shape would not fit the block's crop.
+      if (!sameAspect(action.fromAspect, action.toAspect)) return state;
+      // Only the block "Use as background" placed from that very image; a picture added by
+      // hand, or a background placed from another image, is never touched.
+      const index = state.blocks.findIndex((b) => isGeneratedBackground(b) && (b as ImageBlock).storedId === action.sourceId);
       if (index < 0 || state.blocks.some((b) => b.id === action.id)) return state;
       const current = state.blocks[index] as ImageBlock;
       // A new id, so "Undo last change" brings back the earlier file with the earlier block.
       const swapped: ImageBlock = { ...current, id: action.id, fileName: cleanFileName(action.fileName), generated: true };
+      if (typeof action.storedId === "string" && STORED_ID.test(action.storedId)) swapped.storedId = action.storedId;
+      else delete swapped.storedId;
       return { ...state, blocks: state.blocks.map((b, i) => (i === index ? swapped : b)) };
     }
     case "setMirror":

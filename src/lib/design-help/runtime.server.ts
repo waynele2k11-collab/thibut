@@ -1,4 +1,5 @@
 import "server-only";
+import { after } from "next/server";
 /**
  * Design help wired to this site: the database, private storage, the image service and the
  * rate limiter. Routes, pages and actions import from here; the rules live in the files
@@ -27,12 +28,11 @@ import { generateGoogleSet } from "./google-set";
 import { writePrivateImage } from "./image-store.server";
 import { SETTINGS_UNREADABLE_TEXT } from "./generate";
 import { TEMP_IMAGE_KEEP_HOURS, sweepOldTempImages } from "./temp-images";
-import { statusClass } from "./outcome";
 import {
-  UPSCALE_MODEL,
   UPSCALE_RESULT_MAX_BYTES,
-  falErrorDetail,
   fetchAllowedImage,
+  sendToFal,
+  type FalUpscaleBody,
   type FalUpscaleOutcome,
   type UpscaleDeps,
 } from "./upscale";
@@ -233,7 +233,8 @@ export interface UpscalePanelInfo {
   ready: boolean;
   /** True when FAL_KEY is set, so "Upscale 2x with AI" can be offered. */
   aiConfigured: boolean;
-  dailyAi: number;
+  /** Null when the limit could not be read: no AI upscale is offered then. */
+  dailyAi: number | null;
   /** Null when today's AI upscales cannot be counted. */
   aiLeft: number | null;
 }
@@ -243,7 +244,7 @@ export async function loadUpscalePanelInfo(): Promise<UpscalePanelInfo> {
   const ready = await access.upscaleAvailable();
   const dailyAi = await access.loadDailyAiUpscales();
   const used = ready ? await access.aiUpscalesUsedOn(chicagoDay(new Date())) : null;
-  return { ready, aiConfigured: imageProviderKeys().fal, dailyAi, aiLeft: used === null ? null : runsLeft(dailyAi, used) };
+  return { ready, aiConfigured: imageProviderKeys().fal, dailyAi, aiLeft: used === null || dailyAi === null ? null : runsLeft(dailyAi, used) };
 }
 
 /** What the editor's Background panel is told when the page is opened. Never throws. */
@@ -320,6 +321,8 @@ export async function deleteConceptFilesOf(requestId: string): Promise<{ deleted
       failed += 1;
     }
   }
+  // The request's files are gone: the notes of its upscales no longer name it.
+  await access.detachUpscalesOfRequest(requestId);
   return { deleted, failed };
 }
 
@@ -331,7 +334,11 @@ export function deleteExpiredConceptFiles(): Promise<{ deleted: number; failed: 
   return sweepExpiredConcepts({
     listDue: (cutoffs, skip, take) => access.listDueFiles(cutoffs, skip, take),
     removeFile: (objectKey) => removeStoredFile(objectKey),
-    markDeleted: (conceptId, now) => access.markDeleted(conceptId, now),
+    async markDeleted(conceptId, now) {
+      await access.markDeleted(conceptId, now);
+      // Its request is past retention: the notes of upscales made from it no longer name the request.
+      await access.detachUpscalesOfConcept(conceptId);
+    },
     now: () => new Date(),
   });
 }
@@ -378,70 +385,30 @@ export function deleteExpiredTempImages(): Promise<{ deleted: number; failed: nu
 
 // ── Upscale (AU-3c) ─────────────────────────────────────────────────────────
 
-/** Reads at most `max` bytes of an answer as text; null when it is longer or unreadable. */
-async function readAnswerCapped(response: Response, max: number): Promise<string | null> {
-  const declared = Number.parseInt(response.headers.get("content-length") ?? "", 10);
-  if (Number.isFinite(declared) && declared > max) {
-    await response.body?.cancel().catch(() => undefined);
-    return null;
-  }
-  const reader = response.body?.getReader();
-  if (!reader) return null;
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel().catch(() => undefined);
-      return null;
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString("utf8");
+/**
+ * The one call to fal's upscaler: the key is read here and nowhere else, and the call itself
+ * and what its answer means for counting are `sendToFal` (upscale.ts). Nothing of the key or
+ * of fal's answer is logged.
+ */
+async function callFalUpscale(body: FalUpscaleBody, deadlineAt: number): Promise<FalUpscaleOutcome> {
+  const key = process.env.FAL_KEY?.trim();
+  if (!key || !imageKeyUsable(key)) return { reached: false, why: "network", statusClass: null, detail: null };
+  return sendToFal({
+    fetchFn: (address, init) => fetch(address, init),
+    key,
+    body,
+    deadlineAt,
+    nowMs: Date.now(),
+    log: (line) => console.warn("[DesignHelp] Upscale:", line),
+  });
 }
 
-/**
- * The one call to fal's upscaler. The body is exactly what `falUpscaleBody` built: the AI-made
- * background as a `data:` address, and the factor. The key goes in a header and is never
- * logged; fal's own error sentence is cleaned before it is passed on; no redirect is followed.
- */
-async function callFalUpscale(body: { image_url: string; scale: number }, deadlineAt: number): Promise<FalUpscaleOutcome> {
-  const key = process.env.FAL_KEY?.trim();
-  if (!imageKeyUsable(key)) return { reached: false, why: "network", statusClass: null, detail: null };
-  const remaining = deadlineAt - Date.now();
-  if (remaining <= 0) return { reached: false, why: "network", statusClass: null, detail: null };
-  const signal = AbortSignal.timeout(Math.max(1, remaining));
-  let response: Response;
-  try {
-    response = await fetch(`https://fal.run/${UPSCALE_MODEL}`, {
-      method: "POST",
-      headers: { Authorization: `Key ${key}`, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(body),
-      redirect: "error",
-      cache: "no-store",
-      signal,
-    });
-  } catch (error: unknown) {
-    // Cut off by the time limit, fal may already be working (and charging): counted.
-    const timedOut = signal.aborted || (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"));
-    console.warn("[DesignHelp] Upscale: no answer,", timedOut ? "time limit" : "network");
-    return timedOut ? { reached: true, answer: null, problem: "deadline" } : { reached: false, why: "network", statusClass: null, detail: null };
-  }
-  if (!response.ok) {
-    console.warn("[DesignHelp] Upscale: refused,", statusClass(response.status));
-    const text = await readAnswerCapped(response, 4_000).catch(() => null);
-    return { reached: false, why: "refused", statusClass: statusClass(response.status), detail: text ? falErrorDetail(text) : null };
-  }
-  try {
-    // A data address holds the image as base64 (four characters for three bytes), plus a little JSON.
-    const text = await readAnswerCapped(response, Math.ceil(UPSCALE_RESULT_MAX_BYTES / 3) * 4 + 4_096);
-    if (text === null) return { reached: true, answer: null, problem: "answer-too-large" };
-    return { reached: true, answer: JSON.parse(text) as unknown, problem: null };
-  } catch {
-    return { reached: true, answer: null, problem: signal.aborted ? "deadline" : "unexpected" };
-  }
+/** How long the notes of upscales are kept before "Delete expired files" removes them. */
+export const UPSCALE_NOTES_KEEP_DAYS = 90;
+
+/** With "Delete expired files": upscale notes older than 90 days. Never throws. */
+export function pruneOldUpscaleNotes(): Promise<number> {
+  return access.pruneUpscales(new Date(Date.now() - UPSCALE_NOTES_KEEP_DAYS * 24 * 60 * 60 * 1000));
 }
 
 /** One upscale at a time for one admin on this server. */
@@ -482,8 +449,20 @@ export function upscaleDeps(): UpscaleDeps {
       }),
     saveConcept: (input) => access.saveConcept(input),
     saveTempImage: (input) => access.saveTempImage(input),
+    // A file that will not go is written down there, and "Delete expired files" tries it again.
     async removeFile(objectKey) {
-      await removeStoredFile(objectKey);
+      const gone = await removeStoredFile(objectKey);
+      if (!gone) console.warn("[DesignHelp] Upscale: a file left after a failed store could not be removed yet; it is written down to be tried again.");
+    },
+    afterAnswer(work) {
+      const run = () => work().catch(() => undefined);
+      try {
+        // Keeps the function alive on the host until the late write has settled and its file is gone.
+        after(run);
+      } catch {
+        // Outside a request (a script, a test): run it now, detached.
+        void run();
+      }
     },
     async addEvent(requestId, detail) {
       await prisma.designRequestEvent.create({

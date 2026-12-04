@@ -6,7 +6,7 @@
 // to the admin-only upscale route. It never sends a file, a picture or an address: the server
 // reads the image from private storage itself, so only a background the generator made can be
 // upscaled. The answer holds no picture either; the panel reads the result by its own GET.
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { HELP, SMALL_BUTTON } from "@/components/keepsake-editor/fields";
 import { UPSCALE_ROUTE } from "@/lib/design-help/routes";
 import {
@@ -14,6 +14,7 @@ import {
   UPSCALE_MODEL,
   UPSCALE_NO_KEY_TEXT,
   UPSCALE_RATE_TEXT,
+  UPSCALE_SIZE_NOTE,
   aiLimitReachedText,
   checkUpscale,
   upscaleRequestBody,
@@ -25,9 +26,13 @@ export interface UpscaleInfo {
   /** False when upscales cannot be written down yet (migration 0016). */
   ready: boolean;
   aiConfigured: boolean;
-  dailyAi: number;
+  /** Null when the limit could not be read: AI upscaling is not offered then. */
+  dailyAi: number | null;
   aiLeft: number | null;
 }
+
+const LIMIT_UNREADABLE_TEXT =
+  "The daily limit on AI upscales could not be read, so AI upscaling is off for now. Reload the page to try again. “Enlarge 2x (free)” still works.";
 
 /** A stored generated image, named by id. Never the picture. */
 export interface UpscaleSourceRef {
@@ -89,7 +94,19 @@ export function UpscaleControls({
   onFail: (message: string, counted: boolean) => void;
 }) {
   const areaId = useId();
+  const freeHelpId = useId();
+  const aiHelpId = useId();
   const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement | null>(null);
+  // After a press the pressed button was switched off for a while and lost the keyboard's
+  // place: it is put back on "Upscale…" once the buttons work again.
+  const returnFocus = useRef(false);
+  useEffect(() => {
+    if (returnFocus.current && !disabled) {
+      returnFocus.current = false;
+      toggle.current?.focus();
+    }
+  }, [disabled, open]);
   const check = checkUpscale(width, height, filmWmm, filmHmm);
 
   const run = async (mode: UpscaleMode) => {
@@ -126,17 +143,20 @@ export function UpscaleControls({
     } catch {
       onFail("The answer did not arrive. Check the connection. If an AI upscale was counted, the number left will show it after a reload.", false);
     } finally {
+      returnFocus.current = true;
       onBusy(false, "");
     }
   };
 
   const aiProblem = !info.aiConfigured
     ? UPSCALE_NO_KEY_TEXT
-    : aiLeft === null
-      ? UPSCALE_MIGRATION_TEXT
-      : aiLeft <= 0
-        ? aiLimitReachedText(info.dailyAi)
-        : null;
+    : info.dailyAi === null
+      ? LIMIT_UNREADABLE_TEXT
+      : aiLeft === null
+        ? UPSCALE_MIGRATION_TEXT
+        : aiLeft <= 0
+          ? aiLimitReachedText(info.dailyAi)
+          : null;
 
   return (
     <div className="space-y-2">
@@ -145,7 +165,8 @@ export function UpscaleControls({
         className={SMALL_BUTTON}
         aria-expanded={open}
         aria-controls={areaId}
-        aria-label={`Upscale ${name}`}
+        aria-label={`Upscale… ${name}`}
+        ref={toggle}
         disabled={disabled}
         onClick={() => setOpen((before) => !before)}
       >
@@ -163,24 +184,33 @@ export function UpscaleControls({
                 At this piece size the image has about {check.ppiBefore} pixels per inch. Twice the size ({check.width} × {check.height} px)
                 gives about {check.ppiAfter}. The result is kept beside this one; this one is not changed.
               </p>
-              <button type="button" className={SMALL_BUTTON} disabled={disabled} aria-label={`Enlarge ${name} 2x, free`} onClick={() => void run("free")}>
+              <button
+                type="button"
+                className={SMALL_BUTTON}
+                disabled={disabled}
+                aria-label={`Enlarge 2x (free): ${name}`}
+                aria-describedby={freeHelpId}
+                onClick={() => void run("free")}
+              >
                 Enlarge 2x (free)
               </button>
-              <p className={HELP}>
+              <p id={freeHelpId} className={HELP}>
                 Plain resampling on this server. Nothing is sent anywhere and nothing is counted. It adds pixels, not detail.
               </p>
               <button
                 type="button"
                 className={SMALL_BUTTON}
                 disabled={disabled || aiProblem !== null}
-                aria-label={`Upscale ${name} 2x with AI, sent to fal`}
+                aria-label={`Upscale 2x with AI (fal): ${name}`}
+                aria-describedby={aiHelpId}
                 onClick={() => void run("ai")}
               >
                 Upscale 2x with AI (fal)
               </button>
-              <p className={HELP}>
+              {/* The reason the button is off, or what a press sends: tied to the button either way. */}
+              <p id={aiHelpId} className={HELP}>
                 {aiProblem ??
-                  `Sends this one image to fal (model ${UPSCALE_MODEL}). It is an AI-made background with no customer content; no photo and nothing a customer wrote is sent. ${UPSCALE_RATE_TEXT} ${aiLeft} of ${info.dailyAi} AI upscales left today.`}
+                  `Sends this one image to fal (model ${UPSCALE_MODEL}). It is an AI-made background with no customer content; no photo and nothing a customer wrote is sent. ${UPSCALE_RATE_TEXT} ${aiLeft} of ${info.dailyAi} AI upscales left today. ${UPSCALE_SIZE_NOTE}`}
               </p>
             </>
           )}
