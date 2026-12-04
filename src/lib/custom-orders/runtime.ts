@@ -39,7 +39,6 @@ import {
 const STORAGE_FOLDER = { PHOTO: "custom-request-photos", REFERENCE: "custom-request-references" } as const;
 const PROOF_FOLDER = "custom-request-proofs";
 const TEMPLATE_LAYER_FOLDER = "design-template-layers";
-const CONCEPT_FOLDER = "custom-request-concepts";
 
 let devFallbackSecret: string | null = null;
 
@@ -183,14 +182,6 @@ export function workflowDeps(): WorkflowDeps {
     // A Personalized photo swap carries upload tickets, opened with the same key as the form's.
     ticketKey: uploadTicketKey(),
   };
-}
-
-/**
- * A generated background concept of a Custom request (design help, AU-3): checked, re-written
- * and stored privately like a proof. Null when it could not be stored.
- */
-export async function storeConceptImage(bytes: Uint8Array): Promise<StoreImageResult> {
-  return storeIn(CONCEPT_FOLDER, bytes);
 }
 
 /** Deletes a privately stored file; one that will not go is written down to be tried again. */

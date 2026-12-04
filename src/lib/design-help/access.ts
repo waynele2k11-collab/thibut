@@ -12,7 +12,7 @@ import { dailyRunsOrDefault, isValidDailyRuns } from "./limits";
 import {
   DEFAULT_GOOGLE_IMAGE_SIZE,
   DEFAULT_PROVIDER_SETTING,
-  GOOGLE_IMAGE_SIZES,
+  GOOGLE_OFFERED_SIZES,
   PROVIDER_SETTINGS,
   googleImageSizeOrDefault,
   providerSettingOrDefault,
@@ -23,6 +23,20 @@ import {
 export interface ImageSettings {
   provider: ProviderSetting;
   imageSize: GoogleImageSize;
+}
+
+/**
+ * The stored settings, or "could not be read". Only a missing table (migration 0014 not
+ * applied) or a missing row reads as the defaults; any other failure is not a setting.
+ */
+export type ImageSettingsRead = { ok: true; settings: ImageSettings } | { ok: false };
+
+/** A generated image that belongs to no request: kept for a day at most, for one admin. */
+export interface TempImageFile {
+  id: string;
+  adminId: string;
+  objectKey: string;
+  mimeType: string;
 }
 
 /** What one counted run used, for reckoning cost afterwards. Never a prompt or an image. */
@@ -51,6 +65,8 @@ export interface DesignHelpDb {
   /** Migration 0014: the image service and size, and what each run used. */
   designHelpImageSettings?: Delegate;
   designHelpRunDetail?: Delegate;
+  /** Migration 0015: generated images of runs that belong to no Custom request. */
+  designHelpTempImage?: Delegate;
   designHelpRun?: Delegate;
   designRequestConcept?: Delegate;
 }
@@ -77,6 +93,12 @@ export interface ClosedConcept extends ConceptFile {
 export type ReserveResult =
   | { ok: true; runId: string; usedToday: number }
   | { ok: false; reason: "limit" | "unavailable" };
+
+/** Prisma's codes for "that table or column is not in the database". */
+function tableMissing(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === "P2021" || code === "P2022";
+}
 
 function errorCode(error: unknown): string {
   const code = (error as { code?: unknown } | null)?.code;
@@ -112,22 +134,29 @@ export function designHelpAccess(getDb: () => DesignHelpDb, log: (line: string) 
     },
 
     /**
-     * The image service and size (migration 0014). "Automatic" and 2K when nothing is stored,
-     * or when the table is not there yet: generation works the same without that migration.
+     * The image service and size (migration 0014). "Automatic" and 2K when no row is stored,
+     * or when the table is not there yet (generation works the same without that migration).
+     * Any other failure answers "could not be read": a chosen service must never turn into
+     * Automatic because one read failed.
      */
-    async loadImageSettings(): Promise<ImageSettings> {
+    async loadImageSettings(): Promise<ImageSettingsRead> {
+      const defaults: ImageSettings = { provider: DEFAULT_PROVIDER_SETTING, imageSize: DEFAULT_GOOGLE_IMAGE_SIZE };
       try {
-        const row = await getDb().designHelpImageSettings?.findUnique?.({ where: { id: 1 }, select: { provider: true, imageSize: true } });
-        return { provider: providerSettingOrDefault(row?.provider), imageSize: googleImageSizeOrDefault(row?.imageSize) };
+        const table = getDb().designHelpImageSettings;
+        // A database client generated before the table existed.
+        if (!table?.findUnique) return { ok: true, settings: defaults };
+        const row = await table.findUnique({ where: { id: 1 }, select: { provider: true, imageSize: true } });
+        return { ok: true, settings: { provider: providerSettingOrDefault(row?.provider), imageSize: googleImageSizeOrDefault(row?.imageSize) } };
       } catch (error) {
+        if (tableMissing(error)) return { ok: true, settings: defaults };
         note("reading the image service setting", error);
-        return { provider: DEFAULT_PROVIDER_SETTING, imageSize: DEFAULT_GOOGLE_IMAGE_SIZE };
+        return { ok: false };
       }
     },
 
     async saveImageSettings(value: { provider: unknown; imageSize: unknown }): Promise<boolean> {
       if (!(PROVIDER_SETTINGS as readonly unknown[]).includes(value.provider)) return false;
-      if (!(GOOGLE_IMAGE_SIZES as readonly unknown[]).includes(value.imageSize)) return false;
+      if (!(GOOGLE_OFFERED_SIZES as readonly unknown[]).includes(value.imageSize)) return false;
       const data = { provider: value.provider as string, imageSize: value.imageSize as string };
       try {
         const table = getDb().designHelpImageSettings;
@@ -146,6 +175,90 @@ export function designHelpAccess(getDb: () => DesignHelpDb, log: (line: string) 
         await getDb().designHelpRunDetail?.create?.({ data: { runId, ...detail }, select: { runId: true } });
       } catch (error) {
         note("writing down what a run used", error);
+      }
+    },
+
+    /** True when images that belong to no request can be kept (migration 0015 is applied). */
+    async tempImagesAvailable(): Promise<boolean> {
+      try {
+        const table = getDb().designHelpTempImage;
+        if (!table?.findFirst || !table.create) return false;
+        await table.findFirst({ where: { id: "00000000-0000-0000-0000-000000000000" }, select: { id: true } });
+        return true;
+      } catch (error) {
+        if (!tableMissing(error)) note("looking for the temporary image table", error);
+        return false;
+      }
+    },
+
+    async saveTempImage(input: {
+      adminId: string;
+      runId: string;
+      objectKey: string;
+      mimeType: string;
+      width: number;
+      height: number;
+      sizeBytes: number;
+    }): Promise<string | null> {
+      try {
+        const row = await getDb().designHelpTempImage?.create?.({ data: input, select: { id: true } });
+        return row ? String(row.id) : null;
+      } catch (error) {
+        note("saving a temporary image", error);
+        return null;
+      }
+    },
+
+    /** One temporary image, for the admin who made it only; null for anyone or anything else. */
+    async findTempImage(adminId: string, imageId: string): Promise<TempImageFile | null> {
+      try {
+        const row = await getDb().designHelpTempImage?.findFirst?.({
+          where: { id: imageId, adminId, deletedAt: null },
+          select: { id: true, adminId: true, objectKey: true, mimeType: true },
+        });
+        return row ? { id: String(row.id), adminId: String(row.adminId), objectKey: String(row.objectKey), mimeType: String(row.mimeType) } : null;
+      } catch (error) {
+        note("reading a temporary image", error);
+        return null;
+      }
+    },
+
+    async markTempDeleted(imageId: string, now: Date): Promise<boolean> {
+      try {
+        const table = getDb().designHelpTempImage;
+        if (!table?.update) return false;
+        await table.update({ where: { id: imageId }, data: { deletedAt: now }, select: { id: true } });
+        return true;
+      } catch (error) {
+        note("marking a temporary image deleted", error);
+        return false;
+      }
+    },
+
+    /** That admin's temporary images from earlier runs whose files still exist. */
+    async listEarlierTempImages(adminId: string, exceptRunId: string): Promise<TempImageFile[]> {
+      return this.listTempImages({ adminId, runId: { not: exceptRunId }, deletedAt: null }, 0, 60, "listing earlier temporary images");
+    },
+
+    /** Temporary images made before `before` whose files still exist, oldest first. */
+    async listOldTempImages(before: Date, skip: number, take: number): Promise<TempImageFile[]> {
+      return this.listTempImages({ createdAt: { lt: before }, deletedAt: null }, skip, take, "listing old temporary images");
+    },
+
+    async listTempImages(where: Row, skip: number, take: number, what: string): Promise<TempImageFile[]> {
+      try {
+        const rows =
+          (await getDb().designHelpTempImage?.findMany?.({
+            where,
+            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+            skip,
+            take,
+            select: { id: true, adminId: true, objectKey: true, mimeType: true },
+          })) ?? [];
+        return rows.map((row) => ({ id: String(row.id), adminId: String(row.adminId), objectKey: String(row.objectKey), mimeType: String(row.mimeType) }));
+      } catch (error) {
+        if (!tableMissing(error)) note(what, error);
+        return [];
       }
     },
 

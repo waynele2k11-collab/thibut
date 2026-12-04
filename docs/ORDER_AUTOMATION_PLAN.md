@@ -1,6 +1,6 @@
 # Plan: design help for custom orders (AI background concepts, background removal, one-image export)
 
-Date: 3 Dec 2026. Status: AU-3 is built (see "As built: AU-3"), and Google's Nano Banana was added as its default image service (see "As built: AU-3b" at the end); AU-1 and AU-2 are not. Source: the founder's decisions by voice on
+Date: 3 Dec 2026. Status: AU-3 is built (see "As built: AU-3"), and Google's Nano Banana was added as its default image service (see "As built: AU-3b" at the end, with its "Fixes after review (AU-3b)"); AU-1 and AU-2 are not. Source: the founder's decisions by voice on
 3 Dec 2026 ("Thi Bút order automation: decisions from 3 Dec call").
 
 ## Rules that do not change
@@ -343,8 +343,12 @@ Branch `feat/design-help`, 4 Dec 2026. The founder asked for Google's "Nano Bana
 default image service of "Generate background", with fal as the fallback. Everything in
 "As built: AU-3" and its "Fixes after review" still holds for both services; this section
 says what changed. **Nothing here has been tried against Google or fal** (no network where it
-was built, and the keys were not looked at) **or seen in a browser.** It is checked by the
+was built, and no key's value was read) **or seen in a browser.** It is checked by the
 type check, the lint and tests only. The first real press is hand test B1.
+
+An independent review (`docs/DESIGN_HELP_AU3B_REVIEW.md`) found three Medium and eleven Low
+points. They are fixed in a second commit; "Fixes after review (AU-3b)" below lists each.
+The text of this section is as the code is after those fixes.
 
 ### What was built
 
@@ -353,15 +357,17 @@ type check, the lint and tests only. The first real press is hand test B1.
 | Two services, one at a time | `src/lib/design-help/providers.ts`. "Automatic" uses Google when `GEMINI_API_KEY` is a real key, else fal when `FAL_KEY` is, else "not set up". A service chosen by name is never swapped for the other: without its key the panel says "not set up for ..." and shows no button. |
 | The admin sees which | The panel names the service, model and size before the press, and "Made by ..." after it. Custom Orders, Settings shows which keys are set (never a key), what is in use, and the two choices. |
 | No fallback by itself | A run that fails on one service is never sent to the other in the same press (it would hide the failure and could charge twice). After a failure the panel offers "Try with fal Flux" (or the reverse) as the admin's next press: a run of its own. The choice travels as a seventh field of the request, `provider`, which is `"google"`, `"fal"` or absent. |
-| Settings | "Image provider": Automatic / Google Nano Banana / fal Flux. "Image size (Google only)": 1K / 2K / 4K, default 2K. Saved by `saveImageServiceAction`, behind the admin check. |
+| Settings | "Image provider": Automatic / Google Nano Banana / fal Flux. "Image size (Google only)": 1K / 2K, default 2K (4K is switched off, see "4K" below). Saved by `saveImageServiceAction`, behind the admin check. The saved provider is a default, and the page says so: "used unless you press 'Try with ...' after a failed run". To switch a service off for certain, remove its key. |
 | Google's call | Model `gemini-nano-banana-2.1`, written once (`GOOGLE_IMAGE_MODEL`). One image per call, so a run is three calls, side by side (at most three at a time), all inside the run's one time limit: the 36 seconds of AU3-M3. What finishes is used; the rest is reported in one sentence each. No retry. |
 | Shape | The accepted shape nearest the piece's (`nearestGoogleAspect`: 4 x 6 in gives 2:3, 6 x 8 gives 3:4, 8 x 10 gives 4:5), then the existing fill-the-film trim. |
 | Thinking | `thinking_level: "minimal"`, to keep the billed thinking as small as the service allows. |
-| Counting | The run is counted when at least one call was accepted, or was cut off by our time limit after it was sent (either may be charged). It is given back only when every call was refused or never got there. |
+| Counting | The run is counted when at least one call was accepted, was cut off by our time limit after it was sent, or failed in a way that may have followed sending (a dropped connection, an answer that could not be read). Any of these may be charged. It is given back only when every call was refused with a status of 400 or more, or could not have been sent (no address, no connection, no trusted certificate). |
 | What a run used | Each counted run writes the service, model, size, calls accepted, calls timed out and images made (`DesignHelpRunDetail`). A Custom request's history line carries the same. |
 | Refusals in plain words | A refused call shows the status class, Google's error code and its sentence ("4xx, INVALID_ARGUMENT: ..."), cleaned of anything shaped like a key or an address, never the whole answer. An accepted call with no image says so, with the status Google reported. |
-| Prompt for Google | The same server-written prompt as for fal, plus one rule: "No lettering of any script (...), no calligraphy, no seals or stamps with characters, no borders, banners, scrolls or plaques with writing." fal's prompt is unchanged. |
-| Large images in the answer | Images that are not kept with a request travel in one answer of about 3 MB. A 2K or 4K image is larger than its share, so it is re-written as a smaller JPEG file first, and as a smaller picture only if that is not enough; the panel says how many were compressed and shows the real pixel size. Kept concepts (Custom requests) are stored whole, as before. |
+| Prompt | One wording for both services: "An abstract or natural decorative background: (style).", the mood line, the colour words, "The middle of the image is calm, plain and empty." and one short negative line: "No writing of any kind, no symbols, no people or figures, no logos, no frames." Nothing in it names a portrait, lettering to come, scripts, seals, scrolls or banners. |
+| Where the images go | No picture travels in the run's answer. Every image is written once to private storage and the answer lists ids, pixel sizes and byte sizes; the browser reads each image by its own GET from an admin-only address. For a Custom request they are its concepts, as in AU-3. Otherwise they are temporary images (see "Temporary images" below). |
+| What is stored | The picture the service made, at its full pixel size. The service's own bytes are stored untouched when they are a JPEG or PNG of at most 4,000,000 bytes. A larger one gets ONE JPEG encode at quality 88 at the same pixel size, inside the run's time limit. If that is still over 4,000,000 bytes the image is not stored and the panel says "too large to show ... choose a smaller image size". Nothing is tried a second time and no picture is made smaller. (The cap is there because each image is read back whole through a route, and the host answers at most about 4.5 MB.) |
+| Trim note | When the piece's shape would keep less than 80% of each image after "Fill the film", the panel says how much will be trimmed, before the press. |
 
 ### Which Google call the code uses, and how that was established
 
@@ -377,29 +383,62 @@ The installed SDK is `@google/genai` 2.17.1. Its type file on disk
 - `thinking_level?: "minimal" | "low" | "medium" | "high"` in the generation config;
 - `output_image?: ImageContent` on the answer, where `ImageContent` has `data`, `uri`, `mime_type`.
 
-So the code calls `ai.interactions.create(params, { timeout, maxRetries: 0, fetchOptions })`
-through the SDK (in `src/lib/design-help/runtime.server.ts`), and the type check passes
-against those declarations. The SDK's source shows it posts to `/{api_version}/interactions`
-with the key in the `x-goog-api-key` header, and that by default it retries; retries are
-switched off here.
+So the code calls `ai.interactions.create(params, { maxRetries: 0, fetchOptions: { signal, cache: "no-store", redirect: "error" } })`
+through the SDK (`src/lib/design-help/google-client.ts`, wired in
+`src/lib/design-help/runtime.server.ts`), and the type check passes against those
+declarations. The SDK's source shows it posts to `/{api_version}/interactions` with the key
+in the `x-goog-api-key` header, and that by default it retries; retries are switched off
+here. No `timeout` option is passed: the SDK's source skips its own timeout when a signal is
+given, so the abort signal is the one time limit inside the SDK, and this site's own clock is
+a second one outside it. Aborting stops our wait; it does not tell Google to stop.
 
-**Verified:** the request and answer shapes against the installed SDK's types.
+The client is built with `vertexai: false`, the API version `v1beta` and the address
+`https://generativelanguage.googleapis.com` written out, because the SDK's constructor would
+otherwise take them from environment variables (`GOOGLE_GENAI_USE_VERTEXAI`,
+`GOOGLE_GEMINI_BASE_URL`, `GOOGLE_GENAI_API_VERSION`). With `GOOGLE_GENAI_DEBUG` set, the SDK
+prints every request's headers to the console, the key included. This site therefore refuses
+to call Google while that variable is set, and says so by name.
+
+**Verified from the installed SDK's types and source** (read on disk; no call was made): the
+request and answer shapes; that `maxRetries: 0` switches the retry off; that a signal passed
+in `fetchOptions` replaces the SDK's own timeout; that explicit client options win over the
+environment variables above; and that `GOOGLE_GENAI_DEBUG` switches on console printing.
+
 **UNVERIFIED** (no call could be made):
 
 1. That the service accepts the model code `gemini-nano-banana-2.1`. It is the code on
    Google's model page on 4 Dec 2026; the installed SDK's own list of model names predates
-   it (it accepts any string).
+   it (it accepts any string). A wrong code costs nothing: every call is refused and the run
+   is given back.
 2. That the service accepts every field sent, in particular `store: false`,
    `delivery: "inline"` and `thinking_level: "minimal"` for this model. If one is refused, the
    panel shows Google's sentence naming it (hand test B1), and the fix is one line in
    `googleInteractionParams`.
-3. That the image comes back inside the answer as JPEG or PNG. A link is never fetched: it is
-   counted and reported as "not supported". WebP would be reported as unreadable.
-4. How long a 2K image takes. Three calls run together inside 36 seconds; a slow one is
+3. That the model accepts each shape sent (1:1, 2:3, 3:2, 3:4, 4:3, 4:5, 5:4, 9:16, 16:9,
+   21:9) and each size (1K, 2K; and 4K, which is switched off).
+4. The real pixel sizes. "About 1024 px" and "about 2048 px on the long side" are what is
+   expected, not measured; the settings page says "expected". The panel shows the real size
+   under each image.
+5. That the image comes back inside the answer as JPEG or PNG, and how many bytes a 2K image
+   is. A link is never fetched: it is counted and reported as "not supported". WebP would be
+   reported as unreadable.
+6. Whether an inline 4K image fits Google's own limits on one answer, and this site's
+   8,000,000-byte limit on one image from Google.
+7. How long a 2K image takes. Three calls run together inside 36 seconds; a slow one is
    reported as not finished and the run is still counted.
-5. What a refused prompt looks like (an error, or an answer with no image). Both are handled
+8. Whether a call that this site stopped waiting for is billed, and for how much. It is
+   counted as a run here either way.
+9. What a refused prompt looks like (an error, or an answer with no image). Both are handled
    in words; neither has been seen.
-6. That `maxRetries: 0` and the abort signal behave as the SDK's source suggests.
+10. What `store: false` means for how long Google keeps a request and for training. The SDK
+    describes it only as whether the request and answer are "stored for later retrieval".
+    What Google keeps otherwise is governed by its terms, which the founder must read.
+11. Whether the host's build renames the SDK's error classes. The code no longer depends on
+    it: this site's own clock decides a time-out.
+
+Not bounded: the size of Google's whole answer cannot be limited through the SDK, which
+reads the body itself. The image string's length is checked before any work is done on it,
+and one image over 8,000,000 bytes is refused.
 
 ### Exactly what leaves the server for Google on one run
 
@@ -418,18 +457,24 @@ Three calls, each a POST to the SDK's interactions address (`/{api_version}/inte
 ```
 
 The prompt is the fixed style sentence, the admin's cleaned mood line, colour words (only if
-he ticked the box), "keep the centre calm", and the three rules (no text, no lettering, no
-people). No picture, file, link, reference image, tool, earlier conversation, request id,
-token or customer field. `store: false` asks Google not to keep the request for later
-retrieval. A test holds the body to exactly these keys. For fal nothing changed.
+he ticked the box), the calm-middle sentence and the one negative line. No picture, file,
+link, reference image, tool, earlier conversation, request id, token or customer field.
+`store: false` is, in the SDK's own words, whether the request and answer are stored "for
+later retrieval"; it is sent as false. It is not a promise about what Google keeps for other
+purposes: that is governed by Google's terms, which the founder must read (step 4 below). A
+test holds the body to exactly these keys, and another runs the call against a stand-in SDK
+client and holds the options to exactly `maxRetries` and the three fetch settings. fal is
+sent the same prompt wording; nothing else about fal's call changed.
 
 ### Cost
 
 Listed on Google's pricing page on 4 Dec 2026, to be checked there: about $0.0336 for a 1K
 image, $0.0504 for 2K, $0.113 for 4K, paid tier only, with thinking billed on top (kept to
-"minimal" here). One run = three calls, so about **$0.15 at 2K** (3 x $0.0504), $0.10 at 1K,
-$0.34 at 4K, plus thinking. Ten runs a day at 2K is about $1.50. A call cut off by the time
-limit may still be charged. The settings page prints the same sum for the chosen size.
+"minimal" here). One run = three calls, so about **$0.15 at 2K** (3 x $0.0504) and $0.10 at
+1K, plus thinking. The daily limit counts runs, not money, so the settings page joins the
+two: "up to about $X a day at this size and limit, as listed by Google on 4 Dec 2026; check
+Google's pricing page". At 2K and the default limit of 10 that is about $1.51 a day; at 2K
+and a limit of 100, about $15.12. A call cut off by the time limit may still be charged.
 fal's price is still to be read from fal's pricing page (see AU-3).
 
 ### SynthID
@@ -446,20 +491,66 @@ generation works as Automatic at 2K, the provider form says it could not be save
 and runs are counted without their detail. Nothing here is read or written inside another
 write's transaction. Apply it before or after deploying; before is tidier.
 
+### 4K
+
+Offered sizes are 1K and 2K. 4K is kept in the code behind one constant,
+`GOOGLE_4K_ENABLED = false` (`src/lib/design-help/providers.ts`): it is not shown, cannot be
+saved, and a 4K left in the database reads as 2K. **It is enabled after a real 2K run has
+been timed and its file sizes seen** (hand tests B2 and B3), because a 4K image may not fit
+the 4,000,000-byte cap on one stored image or the 36 seconds.
+
+### Temporary images (migration 0015_design_help_temp_images)
+
+A run without a Custom request (the editor opened with no request, or from a Personalized
+one) used to send its images back inside the answer. Now each is stored once in a private
+folder of its own (`design-help-temp`) and written down in a table of its own,
+`DesignHelpTempImage`: the file, its type and sizes, the admin who made it and the run. No
+request id, no customer, no relation to any other table.
+
+- **Who can read one:** only the admin who made it, signed in, through
+  `GET /api/admin/design-help/images/<id>`. Anyone else, a deleted image, or a visitor gets
+  the same 404. The answer is `private, no-store`, `nosniff`, not indexed: the same headers
+  as the concept route.
+- **When it is deleted:** on Discard (`DELETE` on the same address, same-site only); when the
+  same admin's next set is stored (the earlier set's stored copies go; the pictures already
+  read into the open tab stay usable until he leaves); and by "Delete expired files" in
+  Custom Orders, Settings once older than 24 hours. Nothing is scheduled.
+- **Deviation, for the CTO:** the brief said "when another set replaces them and they were
+  not used". There is no "used" mark. Using a background copies the file into the design in
+  the browser, so the stored copy is not needed afterwards, and tracking "used" would mean
+  one more write from the editor, which is held to exactly its listed sends. Every earlier
+  temporary image of that admin is therefore deleted when his next set is stored.
+- **Additive:** one new table, three indexes, no change to any existing table or row.
+  **Without 0015:** a run with no Custom request is refused before the image service is
+  called, with "Making backgrounds without a Custom request needs database migration 0015
+  ... Nothing was sent or counted", and the panel shows that sentence in place of the
+  button. It never falls back to sending bytes in the answer. Runs for a Custom request work
+  as before, since concepts have had their table since 0013.
+- If storage is down, an image that cannot be stored cannot be shown. The run stays counted
+  (the service was paid) and the panel says so.
+
 ### What the founder must do
 
-1. **Replace the Gemini key.** The one in the 4 Dec screenshot was shown in full in a chat.
+The keys live in `.env` on the founder's Mac. The CTO confirmed the variable NAMES there and
+whether each line was empty, without printing any value; that is how the duplicate empty
+`FAL_KEY` line was found. No value was read by anyone building this.
+
+1. **Rotate the Gemini key.** The one in the 4 Dec screenshot was shown in full in a chat.
    In Google AI Studio delete it, create a new one, and put the new value on the
-   `GEMINI_API_KEY=` line of `.env` (or `.env.local`) yourself.
-2. Turn on billing for that Google project: the image model has no free tier.
-3. Read Google's terms for the paid Gemini API on how long requests are kept and on training.
-   Only a text prompt is sent by this feature.
-4. In `.env`, delete the empty `FAL_KEY=` line (there are two; keep the one with a value).
-5. For the preview site, add `GEMINI_API_KEY` (and `FAL_KEY` if you want the fallback) in
+   `GEMINI_API_KEY=` line of `.env` yourself.
+2. For the preview site, add `GEMINI_API_KEY` (and `FAL_KEY` if you want the fallback) in
    Vercel, Environment Variables, Preview, yourself.
-6. Apply the migrations and restart:
-   `node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy`,
-   `npx prisma generate`, `rm -rf .next`, `npm run dev`.
+3. In `.env`, remove the empty `FAL_KEY=` line (there are two; keep the one with a value).
+4. **Never set `GOOGLE_GENAI_DEBUG`**, in `.env` or in Vercel. With it, Google's software
+   prints every request's headers into the logs, the key included. This site refuses to call
+   Google while it is set. Also: turn on billing for the Google project (the image model has
+   no free tier), and read Google's terms for the paid Gemini API on how long requests are
+   kept and on training. Only a text prompt is sent by this feature.
+5. Apply migrations 0013, 0014 and 0015:
+   `node --env-file=.env node_modules/prisma/build/index.js migrate deploy`
+6. `npx prisma generate`
+7. `rm -rf .next`
+8. Restart: `npm run dev`.
 
 ### Hand tests (the first real run comes first)
 
@@ -474,8 +565,10 @@ B3. Time the press with a watch. If the panel says images "were not finished at 
 B4. In Google's console (AI Studio, usage or billing), see what the run was billed: three
     image outputs, and how much thinking.
 B5. Look closely at each image for anything like writing, a seal with characters, or a figure.
-B6. Without a request, the panel should say images "were compressed to travel in the answer";
-    check that the picture still looks clean when used as the background.
+B6. Without a request: three images appear, each at the full pixel size (the same figures as
+    B2), and the panel says they are held privately for you for up to a day. Discard one,
+    reload the editor: nothing of it is left. Press Generate again: the new set shows, and
+    the earlier one stays usable in "Earlier sets from this visit" until you leave.
 B7. From a Custom request: three concepts are kept; the request page lists them; its history
     line names Google, 2K and the calls accepted.
 B8. Custom Orders, Settings: choose fal Flux, save, reopen the editor: the panel names fal.
@@ -488,4 +581,63 @@ B10. Remove `GEMINI_API_KEY` with "Image provider" set to Google: the panel says
      Automatic: fal is used and named.
 B11. On a database without 0014, saving the provider says the migration may not be applied;
      generation still works as Automatic at 2K.
+B12. On a database without 0015, with no Custom request: the panel shows "needs database
+     migration 0015" and no button. From a Custom request the button works.
+B13. Open the editor for a long narrow piece (for example 50 x 200 mm): before the press the
+     panel says about how much of each image will be trimmed away.
+B14. Custom Orders, Settings: only 1K and 2K are offered; the page shows "up to about $... a
+     day at this size and limit"; "Delete expired files" also counts temporary images older
+     than a day.
+B15. In the browser's network view, the answer of the Generate press is a few hundred bytes
+     of JSON, followed by three image reads. No picture is inside the JSON.
+
+### Fixes after review (AU-3b)
+
+Review: `docs/DESIGN_HELP_AU3B_REVIEW.md`. One commit on `feat/design-help` after `f91c5e5`.
+
+| Finding | What was wrong | What was done |
+|---|---|---|
+| M1 | Re-writing images for the answer had no time limit and could run past the route's 60 seconds | The re-writing is gone. One encode at most per image, raced against the time left to the run's 52-second mark; none is started after 44 seconds. `fitForAnswer` and its loop are removed. |
+| M2 | A kept concept could be larger than the host can answer with | One stored image is at most 4,000,000 bytes. Over that: one JPEG encode at quality 88 at full pixel size, else "too large to show; choose a smaller image size". Concepts are now stored as the service's own JPEG or PNG, not re-written as WebP. |
+| M3 | Outside a Custom request a 2K image was paid for and then shrunk to share 3 MB | No picture travels in the answer and nothing is shrunk. Each image is stored once and read by its own GET, at the pixel size the service made. See "Temporary images". |
+| Q4 | 4K | Not offered. Behind `GOOGLE_4K_ENABLED`, off, until a real 2K run has been timed and its file sizes seen. |
+| L1 | The SDK client took its target from the environment, and its debug variable prints the key | Client built with `vertexai: false`, the public Gemini address and API version pinned. Google is not called while `GOOGLE_GENAI_DEBUG` is set; the panel and settings page name the variable. Warning added to the founder's steps. |
+| L2 | Any failed read of the provider setting meant "Automatic" | Only "the table is not there" (0014 not applied) means Automatic at 2K. Any other failure refuses the run: "The image service settings could not be read just now, so nothing was sent. Try again. Nothing was counted." |
+| L3 | Calls that Google may have accepted were given back | A status under 400 with an unusable body counts as accepted. A failure with no status counts unless its cause shows nothing could be sent. A time-out is decided by this site's own clock, not by the error's class name. |
+| L4 | `timeout` did nothing beside the signal | Dropped, with the reason in a comment and here. The UNVERIFIED item on retries and abort is now "verified from source". |
+| L5 | Google's answer was not measured before being worked on | The image string's length is checked before any string work. The whole answer's size cannot be bounded through the SDK; said above. |
+| L6 | The prompt named what it forbade | Rewritten (see "Prompt" above); the same for both services. Pinned prompt tests updated on purpose. |
+| L7, Q5 | The saved provider read as a lock | The settings page says it is a default and how to switch a service off for certain. Behaviour unchanged. |
+| L8 | A narrow piece lost most of the image with no warning | Under 80% kept: the panel says how much will be trimmed, before the press. The long strips (1:4, 4:1) are not added, since whether the model accepts them is unknown. |
+| L9 | The daily limit was not joined to money | The settings page shows the day's ceiling at the chosen size and limit, dated, with where to check. Pixel figures are marked "expected". |
+| L10 | The real call and the real encode were never run by a test | `makeGoogleCreate` is run against a stand-in SDK client and its params and options are held exactly. The rule for getting an image ready (`prepareForStore`) is tested with a stand-in encoder. The real encoder (`encodeJpegOnce`, sharp) has a test that runs where sharp loads and is reported as skipped where it does not. |
+| L11 | Doc and comments against the code | Corrected here: what is stored, `store: false` in the SDK's own words only, the deadline claim, the fuller UNVERIFIED list, and one file name (`.env`) in the steps. |
+| Q10 | How the duplicate `FAL_KEY` line was found | The keys live in `.env` on the founder's Mac. The CTO confirmed the variable NAMES there and whether each line was empty, without printing any value; that is how the duplicate empty `FAL_KEY` line was found. |
+
+**Accepted for now** (not changed):
+
+- **Q6, the mood line.** It is typed by the admin and sent as written after cleaning (web
+  addresses and files refuse it; emails and long numbers are removed). The panel warns "Do
+  not type customer names or details here". No stronger check is added for now.
+- **Q7, refusal sentences.** Google's own sentence is shown to the signed-in admin only,
+  cleaned of anything shaped like a key or an address, and is never logged or stored.
+
+**Tests changed on purpose** (none weakened; each change is marked in the test file):
+
+- The prompt pins, for the new wording (L6).
+- "storage down" and the AU3-M3 timing test: they held that images came back as bytes in the
+  answer. No picture travels in the answer now, so they hold that nothing is shown, the run
+  is counted, and no file is left without a row.
+- "large images ... re-written to share one answer": replaced by tests of one-encode-at-most
+  and of temporary images.
+- 4K accepted as a size: now refused (Q4). Any failed settings read meaning Automatic: now
+  only a missing table (L2). `ECONNRESET` and a 2xx with a bad body giving the run back: now
+  counted (L3).
+- The editor's send list: the DELETE is one helper given an address; the two addresses it
+  can be given are pinned, and the temporary-image address is added to the list.
+
+**Not verified:** no call to Google or fal; nothing seen in a browser; no real database or
+Blob store (migration 0015 is checked against the schema by a test, not applied); and the
+real JPEG encode did not run where this was built, because sharp does not load there (its
+test is reported as skipped). On the founder's Mac `npm test` runs it.
 

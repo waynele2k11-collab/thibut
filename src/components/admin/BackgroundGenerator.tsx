@@ -3,8 +3,11 @@
 // The keepsake editor's "Background" panel (docs/ORDER_AUTOMATION_PLAN.md, AU-3). Admin only.
 // This file, not the editor, talks to the server: it posts a few FIELDS (mood line, style,
 // colours, piece size, optional request id, and for "Try with ..." the name of the image
-// service) to the admin-only background route and gets a set of text-free images back. It never sends a file: the "match the colours" option reads a
-// picture already in the design in this browser tab and sends only the colours it found.
+// service) to the admin-only background route. The answer holds no picture: it lists ids and
+// sizes, and each image is then read by its own GET from an admin-only address (the request's
+// concept route, or the temporary-image route when there is no Custom request). It never sends
+// a file: the "match the colours" option reads a picture already in the design in this browser
+// tab and sends only the colours it found.
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { ADMIN_FIELD, ADMIN_LABEL } from "@/components/admin/AdminNotice";
@@ -15,16 +18,17 @@ import {
   MOOD_MAX_CHARS,
   backgroundPpi,
   backgroundRequestBody,
+  chooseImageSize,
   cleanMood,
   imageExtension,
   lowPpiNote,
   paletteWords,
   type BackgroundStyleId,
 } from "@/lib/design-help/background-request";
-import { MIGRATION_NEEDED_TEXT, NOT_CONFIGURED_TEXT } from "@/lib/design-help/config";
+import { MIGRATION_NEEDED_TEXT, NOT_CONFIGURED_TEXT, TEMP_MIGRATION_NEEDED_TEXT } from "@/lib/design-help/config";
 import { paletteFromPixels } from "@/lib/design-help/palette";
-import type { ImageProviderId } from "@/lib/design-help/providers";
-import { BACKGROUNDS_ROUTE, conceptUrl } from "@/lib/design-help/routes";
+import { googleAspectRatio, keptShare, nearestGoogleAspect, trimNote, type ImageProviderId } from "@/lib/design-help/providers";
+import { BACKGROUNDS_ROUTE, conceptUrl, tempImageUrl } from "@/lib/design-help/routes";
 import { GENERATED_BACKGROUND_PREFIX } from "@/lib/keepsake-editor/scene";
 
 export interface BackgroundPanelInfo {
@@ -38,6 +42,8 @@ export interface BackgroundPanelInfo {
     other: { id: ImageProviderId; label: string } | null;
   } | null;
   providerProblem: string | null;
+  /** False when a run without a Custom request cannot be made yet (migration 0015). */
+  tempReady: boolean;
   dailyRuns: number;
   runsLeft: number | null;
   keeps: boolean;
@@ -53,6 +59,18 @@ interface Made {
   w: number;
   h: number;
   conceptId: string | null;
+  /** Set for a temporary image (no Custom request): kept privately for this admin for a day. */
+  tempId: string | null;
+}
+
+/** One image of the answer: where to read it from and what it is. Never the picture itself. */
+interface AnswerImage {
+  kind: "concept" | "temp";
+  id: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
 }
 
 interface Answer {
@@ -60,7 +78,7 @@ interface Answer {
   message?: string;
   code?: string;
   counted?: boolean;
-  images?: { mimeType: string; base64: string | null; conceptId: string | null }[];
+  images?: AnswerImage[];
   stored?: number;
   notes?: string[];
   runsLeft?: number;
@@ -104,26 +122,30 @@ function backgroundName(key: string, mimeType: string): string {
   return `${GENERATED_BACKGROUND_PREFIX}${key}.${imageExtension(mimeType)}`;
 }
 
-async function toMade(
-  image: { mimeType: string; base64: string | null; conceptId: string | null },
-  requestId: string | null
-): Promise<Made | null> {
-  if (image.mimeType !== "image/jpeg" && image.mimeType !== "image/png") return null;
+/** The admin-only address one image of the answer is read from; null when it has none. */
+function imageAddress(image: AnswerImage, requestId: string | null): string | null {
+  if (typeof image?.id !== "string" || !image.id) return null;
+  if (image.kind === "concept") return requestId ? conceptUrl(requestId, image.id) : null;
+  return image.kind === "temp" ? tempImageUrl(image.id) : null;
+}
+
+/** Reads one image of the answer by its own GET, at the pixel size it was stored in. */
+async function toMade(image: AnswerImage, requestId: string | null): Promise<Made | null> {
+  const address = imageAddress(image, requestId);
+  if (!address) return null;
   const key = shortId();
-  let file: File;
   try {
-    if (image.base64 !== null) {
-      const bytes = new Uint8Array(Array.from(atob(image.base64), (ch) => ch.charCodeAt(0)));
-      file = new File([bytes], backgroundName(key, image.mimeType), { type: image.mimeType });
-    } else if (image.conceptId && requestId) {
-      // Kept with the request: read back through the admin-only concept route, in the format
-      // it was stored in.
-      file = await fetchPrivateImage(conceptUrl(requestId, image.conceptId), (type) => backgroundName(key, type));
-    } else {
-      return null;
-    }
+    const file = await fetchPrivateImage(address, (type) => backgroundName(key, type));
     const bitmap = await createImageBitmap(file);
-    const made: Made = { key, url: URL.createObjectURL(file), file, w: bitmap.width, h: bitmap.height, conceptId: image.conceptId };
+    const made: Made = {
+      key,
+      url: URL.createObjectURL(file),
+      file,
+      w: bitmap.width,
+      h: bitmap.height,
+      conceptId: image.kind === "concept" ? image.id : null,
+      tempId: image.kind === "temp" ? image.id : null,
+    };
     bitmap.close();
     return made;
   } catch {
@@ -188,7 +210,15 @@ export function BackgroundGenerator({
   const current = sets[0] ?? [];
   const earlier = sets.slice(1);
   const locked = working || busy;
-  const canGenerate = info.configured && left !== null && !info.requestClosed;
+  // Without a Custom request the images are temporary ones, which need their own table.
+  const tempBlocked = !info.keeps && !info.tempReady;
+  const canGenerate = info.configured && left !== null && !info.requestClosed && !tempBlocked;
+  // How much of each image "Fill the film" would trim away for this piece, said before the press.
+  const pieceRatio = pieceWmm / pieceHmm;
+  const fal = chooseImageSize(pieceWmm, pieceHmm).custom;
+  const trim = trimNote(
+    keptShare(info.provider?.id === "google" ? googleAspectRatio(nearestGoogleAspect(pieceWmm, pieceHmm)) : fal.width / fal.height, pieceRatio)
+  );
 
   /** `press` names the image service for this one press ("Try with ..."); null uses the setting. */
   const generate = async (press: ImageProviderId | null = null) => {
@@ -227,13 +257,15 @@ export function BackgroundGenerator({
       const made = opened.filter((item): item is Made => item !== null);
       const unopened = opened.length - made.length;
       if (made.length === 0) {
-        setProblem("The backgrounds came back but could not be opened in this browser. The run was counted.");
+        setProblem("The backgrounds were made but could not be read back or opened in this browser. The run was counted.");
         setStatus("No backgrounds could be opened. The run was counted.");
         return;
       }
       for (const item of made) urls.current.add(item.url);
       setSets((before) => {
-        const next = [made, ...before];
+        // The server deletes this admin's earlier temporary images when a new set is stored;
+        // the pictures already read into this tab stay usable until the visit ends.
+        const next = [made, ...before.map((group) => group.map((item) => (item.tempId ? { ...item, tempId: null } : item)))];
         for (const dropped of next.slice(EARLIER_SETS_KEPT + 1).flat()) {
           URL.revokeObjectURL(dropped.url);
           urls.current.delete(dropped.url);
@@ -245,7 +277,7 @@ export function BackgroundGenerator({
           ? `Made by ${answer.providerLabel} (${answer.model}${typeof answer.imageSize === "string" ? `, ${answer.imageSize}` : ""}).`
           : "",
         ...(Array.isArray(answer.notes) ? answer.notes.filter((line): line is string => typeof line === "string") : []),
-        unopened > 0 ? `${unopened} more could not be opened in this browser.` : "",
+        unopened > 0 ? `${unopened} more could not be read back or opened in this browser.` : "",
         matchColours && palette.length === 0 ? "No usable colours were found in the picture, so none were sent." : "",
         info.keeps && (answer.stored ?? 0) > 0 ? "Kept with this request as concepts. Only you can see them." : "",
       ].filter(Boolean));
@@ -273,11 +305,13 @@ export function BackgroundGenerator({
     );
   };
 
-  /** Takes a kept concept off the request. Sends no body: the address names the concept. */
-  const discardStored = async (conceptId: string): Promise<boolean> => {
-    if (!info.requestId) return false;
+  /**
+   * Deletes one stored image. Sends no body: the address names the image, which is either a
+   * concept kept with the request or a temporary image of this admin's own.
+   */
+  const removeStored = async (address: string): Promise<boolean> => {
     try {
-      const response = await fetch(conceptUrl(info.requestId, conceptId), {
+      const response = await fetch(address, {
         method: "DELETE",
         cache: "no-store",
         credentials: "same-origin",
@@ -287,6 +321,9 @@ export function BackgroundGenerator({
       return false;
     }
   };
+
+  const discardStored = async (conceptId: string): Promise<boolean> =>
+    info.requestId ? removeStored(conceptUrl(info.requestId, conceptId)) : false;
 
   const discard = async (item: Made) => {
     if (locked) return;
@@ -300,6 +337,15 @@ export function BackgroundGenerator({
         return;
       }
       setStored((before) => before.filter((concept) => concept.id !== item.conceptId));
+    } else if (item.tempId) {
+      // The stored copy goes too. If that fails it is still deleted within a day.
+      setWorking(true);
+      const gone = await removeStored(tempImageUrl(item.tempId));
+      setWorking(false);
+      if (!gone) {
+        setProblem("That background could not be deleted from storage. Try again; it is deleted by itself within a day.");
+        return;
+      }
     }
     dropFromSets(item.key);
     setStatus("Background discarded.");
@@ -386,6 +432,8 @@ export function BackgroundGenerator({
         <p className={HELP}>{MIGRATION_NEEDED_TEXT}</p>
       ) : info.requestClosed ? (
         <p className={HELP}>{REQUEST_CLOSED_PANEL_TEXT}</p>
+      ) : tempBlocked ? (
+        <p className={HELP}>{TEMP_MIGRATION_NEEDED_TEXT}</p>
       ) : (
         <>
           <div>
@@ -438,6 +486,7 @@ export function BackgroundGenerator({
             What is sent to the image service: the mood line, the style, the colour names and the piece&apos;s shape.
             No picture is sent, and the images are asked for with no text and no people. Look at each one before using it.
           </p>
+          {trim && <p className={HELP}>{trim}</p>}
           <div className="flex flex-wrap items-center gap-3">
             <button type="button" className={SMALL_BUTTON} disabled={locked || left <= 0 || moodProblem !== null} onClick={() => void generate()}>
               {working ? "Making three backgrounds…" : sets.length > 0 ? "Regenerate background" : "Generate background"}
@@ -454,8 +503,8 @@ export function BackgroundGenerator({
             {info.keeps
               ? "Opened from a Custom request: each background is also kept with that request as a concept that only you can see."
               : info.requestId
-                ? "Opened from a Personalized request: backgrounds are not kept. They stay in this tab until you leave."
-                : "Opened without a request: backgrounds are not kept. They stay in this tab until you leave."}
+                ? "Opened from a Personalized request: backgrounds are not kept with it. Each one is held privately for you only, for up to a day, and deleted when you discard it or make another set. Nothing about the customer is attached."
+                : "Opened without a request: each background is held privately for you only, for up to a day, and deleted when you discard it or make another set."}
           </p>
         </>
       )}

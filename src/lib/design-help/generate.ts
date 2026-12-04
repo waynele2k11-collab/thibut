@@ -5,8 +5,12 @@
  * What it guarantees:
  *  - Only a checked request reaches the image service, as a prompt this server wrote. No
  *    picture and nothing a customer typed is sent.
- *  - Nothing reaches a customer: results go back to the admin's editor, and for a Custom
- *    request they are also kept as private concepts of that request.
+ *  - Nothing reaches a customer. Every image is written once to private storage and the
+ *    answer names it by id; the admin's browser reads each through an admin-only route. For
+ *    an open Custom request they are concepts of that request; otherwise they are temporary
+ *    images of the admin who made them, with nothing about a customer attached.
+ *  - The admin gets the picture the service made, at its full pixel size: its own bytes when
+ *    they fit one stored image, else one JPEG encode (prepare.ts). Never a smaller picture.
  *  - A run is counted against the daily limit whenever the image service accepted the call
  *    (it has probably charged), whatever could be used from its answer. Only a call that
  *    never got there, or was refused, gives the run back.
@@ -22,10 +26,11 @@ import {
   type BackgroundRequest,
   type ImageSizeChoice,
 } from "./background-request";
-import { MIGRATION_NEEDED_TEXT } from "./config";
+import { MIGRATION_NEEDED_TEXT, TEMP_MIGRATION_NEEDED_TEXT } from "./config";
 import { isClosedStatus, type DesignRequestStatus } from "@/lib/custom-orders/status";
 import { chicagoDay, limitReachedText, runsLeft } from "./limits";
-import type { ImageSettings, ReserveResult, RunDetail } from "./access";
+import type { ImageSettingsRead, ReserveResult, RunDetail } from "./access";
+import { prepareForStore, type EncodeJpegOnce, type PreparedImage } from "./prepare";
 import {
   nearestGoogleAspect,
   providerInfo,
@@ -79,8 +84,12 @@ export interface GenerateCall {
 export interface GenerateDeps {
   /** Which image services have a key that could work. Never the keys themselves. */
   keys: ProviderKeys;
-  /** The service and size chosen in settings; the defaults when none is stored. */
-  loadImageSettings(): Promise<ImageSettings>;
+  /** The service and size chosen in settings; the defaults when none is stored; or "could not be read". */
+  loadImageSettings(): Promise<ImageSettingsRead>;
+  /** One sentence when Google must not be called on this site right now; else null. */
+  googleBlocked: string | null;
+  /** True when images that belong to no request can be kept (migration 0015). */
+  tempAvailable(): Promise<boolean>;
   /** At most one run at a time for one admin; false when one is already going. */
   begin(adminId: string): boolean;
   end(adminId: string): void;
@@ -95,13 +104,13 @@ export interface GenerateDeps {
   generate(input: GenerateCall): Promise<BackgroundSetOutcome>;
   /** Writes down what a counted run used (service, size, calls accepted). Never throws. */
   recordRun(runId: string, detail: RunDetail): Promise<void>;
-  /**
-   * Re-writes an image that is not kept so that it fits in the answer (smaller file, and a
-   * smaller picture only if that is not enough). Null when it cannot be done.
-   */
-  fitForAnswer?(bytes: Uint8Array, maxBytes: number): Promise<DecodedImage | null>;
-  /** Private storage; null when the image could not be stored. */
-  storeConcept(bytes: Uint8Array): Promise<StoredImage | null>;
+  /** One JPEG encode at the same pixel size, for an image over the size one stored image may be. */
+  encodeJpeg: EncodeJpegOnce;
+  /** Private storage, as the bytes are; the storage key, or null when it could not be stored. */
+  storeImage(kind: "concept" | "temp", image: PreparedImage): Promise<string | null>;
+  saveTempImage(input: StoredImage & { adminId: string; runId: string }): Promise<string | null>;
+  /** Deletes that admin's temporary images of earlier runs. Never throws. */
+  dropEarlierTemp(adminId: string, exceptRunId: string): Promise<void>;
   removeFile(objectKey: string): Promise<void>;
   saveConcept(input: StoredImage & { requestId: string; runId: string }): Promise<string | null>;
   addEvent(requestId: string, detail: Record<string, unknown>): Promise<void>;
@@ -114,6 +123,7 @@ export type GenerateRefusal = {
   code:
     | "not-configured"
     | "provider-not-set-up"
+    | "settings-unreadable"
     | "bad-input"
     | "not-found"
     | "closed"
@@ -135,18 +145,25 @@ export type GenerateRefusal = {
   other?: ImageProviderId | null;
 };
 
+/** One image of the answer: named by id and read through its own admin-only route. Never bytes. */
+export interface AnswerImage {
+  /** "concept": kept with the Custom request. "temp": a temporary image of this admin. */
+  kind: "concept" | "temp";
+  id: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+}
+
 export interface GenerateSuccess {
   ok: true;
-  /**
-   * A kept concept is named by its id and read through the admin-only concept route; an image
-   * that is not kept travels in this answer as base64.
-   */
-  images: { mimeType: string; base64: string | null; conceptId: string | null }[];
+  images: AnswerImage[];
   /** How many of them were kept as concepts of the request. */
   stored: number;
   /** True when this run belongs to an open Custom request, whose concepts are kept. */
   keeps: boolean;
-  /** One sentence for each thing the admin should know: images left out, images not kept. */
+  /** One sentence for each thing the admin should know: images left out, images not stored. */
   notes: string[];
   runsLeft: number;
   dailyRuns: number;
@@ -173,9 +190,6 @@ const refusal = (
   ...(used ? { provider: used.provider, other: used.other } : {}),
 });
 
-/** Images that are not kept travel in one answer; together they stay under this. */
-export const ANSWER_IMAGE_BUDGET_BYTES = 3_200_000;
-
 /**
  * A run that was given back, with the service's name and what it answered (status class, its
  * error code and its sentence; never a key or a whole answer).
@@ -186,6 +200,10 @@ export function generationFailedText(label: string, outcome: Extract<BackgroundS
   }
   return `${label} could not be reached. This run was not counted. Try again.`;
 }
+
+export const SETTINGS_UNREADABLE_TEXT =
+  "The image service settings could not be read just now, so nothing was sent. Try again. Nothing was counted.";
+
 export const GENERATION_BUSY_TEXT = "A set of backgrounds is still being made. Wait for it to finish.";
 export const GENERATION_TOO_FAST_TEXT = "That was too quick after the last run. Wait a moment and try again.";
 export const REQUEST_CLOSED_TEXT =
@@ -275,9 +293,15 @@ export async function generateBackgrounds(
   }
 
   // One service for this run: the admin's choice for this press, else the setting.
-  const settings = await deps.loadImageSettings();
+  // A setting that could not be read is never taken to be "Automatic".
+  const read = await deps.loadImageSettings();
+  if (!read.ok) return refusal(503, "settings-unreadable", SETTINGS_UNREADABLE_TEXT);
+  const settings = read.settings;
   const choice = resolveProvider(settings.provider, deps.keys, fields.provider);
   if (!choice.ok) return refusal(503, choice.reason === "none" ? "not-configured" : "provider-not-set-up", choice.message);
+  if (choice.provider === "google" && deps.googleBlocked) return refusal(503, "provider-not-set-up", deps.googleBlocked);
+  // Images that belong to no Custom request need their own table; said before anything is charged.
+  if (!keeps && !(await deps.tempAvailable())) return refusal(503, "migration", TEMP_MIGRATION_NEEDED_TEXT);
   const used = { provider: choice.provider, other: choice.other };
   const imageSize = choice.provider === "google" ? settings.imageSize : null;
 
@@ -302,7 +326,7 @@ export async function generateBackgrounds(
     try {
       outcome = await deps.generate({
         provider: choice.provider,
-        prompt: buildBackgroundPrompt(fields, choice.provider),
+        prompt: buildBackgroundPrompt(fields),
         size: chooseImageSize(fields.pieceWmm, fields.pieceHmm),
         google: { aspect: nearestGoogleAspect(fields.pieceWmm, fields.pieceHmm), imageSize: settings.imageSize },
         count: IMAGES_PER_RUN,
@@ -335,71 +359,86 @@ export async function generateBackgrounds(
         : refusal(502, "counted-nothing", countedNothingText(nothingUsableReason(outcome)), left, used);
     }
 
-    const images: GenerateSuccess["images"] = [];
-    let stored = 0;
-    let notKept = 0;
-    let overBudget = 0;
-    let fitted = 0;
-    let inAnswer = 0;
-    // Images that are not kept share one answer, so each has a share of it.
-    const share = Math.floor(ANSWER_IMAGE_BUDGET_BYTES / IMAGES_PER_RUN);
+    // Every image is stored once and named in the answer by id. Storing starts only while
+    // there is time for the write and its row, and a write still going at the end is given up.
+    const kind: AnswerImage["kind"] = keeps && fields.requestId ? "concept" : "temp";
+    const images: AnswerImage[] = [];
+    const lost = { tooLargeToShow: 0, notStored: 0, unreadable: 0 };
+    let reencoded = 0;
     for (const image of outcome.images.slice(0, IMAGES_PER_RUN)) {
-      let conceptId: string | null = null;
-      if (keeps && fields.requestId) {
-        const requestId = fields.requestId;
-        // Keeping starts only while there is time for the write and its row to finish.
-        if (elapsed() < RUN_TIME_MS.storeStartBy) {
-          const file = await within(
-            deps.storeConcept(image.bytes).catch(() => null),
-            RUN_TIME_MS.storeEndBy - elapsed(),
-            // The write landed after we stopped waiting: its file has no row, so it goes.
-            (late) => void (late ? deps.removeFile(late.objectKey).catch(() => undefined) : undefined)
-          );
-          if (file && file !== "late") {
-            conceptId = await deps.saveConcept({ ...file, requestId, runId: reserved.runId });
-            // A stored file with no row would never be listed or deleted: take it back.
-            if (!conceptId) await deps.removeFile(file.objectKey).catch(() => undefined);
-          }
-        }
-        if (conceptId) stored += 1;
-        else notKept += 1;
-      }
-      if (conceptId) {
-        images.push({ mimeType: image.mimeType, base64: null, conceptId });
+      if (elapsed() >= RUN_TIME_MS.storeStartBy) {
+        lost.notStored += 1;
         continue;
       }
-      // Not kept: sent in the answer, while the answer stays a size every host accepts. A
-      // large image (Google's 2K and 4K) is re-written to fit its share first.
-      let out: DecodedImage = image;
-      if (image.bytes.byteLength > share && deps.fitForAnswer && elapsed() < RUN_TIME_MS.storeEndBy) {
-        const smaller = await deps.fitForAnswer(image.bytes, share).catch(() => null);
-        if (smaller && smaller.bytes.byteLength < image.bytes.byteLength) {
-          out = smaller;
-          fitted += 1;
-        }
-      }
-      if (inAnswer + out.bytes.byteLength > ANSWER_IMAGE_BUDGET_BYTES) {
-        overBudget += 1;
+      const prepared = await prepareForStore(image, { encode: deps.encodeJpeg, msLeft: RUN_TIME_MS.storeEndBy - elapsed() });
+      if (!prepared.ok) {
+        if (prepared.why === "too-large") lost.tooLargeToShow += 1;
+        else if (prepared.why === "unreadable") lost.unreadable += 1;
+        else lost.notStored += 1;
         continue;
       }
-      inAnswer += out.bytes.byteLength;
-      images.push({ mimeType: out.mimeType, base64: Buffer.from(out.bytes).toString("base64"), conceptId: null });
+      const objectKey = await within(
+        deps.storeImage(kind, prepared.image).catch(() => null),
+        RUN_TIME_MS.storeEndBy - elapsed(),
+        // The write landed after we stopped waiting: its file has no row, so it goes.
+        (late) => void (late ? deps.removeFile(late).catch(() => undefined) : undefined)
+      );
+      if (!objectKey || objectKey === "late") {
+        lost.notStored += 1;
+        continue;
+      }
+      const file: StoredImage = {
+        objectKey,
+        mimeType: prepared.image.mimeType,
+        width: prepared.image.width,
+        height: prepared.image.height,
+        sizeBytes: prepared.image.bytes.byteLength,
+      };
+      const id =
+        kind === "concept"
+          ? await deps.saveConcept({ ...file, requestId: fields.requestId!, runId: reserved.runId })
+          : await deps.saveTempImage({ ...file, adminId: admin.id, runId: reserved.runId });
+      if (!id) {
+        // A stored file with no row would never be listed or deleted: take it back.
+        await deps.removeFile(objectKey).catch(() => undefined);
+        lost.notStored += 1;
+        continue;
+      }
+      if (prepared.image.reencoded) reencoded += 1;
+      images.push({ kind, id, mimeType: file.mimeType, width: file.width, height: file.height, sizeBytes: file.sizeBytes });
     }
+    const stored = kind === "concept" ? images.length : 0;
     const dropped = {
       flagged: outcome.flagged,
       tooLarge: outcome.tooLarge,
       links: outcome.links,
-      unreadable: outcome.unreadable,
-      overBudget,
+      unreadable: outcome.unreadable + lost.unreadable,
+      overBudget: 0,
       callsTimedOut: outcome.callsTimedOut,
+      callsUnsure: outcome.callsUnsure,
       callsRefused: outcome.callsRefused,
       notStarted: outcome.notStarted,
       noImage: outcome.noImage,
       noImageStatus: outcome.noImageStatus,
       detail: outcome.detail,
     };
+    const storeNotes = [
+      lost.tooLargeToShow > 0
+        ? `${lost.tooLargeToShow} ${lost.tooLargeToShow === 1 ? "image is" : "images are"} too large to show, even after one JPEG encode at full pixel size. Choose a smaller image size in Custom Orders, Settings. The run is counted.`
+        : "",
+      lost.notStored > 0
+        ? `${lost.notStored} ${lost.notStored === 1 ? "image" : "images"} could not be stored (storage was unavailable or the time ran out), so ${lost.notStored === 1 ? "it" : "they"} cannot be shown. The run is counted.`
+        : "",
+      reencoded > 0
+        ? `${reencoded} ${reencoded === 1 ? "image was" : "images were"} re-written once as JPEG to fit the size one stored image may be. The pixel size is unchanged.`
+        : "",
+    ].filter(Boolean);
     if (images.length === 0) {
-      return refusal(502, "counted-nothing", countedNothingText("every image was larger than this site accepts"), left, used);
+      const why =
+        lost.tooLargeToShow > 0 && lost.notStored === 0
+          ? "every image was too large to show; choose a smaller image size in Custom Orders, Settings"
+          : "the images could not be stored, so they cannot be shown";
+      return refusal(502, "counted-nothing", countedNothingText(why), left, used);
     }
     if (keeps && fields.requestId) {
       await deps
@@ -409,15 +448,12 @@ export async function generateBackgrounds(
         )
         .catch(() => undefined);
     }
-    const notes = [
-      ...droppedNotes(dropped),
-      keeps && notKept > 0
-        ? `${notKept} of these ${notKept === 1 ? "was" : "were"} not kept with the request (storage was unavailable or the time ran out). Use ${notKept === 1 ? "it" : "them"} now, or generate again.`
-        : "",
-      fitted > 0
-        ? `${fitted} ${fitted === 1 ? "image was" : "images were"} compressed to travel in the answer (images that are not kept with a request share one answer). The pixel size shown under each is what you have.`
-        : "",
-    ].filter(Boolean);
+    // A new set replaces this admin's earlier temporary images; the tab already holds the
+    // ones it showed. Bounded, and never the reason a run fails.
+    if (kind === "temp") {
+      await within(deps.dropEarlierTemp(admin.id, reserved.runId).catch(() => undefined), 3_000, () => undefined);
+    }
+    const notes = [...droppedNotes(dropped), ...storeNotes];
     return {
       ok: true,
       images,

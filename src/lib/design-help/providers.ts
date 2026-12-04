@@ -31,7 +31,15 @@ export const PROVIDER_SETTING_LABELS: Record<ProviderSetting, string> = {
 export const GOOGLE_IMAGE_SIZES = ["1K", "2K", "4K"] as const;
 export type GoogleImageSize = (typeof GOOGLE_IMAGE_SIZES)[number];
 export const DEFAULT_GOOGLE_IMAGE_SIZE: GoogleImageSize = "2K";
-/** About how many pixels the long side has at each size; the real size is read from the image. */
+/**
+ * 4K is in the code but not offered. Switch this on only after a real 2K run has been timed
+ * and its file sizes seen (docs/ORDER_AUTOMATION_PLAN.md, "As built: AU-3b"): a 4K image may
+ * not come back inside the run's time, and may be over the size one stored image may be.
+ */
+export const GOOGLE_4K_ENABLED: boolean = false;
+/** The sizes the admin can choose and a run can use. */
+export const GOOGLE_OFFERED_SIZES: readonly GoogleImageSize[] = GOOGLE_IMAGE_SIZES.filter((size) => size !== "4K" || GOOGLE_4K_ENABLED);
+/** About how many pixels the long side is EXPECTED to have at each size (not read from anything on disk); the real size is read from each image. */
 export const GOOGLE_LONG_SIDE_PX: Record<GoogleImageSize, number> = { "1K": 1024, "2K": 2048, "4K": 4096 };
 
 /**
@@ -49,8 +57,9 @@ export function providerSettingOrDefault(value: unknown): ProviderSetting {
   return (PROVIDER_SETTINGS as readonly unknown[]).includes(value) ? (value as ProviderSetting) : DEFAULT_PROVIDER_SETTING;
 }
 
+/** A stored size, or 2K when none is stored, it is not a size, or it is not offered. */
 export function googleImageSizeOrDefault(value: unknown): GoogleImageSize {
-  return (GOOGLE_IMAGE_SIZES as readonly unknown[]).includes(value) ? (value as GoogleImageSize) : DEFAULT_GOOGLE_IMAGE_SIZE;
+  return (GOOGLE_OFFERED_SIZES as readonly unknown[]).includes(value) ? (value as GoogleImageSize) : DEFAULT_GOOGLE_IMAGE_SIZE;
 }
 
 export function providerInfo(id: ImageProviderId) {
@@ -146,8 +155,12 @@ export interface GoogleInteractionParams {
 
 /**
  * Everything one call sends to Google besides the key: the prompt this server wrote, the shape,
- * the size, "do not keep this", "answer with the image itself" and the thinking level. No
- * picture, no link, no reference image, no tool, no earlier conversation.
+ * the size, `store: false`, "answer with the image itself" and the thinking level. No picture,
+ * no link, no reference image, no tool, no earlier conversation.
+ *
+ * `store: false` is what the SDK describes as "Whether to store the response and request for
+ * later retrieval": the interaction cannot be fetched again by id. What Google keeps
+ * otherwise, and for how long, is governed by its terms, not by this field.
  */
 export function googleInteractionParams(prompt: string, aspect: GoogleAspect, size: GoogleImageSize): GoogleInteractionParams {
   return {
@@ -159,11 +172,41 @@ export function googleInteractionParams(prompt: string, aspect: GoogleAspect, si
   };
 }
 
+function dollarsFromTenThousandths(value: number): string {
+  const cents = Math.round(value / 100);
+  return `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+}
+
 /** What a run of `images` at `size` comes to at the listed prices, as words for the settings page. */
 export function googleListedCostText(size: GoogleImageSize, images: number): string {
   const each = GOOGLE_LISTED_PRICE_TEN_THOUSANDTHS[size];
-  const cents = Math.round((each * Math.max(0, Math.floor(images))) / 100);
-  const total = `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
   const one = `0.${String(each).padStart(4, "0").replace(/0+$/, "")}`;
-  return `about $${total} for ${images} images at ${size} ($${one} each, as listed on Google's pricing page on 4 Dec 2026; check it there, and thinking is billed on top)`;
+  return `about $${dollarsFromTenThousandths(each * Math.max(0, Math.floor(images)))} for ${images} images at ${size} ($${one} each, as listed on Google's pricing page on 4 Dec 2026; check it there, and thinking is billed on top)`;
+}
+
+/** The most a day can come to at this size and daily limit, at the listed prices. */
+export function googleListedDailyCostText(size: GoogleImageSize, imagesPerRun: number, dailyRuns: number): string {
+  const total = GOOGLE_LISTED_PRICE_TEN_THOUSANDTHS[size] * Math.max(0, Math.floor(imagesPerRun)) * Math.max(0, Math.floor(dailyRuns));
+  return `up to about $${dollarsFromTenThousandths(total)} a day at this size and limit, as listed by Google on 4 Dec 2026; check Google's pricing page (thinking is billed on top)`;
+}
+
+/**
+ * How much of an image of one shape is left after "Fill the film" trims it to a piece of
+ * another shape, from 0 to 1 (1 when the shapes are the same).
+ */
+export function keptShare(imageRatio: number, pieceRatio: number): number {
+  if (!(imageRatio > 0 && pieceRatio > 0)) return 1;
+  return Math.min(imageRatio / pieceRatio, pieceRatio / imageRatio);
+}
+
+export function googleAspectRatio(aspect: GoogleAspect): number {
+  return ratioOf(aspect);
+}
+
+/** Said before the press when the trim would take more than a fifth of each image. */
+export const TRIM_NOTE_BELOW = 0.8;
+export function trimNote(share: number): string | null {
+  if (!(share > 0) || share >= TRIM_NOTE_BELOW) return null;
+  const lost = Math.round((1 - share) * 100);
+  return `This piece's shape is far from any shape the image service makes: about ${lost}% of each image will be trimmed away to fill the film, and decoration near the edges may be lost.`;
 }

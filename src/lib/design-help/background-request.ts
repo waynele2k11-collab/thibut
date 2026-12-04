@@ -187,31 +187,27 @@ export function paletteWords(palette: readonly string[]): string[] {
   return [...new Set(palette.filter((hex) => HEX.test(hex)).map(describeColour))];
 }
 
-export const NO_TEXT_RULE =
-  "Strictly no text: do NOT render any letters, words, numbers, characters, calligraphy strokes, signatures, seals, logos or watermarks.";
-export const NO_PEOPLE_RULE = "No people, no faces, no hands, no human or animal figures.";
-/** Added for Google's model, which draws writing well and so needs telling twice. */
-export const NO_LETTERING_RULE =
-  "No lettering of any script (Latin, Vietnamese, Chinese, Japanese, Korean or any other), no calligraphy, no seals or stamps with characters, no borders, banners, scrolls or plaques with writing.";
+/**
+ * The one negative line. Short on purpose, and it names nothing in detail: an image model
+ * tends to draw what a prompt lists, even after "no".
+ */
+export const BACKGROUND_NEGATIVE_RULE = "No writing of any kind, no symbols, no people or figures, no logos, no frames.";
+export const CALM_MIDDLE_RULE = "The middle of the image is calm, plain and empty.";
 
 /**
- * The prompt sent to the image service. Built only from a checked request: the fixed style
- * sentence, the admin's mood line, colour words and the fixed rules (one more for Google).
+ * The prompt sent to the image service, the same for both services. Built only from a
+ * checked request: the fixed style sentence, the admin's mood line, colour words and the two
+ * fixed lines. It describes a background and nothing that will later be placed on it.
  */
-export function buildBackgroundPrompt(
-  fields: Pick<BackgroundRequest, "mood" | "style" | "palette">,
-  provider: ImageProviderId = "fal"
-): string {
+export function buildBackgroundPrompt(fields: Pick<BackgroundRequest, "mood" | "style" | "palette">): string {
   const style = BACKGROUND_STYLES.find((item) => item.id === fields.style) ?? BACKGROUND_STYLES[0];
   const colours = paletteWords(fields.palette);
   return [
-    `A decorative background image for a keepsake: ${style.prompt}.`,
+    `An abstract or natural decorative background: ${style.prompt}.`,
     fields.mood ? `Mood: ${fields.mood}.` : "",
     colours.length > 0 ? `Colours: ${colours.join(", ")}.` : "",
-    "Keep the centre calm and uncluttered, so a portrait and lettering can be placed over it later.",
-    NO_TEXT_RULE,
-    provider === "google" ? NO_LETTERING_RULE : "",
-    NO_PEOPLE_RULE,
+    CALM_MIDDLE_RULE,
+    BACKGROUND_NEGATIVE_RULE,
   ]
     .filter(Boolean)
     .join(" ");

@@ -28,10 +28,11 @@ import {
   type SendResult,
 } from "@/lib/custom-orders/workflow";
 import { DAILY_RUNS_MAX, DAILY_RUNS_MIN, isValidDailyRuns } from "@/lib/design-help/limits";
-import { GOOGLE_IMAGE_SIZES, PROVIDER_SETTINGS, PROVIDER_SETTING_LABELS, type ProviderSetting } from "@/lib/design-help/providers";
+import { GOOGLE_OFFERED_SIZES, PROVIDER_SETTINGS, PROVIDER_SETTING_LABELS, type ProviderSetting } from "@/lib/design-help/providers";
 import {
   deleteConceptFilesOf,
   deleteExpiredConceptFiles,
+  deleteExpiredTempImages,
   designHelp,
   discardConcept,
 } from "@/lib/design-help/runtime.server";
@@ -282,6 +283,11 @@ export async function deleteExpiredFilesAction() {
   result.files += concepts.deleted;
   result.failed += concepts.failed;
   if (concepts.remaining) result.remaining += 1;
+  // Temporary generated backgrounds (no request, no customer) older than a day.
+  const temp = await deleteExpiredTempImages();
+  result.files += temp.deleted;
+  result.failed += temp.failed;
+  if (temp.remaining) result.remaining += 1;
   finish(
     QUEUE_PATH,
     result.failed > 0 ? "error" : "notice",
@@ -309,7 +315,7 @@ export async function saveImageServiceAction(formData: FormData) {
   await requireAdmin();
   const provider = formData.get("imageProvider");
   const imageSize = formData.get("imageSize");
-  if (!(PROVIDER_SETTINGS as readonly unknown[]).includes(provider) || !(GOOGLE_IMAGE_SIZES as readonly unknown[]).includes(imageSize)) {
+  if (!(PROVIDER_SETTINGS as readonly unknown[]).includes(provider) || !(GOOGLE_OFFERED_SIZES as readonly unknown[]).includes(imageSize)) {
     finish(SETTINGS_PATH, "error", "Choose one of the listed image providers and sizes.");
   }
   const saved = await designHelp.saveImageSettings({ provider, imageSize });

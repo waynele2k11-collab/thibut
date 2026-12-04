@@ -47,8 +47,9 @@ async function readTextCapped(request: Request, max: number): Promise<string | n
  * (docs/ORDER_AUTOMATION_PLAN.md, AU-3). The body is a few fields as JSON (mood, style,
  * colours, piece size, optional request id, optional image service for this press); a form, a
  * file or any other field is refused, so
- * no picture can be sent through here. The images come back in the answer, and for a Custom
- * request are also kept as private concepts of that request.
+ * no picture can be sent through here. No picture comes back in the answer either: it lists
+ * each stored image's id, pixel size and byte size, and the browser reads each one by its own
+ * GET (a Custom request's concept route, or the temporary-image route for the admin who made it).
  */
 export async function POST(request: Request) {
   let admin: { id: string };

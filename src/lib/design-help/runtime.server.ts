@@ -7,15 +7,25 @@ import "server-only";
 import prisma from "@/lib/prisma";
 import { visualAI } from "@/lib/ai/visual-provider";
 import { privateFileStore } from "@/lib/custom-orders/private-files";
-import { removeStoredFile, storeConceptImage } from "@/lib/custom-orders/runtime";
+import { removeStoredFile } from "@/lib/custom-orders/runtime";
 import { isClosedStatus, type DesignRequestStatus } from "@/lib/custom-orders/status";
 import { checkDistributedRateLimit } from "@/lib/security/rate-limit";
 import { designHelpAccess, type DesignHelpDb, type StoredConcept } from "./access";
 import { sweepExpiredConcepts } from "./concept-retention";
 import { imageKeyUsable } from "./config";
 import { keepsConcepts, type GenerateDeps } from "./generate";
-import { generateGoogleSet, type GoogleCreate } from "./google-set";
-import type { DecodedImage } from "./image-data";
+import { encodeJpegOnce } from "./encode.server";
+import {
+  GOOGLE_DEBUG_REFUSAL_TEXT,
+  googleClientOptions,
+  googleDebugOn,
+  makeGoogleCreate,
+  type GoogleInteractionsClient,
+} from "./google-client";
+import { generateGoogleSet } from "./google-set";
+import { writePrivateImage } from "./image-store.server";
+import { SETTINGS_UNREADABLE_TEXT } from "./generate";
+import { TEMP_IMAGE_KEEP_HOURS, sweepOldTempImages } from "./temp-images";
 import { chicagoDay, runsLeft } from "./limits";
 import {
   providerInfo,
@@ -45,40 +55,20 @@ export function imageGenerationConfigured(): boolean {
 }
 
 /**
- * One call to Google's image model through the installed SDK (@google/genai, the Interactions
- * API: `ai.interactions.create`). The key is read here, on the server, and goes only into the
- * SDK's client. No retry (a retried call could be charged twice and would outlast the run's
- * time limit), no redirect, nothing cached. The SDK is loaded only when Google is used.
+ * Google's image model through the installed SDK (@google/genai, `ai.interactions.create`).
+ * The key is read here, on the server, and goes only into the SDK's client, which is built
+ * with the public Gemini address and API version written out (google-client.ts), so no
+ * environment variable can send the key or the prompt elsewhere. The SDK is loaded only when
+ * Google is used.
  */
-const googleCreate: GoogleCreate = async (params, { timeoutMs }) => {
+const googleCreate = makeGoogleCreate(async () => {
   const { GoogleGenAI } = await import("@google/genai");
-  const ai = new GoogleGenAI({ apiKey: (process.env.GEMINI_API_KEY ?? "").trim() });
-  return ai.interactions.create(params, {
-    timeout: timeoutMs,
-    maxRetries: 0,
-    fetchOptions: { signal: AbortSignal.timeout(Math.max(1, timeoutMs)), cache: "no-store", redirect: "error" },
-  });
-};
+  return new GoogleGenAI(googleClientOptions((process.env.GEMINI_API_KEY ?? "").trim())) as unknown as GoogleInteractionsClient;
+});
 
-/** Images that are not kept share one answer: a large one is re-written as a smaller JPEG. */
-async function fitForAnswer(bytes: Uint8Array, maxBytes: number): Promise<DecodedImage | null> {
-  try {
-    const sharp = (await import("sharp")).default;
-    // The same picture first, at falling quality; then smaller pictures.
-    for (const [scale, quality] of [[1, 88], [1, 80], [1, 72], [0.75, 78], [0.6, 76], [0.5, 74]] as const) {
-      let pipeline = sharp(bytes, { failOn: "error", limitInputPixels: 40_000_000 }).rotate();
-      if (scale < 1) {
-        const meta = await sharp(bytes, { limitInputPixels: 40_000_000 }).metadata();
-        if (!meta.width) return null;
-        pipeline = pipeline.resize({ width: Math.max(256, Math.round(meta.width * scale)), withoutEnlargement: true });
-      }
-      const out = await pipeline.jpeg({ quality, mozjpeg: true }).toBuffer();
-      if (out.byteLength <= maxBytes) return { bytes: new Uint8Array(out), mimeType: "image/jpeg" };
-    }
-    return null;
-  } catch {
-    return null;
-  }
+/** One sentence when Google must not be called right now (the SDK would print the key); else null. */
+export function googleBlockedText(): string | null {
+  return googleDebugOn(process.env.GOOGLE_GENAI_DEBUG) ? GOOGLE_DEBUG_REFUSAL_TEXT : null;
 }
 
 /** One run at a time for one admin on this server; the rate limit covers other servers. */
@@ -88,6 +78,9 @@ export function generateDeps(): GenerateDeps {
   return {
     keys: imageProviderKeys(),
     loadImageSettings: () => access.loadImageSettings(),
+    googleBlocked: googleBlockedText(),
+    tempAvailable: () => access.tempImagesAvailable(),
+    encodeJpeg: encodeJpegOnce,
     begin(adminId) {
       if (running.has(adminId)) return false;
       running.add(adminId);
@@ -128,11 +121,14 @@ export function generateDeps(): GenerateDeps {
             retryNeedsMs: input.retryNeedsMs,
           }),
     recordRun: (runId, detail) => access.recordRun(runId, detail),
-    fitForAnswer,
-    async storeConcept(bytes) {
-      const stored = await storeConceptImage(bytes);
-      return stored.ok ? stored.image : null;
-    },
+    // Written once, as the bytes are: no re-encode here (prepare.ts decided what is stored).
+    storeImage: (kind, image) =>
+      writePrivateImage(kind === "concept" ? "custom-request-concepts" : "design-help-temp", image.bytes, image.mimeType, {
+        blobToken: process.env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.VERCEL_BLOB_READ_WRITE_TOKEN?.trim() || null,
+        production: process.env.NODE_ENV === "production",
+      }),
+    saveTempImage: (input) => access.saveTempImage(input),
+    dropEarlierTemp: (adminId, exceptRunId) => dropEarlierTempImages(adminId, exceptRunId),
     async removeFile(objectKey) {
       await removeStoredFile(objectKey);
     },
@@ -164,16 +160,25 @@ export async function loadImageServiceState(): Promise<{
   imageSize: GoogleImageSize;
   inUse: PanelProvider | null;
   problem: string | null;
+  /** False when the stored setting could not be read (not the same as "none stored"). */
+  settingsRead: boolean;
 }> {
   const keys = imageProviderKeys();
-  const settings = await access.loadImageSettings();
+  const read = await access.loadImageSettings();
+  if (!read.ok) {
+    // Not "Automatic": a setting that could not be read is shown as that.
+    return { keys, setting: "auto", imageSize: "2K", inUse: null, problem: SETTINGS_UNREADABLE_TEXT, settingsRead: false };
+  }
+  const settings = read.settings;
   const choice = resolveProvider(settings.provider, keys);
+  const blocked = choice.ok && choice.provider === "google" ? googleBlockedText() : null;
   return {
     keys,
     setting: settings.provider,
     imageSize: settings.imageSize,
-    inUse: choice.ok ? panelProvider(choice, settings.imageSize) : null,
-    problem: choice.ok ? null : choice.message,
+    inUse: choice.ok && !blocked ? panelProvider(choice, settings.imageSize) : null,
+    problem: choice.ok ? blocked : choice.message,
+    settingsRead: true,
   };
 }
 
@@ -196,6 +201,8 @@ export interface DesignHelpPanelInfo {
   provider: PanelProvider | null;
   /** Why there is none, in one sentence. */
   providerProblem: string | null;
+  /** False when a run without a Custom request cannot be made yet (migration 0015). */
+  tempReady: boolean;
   dailyRuns: number;
   /** Null when today's runs cannot be counted (migration 0013 not applied). */
   runsLeft: number | null;
@@ -229,6 +236,7 @@ export async function loadDesignHelpPanelInfo(
     configured: service.inUse !== null,
     provider: service.inUse,
     providerProblem: service.problem,
+    tempReady: await access.tempImagesAvailable(),
     dailyRuns,
     runsLeft: used === null ? null : runsLeft(dailyRuns, used),
     keeps: custom && !requestClosed,
@@ -292,5 +300,45 @@ export function deleteExpiredConceptFiles(): Promise<{ deleted: number; failed: 
     removeFile: (objectKey) => removeStoredFile(objectKey),
     markDeleted: (conceptId, now) => access.markDeleted(conceptId, now),
     now: () => new Date(),
+  });
+}
+
+/** One temporary image, for the admin who made it only; null for anyone or anything else. */
+export async function readTempImage(adminId: string, imageId: string): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
+  const image = await access.findTempImage(adminId, imageId);
+  if (!image || !/^image\/(?:jpeg|png)$/.test(image.mimeType)) return null;
+  const bytes = await privateFileStore.read(image.objectKey);
+  return bytes ? { bytes, mimeType: image.mimeType } : null;
+}
+
+/** "Discard" on a temporary image: marked first, then its file is deleted. */
+export async function discardTempImage(adminId: string, imageId: string): Promise<boolean> {
+  const image = await access.findTempImage(adminId, imageId);
+  if (!image) return false;
+  if (!(await access.markTempDeleted(image.id, new Date()))) return false;
+  // A file that will not go is written down and tried again by the clean-up of abandoned files.
+  await removeStoredFile(image.objectKey);
+  return true;
+}
+
+/** A new set replaces that admin's earlier temporary images. Never throws. */
+async function dropEarlierTempImages(adminId: string, exceptRunId: string): Promise<void> {
+  try {
+    for (const image of await access.listEarlierTempImages(adminId, exceptRunId)) {
+      if (await access.markTempDeleted(image.id, new Date())) await removeStoredFile(image.objectKey);
+    }
+  } catch {
+    // The retention button removes what is left after 24 hours.
+  }
+}
+
+/** With "Delete expired files": temporary images older than a day, whoever made them. */
+export function deleteExpiredTempImages(): Promise<{ deleted: number; failed: number; remaining: boolean }> {
+  return sweepOldTempImages({
+    listOld: (before, skip, take) => access.listOldTempImages(before, skip, take),
+    markDeleted: (imageId, now) => access.markTempDeleted(imageId, now),
+    removeFile: (objectKey) => removeStoredFile(objectKey),
+    now: () => new Date(),
+    keepHours: TEMP_IMAGE_KEEP_HOURS,
   });
 }

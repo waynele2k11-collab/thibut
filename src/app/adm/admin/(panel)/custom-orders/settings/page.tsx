@@ -15,12 +15,13 @@ import { FLOOD_SETTING_RANGE, MAX_REFERENCES_LIMIT, depositStateText } from "@/l
 import { formatLimits } from "@/lib/custom-orders/size";
 import { DAILY_RUNS_MAX, DAILY_RUNS_MIN } from "@/lib/design-help/limits";
 import {
-  GOOGLE_IMAGE_SIZES,
   GOOGLE_LONG_SIDE_PX,
+  GOOGLE_OFFERED_SIZES,
   IMAGE_PROVIDERS,
   PROVIDER_SETTINGS,
   PROVIDER_SETTING_LABELS,
   googleListedCostText,
+  googleListedDailyCostText,
 } from "@/lib/design-help/providers";
 import { IMAGES_PER_RUN } from "@/lib/design-help/background-request";
 import { designHelp, loadImageServiceState } from "@/lib/design-help/runtime.server";
@@ -190,18 +191,22 @@ export default async function AdminCustomOrderSettingsPage({
               Image size (Google only)
             </label>
             <select id="imageSize" name="imageSize" defaultValue={images.imageSize} className={ADMIN_FIELD}>
-              {GOOGLE_IMAGE_SIZES.map((value) => (
+              {GOOGLE_OFFERED_SIZES.map((value) => (
                 <option key={value} value={value}>
-                  {value} (about {GOOGLE_LONG_SIDE_PX[value]} px on the long side)
+                  {value} (expected: about {GOOGLE_LONG_SIDE_PX[value]} px on the long side)
                 </option>
               ))}
             </select>
           </div>
           <p className={`${MUTED} md:col-span-2`}>
-            A provider chosen by name is never swapped for the other one: if its key is missing, the button
-            says so. A failed run is never sent to the other service by itself. Google makes one image per
-            call, so a run is {IMAGES_PER_RUN} calls: {googleListedCostText(images.imageSize, IMAGES_PER_RUN)}. Google&apos;s
-            images carry its invisible SynthID watermark. fal&apos;s price is on fal&apos;s pricing page.
+            The provider saved here is the default: it is used unless you press &quot;Try with …&quot; after a
+            failed run, which the panel offers when the other service has a key. To switch a service off
+            for certain, remove its key. A provider chosen by name is never swapped for the other one by
+            the site: if its key is missing, the button says so, and a failed run is never sent to the other
+            service by itself. Google makes one image per call, so a run is {IMAGES_PER_RUN} calls:{" "}
+            {googleListedCostText(images.imageSize, IMAGES_PER_RUN)}. Every image is kept at the pixel size
+            the service made. Google&apos;s images carry its invisible SynthID watermark. fal&apos;s price
+            is on fal&apos;s pricing page.
           </p>
           <div className="md:col-span-2">
             <button type="submit" className={ADMIN_BUTTON}>
@@ -227,6 +232,7 @@ export default async function AdminCustomOrderSettingsPage({
             />
           </div>
           <p className={`${MUTED} md:col-span-2`}>
+            With Google: {googleListedDailyCostText(images.imageSize, IMAGES_PER_RUN, dailyRuns)}.{" "}
             Counted for the whole site, by calendar day in Central time. A run is counted once the image
             service accepted it, even if nothing usable came back; a run it refused is not counted.
           </p>

@@ -35,6 +35,8 @@ export type BackgroundSetOutcome =
        */
       callsAccepted?: number;
       callsTimedOut?: number;
+      /** Calls that failed after they may have been sent (a dropped connection): may be charged. */
+      callsUnsure?: number;
       /** Calls the service refused (another status); not charged as far as we can tell. */
       callsRefused?: number;
       /** Images that were never asked for because the time had run out. */
@@ -97,6 +99,9 @@ export function nothingUsableReason(outcome: Extract<BackgroundSetOutcome, { rea
   if (outcome.problem === "answer-too-large") return "the answer was larger than this site accepts";
   if (outcome.problem === "unexpected") return "the answer was not in the expected form";
   if (outcome.links > 0) return "the provider returned links, not the images themselves; that is not supported";
+  if ((outcome.callsUnsure ?? 0) > 0 && (outcome.callsAccepted ?? 0) === 0) {
+    return "the calls ended without an answer after they were sent (the connection dropped, or the answer could not be read)";
+  }
   if ((outcome.noImage ?? 0) > 0 && outcome.flagged + outcome.tooLarge + outcome.unreadable === 0) {
     return `the provider answered without an image${outcome.noImageStatus ? ` (it reported “${outcome.noImageStatus}”)` : ""}; it may have declined the prompt`;
   }
@@ -113,6 +118,7 @@ export function droppedNotes(parts: {
   unreadable: number;
   overBudget: number;
   callsTimedOut?: number;
+  callsUnsure?: number;
   callsRefused?: number;
   notStarted?: number;
   noImage?: number;
@@ -132,6 +138,9 @@ export function droppedNotes(parts: {
       : "",
     (parts.callsTimedOut ?? 0) > 0
       ? `${n(parts.callsTimedOut!, "image was", "images were")} not finished at the time limit. A call that was already sent may still be charged.`
+      : "",
+    (parts.callsUnsure ?? 0) > 0
+      ? `${n(parts.callsUnsure!, "call", "calls")} ended without an answer after being sent. It may still be charged.`
       : "",
     (parts.notStarted ?? 0) > 0 ? `${n(parts.notStarted!, "image was", "images were")} not started: the time had run out.` : "",
     (parts.callsRefused ?? 0) > 0

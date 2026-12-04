@@ -6,20 +6,37 @@
  * Google carries (a prompt this server wrote, a shape, a size; never a picture, a link or a
  * customer's words); how a set of three calls is counted; and that a database without
  * migration 0014 behaves as "Automatic, 2K". Nothing here calls Google or fal.
+ *
+ * After the independent review (docs/DESIGN_HELP_AU3B_REVIEW.md): no picture travels in a
+ * run's answer; images of a run without a Custom request are temporary, private to the admin
+ * who made them; one encode at most, never a smaller picture; 4K is not offered; the Google
+ * client is pinned to the public Gemini address; and a setting that cannot be read is not
+ * "Automatic".
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { designHelpAccess, type DesignHelpDb } from "@/lib/design-help/access";
-import {
-  NO_LETTERING_RULE,
-  NO_PEOPLE_RULE,
-  NO_TEXT_RULE,
-  buildBackgroundPrompt,
-} from "@/lib/design-help/background-request";
+import { BACKGROUND_NEGATIVE_RULE, CALM_MIDDLE_RULE, buildBackgroundPrompt, chooseImageSize } from "@/lib/design-help/background-request";
 import { NOT_CONFIGURED_TEXT, imageKeyUsable } from "@/lib/design-help/config";
-import { ANSWER_IMAGE_BUDGET_BYTES, generateBackgrounds, generationFailedText, type GenerateCall, type GenerateDeps } from "@/lib/design-help/generate";
+import { encodeJpegOnce } from "@/lib/design-help/encode.server";
+import {
+  SETTINGS_UNREADABLE_TEXT,
+  generateBackgrounds,
+  generationFailedText,
+  type GenerateCall,
+  type GenerateDeps,
+} from "@/lib/design-help/generate";
+import {
+  GOOGLE_API_VERSION,
+  GOOGLE_BASE_URL,
+  GOOGLE_DEBUG_REFUSAL_TEXT,
+  GOOGLE_DEBUG_VARIABLE,
+  googleClientOptions,
+  googleDebugOn,
+  makeGoogleCreate,
+} from "@/lib/design-help/google-client";
 import {
   GOOGLE_IMAGE_MAX_BYTES,
   classifyGoogleError,
@@ -27,21 +44,30 @@ import {
   readGoogleAnswer,
   type GoogleCreate,
 } from "@/lib/design-help/google-set";
-import { decodeBase64Image } from "@/lib/design-help/image-data";
+import { decodeBase64Image, imagePixelSize } from "@/lib/design-help/image-data";
+import { STORED_IMAGE_MAX_BYTES, STORED_JPEG_QUALITY, prepareForStore } from "@/lib/design-help/prepare";
+import { TEMP_IMAGE_KEEP_HOURS, TEMP_SWEEP_MAX_PAGES, sweepOldTempImages, tempImageCutoff } from "@/lib/design-help/temp-images";
 import { droppedNotes, nothingUsableReason, notReached, safeProviderCode, safeProviderMessage, type BackgroundSetOutcome } from "@/lib/design-help/outcome";
 import {
   DEFAULT_GOOGLE_IMAGE_SIZE,
   DEFAULT_PROVIDER_SETTING,
   FAL_IMAGE_MODEL,
+  GOOGLE_4K_ENABLED,
   GOOGLE_ASPECTS,
   GOOGLE_IMAGE_MODEL,
   GOOGLE_IMAGE_SIZES,
   GOOGLE_LISTED_PRICE_TEN_THOUSANDTHS,
+  GOOGLE_OFFERED_SIZES,
   NO_PROVIDER_TEXT,
+  TRIM_NOTE_BELOW,
+  googleAspectRatio,
   googleImageSizeOrDefault,
   googleInteractionParams,
   googleListedCostText,
+  googleListedDailyCostText,
+  keptShare,
   nearestGoogleAspect,
+  trimNote,
   providerNotSetUpText,
   providerSettingOrDefault,
   resolveProvider,
@@ -51,7 +77,22 @@ const ROOT = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
 const withoutComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+/** The start of a JPEG with a frame header of that pixel size, padded to `bytes` long. */
+function jpegOf(width: number, height: number, bytes = 0): Uint8Array {
+  const head = [0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1];
+  const out = new Uint8Array(Math.max(bytes, head.length)).fill(7);
+  out.set(head);
+  return out;
+}
+/** The start of a PNG with a header of that pixel size, padded to `bytes` long. */
+function pngOf(width: number, height: number, bytes = 0): Uint8Array {
+  const out = new Uint8Array(Math.max(bytes, 33)).fill(7);
+  out.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(out.buffer).setUint32(16, width);
+  new DataView(out.buffer).setUint32(20, height);
+  return out;
+}
+const JPEG = jpegOf(1365, 2048);
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 5, 6, 7, 8]);
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 const imageAnswer = (bytes: Uint8Array = JPEG) => ({ status: "completed", output_image: { type: "image", data: b64(bytes), mime_type: "image/jpeg" } });
@@ -115,14 +156,22 @@ test("a placeholder is not a key for either service; settings fall back to Autom
   for (const good of ["auto", "google", "fal"] as const) assert.equal(providerSettingOrDefault(good), good);
   // Lower case is refused by the service, so it is never stored or sent.
   for (const bad of [undefined, null, "", "2k", "8K", "512", 2]) assert.equal(googleImageSizeOrDefault(bad), "2K");
-  for (const good of GOOGLE_IMAGE_SIZES) assert.equal(googleImageSizeOrDefault(good), good);
+  for (const good of GOOGLE_OFFERED_SIZES) assert.equal(googleImageSizeOrDefault(good), good);
+  // Review Q4 (changed on purpose: 4K used to be accepted). 4K is behind one constant, off:
+  // it is not offered, not saved, and a 4K left in the database reads as 2K.
+  assert.equal(GOOGLE_4K_ENABLED, false);
+  assert.deepEqual([...GOOGLE_OFFERED_SIZES], ["1K", "2K"]);
+  assert.deepEqual([...GOOGLE_IMAGE_SIZES], ["1K", "2K", "4K"], "the service's own list is unchanged");
+  assert.equal(googleImageSizeOrDefault("4K"), "2K");
+  assert.match(read("src/lib/design-help/providers.ts"), /GOOGLE_IMAGE_SIZES\.filter\(\(size\) => size !== "4K" \|\| GOOGLE_4K_ENABLED\)/);
 });
 
 test("without migration 0014: Automatic and 2K, nothing throws, and a run is still counted", async () => {
   const lines: string[] = [];
   const missing = designHelpAccess(() => ({}) as DesignHelpDb, (line) => lines.push(line));
-  assert.deepEqual(await missing.loadImageSettings(), { provider: "auto", imageSize: "2K" });
-  assert.equal(await missing.saveImageSettings({ provider: "google", imageSize: "4K" }), false);
+  const DEFAULTS = { ok: true, settings: { provider: "auto", imageSize: "2K" } };
+  assert.deepEqual(await missing.loadImageSettings(), DEFAULTS);
+  assert.equal(await missing.saveImageSettings({ provider: "google", imageSize: "1K" }), false);
   await missing.recordRun("run-1", { provider: "google", model: "m", imageSize: "2K", callsAccepted: 3, callsTimedOut: 0, imagesMade: 3 });
   assert.equal(lines.length, 0);
 
@@ -132,11 +181,25 @@ test("without migration 0014: Automatic and 2K, nothing throws, and a run is sti
     () => ({ designHelpImageSettings: { findUnique: gone, upsert: gone }, designHelpRunDetail: { create: gone } }) as DesignHelpDb,
     (line) => lines.push(line)
   );
-  assert.deepEqual(await throwing.loadImageSettings(), { provider: "auto", imageSize: "2K" });
+  assert.deepEqual(await throwing.loadImageSettings(), DEFAULTS);
+  assert.equal(lines.length, 0, "a missing table is the expected case before 0014: defaults, and no log line");
   assert.equal(await throwing.saveImageSettings({ provider: "fal", imageSize: "1K" }), false);
   await throwing.recordRun("run-2", { provider: "fal", model: "m", imageSize: null, callsAccepted: 1, callsTimedOut: 0, imagesMade: 3 });
-  assert.equal(lines.length, 3);
+  assert.equal(lines.length, 2);
   for (const line of lines) assert.match(line, /^\[DesignHelp\] .+ failed: P2021$/);
+
+  // Review L2 (changed on purpose: every failed read used to mean "Automatic"). Only "the
+  // table is not there" means Automatic at 2K. Any other failure is "could not be read".
+  for (const failure of [Object.assign(new Error("timed out"), { code: "P1001" }), Object.assign(new Error("pool"), { code: "P2024" }), new Error("anything")]) {
+    const logged: string[] = [];
+    const flaky = designHelpAccess(
+      () => ({ designHelpImageSettings: { findUnique: () => Promise.reject(failure), upsert: gone } }) as DesignHelpDb,
+      (line) => logged.push(line)
+    );
+    assert.deepEqual(await flaky.loadImageSettings(), { ok: false });
+    assert.equal(logged.length, 1);
+    assert.match(logged[0]!, /^\[DesignHelp\] reading the image service setting failed: \w+$/);
+  }
 
   // Stored values are read; anything else stored reads as the default.
   const rows: Record<string, unknown>[] = [];
@@ -151,13 +214,15 @@ test("without migration 0014: Automatic and 2K, nothing throws, and a run is sti
       }) as DesignHelpDb,
     () => undefined
   );
-  assert.equal(await stored.saveImageSettings({ provider: "fal", imageSize: "4K" }), true);
-  assert.deepEqual(await stored.loadImageSettings(), { provider: "fal", imageSize: "4K" });
-  for (const bad of [{ provider: "openai", imageSize: "2K" }, { provider: "google", imageSize: "2k" }, { provider: null, imageSize: "2K" }]) {
+  assert.equal(await stored.saveImageSettings({ provider: "fal", imageSize: "1K" }), true);
+  assert.deepEqual(await stored.loadImageSettings(), { ok: true, settings: { provider: "fal", imageSize: "1K" } });
+  for (const bad of [{ provider: "openai", imageSize: "2K" }, { provider: "google", imageSize: "2k" }, { provider: null, imageSize: "2K" }, { provider: "google", imageSize: "4K" }]) {
     assert.equal(await stored.saveImageSettings(bad), false);
   }
   rows[0] = { provider: "somebody", imageSize: "9K" };
-  assert.deepEqual(await stored.loadImageSettings(), { provider: "auto", imageSize: "2K" });
+  assert.deepEqual(await stored.loadImageSettings(), DEFAULTS);
+  rows[0] = { provider: "google", imageSize: "4K" };
+  assert.deepEqual(await stored.loadImageSettings(), { ok: true, settings: { provider: "google", imageSize: "2K" } });
   await stored.recordRun("run-3", { provider: "google", model: "m", imageSize: "2K", callsAccepted: 2, callsTimedOut: 1, imagesMade: 2 });
   assert.deepEqual(rows.at(-1), { runId: "run-3", provider: "google", model: "m", imageSize: "2K", callsAccepted: 2, callsTimedOut: 1, imagesMade: 2 });
 });
@@ -207,21 +272,25 @@ test("one call to Google carries the prompt, the shape, the size and four fixed 
   }
   assert.equal(typeof params.input, "string", "the input is text, never a list that could hold a picture");
 
-  // The prompt for Google: the same fields as for fal, plus one more rule against writing.
+  // Review L6 (changed on purpose: Google used to get one more rule, which named scripts,
+  // seals, scrolls and banners, and the prompt said lettering would be placed over it). The
+  // wording is the same for both services, and nothing in it invites what it forbids.
   const fields = { mood: "calm, warm light", style: "lotus" as const, palette: ["#c8a96e"] };
-  const google = buildBackgroundPrompt(fields, "google");
-  const fal = buildBackgroundPrompt(fields, "fal");
-  assert.equal(buildBackgroundPrompt(fields), fal, "fal's prompt is unchanged");
-  assert.equal(fal.includes(NO_LETTERING_RULE), false);
-  for (const rule of [NO_TEXT_RULE, NO_LETTERING_RULE, NO_PEOPLE_RULE]) assert.ok(google.includes(rule));
-  assert.equal(google.replace(` ${NO_LETTERING_RULE}`, ""), fal);
-  assert.match(NO_LETTERING_RULE, /No lettering of any script .* no calligraphy, no seals or stamps with characters, no borders, banners, scrolls or plaques with writing\./);
-  assert.equal(/#[0-9a-f]{6}/i.test(google), false);
+  const prompt = buildBackgroundPrompt(fields);
+  assert.equal(buildBackgroundPrompt.length, 1, "one prompt, whichever service makes the image");
+  assert.ok(prompt.endsWith(`${CALM_MIDDLE_RULE} ${BACKGROUND_NEGATIVE_RULE}`) || prompt.endsWith(`${BACKGROUND_NEGATIVE_RULE} ${CALM_MIDDLE_RULE}`));
+  assert.equal((BACKGROUND_NEGATIVE_RULE.match(/\bno\b/gi) ?? []).length, 5, "one short negative line: five things, each named once");
+  for (const invites of [/portrait/i, /lettering/i, /calligraph/i, /script/i, /seal/i, /stamp/i, /scroll/i, /banner/i, /plaque/i, /placed over/i, /later/i, /Chinese|Vietnamese|Latin/i]) {
+    assert.equal(invites.test(prompt), false, String(invites));
+  }
+  assert.equal(/#[0-9a-f]{6}/i.test(prompt), false);
 
-  // The server file hands Google only those params, with no retry, no redirect and no cache.
+  // Review L1, L4, L10: the server file builds the client from pinned options and hands the
+  // call to makeGoogleCreate (tested below against a stand-in client). No `timeout` option.
   const runtime = withoutComments(read("src/lib/design-help/runtime.server.ts"));
-  assert.match(runtime, /ai\.interactions\.create\(params, \{\s*timeout: timeoutMs,\s*maxRetries: 0,\s*fetchOptions: \{ signal: AbortSignal\.timeout\(Math\.max\(1, timeoutMs\)\), cache: "no-store", redirect: "error" \},\s*\}\)/);
-  assert.match(runtime, /new GoogleGenAI\(\{ apiKey: \(process\.env\.GEMINI_API_KEY \?\? ""\)\.trim\(\) \}\)/);
+  assert.match(runtime, /const googleCreate = makeGoogleCreate\(async \(\) => \{\s*const \{ GoogleGenAI \} = await import\("@google\/genai"\);\s*return new GoogleGenAI\(googleClientOptions\(\(process\.env\.GEMINI_API_KEY \?\? ""\)\.trim\(\)\)\) as unknown as GoogleInteractionsClient;\s*\}\);/);
+  assert.equal(/new GoogleGenAI\(\{/.test(runtime), false, "the client is never built from options written in place");
+  assert.equal(/\btimeout:/.test(runtime), false);
   assert.match(runtime, /generateGoogleSet\(\s*\{ prompt: input\.prompt, aspect: input\.google\.aspect, size: input\.google\.imageSize, count: input\.count, deadlineAt: input\.deadlineAt \},\s*googleCreate\s*\)/);
   // fal is handed what it was handed before: the prompt, the size, the count and the two times.
   assert.match(runtime, /visualAI\.generateTextFreeBackgroundSet\(\{\s*prompt: input\.prompt,\s*size: input\.size,\s*count: input\.count,\s*deadlineAt: input\.deadlineAt,\s*retryNeedsMs: input\.retryNeedsMs,\s*\}\)/);
@@ -320,12 +389,24 @@ test("a failed call: a status is a refusal with the service's own code and sente
   assert.equal(safeProviderMessage("line one\nline two\u0007"), "line one line two");
   assert.equal(safeProviderMessage(7), null);
 
-  // No status: cut off by time (it may be working, and charging), or never got there.
+  // No status: cut off by time (it may be working, and charging).
   for (const name of ["APIConnectionTimeoutError", "TimeoutError", "AbortError", "APIUserAbortError"]) {
     assert.deepEqual(classifyGoogleError(Object.assign(new Error("x"), { name })), { kind: "timeout" });
   }
-  for (const other of [new Error("ECONNRESET"), Object.assign(new Error("x"), { name: "APIConnectionError" }), null, "text"]) {
-    assert.deepEqual(classifyGoogleError(other), { kind: "network" });
+  // Review L3 (changed on purpose: all of these used to be "network", which gave the run
+  // back). A status under 400 means the service accepted the call and the way back failed
+  // (an unexpected content type, a body that could not be read): accepted, and counted.
+  for (const status of [200, 201, 204, 302]) {
+    assert.deepEqual(classifyGoogleError(Object.assign(new Error("Unexpected token < in JSON"), { status })), { kind: "accepted-unusable" });
+  }
+  // Nothing can have been sent: no address, no connection, no trusted certificate.
+  for (const code of ["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT", "CERT_HAS_EXPIRED", "DEPTH_ZERO_SELF_SIGNED_CERT", "ERR_INVALID_URL"]) {
+    assert.deepEqual(classifyGoogleError(Object.assign(new Error("x"), { code })), { kind: "not-sent" }, code);
+    assert.deepEqual(classifyGoogleError(Object.assign(new Error("Connection error."), { name: "APIConnectionError", cause: Object.assign(new TypeError("fetch failed"), { cause: { code } }) })), { kind: "not-sent" }, code);
+  }
+  // Anything else may have been sent (a connection dropped after the request left): counted.
+  for (const other of [new Error("ECONNRESET"), Object.assign(new Error("x"), { code: "ECONNRESET" }), Object.assign(new Error("x"), { code: "UND_ERR_SOCKET" }), Object.assign(new Error("x"), { name: "APIConnectionError" }), Object.assign(new Error("x"), { name: "t" }), null, "text"]) {
+    assert.deepEqual(classifyGoogleError(other), { kind: "unsure" });
   }
   // The server logs none of this: only what the rules above return reaches the admin's answer.
   assert.equal(/console\./.test(withoutComments(read("src/lib/design-help/google-set.ts"))), false);
@@ -360,9 +441,33 @@ test("a set is counted when a call was accepted or cut off by time; refused or u
   const allRefused = await generateGoogleSet({ ...SET, deadlineAt: far() }, scripted([refusedError(400, "INVALID_ARGUMENT"), refusedError(400, "INVALID_ARGUMENT"), refusedError(400, "INVALID_ARGUMENT")]).create);
   assert.deepEqual(allRefused, notReached("refused", "4xx", "4xx, INVALID_ARGUMENT: No."));
   assert.match(generationFailedText("Google Nano Banana", allRefused as Extract<BackgroundSetOutcome, { reached: false }>), /^Google Nano Banana refused the call \(4xx, INVALID_ARGUMENT: No\.\)\. This run was not counted\./);
-  // Never got there.
-  const unreachable = await generateGoogleSet({ ...SET, deadlineAt: far() }, scripted([new Error("ECONNRESET"), new Error("ECONNRESET"), new Error("ECONNRESET")]).create);
+  // Never got there: nothing can have been sent, so the run is given back.
+  const noRoute = () => Object.assign(new Error("fetch failed"), { cause: { code: "ENOTFOUND" } });
+  const unreachable = await generateGoogleSet({ ...SET, deadlineAt: far() }, scripted([noRoute(), noRoute(), noRoute()]).create);
   assert.deepEqual(unreachable, notReached("network"));
+  // Review L3: a connection dropped after the request was sent, and a 2xx whose body could
+  // not be read, are counted. (Changed on purpose: a bare ECONNRESET used to give the run back.)
+  const dropped = await generateGoogleSet({ ...SET, deadlineAt: far() }, scripted([new Error("ECONNRESET"), new Error("ECONNRESET"), new Error("ECONNRESET")]).create);
+  assert.ok(dropped.reached);
+  assert.deepEqual([dropped.images.length, dropped.callsAccepted, dropped.callsUnsure, dropped.callsTimedOut], [0, 0, 3, 0]);
+  assert.match(nothingUsableReason(dropped), /sent/);
+  const badBody = () => Object.assign(new Error("Unexpected end of JSON input"), { status: 200 });
+  const garbled = await generateGoogleSet({ ...SET, deadlineAt: far() }, scripted([badBody(), imageAnswer(), noRoute()]).create);
+  assert.ok(garbled.reached);
+  assert.deepEqual([garbled.images.length, garbled.callsAccepted, garbled.unreadable, garbled.callsUnsure], [1, 2, 1, 0]);
+  // The time-out is decided by this site's own clock, not by what the failure is called
+  // (a bundler may rename the SDK's error classes).
+  let tick = 0;
+  const renamed = await generateGoogleSet(
+    { ...SET, count: 1, deadlineAt: 30_000 },
+    async () => {
+      tick = 30_000;
+      throw Object.assign(new Error("x"), { name: "t" });
+    },
+    () => tick
+  );
+  assert.ok(renamed.reached);
+  assert.deepEqual([renamed.callsTimedOut, renamed.callsUnsure, renamed.problem], [1, 0, "deadline"]);
   assert.match(generationFailedText("Google Nano Banana", unreachable as Extract<BackgroundSetOutcome, { reached: false }>), /^Google Nano Banana could not be reached\. This run was not counted\./);
   // The time had already run out: no call is made at all.
   const none = scripted([imageAnswer(), imageAnswer(), imageAnswer()]);
@@ -440,12 +545,32 @@ function setup(options: {
   imageSize?: "1K" | "2K" | "4K";
   outcome?: (call: GenerateCall) => BackgroundSetOutcome;
   imageBytes?: number;
-  fit?: boolean | "fails";
+  /** False: the stored setting could not be read. */
+  settingsRead?: boolean;
+  googleBlocked?: string | null;
 } = {}) {
-  const calls = { generate: [] as GenerateCall[], recorded: [] as Record<string, unknown>[], events: [] as Record<string, unknown>[], runs: 0, cancelled: 0, fitted: [] as number[] };
+  const calls = {
+    generate: [] as GenerateCall[],
+    recorded: [] as Record<string, unknown>[],
+    events: [] as Record<string, unknown>[],
+    runs: 0,
+    cancelled: 0,
+    encoded: 0,
+    stored: [] as { kind: string; bytes: number; mimeType: string }[],
+    temp: [] as Record<string, unknown>[],
+    droppedEarlier: [] as [string, string][],
+  };
   const deps: GenerateDeps = {
     keys: options.keys ?? { google: true, fal: true },
-    loadImageSettings: async () => ({ provider: options.setting ?? "auto", imageSize: options.imageSize ?? "2K" }),
+    loadImageSettings: async () =>
+      options.settingsRead === false ? { ok: false as const } : { ok: true as const, settings: { provider: options.setting ?? "auto", imageSize: options.imageSize ?? "2K" } },
+    googleBlocked: options.googleBlocked ?? null,
+    tempAvailable: async () => true,
+    encodeJpeg: async (bytes) => {
+      calls.encoded += 1;
+      const size = imagePixelSize(bytes)!;
+      return jpegOf(size.width, size.height, 1000);
+    },
     begin: () => true,
     end: () => undefined,
     allowNow: async () => true,
@@ -456,7 +581,7 @@ function setup(options: {
     generate: async (input) => {
       calls.generate.push(input);
       if (options.outcome) return options.outcome(input);
-      const bytes = options.imageBytes ? new Uint8Array(options.imageBytes).fill(7) : JPEG;
+      const bytes = options.imageBytes ? jpegOf(1365, 2048, options.imageBytes) : JPEG;
       const made: Reached = {
         reached: true,
         model: input.provider === "google" ? GOOGLE_IMAGE_MODEL : FAL_IMAGE_MODEL,
@@ -471,15 +596,15 @@ function setup(options: {
       return made;
     },
     recordRun: async (runId, detail) => void calls.recorded.push({ runId, ...detail }),
-    ...(options.fit
-      ? {
-          fitForAnswer: async (bytes: Uint8Array, maxBytes: number) => {
-            calls.fitted.push(maxBytes);
-            return options.fit === "fails" ? null : { bytes: bytes.slice(0, Math.min(1000, maxBytes)), mimeType: "image/jpeg" as const };
-          },
-        }
-      : {}),
-    storeConcept: async () => ({ objectKey: `k-${Math.random()}`, mimeType: "image/webp", width: 1365, height: 2048, sizeBytes: 8 }),
+    storeImage: async (kind, image) => {
+      calls.stored.push({ kind, bytes: image.bytes.byteLength, mimeType: image.mimeType });
+      return `k-${calls.stored.length}`;
+    },
+    saveTempImage: async (input) => {
+      calls.temp.push({ ...input });
+      return `temp-${calls.temp.length}`;
+    },
+    dropEarlierTemp: async (adminId, exceptRunId) => void calls.droppedEarlier.push([adminId, exceptRunId]),
     removeFile: async () => undefined,
     saveConcept: async () => `concept-${Math.random()}`,
     addEvent: async (_id, detail) => void calls.events.push(detail),
@@ -498,19 +623,19 @@ test("Automatic with both keys: Google makes the set, with its own prompt, shape
   assert.equal(call.provider, "google");
   assert.deepEqual(call.google, { aspect: "2:3", imageSize: "2K" });
   assert.equal(call.count, 3);
-  assert.ok(call.prompt.includes(NO_LETTERING_RULE) && call.prompt.includes(NO_TEXT_RULE) && call.prompt.includes(NO_PEOPLE_RULE));
+  assert.ok(call.prompt.includes(BACKGROUND_NEGATIVE_RULE) && call.prompt.includes(CALM_MIDDLE_RULE));
   assert.deepEqual(Object.keys(call).sort(), ["count", "deadlineAt", "google", "prompt", "provider", "retryNeedsMs", "size"]);
   assert.deepEqual(calls.recorded, [{ runId: "run-1", provider: "google", model: GOOGLE_IMAGE_MODEL, imageSize: "2K", callsAccepted: 3, callsTimedOut: 0, imagesMade: 3 }]);
 
   // The size setting is passed on; for fal there is none.
-  const four = setup({ imageSize: "4K" });
-  await generateBackgrounds(four.deps, { id: "admin" }, VALID);
-  assert.equal(four.calls.generate[0]!.google.imageSize, "4K");
-  const fal = setup({ setting: "fal", imageSize: "4K" });
+  const one = setup({ imageSize: "1K" });
+  await generateBackgrounds(one.deps, { id: "admin" }, VALID);
+  assert.equal(one.calls.generate[0]!.google.imageSize, "1K");
+  const fal = setup({ setting: "fal", imageSize: "1K" });
   const viaFal = await generateBackgrounds(fal.deps, { id: "admin" }, VALID);
   assert.ok(viaFal.ok);
   assert.deepEqual([viaFal.provider, viaFal.model, viaFal.imageSize], ["fal", FAL_IMAGE_MODEL, null]);
-  assert.equal(fal.calls.generate[0]!.prompt.includes(NO_LETTERING_RULE), false);
+  assert.equal(fal.calls.generate[0]!.prompt, one.calls.generate[0]!.prompt, "the same wording for both services");
   assert.deepEqual(fal.calls.recorded[0], { runId: "run-1", provider: "fal", model: FAL_IMAGE_MODEL, imageSize: null, callsAccepted: 1, callsTimedOut: 0, imagesMade: 3 });
 
   // A Custom request's history says which service, the size and how many calls were accepted.
@@ -596,30 +721,90 @@ test("a chosen service without its key says so; a failed run is never sent to th
   assert.equal((withoutComments(read("src/lib/design-help/generate.ts")).match(/deps\.generate\(/g) ?? []).length, 1);
 });
 
-test("large images that are not kept are re-written to share one answer; kept ones are stored whole", async () => {
-  const share = Math.floor(ANSWER_IMAGE_BUDGET_BYTES / 3);
-  const big = setup({ imageBytes: 2_000_000, fit: true });
+// Changed on purpose after the review (M1 to M3). This test used to hold that large images
+// which were not kept were re-written, in a loop of smaller sizes, to share one answer. That
+// path is gone: no picture travels in the answer, nothing is made smaller, and every image is
+// stored once and read by its own GET.
+test("review M1/M2: every image is stored once as the service made it; the answer names it by id", async () => {
+  // No request: temporary images, the service's own bytes, no encode.
+  const big = setup({ imageBytes: 2_000_000 });
   const result = await generateBackgrounds(big.deps, { id: "admin" }, VALID);
   assert.ok(result.ok);
-  assert.equal(result.images.length, 3);
-  assert.deepEqual(big.calls.fitted, [share, share, share]);
-  for (const image of result.images) assert.equal(Buffer.from(image.base64!, "base64").byteLength, 1000);
-  assert.ok(result.notes.some((line) => /3 images were compressed to travel in the answer/.test(line)));
-  // When it cannot be re-written, the old rule holds: what does not fit is left out, and said.
-  const stuck = setup({ imageBytes: 2_000_000, fit: "fails" });
-  const partial = await generateBackgrounds(stuck.deps, { id: "admin" }, VALID);
-  assert.ok(partial.ok);
-  assert.equal(partial.images.length, 1);
-  assert.ok(partial.notes.some((line) => /2 images were left out for size/.test(line)));
-  // Small images are not touched, and kept concepts never go through it.
-  const small = setup({ fit: true });
-  await generateBackgrounds(small.deps, { id: "admin" }, VALID);
-  assert.deepEqual(small.calls.fitted, []);
-  const kept = setup({ imageBytes: 2_000_000, fit: true });
+  assert.deepEqual(result.images, [1, 2, 3].map((n) => ({ kind: "temp", id: `temp-${n}`, mimeType: "image/jpeg", width: 1365, height: 2048, sizeBytes: 2_000_000 })));
+  assert.deepEqual(big.calls.stored, Array(3).fill({ kind: "temp", bytes: 2_000_000, mimeType: "image/jpeg" }));
+  assert.equal(big.calls.encoded, 0, "under the cap: the service's own bytes, no re-encode");
+  assert.deepEqual(result.notes, []);
+  assert.equal(result.stored, 0, "nothing is kept with a request");
+  assert.deepEqual(big.calls.droppedEarlier, [["admin", "run-1"]]);
+  assert.equal(JSON.stringify(result).length < 2_000, true, "the answer is a few hundred bytes whatever the images weigh");
+  assert.equal(/base64/.test(JSON.stringify(result)), false);
+  for (const row of big.calls.temp) assert.deepEqual([row.adminId, row.runId, row.width, row.height, row.sizeBytes], ["admin", "run-1", 1365, 2048, 2_000_000]);
+  assert.equal(big.calls.events.length, 0);
+
+  // A Custom request: the same, as concepts; temporary images are not touched.
+  const kept = setup({ imageBytes: 2_000_000 });
   const custom = await generateBackgrounds(kept.deps, { id: "admin" }, { ...VALID, requestId: REQUEST_ID });
   assert.ok(custom.ok);
   assert.equal(custom.stored, 3);
-  assert.deepEqual(kept.calls.fitted, []);
+  assert.deepEqual(custom.images.map((i) => [i.kind, i.width, i.height, i.sizeBytes]), Array(3).fill(["concept", 1365, 2048, 2_000_000]));
+  assert.deepEqual(kept.calls.stored.map((file) => file.kind), ["concept", "concept", "concept"]);
+  assert.deepEqual([kept.calls.encoded, kept.calls.temp.length, kept.calls.droppedEarlier.length], [0, 0, 0]);
+
+  // Over the cap: one encode each, the same pixel size, and it is said.
+  const over = setup({ imageBytes: STORED_IMAGE_MAX_BYTES + 1 });
+  const fitted = await generateBackgrounds(over.deps, { id: "admin" }, VALID);
+  assert.ok(fitted.ok);
+  assert.equal(over.calls.encoded, 3);
+  assert.deepEqual(fitted.images.map((i) => [i.width, i.height, i.sizeBytes]), Array(3).fill([1365, 2048, 1000]));
+  assert.ok(fitted.notes.some((line) => /3 images were re-written once as JPEG .* The pixel size is unchanged\./.test(line)));
+
+  // The wiring: one write, as the bytes are, into one of two fixed private folders.
+  const runtime = withoutComments(read("src/lib/design-help/runtime.server.ts"));
+  assert.match(runtime, /storeImage: \(kind, image\) =>\s*writePrivateImage\(kind === "concept" \? "custom-request-concepts" : "design-help-temp", image\.bytes, image\.mimeType, \{/);
+  assert.match(runtime, /encodeJpeg: encodeJpegOnce,/);
+  const store = withoutComments(read("src/lib/design-help/image-store.server.ts"));
+  assert.match(store, /access: "private"/);
+  assert.equal(/sharp|access: "public"|resize/.test(store), false);
+  assert.match(store, /folder: "custom-request-concepts" \| "design-help-temp"/);
+});
+
+test("review L2: a setting that cannot be read refuses the run; it is never taken to be Automatic", async () => {
+  for (const body of [VALID, { ...VALID, provider: "fal" }, { ...VALID, requestId: REQUEST_ID }]) {
+    const unread = setup({ settingsRead: false });
+    const result = await generateBackgrounds(unread.deps, { id: "admin" }, body);
+    assert.deepEqual(result, { ok: false, status: 503, code: "settings-unreadable", message: SETTINGS_UNREADABLE_TEXT, counted: false });
+    assert.deepEqual([unread.calls.generate.length, unread.calls.runs], [0, 0]);
+  }
+  assert.match(SETTINGS_UNREADABLE_TEXT, /settings could not be read/i);
+  assert.match(SETTINGS_UNREADABLE_TEXT, /try again/i);
+  // The settings page and the panel are told the same, not "Automatic".
+  const runtime = withoutComments(read("src/lib/design-help/runtime.server.ts"));
+  assert.match(runtime, /if \(!read\.ok\) \{\s*return \{ keys, setting: "auto", imageSize: "2K", inUse: null, problem: SETTINGS_UNREADABLE_TEXT, settingsRead: false \};/);
+});
+
+test("review L1: Google is not called while the SDK's debug printing is on; fal still is", async () => {
+  const blocked = setup({ googleBlocked: GOOGLE_DEBUG_REFUSAL_TEXT });
+  const refused = await generateBackgrounds(blocked.deps, { id: "admin" }, VALID);
+  assert.deepEqual(refused, { ok: false, status: 503, code: "provider-not-set-up", message: GOOGLE_DEBUG_REFUSAL_TEXT, counted: false });
+  assert.deepEqual([blocked.calls.generate.length, blocked.calls.runs], [0, 0]);
+  assert.match(GOOGLE_DEBUG_REFUSAL_TEXT, /GOOGLE_GENAI_DEBUG/);
+  assert.match(GOOGLE_DEBUG_REFUSAL_TEXT, /prints the secret key into the logs/);
+  // fal by setting, or by the admin's own press, is not held back by Google's variable.
+  for (const [options, body] of [[{ setting: "fal" as const }, VALID], [{}, { ...VALID, provider: "fal" }]] as const) {
+    const viaFal = setup({ ...options, googleBlocked: GOOGLE_DEBUG_REFUSAL_TEXT });
+    const made = await generateBackgrounds(viaFal.deps, { id: "admin" }, body);
+    assert.ok(made.ok);
+    assert.equal(made.provider, "fal");
+  }
+  assert.equal(GOOGLE_DEBUG_VARIABLE, "GOOGLE_GENAI_DEBUG");
+  for (const off of [undefined, null, ""]) assert.equal(googleDebugOn(off), false);
+  for (const on of ["1", "true", "0", "false", " ", "anything"]) assert.equal(googleDebugOn(on), true, "the SDK prints for any value that is set");
+  const runtime = withoutComments(read("src/lib/design-help/runtime.server.ts"));
+  assert.match(runtime, /return googleDebugOn\(process\.env\.GOOGLE_GENAI_DEBUG\) \? GOOGLE_DEBUG_REFUSAL_TEXT : null;/);
+  assert.match(runtime, /googleBlocked: googleBlockedText\(\),/);
+  // The installed SDK does read that variable (the reason for the rule).
+  const sdk = path.join(ROOT, "node_modules/@google/genai/dist/node/index.mjs");
+  if (fs.existsSync(sdk)) assert.ok(fs.readFileSync(sdk, "utf8").includes("GOOGLE_GENAI_DEBUG"));
 });
 
 // ─────────────────────────────────────────────────────────── settings and the database
@@ -656,17 +841,422 @@ test("settings: the provider and size are chosen by the admin, saved behind the 
   const action = actions.slice(actions.indexOf("export async function saveImageServiceAction"));
   assert.ok(action.indexOf("await requireAdmin()") > 0 && action.indexOf("await requireAdmin()") < action.indexOf("saveImageSettings"));
   assert.match(action, /PROVIDER_SETTINGS as readonly unknown\[\]\)\.includes\(provider\)/);
-  assert.match(action, /GOOGLE_IMAGE_SIZES as readonly unknown\[\]\)\.includes\(imageSize\)/);
+  // Review Q4: only the offered sizes can be saved (4K is not one of them).
+  assert.match(action, /GOOGLE_OFFERED_SIZES as readonly unknown\[\]\)\.includes\(imageSize\)/);
   assert.match(action, /migration 0014 \(design help provider\) may not be applied yet\. Until it is, Automatic and 2K are used\./);
   const page = read("src/app/adm/admin/(panel)/custom-orders/settings/page.tsx");
   assert.match(page, /Image provider/);
   assert.match(page, /Image size \(Google only\)/);
   assert.match(page, /A provider chosen by name is never swapped for the other one/);
-  assert.match(page, /A failed run is never sent to the other service by itself/);
+  assert.match(page, /a failed run is never sent to the other\s+service by itself/);
+  assert.match(page, /\{GOOGLE_OFFERED_SIZES\.map\(\(value\) => \(/);
+  assert.equal(/GOOGLE_IMAGE_SIZES/.test(page), false);
+  // Review L7/Q5: the saved provider is a default, and the page says so.
+  assert.match(page, /The provider saved here is the default: it is used unless you press &quot;Try with …&quot; after a\s+failed run/);
+  assert.match(page, /To switch a service off\s+for certain, remove its key\./);
+  // Review L9: what a day can come to at the chosen size and limit, with its date and where to check.
+  assert.match(page, /With Google: \{googleListedDailyCostText\(images\.imageSize, IMAGES_PER_RUN, dailyRuns\)\}/);
+  assert.equal(
+    googleListedDailyCostText("2K", 3, 10),
+    "up to about $1.51 a day at this size and limit, as listed by Google on 4 Dec 2026; check Google's pricing page (thinking is billed on top)"
+  );
+  assert.match(googleListedDailyCostText("1K", 3, 100), /^up to about \$10\.08 a day/);
+  assert.match(googleListedDailyCostText("2K", 3, 0), /^up to about \$0\.00 a day/);
+  // The pixel figures are what is expected, not measured.
+  assert.match(page, /\(expected: about \{GOOGLE_LONG_SIDE_PX\[value\]\} px on the long side\)/);
+  // "Delete expired files" also removes temporary images older than a day.
+  assert.match(actions, /const temp = await deleteExpiredTempImages\(\);\s*result\.files \+= temp\.deleted;\s*result\.failed \+= temp\.failed;/);
   assert.match(page, /invisible SynthID watermark/);
   assert.match(page, /images\.keys\[provider\.id\] \? "key set on this site" : `no key \(\$\{provider\.keyName\}\)`/);
   assert.equal(/process\.env/.test(page), false, "the page shows whether a key is set, never the key");
   // The route passes the service's name back, so the panel can say what made the images.
   const route = withoutComments(read("src/app/api/admin/design-help/backgrounds/route.ts"));
   assert.match(route, /provider: result\.provider,\s*providerLabel: result\.providerLabel,\s*model: result\.model,\s*imageSize: result\.imageSize,/);
+});
+
+// ─────────────────────────────────────────────────────────── fixes after the review
+
+test("review L10: one call hands the SDK exactly the params and these options, and nothing else", async () => {
+  const seen: { params: unknown; options: Record<string, unknown> }[] = [];
+  let built = 0;
+  const create = makeGoogleCreate(async () => {
+    built += 1;
+    return {
+      interactions: {
+        create: async (params: never, options: never) => {
+          seen.push({ params, options: options as Record<string, unknown> });
+          return imageAnswer();
+        },
+      },
+    };
+  });
+  const params = googleInteractionParams("PROMPT", "2:3", "2K");
+  assert.deepEqual(await create(params, { timeoutMs: 12_345 }), imageAnswer());
+  assert.equal(built, 1);
+  assert.equal(seen.length, 1);
+  // The params are passed through untouched: the same object, the same five keys.
+  assert.equal(seen[0]!.params, params);
+  assert.deepEqual(Object.keys(seen[0]!.params as object).sort(), ["generation_config", "input", "model", "response_format", "store"]);
+  // The options: no retry, and three fetch settings. Nothing else, and no `timeout` (review
+  // L4: the SDK ignores it when a signal is given; the signal is the time limit).
+  const options = seen[0]!.options;
+  assert.deepEqual(Object.keys(options).sort(), ["fetchOptions", "maxRetries"]);
+  assert.equal(options.maxRetries, 0);
+  const fetchOptions = options.fetchOptions as Record<string, unknown>;
+  assert.deepEqual(Object.keys(fetchOptions).sort(), ["cache", "redirect", "signal"]);
+  assert.deepEqual([fetchOptions.cache, fetchOptions.redirect], ["no-store", "error"]);
+  assert.ok(fetchOptions.signal instanceof AbortSignal);
+  assert.equal((fetchOptions.signal as AbortSignal).aborted, false);
+  // The signal ends the wait at the time it was given.
+  const quick: AbortSignal[] = [];
+  const hang = makeGoogleCreate(async () => ({
+    interactions: {
+      create: (_params: never, opts: never) =>
+        new Promise((_resolve, reject) => {
+          const signal = (opts as { fetchOptions: { signal: AbortSignal } }).fetchOptions.signal;
+          quick.push(signal);
+          signal.addEventListener("abort", () => reject(signal.reason));
+        }),
+    },
+  }));
+  // (AbortSignal.timeout does not keep a process alive by itself, so this test holds a timer.)
+  const alive = setTimeout(() => undefined, 5_000);
+  const started = Date.now();
+  await assert.rejects(hang(params, { timeoutMs: 30 }));
+  assert.ok(Date.now() - started < 1_500);
+  assert.equal(quick[0]!.aborted, true);
+  // A time of zero or less still gives a valid signal.
+  await assert.rejects(hang(params, { timeoutMs: 0 }));
+  clearTimeout(alive);
+  // A failure of the SDK reaches the caller as it is, to be classified there.
+  const failing = makeGoogleCreate(async () => ({ interactions: { create: async () => Promise.reject(Object.assign(new Error("no"), { status: 400 })) } }));
+  await assert.rejects(failing(params, { timeoutMs: 1_000 }), (error: unknown) => classifyGoogleError(error).kind === "refused");
+
+  // Review L1: the client's options are written out, so no environment variable can turn the
+  // call to Vertex or to another address.
+  assert.deepEqual(googleClientOptions("KEY"), { apiKey: "KEY", vertexai: false, apiVersion: "v1beta", httpOptions: { baseUrl: "https://generativelanguage.googleapis.com" } });
+  assert.deepEqual([GOOGLE_BASE_URL, GOOGLE_API_VERSION], ["https://generativelanguage.googleapis.com", "v1beta"]);
+  const client = withoutComments(read("src/lib/design-help/google-client.ts"));
+  assert.equal(/process\.env|\bfetch\(|@google\/genai|console\./.test(client), false);
+  assert.equal(/\btimeout:/.test(client), false);
+});
+
+test("review L5: the image string is measured before any work is done on it", () => {
+  // Far over the limit: refused by length, without decoding or copying it.
+  const huge = { status: "completed", output_image: { type: "image", data: "A".repeat(200), mime_type: "image/jpeg" } };
+  assert.deepEqual(readGoogleAnswer(huge, 16), { kind: "too-large" });
+  const set = withoutComments(read("src/lib/design-help/google-set.ts"));
+  const reader = set.slice(set.indexOf("export function readGoogleAnswer"));
+  const lengthCheck = reader.search(/\.length > /);
+  const firstStringWork = reader.search(/\.replace\(|decodeBase64Image\(/);
+  assert.ok(lengthCheck > 0 && firstStringWork > lengthCheck, "the length is checked before the string is worked on");
+});
+
+test("review M2: getting an image ready is one pass; the picture is never made smaller", async () => {
+  const never = async () => {
+    throw new Error("the encoder must not be called");
+  };
+  // The service's own bytes, when they are a JPEG or PNG under the cap: stored untouched.
+  const own = jpegOf(1365, 2048, 3_000_000);
+  const kept = await prepareForStore({ bytes: own, mimeType: "image/jpeg" }, { encode: never, msLeft: 1_000 });
+  assert.ok(kept.ok);
+  assert.equal(kept.image.bytes, own, "the same bytes, not a copy and not a re-encode");
+  assert.deepEqual([kept.image.mimeType, kept.image.width, kept.image.height, kept.image.reencoded], ["image/jpeg", 1365, 2048, false]);
+  const png = await prepareForStore({ bytes: pngOf(2048, 1365, 500), mimeType: "image/png" }, { encode: never, msLeft: 1_000 });
+  assert.ok(png.ok);
+  assert.deepEqual([png.image.mimeType, png.image.width, png.image.height, png.image.reencoded], ["image/png", 2048, 1365, false]);
+  // Exactly at the cap is under it.
+  assert.equal((await prepareForStore({ bytes: jpegOf(8, 8, STORED_IMAGE_MAX_BYTES), mimeType: "image/jpeg" }, { encode: never, msLeft: 1_000 })).ok, true);
+  assert.equal(STORED_IMAGE_MAX_BYTES, 4_000_000);
+  assert.equal(STORED_JPEG_QUALITY, 88);
+
+  // Over the cap: ONE JPEG encode at the fixed quality, at the same pixel size.
+  const calls: number[] = [];
+  const over = pngOf(2048, 3072, STORED_IMAGE_MAX_BYTES + 1);
+  const once = await prepareForStore(
+    { bytes: over, mimeType: "image/png" },
+    { encode: async (bytes, quality) => (calls.push(quality), assert.equal(bytes, over), jpegOf(2048, 3072, 1_200_000)), msLeft: 1_000 }
+  );
+  assert.ok(once.ok);
+  assert.deepEqual(calls, [88]);
+  assert.deepEqual([once.image.mimeType, once.image.width, once.image.height, once.image.bytes.byteLength, once.image.reencoded], ["image/jpeg", 2048, 3072, 1_200_000, true]);
+
+  // Still over the cap: said, and not tried again at a lower quality or a smaller size.
+  let tries = 0;
+  const still = await prepareForStore({ bytes: over, mimeType: "image/png" }, { encode: async () => ((tries += 1), jpegOf(2048, 3072, STORED_IMAGE_MAX_BYTES + 1)), msLeft: 1_000 });
+  assert.deepEqual(still, { ok: false, why: "too-large" });
+  assert.equal(tries, 1);
+  // An encode that came back smaller in pixels, or not as a JPEG, is not used.
+  assert.deepEqual(await prepareForStore({ bytes: over, mimeType: "image/png" }, { encode: async () => jpegOf(1024, 1536, 900), msLeft: 1_000 }), { ok: false, why: "encode-failed" });
+  assert.deepEqual(await prepareForStore({ bytes: over, mimeType: "image/png" }, { encode: async () => pngOf(2048, 3072, 900), msLeft: 1_000 }), { ok: false, why: "encode-failed" });
+  assert.deepEqual(await prepareForStore({ bytes: over, mimeType: "image/png" }, { encode: async () => null, msLeft: 1_000 }), { ok: false, why: "encode-failed" });
+  assert.deepEqual(await prepareForStore({ bytes: over, mimeType: "image/png" }, { encode: never, msLeft: 1_000 }), { ok: false, why: "encode-failed" });
+  // Inside the time: no encode is started with none left, and one that hangs is given up.
+  assert.deepEqual(await prepareForStore({ bytes: over, mimeType: "image/png" }, { encode: never, msLeft: 0 }), { ok: false, why: "no-time" });
+  const started = Date.now();
+  assert.deepEqual(await prepareForStore({ bytes: over, mimeType: "image/png" }, { encode: () => new Promise(() => undefined), msLeft: 30 }), { ok: false, why: "no-time" });
+  assert.ok(Date.now() - started < 1_500);
+  // Bytes whose pixel size cannot be read are not stored.
+  assert.deepEqual(await prepareForStore({ bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]), mimeType: "image/jpeg" }, { encode: never, msLeft: 1_000 }), { ok: false, why: "unreadable" });
+
+  // No loop anywhere in the two files, no resize, and no second format.
+  const prepare = withoutComments(read("src/lib/design-help/prepare.ts"));
+  const encode = withoutComments(read("src/lib/design-help/encode.server.ts"));
+  for (const source of [prepare, encode]) assert.equal(/\bfor \(|\bwhile \(|\.resize\(|\.webp\(|\.png\(|quality -|quality \*/.test(source), false);
+  assert.equal((encode.match(/\.jpeg\(/g) ?? []).length, 1);
+  assert.equal((prepare.match(/options\.encode\(/g) ?? []).length, 1);
+});
+
+test("review M2: the real encoder makes one JPEG of the same pixel size (runs where sharp loads)", async (t) => {
+  let sharp: typeof import("sharp") | null = null;
+  try {
+    sharp = (await import("sharp")).default;
+    await sharp({ create: { width: 2, height: 2, channels: 3, background: "#fff" } }).png().toBuffer();
+  } catch {
+    sharp = null;
+  }
+  if (!sharp) {
+    t.skip("sharp cannot be loaded on this machine, so the real encode is NOT tested here");
+    return;
+  }
+  // A noisy picture with transparency, as a PNG.
+  const width = 320;
+  const height = 480;
+  const raw = Buffer.alloc(width * height * 4);
+  for (let i = 0; i < raw.length; i += 1) raw[i] = (i * 2654435761) >>> 24;
+  const png = new Uint8Array(await sharp(raw, { raw: { width, height, channels: 4 } }).png().toBuffer());
+  const jpeg = await encodeJpegOnce(png, STORED_JPEG_QUALITY);
+  assert.ok(jpeg);
+  assert.deepEqual([jpeg[0], jpeg[1], jpeg[2]], [0xff, 0xd8, 0xff]);
+  assert.deepEqual(imagePixelSize(jpeg), { width, height }, "the same pixel size: never a smaller picture");
+  const meta = await sharp(jpeg).metadata();
+  assert.deepEqual([meta.format, meta.width, meta.height, meta.hasAlpha], ["jpeg", width, height, false]);
+  // Through the whole rule, with a small cap so this picture is over it.
+  const prepared = await prepareForStore({ bytes: png, mimeType: "image/png" }, { encode: encodeJpegOnce, msLeft: 20_000, capBytes: png.byteLength - 1 });
+  if (prepared.ok) assert.deepEqual([prepared.image.width, prepared.image.height, prepared.image.mimeType, prepared.image.reencoded], [width, height, "image/jpeg", true]);
+  else assert.equal(prepared.why, "too-large");
+  // Bytes that are not a picture: null, never a throw.
+  assert.equal(await encodeJpegOnce(new Uint8Array([1, 2, 3, 4]), STORED_JPEG_QUALITY), null);
+});
+
+test("the pixel size is read from the file's own header", () => {
+  assert.deepEqual(imagePixelSize(jpegOf(1365, 2048)), { width: 1365, height: 2048 });
+  assert.deepEqual(imagePixelSize(pngOf(4096, 2304)), { width: 4096, height: 2304 });
+  // A JPEG with other segments before its frame header.
+  const withApp = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 9, 9, 0xff, 0xdb, 0, 3, 9, ...jpegOf(640, 480).slice(2)]);
+  assert.deepEqual(imagePixelSize(withApp), { width: 640, height: 480 });
+  for (const bad of [new Uint8Array(0), new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]), PNG, jpegOf(0, 10), pngOf(10, 0), pngOf(30_000, 10), new Uint8Array(64).fill(0x41)]) {
+    assert.equal(imagePixelSize(bad), null);
+  }
+});
+
+// ─────────────────────────────────────────────────────────── temporary images (migration 0015)
+
+function tempDb() {
+  const rows: Record<string, unknown>[] = [];
+  const matches = (row: Record<string, unknown>, where: Record<string, unknown>) =>
+    Object.entries(where).every(([key, value]) => {
+      if (value && typeof value === "object" && "not" in value) return row[key] !== (value as { not: unknown }).not;
+      if (value && typeof value === "object" && "lt" in value) return (row[key] as Date) < (value as { lt: Date }).lt;
+      return row[key] === value;
+    });
+  const wheres: Record<string, unknown>[] = [];
+  const table = {
+    findFirst: async (args: Record<string, unknown>) => {
+      wheres.push(args.where as Record<string, unknown>);
+      return rows.find((row) => matches(row, args.where as Record<string, unknown>)) ?? null;
+    },
+    findMany: async (args: Record<string, unknown>) => {
+      wheres.push(args.where as Record<string, unknown>);
+      const all = rows.filter((row) => matches(row, args.where as Record<string, unknown>));
+      return all.slice(Number(args.skip ?? 0), Number(args.skip ?? 0) + Number(args.take ?? all.length));
+    },
+    create: async (args: Record<string, unknown>) => {
+      const row = { id: `t-${rows.length + 1}`, deletedAt: null, createdAt: new Date("2026-12-04T10:00:00Z"), ...(args.data as object) };
+      rows.push(row);
+      return row;
+    },
+    update: async (args: Record<string, unknown>) => {
+      const row = rows.find((r) => r.id === (args.where as { id: string }).id)!;
+      Object.assign(row, args.data as object);
+      return row;
+    },
+  };
+  const lines: string[] = [];
+  return { access: designHelpAccess(() => ({ designHelpTempImage: table }) as unknown as DesignHelpDb, (line) => lines.push(line)), rows, wheres, lines };
+}
+
+test("review M1: a temporary image is read only by the admin who made it, and never after it is deleted", async () => {
+  const { access, rows, wheres } = tempDb();
+  const file = { objectKey: "local-private://design-help-temp/a.jpg", mimeType: "image/jpeg", width: 1365, height: 2048, sizeBytes: 9 };
+  assert.equal(await access.tempImagesAvailable(), true);
+  const mine = await access.saveTempImage({ ...file, adminId: "admin-a", runId: "run-1" });
+  const mine2 = await access.saveTempImage({ ...file, objectKey: "local-private://design-help-temp/b.jpg", adminId: "admin-a", runId: "run-2" });
+  const theirs = await access.saveTempImage({ ...file, objectKey: "local-private://design-help-temp/c.jpg", adminId: "admin-b", runId: "run-3" });
+  assert.deepEqual([mine, mine2, theirs], ["t-1", "t-2", "t-3"]);
+  // What is written: the file, who made it and in which run. Nothing of a request or a customer.
+  assert.deepEqual(Object.keys(rows[0]!).sort(), ["adminId", "createdAt", "deletedAt", "height", "id", "mimeType", "objectKey", "runId", "sizeBytes", "width"]);
+
+  assert.deepEqual(await access.findTempImage("admin-a", "t-1"), { id: "t-1", adminId: "admin-a", objectKey: file.objectKey, mimeType: "image/jpeg" });
+  assert.deepEqual(wheres.at(-1), { id: "t-1", adminId: "admin-a", deletedAt: null });
+  assert.equal(await access.findTempImage("admin-b", "t-1"), null, "another admin gets nothing");
+  assert.equal(await access.findTempImage("admin-a", "t-3"), null);
+  // A new set replaces the same admin's earlier ones only.
+  assert.deepEqual((await access.listEarlierTempImages("admin-a", "run-2")).map((image) => image.id), ["t-1"]);
+  assert.deepEqual(wheres.at(-1), { adminId: "admin-a", runId: { not: "run-2" }, deletedAt: null });
+  // Deleted: not served and not listed again.
+  assert.equal(await access.markTempDeleted("t-1", new Date("2026-12-04T11:00:00Z")), true);
+  assert.equal(await access.findTempImage("admin-a", "t-1"), null);
+  assert.deepEqual(await access.listEarlierTempImages("admin-a", "run-2"), []);
+  // Older than the cut-off, whoever made them.
+  assert.deepEqual((await access.listOldTempImages(new Date("2026-12-04T10:00:01Z"), 0, 10)).map((image) => image.id), ["t-2", "t-3"]);
+  assert.deepEqual(await access.listOldTempImages(new Date("2026-12-04T09:00:00Z"), 0, 10), []);
+
+  // Without migration 0015: not available, nothing throws, and "not there" leaves no log line.
+  const lines: string[] = [];
+  const missing = designHelpAccess(() => ({}) as DesignHelpDb, (line) => lines.push(line));
+  assert.equal(await missing.tempImagesAvailable(), false);
+  assert.equal(await missing.saveTempImage({ ...file, adminId: "a", runId: "r" }), null);
+  assert.equal(await missing.findTempImage("a", "t-1"), null);
+  assert.equal(await missing.markTempDeleted("t-1", new Date()), false);
+  assert.deepEqual(await missing.listOldTempImages(new Date(), 0, 10), []);
+  const gone = () => Promise.reject(Object.assign(new Error("relation does not exist"), { code: "P2021" }));
+  const unmigrated = designHelpAccess(
+    () => ({ designHelpTempImage: { findFirst: gone, findMany: gone, create: gone, update: gone } }) as unknown as DesignHelpDb,
+    (line) => lines.push(line)
+  );
+  assert.equal(await unmigrated.tempImagesAvailable(), false);
+  assert.deepEqual(await unmigrated.listEarlierTempImages("a", "r"), []);
+  assert.equal(lines.length, 0);
+  assert.equal(await unmigrated.saveTempImage({ ...file, adminId: "a", runId: "r" }), null);
+  assert.equal(lines.length, 1);
+
+  // The server's read and discard both go through the maker check, and the row is marked
+  // before its file is deleted.
+  const runtime = withoutComments(read("src/lib/design-help/runtime.server.ts"));
+  const reader = runtime.slice(runtime.indexOf("export async function readTempImage"), runtime.indexOf("export async function discardTempImage"));
+  assert.match(reader, /const image = await access\.findTempImage\(adminId, imageId\);\s*if \(!image \|\| !\/\^image\\\/\(\?:jpeg\|png\)\$\/\.test\(image\.mimeType\)\) return null;/);
+  const discard = runtime.slice(runtime.indexOf("export async function discardTempImage"), runtime.indexOf("async function dropEarlierTempImages"));
+  assert.match(discard, /const image = await access\.findTempImage\(adminId, imageId\);\s*if \(!image\) return false;/);
+  assert.ok(discard.indexOf("markTempDeleted") < discard.indexOf("removeStoredFile"));
+});
+
+test("review M1: the temporary-image route is admin only, serves only the maker, and is never cached", () => {
+  const route = withoutComments(read("src/app/api/admin/design-help/images/[imageId]/route.ts"));
+  assert.deepEqual([...route.matchAll(/export async function (\w+)/g)].map((m) => m[1]), ["GET", "DELETE"]);
+  for (const handler of [route.slice(route.indexOf("export async function GET"), route.indexOf("export async function DELETE")), route.slice(route.indexOf("export async function DELETE"))]) {
+    // The admin check comes before anything is read, and a visitor gets the same 404 as a wrong id.
+    const check = handler.indexOf("admin = await assertAdminApi();");
+    assert.ok(check > 0);
+    for (const later of ["UUID.test(imageId)", "TempImage(admin.id, imageId)"]) assert.ok(handler.indexOf(later) > check, later);
+    assert.match(handler, /if \(error instanceof AdminAuthError\) return NOT_FOUND\(\);/);
+  }
+  assert.match(route, /const file = await readTempImage\(admin\.id, imageId\);\s*if \(!file\) return NOT_FOUND\(\);/);
+  assert.match(route, /if \(!UUID\.test\(imageId\) \|\| !sentFromThisSite\(request\.headers\)\) return NOT_FOUND\(\);\s*const done = await discardTempImage\(admin\.id, imageId\);/);
+  // The same headers as the concept route.
+  for (const header of [/"Cache-Control": "private, no-store"/, /"X-Content-Type-Options": "nosniff"/, /"X-Robots-Tag": "noindex, nofollow"/, /"Content-Type": file\.mimeType/, /"Content-Length": String\(body\.byteLength\)/]) {
+    assert.match(route, header);
+  }
+  const concept = withoutComments(read("src/app/api/admin/custom-orders/[id]/concepts/[conceptId]/route.ts"));
+  for (const header of [/"Cache-Control": "private, no-store"/, /"X-Content-Type-Options": "nosniff"/]) assert.match(concept, header);
+  assert.equal(/request\.json\(|request\.formData\(|request\.text\(/.test(route), false, "neither handler reads a body");
+
+  // Nothing outside the admin's own pages and routes knows the table, the folder or the address.
+  const walk = (dir: string): string[] =>
+    fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
+      const rel = `${dir}/${entry.name}`;
+      return entry.isDirectory() ? walk(rel) : /\.(?:ts|tsx)$/.test(entry.name) ? [rel] : [];
+    });
+  const allowed = (file: string) =>
+    file.startsWith("src/lib/design-help/") ||
+    file.startsWith("src/app/api/admin/") ||
+    file.startsWith("src/app/adm/admin/") ||
+    file === "src/components/admin/BackgroundGenerator.tsx";
+  for (const file of walk("src").filter((name) => !allowed(name))) {
+    assert.equal(/designHelpTempImage|DesignHelpTempImage|tempImageUrl|design-help-temp|design-help\/images/.test(read(file)), false, file);
+  }
+});
+
+test("review M1: \"Delete expired files\" removes temporary images older than 24 hours, page by page", async () => {
+  const now = new Date("2026-12-04T18:00:00Z");
+  assert.equal(TEMP_IMAGE_KEEP_HOURS, 24);
+  assert.equal(tempImageCutoff(now).toISOString(), "2026-12-03T18:00:00.000Z");
+  const files = Array.from({ length: 7 }, (_, i) => ({ id: `t-${i + 1}`, adminId: "a", objectKey: `k-${i + 1}`, mimeType: "image/jpeg" }));
+  const deletedIds = new Set<string>();
+  const removed: string[] = [];
+  const asked: [string, number, number][] = [];
+  const result = await sweepOldTempImages(
+    {
+      listOld: async (before, skip, take) => {
+        asked.push([before.toISOString(), skip, take]);
+        return files.filter((file) => !deletedIds.has(file.id)).slice(skip, skip + take);
+      },
+      // One row cannot be marked: it stays in the list and is stepped past.
+      markDeleted: async (id) => (id === "t-2" ? false : (deletedIds.add(id), true)),
+      removeFile: async (key) => (removed.push(key), key !== "k-5"),
+      now: () => now,
+      keepHours: TEMP_IMAGE_KEEP_HOURS,
+    },
+    3
+  );
+  assert.deepEqual(result, { deleted: 6, failed: 1, remaining: false });
+  assert.deepEqual(removed, ["k-1", "k-3", "k-4", "k-5", "k-6", "k-7"], "a row is marked before its file is removed; an unmarked row keeps its file");
+  assert.deepEqual(asked.map(([before]) => before), Array(asked.length).fill("2026-12-03T18:00:00.000Z"));
+  assert.deepEqual(asked.map(([, skip, take]) => [skip, take]), [[0, 3], [1, 3], [1, 3]]);
+  // A press is bounded: more than the page limit is left for the next press, and said.
+  const endless = await sweepOldTempImages({ listOld: async () => [files[0]!], markDeleted: async () => true, removeFile: async () => true, now: () => now, keepHours: 24 }, 1);
+  assert.deepEqual(endless, { deleted: TEMP_SWEEP_MAX_PAGES, failed: 0, remaining: true });
+});
+
+test("migration 0015 adds one table and alters nothing; names match the schema", () => {
+  const migrations = fs.readdirSync(path.join(ROOT, "prisma/migrations")).filter((name) => /^\d{4}_/.test(name)).sort();
+  assert.equal(migrations[migrations.indexOf("0014_design_help_provider") + 1], "0015_design_help_temp_images");
+  const sql = read("prisma/migrations/0015_design_help_temp_images/migration.sql").replace(/^\s*--.*$/gm, "");
+  assert.deepEqual([...sql.matchAll(/CREATE TABLE "(\w+)"/g)].map((m) => m[1]), ["DesignHelpTempImage"]);
+  assert.equal(/ALTER TABLE|DROP |UPDATE "|INSERT |DELETE FROM|ALTER COLUMN|ADD COLUMN|FOREIGN KEY|REFERENCES/i.test(sql), false);
+  assert.deepEqual([...sql.matchAll(/CREATE (UNIQUE )?INDEX "(\w+)"/g)].map((m) => m[2]), [
+    "DesignHelpTempImage_objectKey_key",
+    "DesignHelpTempImage_adminId_createdAt_idx",
+    "DesignHelpTempImage_createdAt_idx",
+  ]);
+  const schema = read("prisma/schema.prisma");
+  const columns = [...new RegExp(`CREATE TABLE "DesignHelpTempImage" \\(([\\s\\S]*?)\\n\\);`).exec(sql)![1]!.matchAll(/^\s+"(\w+)" [A-Z]/gm)].map((m) => m[1]);
+  const model = /model DesignHelpTempImage \{([\s\S]*?)\n\}/.exec(schema)![1]!;
+  const fields = [...model.replace(/^\s*\/\/\/.*$/gm, "").matchAll(/^\s+(\w+)\s+(\w+)/gm)].map((m) => m[1]);
+  assert.deepEqual(fields, columns);
+  // Nothing of a request or a customer: no such column, and no relation to another table.
+  assert.deepEqual(columns, ["id", "adminId", "runId", "objectKey", "mimeType", "width", "height", "sizeBytes", "deletedAt", "createdAt"]);
+  assert.equal(/@relation|requestId|customer|email/i.test(model), false);
+  // The earlier design help migrations are as they were.
+  for (const earlier of ["0013_design_help", "0014_design_help_provider"]) {
+    assert.equal(read(`prisma/migrations/${earlier}/migration.sql`).includes("DesignHelpTempImage"), false);
+  }
+});
+
+test("review L8: how much \"Fill the film\" will trim is worked out before the press", () => {
+  assert.equal(keptShare(2 / 3, 2 / 3), 1);
+  assert.equal(keptShare(0.5, 1), 0.5);
+  assert.equal(keptShare(1, 0.5), 0.5);
+  for (const bad of [0, -1, Number.NaN]) assert.equal(keptShare(bad, 1), 1);
+  assert.equal(TRIM_NOTE_BELOW, 0.8);
+  assert.equal(trimNote(1), null);
+  assert.equal(trimNote(0.8), null);
+  assert.equal(
+    trimNote(0.75),
+    "This piece's shape is far from any shape the image service makes: about 25% of each image will be trimmed away to fill the film, and decoration near the edges may be lost."
+  );
+  // A usual piece (102 × 152 mm): nothing is said, for either service.
+  const usual = 102 / 152;
+  assert.equal(trimNote(keptShare(googleAspectRatio(nearestGoogleAspect(102, 152)), usual)), null);
+  const falUsual = chooseImageSize(102, 152).custom;
+  assert.equal(trimNote(keptShare(falUsual.width / falUsual.height, usual)), null);
+  // A long narrow piece (50 × 200 mm): Google's nearest shape is 9:16, fal stops at 1:3.
+  const narrow = 50 / 200;
+  assert.equal(nearestGoogleAspect(50, 200), "9:16");
+  assert.match(trimNote(keptShare(googleAspectRatio("9:16"), narrow))!, /about 56% of each image will be trimmed away/);
+  const falNarrow = chooseImageSize(50, 200).custom;
+  assert.match(trimNote(keptShare(falNarrow.width / falNarrow.height, narrow))!, /about 2[45]% of each image/);
+  // The panel says it for the service the next press uses.
+  const panel = withoutComments(read("src/components/admin/BackgroundGenerator.tsx"));
+  assert.match(panel, /keptShare\(info\.provider\?\.id === "google" \? googleAspectRatio\(nearestGoogleAspect\(pieceWmm, pieceHmm\)\) : fal\.width \/ fal\.height, pieceRatio\)/);
 });

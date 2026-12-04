@@ -846,7 +846,8 @@ test("the page is admin-only and loads the editor in the browser only", () => {
 // Since AU-3 (docs/ORDER_AUTOMATION_PLAN.md) there is one more named helper file,
 // src/components/admin/BackgroundGenerator.tsx: the Background panel. It is the only thing
 // reachable from the editor that SENDS anything, and what it may send is listed below.
-// tests/design-help.test.ts holds that file to exactly these two calls and to no file upload.
+// tests/design-help.test.ts holds that file to exactly these sends (one POST, and one delete
+// helper that is only ever given one of the two addresses below) and to no file upload.
 const EDITOR_SENDS: Record<string, string> = {
   // The mood line the admin typed, a style id, up to six colours, the piece size in mm, an
   // optional request id and (AU-3b) an optional image-service name ("google" or "fal") for
@@ -854,6 +855,9 @@ const EDITOR_SENDS: Record<string, string> = {
   "POST /api/admin/design-help/backgrounds": "fields only",
   // Discards a kept concept. The address names it; there is no body.
   "DELETE /api/admin/custom-orders/<request>/concepts/<concept>": "no body",
+  // Discards a temporary generated background of this admin's own (a run with no Custom
+  // request; added with the AU-3b review fixes). The address names it; there is no body.
+  "DELETE /api/admin/design-help/images/<image>": "no body",
 };
 
 test("the editor's own files send nothing and make no request: no fetch, upload, storage or server action", () => {
@@ -909,8 +913,16 @@ test("the editor's own files send nothing and make no request: no fetch, upload,
   // What that panel sends, and to where: exactly the two listed calls.
   const panel = code("src/components/admin/BackgroundGenerator.tsx");
   const sends = [...panel.matchAll(/fetch\((.+?), \{\s*method: "(POST|PUT|PATCH|DELETE)"/g)].map((m) => `${m[2]} ${m[1]!.trim()}`);
-  assert.deepEqual(sends.sort(), ["DELETE conceptUrl(info.requestId, conceptId)", "POST BACKGROUNDS_ROUTE"]);
-  assert.equal((panel.match(/\bfetch\(/g) ?? []).length, Object.keys(EDITOR_SENDS).length);
+  // Changed with the AU-3b review fixes: the DELETE is one helper now, given an address. The
+  // only two addresses it is ever given are pinned here, and each is one of this site's own
+  // admin routes named in EDITOR_SENDS.
+  assert.deepEqual(sends.sort(), ["DELETE address", "POST BACKGROUNDS_ROUTE"]);
+  assert.equal((panel.match(/\bfetch\(/g) ?? []).length, 2);
+  assert.match(panel, /const removeStored = async \(address: string\): Promise<boolean> => \{/);
+  const deletes = [...panel.matchAll(/removeStored\(([^;]*?)\)(?: : false)?;/g)].map((m) => m[1]);
+  assert.deepEqual(deletes, ["conceptUrl(info.requestId, conceptId)", "tempImageUrl(item.tempId)"]);
+  assert.equal(1 + deletes.length, Object.keys(EDITOR_SENDS).length);
+  assert.match(code("src/lib/design-help/routes.ts"), /`\/api\/admin\/design-help\/images\/\$\{imageId\}`/);
   assert.match(code("src/lib/design-help/routes.ts"), /BACKGROUNDS_ROUTE = "\/api\/admin\/design-help\/backgrounds"/);
   assert.match(code("src/lib/design-help/routes.ts"), /`\/api\/admin\/custom-orders\/\$\{requestId\}\/concepts\/\$\{conceptId\}`/);
   assert.equal(/FormData|\.toDataURL\(|toBlob\(/.test(panel), false, "the panel never builds an upload");

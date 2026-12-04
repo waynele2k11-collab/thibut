@@ -5,6 +5,11 @@ export function conceptUrl(requestId: string, conceptId: string): string {
   return `/api/admin/custom-orders/${requestId}/concepts/${conceptId}`;
 }
 
+/** A temporary generated image (no request); only the admin who made it can read it. */
+export function tempImageUrl(imageId: string): string {
+  return `/api/admin/design-help/images/${imageId}`;
+}
+
 /** True when a writing request was sent from this site's own pages. */
 export function sentFromThisSite(headers: { get(name: string): string | null }): boolean {
   const origin = headers.get("origin");

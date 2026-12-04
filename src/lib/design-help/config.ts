@@ -9,3 +9,5 @@ export function imageKeyUsable(value: string | undefined | null): boolean {
 export { NO_PROVIDER_TEXT as NOT_CONFIGURED_TEXT } from "./providers";
 export const MIGRATION_NEEDED_TEXT =
   "Image generation needs database migration 0013 (design help). Apply it, then try again.";
+export const TEMP_MIGRATION_NEEDED_TEXT =
+  "Making backgrounds without a Custom request needs database migration 0015 (design help temporary images). Apply it, then try again. Nothing was sent or counted.";

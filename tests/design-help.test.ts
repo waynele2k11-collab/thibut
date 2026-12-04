@@ -18,8 +18,8 @@ import {
   IMAGES_PER_RUN,
   LOW_PPI,
   MOOD_MAX_CHARS,
-  NO_PEOPLE_RULE,
-  NO_TEXT_RULE,
+  BACKGROUND_NEGATIVE_RULE,
+  CALM_MIDDLE_RULE,
   backgroundPpi,
   backgroundRequestBody,
   buildBackgroundPrompt,
@@ -31,10 +31,9 @@ import {
   paletteWords,
   parseBackgroundRequest,
 } from "@/lib/design-help/background-request";
-import { MIGRATION_NEEDED_TEXT, NOT_CONFIGURED_TEXT, imageKeyUsable } from "@/lib/design-help/config";
+import { MIGRATION_NEEDED_TEXT, NOT_CONFIGURED_TEXT, TEMP_MIGRATION_NEEDED_TEXT, imageKeyUsable } from "@/lib/design-help/config";
 import { CONCEPT_SWEEP_MAX_PAGES, conceptRetentionCutoffs, sweepExpiredConcepts } from "@/lib/design-help/concept-retention";
 import {
-  ANSWER_IMAGE_BUDGET_BYTES,
   GENERATION_BUSY_TEXT,
   REQUEST_CLOSED_TEXT,
   RUN_TIME_MS,
@@ -46,7 +45,7 @@ import {
   type GenerateDeps,
 } from "@/lib/design-help/generate";
 import { droppedNotes, nothingUsableReason, notReached, statusClass, type BackgroundSetOutcome } from "@/lib/design-help/outcome";
-import { decodeImageDataUri } from "@/lib/design-help/image-data";
+import { decodeImageDataUri, imagePixelSize } from "@/lib/design-help/image-data";
 import {
   DEFAULT_DAILY_RUNS,
   chicagoDay,
@@ -56,7 +55,8 @@ import {
   runsLeft,
 } from "@/lib/design-help/limits";
 import { paletteFromPixels } from "@/lib/design-help/palette";
-import { BACKGROUNDS_ROUTE, conceptUrl, isJsonBody, sentFromThisSite } from "@/lib/design-help/routes";
+import { STORED_IMAGE_MAX_BYTES } from "@/lib/design-help/prepare";
+import { BACKGROUNDS_ROUTE, conceptUrl, isJsonBody, sentFromThisSite, tempImageUrl } from "@/lib/design-help/routes";
 import { initialEditorState, reduce, reduceEditor } from "@/lib/keepsake-editor/reducer";
 import {
   GENERATED_BACKGROUND_PREFIX,
@@ -189,10 +189,14 @@ test("the prompt is the fixed style, the mood, colour words and the two rules", 
   const prompt = buildBackgroundPrompt({ mood: "calm, warm light", style: "lotus", palette: ["#c8a96e", "#3a2a12", "#c8a96e"] });
   assert.ok(prompt.includes(BACKGROUND_STYLES.find((s) => s.id === "lotus")!.prompt));
   assert.ok(prompt.includes("Mood: calm, warm light."));
-  assert.ok(prompt.includes(NO_TEXT_RULE));
-  assert.ok(prompt.includes(NO_PEOPLE_RULE));
-  assert.match(NO_TEXT_RULE, /letters, words, numbers, characters, calligraphy strokes, signatures, seals, logos or watermarks/);
-  assert.match(NO_PEOPLE_RULE, /No people, no faces/);
+  // Review L6: one short negative line and a calm middle; nothing that names what it forbids
+  // in detail (no list of scripts, seals or scrolls) and no mention of lettering to come.
+  assert.ok(prompt.includes(BACKGROUND_NEGATIVE_RULE));
+  assert.ok(prompt.includes(CALM_MIDDLE_RULE));
+  assert.equal(BACKGROUND_NEGATIVE_RULE, "No writing of any kind, no symbols, no people or figures, no logos, no frames.");
+  assert.equal(CALM_MIDDLE_RULE, "The middle of the image is calm, plain and empty.");
+  assert.match(prompt, /^An abstract or natural decorative background: /);
+  assert.equal(/portrait|lettering|calligraphy|seal|scroll|banner|signature|watermark/i.test(prompt), false);
   // Colours go as words: no hex, and each once.
   assert.equal(/#[0-9a-f]{6}/i.test(prompt), false);
   assert.match(prompt, /Colours: [a-z ]+, [a-z ]+\./);
@@ -392,7 +396,14 @@ test("without migration 0013 nothing throws: the default limit, and generation s
 
 // ─────────────────────────────────────────────────────────── the use case
 
-const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+/** The start of a JPEG with a frame header of that pixel size, padded to `bytes` long. */
+function jpegOf(width: number, height: number, bytes = 0): Uint8Array {
+  const head = [0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1];
+  const out = new Uint8Array(Math.max(bytes, head.length)).fill(7);
+  out.set(head);
+  return out;
+}
+const JPEG = jpegOf(1024, 1536);
 
 type Reached = Extract<BackgroundSetOutcome, { reached: true }>;
 const reached = (patch: Partial<Reached> = {}): Reached => ({
@@ -413,7 +424,10 @@ function setup(options: {
   keys?: { google: boolean; fal: boolean };
   setting?: "auto" | "google" | "fal";
   imageSize?: "1K" | "2K" | "4K";
-  fit?: boolean;
+  /** False: migration 0015 (temporary images) is not applied. */
+  temp?: boolean;
+  /** What the one JPEG encode gives back: a size in bytes, or null when it fails. */
+  encodeTo?: number | null;
   tier?: string | null;
   status?: string;
   cap?: number;
@@ -426,8 +440,11 @@ function setup(options: {
   const calls = {
     generate: [] as { prompt: string; count: number; deadlineAt: number; retryNeedsMs: number; provider: string; google: { aspect: string; imageSize: string } }[],
     recorded: [] as Record<string, unknown>[],
-    fitted: 0,
+    encoded: [] as number[],
     stored: 0,
+    storedKinds: [] as string[],
+    temp: [] as Record<string, unknown>[],
+    droppedEarlier: [] as [string, string][],
     removed: [] as string[],
     events: [] as Record<string, unknown>[],
     found: [] as string[],
@@ -436,16 +453,15 @@ function setup(options: {
   const clock = { at: new Date("2026-12-03T18:00:00Z").getTime() };
   const deps: GenerateDeps = {
     keys: options.keys ?? { google: false, fal: options.key ?? true },
-    loadImageSettings: async () => ({ provider: options.setting ?? "auto", imageSize: options.imageSize ?? "2K" }),
+    loadImageSettings: async () => ({ ok: true as const, settings: { provider: options.setting ?? "auto", imageSize: options.imageSize ?? "2K" } }),
+    googleBlocked: null,
+    tempAvailable: async () => options.temp !== false,
     recordRun: async (runId, detail) => void calls.recorded.push({ runId, ...detail }),
-    ...(options.fit
-      ? {
-          fitForAnswer: async (_bytes: Uint8Array, maxBytes: number) => {
-            calls.fitted += 1;
-            return { bytes: new Uint8Array(Math.min(maxBytes, 1000)).fill(9), mimeType: "image/jpeg" as const };
-          },
-        }
-      : {}),
+    encodeJpeg: async (bytes, quality) => {
+      calls.encoded.push(quality);
+      const size = imagePixelSize(bytes)!;
+      return options.encodeTo === null ? null : jpegOf(size.width, size.height, options.encodeTo ?? 1000);
+    },
     begin: (id) => (running.has(id) ? false : (running.add(id), true)),
     end: (id) => void running.delete(id),
     allowNow: async () => true,
@@ -460,15 +476,21 @@ function setup(options: {
       calls.generate.push({ prompt: input.prompt, count: input.count, deadlineAt: input.deadlineAt, retryNeedsMs: input.retryNeedsMs, provider: input.provider, google: input.google });
       if (options.outcome === "throw") throw new Error("boom");
       if (options.outcome) return options.outcome;
-      const bytes = options.imageBytes ? new Uint8Array(options.imageBytes).fill(7) : JPEG;
+      const bytes = options.imageBytes ? jpegOf(2048, 3072, options.imageBytes) : JPEG;
       return reached({ images: Array.from({ length: options.made ?? 3 }, () => ({ bytes, mimeType: "image/jpeg" as const })) });
     },
-    storeConcept: async () => {
+    storeImage: async (kind, image) => {
       if (options.storage === false) return null;
       if (options.storage === "never") return new Promise(() => undefined);
       calls.stored += 1;
-      return { objectKey: `local-private://custom-request-concepts/${calls.stored}.webp`, mimeType: "image/webp", width: 1024, height: 1536, sizeBytes: 8 };
+      calls.storedKinds.push(kind);
+      return `local-private://${kind === "concept" ? "custom-request-concepts" : "design-help-temp"}/${calls.stored}.${imageExtension(image.mimeType)}`;
     },
+    saveTempImage: async (input) => {
+      calls.temp.push({ ...input });
+      return `temp-${calls.temp.length}`;
+    },
+    dropEarlierTemp: async (adminId, exceptRunId) => void calls.droppedEarlier.push([adminId, exceptRunId]),
     removeFile: async (key) => void calls.removed.push(key),
     saveConcept: (input) => db.access.saveConcept(input),
     addEvent: async (_requestId, detail) => void calls.events.push(detail),
@@ -530,7 +552,12 @@ test("a Custom request keeps its concepts and gets a line in its history; nothin
   assert.equal(result.stored, 3);
   assert.equal(result.runsLeft, 9);
   // Kept concepts are named by id and read through the admin route; no bytes in the answer.
-  assert.deepEqual(result.images.map((i) => [i.base64, typeof i.conceptId]), [[null, "string"], [null, "string"], [null, "string"]]);
+  // Review M1: each is stored as the service made it (its own bytes, its own pixel size).
+  assert.deepEqual(result.images, [1, 2, 3].map((n) => ({ kind: "concept", id: `concept-${n}`, mimeType: "image/jpeg", width: 1024, height: 1536, sizeBytes: JPEG.byteLength })));
+  assert.equal(/base64|"bytes"|"data"/.test(JSON.stringify(result)), false, "no picture travels in the answer");
+  assert.deepEqual(custom.calls.storedKinds, ["concept", "concept", "concept"]);
+  assert.deepEqual(custom.calls.encoded, [], "bytes under the cap are stored untouched");
+  assert.deepEqual([custom.calls.temp.length, custom.calls.droppedEarlier.length], [0, 0]);
   assert.equal(custom.db.concepts.length, 3);
   assert.equal(custom.db.concepts[0]!.requestId, REQUEST_ID);
   assert.equal(custom.calls.events.length, 1);
@@ -554,10 +581,21 @@ test("a Custom request keeps its concepts and gets a line in its history; nothin
     assert.ok(made.ok);
     assert.equal(made.keeps, false);
     assert.equal(made.stored, 0);
-    assert.equal(other.calls.stored, 0);
     assert.equal(other.db.concepts.length, 0);
     assert.equal(other.calls.events.length, 0);
-    assert.deepEqual(made.images.map((i) => [i.base64, i.conceptId]), Array(3).fill([Buffer.from(JPEG).toString("base64"), null]));
+    // Review M1 to M3 (changed on purpose: these used to come back as base64 in the answer).
+    // They are temporary images now: stored once in their own folder, written down for the
+    // admin who made them only, and named in the answer by id. Nothing of a request is attached.
+    assert.deepEqual(other.calls.storedKinds, ["temp", "temp", "temp"]);
+    assert.deepEqual(made.images, [1, 2, 3].map((n) => ({ kind: "temp", id: `temp-${n}`, mimeType: "image/jpeg", width: 1024, height: 1536, sizeBytes: JPEG.byteLength })));
+    assert.equal(/base64/.test(JSON.stringify(made)), false);
+    for (const row of other.calls.temp) {
+      assert.deepEqual(Object.keys(row).sort(), ["adminId", "height", "mimeType", "objectKey", "runId", "sizeBytes", "width"]);
+      assert.equal(row.adminId, "admin");
+      assert.match(String(row.objectKey), /^local-private:\/\/design-help-temp\//);
+    }
+    // A new set replaces this admin's earlier temporary images, and only his.
+    assert.deepEqual(other.calls.droppedEarlier, [["admin", other.db.runs[0]!.id]]);
   }
 
   // An unknown request is refused before anything is counted.
@@ -567,27 +605,100 @@ test("a Custom request keeps its concepts and gets a line in its history; nothin
   assert.equal(unknown.db.runs.length, 0);
 });
 
-test("storage down: the images still come back in the answer, and no file is left without a row", async () => {
-  const down = setup({ tier: "CUSTOM", storage: false });
-  const result = await generateBackgrounds(down.deps, { id: "admin" }, { ...VALID, requestId: REQUEST_ID });
-  assert.ok(result.ok);
-  assert.equal(result.stored, 0);
-  assert.equal(result.images.every((i) => typeof i.base64 === "string" && i.conceptId === null), true);
+// Changed on purpose after the review (M1 to M3): this test used to hold that images came
+// back as bytes in the answer when storage was down. No picture travels in the answer now,
+// so an image that cannot be stored cannot be shown; the run stays counted and the admin is told.
+test("storage down: nothing can be shown, the run is counted, and no file is left without a row", async () => {
+  for (const body of [{ ...VALID, requestId: REQUEST_ID }, VALID]) {
+    const down = setup({ tier: "CUSTOM", storage: false });
+    const result = await generateBackgrounds(down.deps, { id: "admin" }, body);
+    assert.equal(result.ok, false);
+    const refused = result as { status: number; code: string; counted: boolean; message: string };
+    assert.deepEqual([refused.status, refused.code, refused.counted], [502, "counted-nothing", true]);
+    assert.match(refused.message, /the images could not be stored, so they cannot be shown/);
+    assert.equal(down.db.runs.length, 1, "the service was paid: the run stays counted");
+    assert.equal(/base64/.test(JSON.stringify(result)), false);
+  }
 
-  // Stored, but the row could not be written (no migration): the file is taken back.
+  // Stored, but the row could not be written: the file is taken back, for both kinds.
   const noRow = setup({ tier: "CUSTOM" });
   noRow.deps.saveConcept = async () => null;
   const second = await generateBackgrounds(noRow.deps, { id: "admin" }, { ...VALID, requestId: REQUEST_ID });
-  assert.ok(second.ok);
-  assert.equal(second.stored, 0);
+  assert.equal(second.ok, false);
   assert.equal(noRow.calls.removed.length, 3);
+  const noTempRow = setup();
+  noTempRow.deps.saveTempImage = async () => null;
+  assert.equal((await generateBackgrounds(noTempRow.deps, { id: "admin" }, VALID)).ok, false);
+  assert.equal(noTempRow.calls.removed.length, 3);
+  assert.equal(noTempRow.calls.removed.every((key) => key.startsWith("local-private://design-help-temp/")), true);
+  assert.deepEqual(noTempRow.calls.droppedEarlier, [], "earlier images are replaced only by a set that exists");
 
-  // Images that are not kept share one answer of bounded size.
+  // Review M3: there is no shared budget any more. Three images of 1.5 MB each all come back,
+  // untouched, because each is read by its own GET.
   const large = setup({ imageBytes: 1_500_000 });
-  const bounded = await generateBackgrounds(large.deps, { id: "admin" }, VALID);
-  assert.ok(bounded.ok);
-  assert.equal(bounded.images.length, 2);
-  assert.ok(1_500_000 * 2 <= ANSWER_IMAGE_BUDGET_BYTES && 1_500_000 * 3 > ANSWER_IMAGE_BUDGET_BYTES);
+  const all = await generateBackgrounds(large.deps, { id: "admin" }, VALID);
+  assert.ok(all.ok);
+  assert.deepEqual(all.images.map((i) => [i.width, i.height, i.sizeBytes]), Array(3).fill([2048, 3072, 1_500_000]));
+  assert.deepEqual(large.calls.encoded, []);
+  assert.deepEqual(all.notes, []);
+});
+
+test("review M1/M2: one image over the cap gets ONE encode at full pixel size; still over, it is said and nothing loops", async () => {
+  // Over the cap: one JPEG encode each, same pixel size, and a sentence saying so.
+  const big = setup({ imageBytes: STORED_IMAGE_MAX_BYTES + 1, encodeTo: 900_000 });
+  const fitted = await generateBackgrounds(big.deps, { id: "admin" }, VALID);
+  assert.ok(fitted.ok);
+  assert.deepEqual(big.calls.encoded, [88, 88, 88], "one encode for each image, at the one fixed quality");
+  assert.deepEqual(fitted.images.map((i) => [i.mimeType, i.width, i.height, i.sizeBytes]), Array(3).fill(["image/jpeg", 2048, 3072, 900_000]));
+  assert.deepEqual(fitted.notes, ["3 images were re-written once as JPEG to fit the size one stored image may be. The pixel size is unchanged."]);
+
+  // Still over the cap after that one encode: not stored, not tried again, and the admin is told what to do.
+  const huge = setup({ imageBytes: STORED_IMAGE_MAX_BYTES + 1, encodeTo: STORED_IMAGE_MAX_BYTES + 1 });
+  const tooBig = await generateBackgrounds(huge.deps, { id: "admin" }, VALID);
+  assert.equal(tooBig.ok, false);
+  assert.deepEqual(huge.calls.encoded, [88, 88, 88]);
+  assert.equal(huge.calls.stored, 0);
+  assert.match((tooBig as { message: string }).message, /every image was too large to show; choose a smaller image size in Custom Orders, Settings/);
+  assert.equal((tooBig as { counted: boolean }).counted, true);
+
+  // The encoder failing (sharp missing, say) is not a reason to shrink or to try again.
+  const broken = setup({ imageBytes: STORED_IMAGE_MAX_BYTES + 1, encodeTo: null });
+  const none = await generateBackgrounds(broken.deps, { id: "admin" }, VALID);
+  assert.equal(none.ok, false);
+  assert.deepEqual(broken.calls.encoded, [88, 88, 88]);
+
+  // The encode is inside the run's time: one that never ends is given up at the limit.
+  const stuck = setup({ imageBytes: STORED_IMAGE_MAX_BYTES + 1 });
+  const startedAt = stuck.clock.at;
+  stuck.deps.encodeJpeg = () => {
+    stuck.calls.encoded.push(88);
+    stuck.clock.at = startedAt + RUN_TIME_MS.storeEndBy - 20;
+    return new Promise(() => undefined);
+  };
+  const gaveUp = await generateBackgrounds(stuck.deps, { id: "admin" }, VALID);
+  assert.equal(gaveUp.ok, false);
+  assert.deepEqual(stuck.calls.encoded, [88], "after the time ran out no other image is started");
+  assert.equal(stuck.calls.stored, 0);
+  const source = read("src/lib/design-help/generate.ts");
+  assert.equal(/fitForAnswer|ANSWER_IMAGE_BUDGET_BYTES|base64/.test(withoutComments(source)), false);
+});
+
+test("review M1: without migration 0015 a run with no Custom request is refused before anything is sent or counted", async () => {
+  for (const options of [{ tier: "PERSONALIZED" }, {}] as const) {
+    const un = setup({ ...options, temp: false });
+    const body = "tier" in options ? { ...VALID, requestId: REQUEST_ID } : VALID;
+    const result = await generateBackgrounds(un.deps, { id: "admin" }, body);
+    assert.deepEqual(result, { ok: false, status: 503, code: "migration", message: TEMP_MIGRATION_NEEDED_TEXT, counted: false });
+    assert.equal(un.calls.generate.length, 0);
+    assert.equal(un.db.runs.length, 0);
+  }
+  assert.match(TEMP_MIGRATION_NEEDED_TEXT, /needs database migration 0015/);
+  assert.match(TEMP_MIGRATION_NEEDED_TEXT, /Nothing was sent or counted\./);
+  // A Custom request does not need it: its concepts have had their table since 0013.
+  const custom = setup({ tier: "CUSTOM", temp: false });
+  const kept = await generateBackgrounds(custom.deps, { id: "admin" }, { ...VALID, requestId: REQUEST_ID });
+  assert.ok(kept.ok);
+  assert.equal(kept.stored, 3);
 });
 
 test("the limit, and one run at a time", async () => {
@@ -681,7 +792,10 @@ test("AU3-M3: one time limit for the run; keeping stops when it runs out and no 
   assert.ok(RUN_TIME_MS.storeEndBy / 1000 <= maxDuration - 8, "at least eight seconds are left for the answer");
   assert.ok(RUN_TIME_MS.retryNeeds < RUN_TIME_MS.service);
 
-  // The service used up the time: nothing is kept, the images still come back, and the admin is told.
+  // Changed on purpose after the review (M1 to M3): these three cases used to end with the
+  // images in the answer as bytes. No picture travels in the answer now, so an image that was
+  // not stored cannot be shown. What is still held: no write starts late, a stuck write is
+  // given up, the run stays counted, and no file is left without a row.
   const slow = setup({ tier: "CUSTOM" });
   const generate = slow.deps.generate;
   slow.deps.generate = async (input) => {
@@ -689,44 +803,56 @@ test("AU3-M3: one time limit for the run; keeping stops when it runs out and no 
     return generate(input);
   };
   const late = await generateBackgrounds(slow.deps, { id: "admin" }, { ...VALID, requestId: REQUEST_ID });
-  assert.ok(late.ok);
-  assert.equal(late.stored, 0);
+  assert.equal(late.ok, false);
   assert.equal(slow.calls.stored, 0, "no write is started after the time to start one");
-  assert.equal(late.images.every((image) => typeof image.base64 === "string"), true);
-  assert.deepEqual(late.notes, ["3 of these were not kept with the request (storage was unavailable or the time ran out). Use them now, or generate again."]);
+  assert.deepEqual([(late as { code: string }).code, (late as { counted: boolean }).counted], ["counted-nothing", true]);
+  assert.match((late as { message: string }).message, /the images could not be stored, so they cannot be shown/);
 
-  // A write that is still going at the end is given up; the images still come back. (The
-  // write itself moves the clock here: 20 ms of the time is left when it starts.)
+  // The time runs out after the first image: that one is shown, and the admin is told about the rest.
+  const partly = setup({ tier: "CUSTOM" });
+  const partlyStart = partly.clock.at;
+  const storeFirst = partly.deps.storeImage;
+  partly.deps.storeImage = async (kind, image) => {
+    const key = await storeFirst(kind, image);
+    partly.clock.at = partlyStart + RUN_TIME_MS.storeStartBy;
+    return key;
+  };
+  const one = await generateBackgrounds(partly.deps, { id: "admin" }, { ...VALID, requestId: REQUEST_ID });
+  assert.ok(one.ok);
+  assert.deepEqual([one.images.length, one.stored], [1, 1]);
+  assert.deepEqual(one.notes, ["2 images could not be stored (storage was unavailable or the time ran out), so they cannot be shown. The run is counted."]);
+
+  // A write that is still going at the end is given up. (The write itself moves the clock
+  // here: 20 ms of the time is left when it starts.)
   const stuck = setup({ tier: "CUSTOM" });
   const stuckStart = stuck.clock.at;
-  stuck.deps.storeConcept = () => {
+  stuck.deps.storeImage = () => {
     stuck.calls.stored += 1;
     stuck.clock.at = stuckStart + RUN_TIME_MS.storeEndBy - 20;
     return new Promise(() => undefined);
   };
   const gaveUp = await generateBackgrounds(stuck.deps, { id: "admin" }, { ...VALID, requestId: REQUEST_ID });
-  assert.ok(gaveUp.ok);
-  assert.equal(gaveUp.stored, 0);
+  assert.equal(gaveUp.ok, false);
   assert.equal(stuck.calls.stored, 1, "after the first write ran out the time, no other is started");
   assert.equal(stuck.db.concepts.length, 0);
-  assert.equal(gaveUp.images.length, 3);
+  assert.equal(stuck.db.runs.length, 1);
 
   // A write that lands after we stopped waiting has no row: its file is removed when it lands.
   const landed = setup({ tier: "CUSTOM" });
   const landedStart = landed.clock.at;
-  let release: (file: { objectKey: string; mimeType: string; width: number; height: number; sizeBytes: number }) => void = () => undefined;
-  landed.deps.storeConcept = () => {
+  let release: (objectKey: string) => void = () => undefined;
+  landed.deps.storeImage = () => {
     landed.clock.at = landedStart + RUN_TIME_MS.storeEndBy - 20;
     return new Promise((resolve) => {
       release = resolve;
     });
   };
   const answered = await generateBackgrounds(landed.deps, { id: "admin" }, { ...VALID, requestId: REQUEST_ID });
-  assert.ok(answered.ok);
+  assert.equal(answered.ok, false);
   assert.equal(landed.db.concepts.length, 0);
-  release({ objectKey: "local-private://custom-request-concepts/late.webp", mimeType: "image/webp", width: 1, height: 1, sizeBytes: 1 });
+  release("local-private://custom-request-concepts/late.jpg");
   await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.deepEqual(landed.calls.removed, ["local-private://custom-request-concepts/late.webp"]);
+  assert.deepEqual(landed.calls.removed, ["local-private://custom-request-concepts/late.jpg"]);
 });
 
 test("AU3-L6: nothing is made or kept for a closed request", async () => {
@@ -1086,6 +1212,7 @@ test("it replaces a generated background only, never a block added by hand; one 
 test("the panel posts fields to one address and deletes by address; it never sends a file", () => {
   const panel = withoutComments(read("src/components/admin/BackgroundGenerator.tsx"));
   const calls = panel.match(/\bfetch\(/g) ?? [];
+  // Still two: the one POST, and ONE delete helper that both kinds of stored image go through.
   assert.equal(calls.length, 2);
   // The one POST: the background route, with the body built by backgroundRequestBody.
   const post = /fetch\(BACKGROUNDS_ROUTE, \{([\s\S]*?)\}\);/.exec(panel);
@@ -1096,11 +1223,29 @@ test("the panel posts fields to one address and deletes by address; it never sen
   assert.match(panel, /const generate = async \(press: ImageProviderId \| null = null\) => \{/);
   assert.deepEqual([...panel.matchAll(/void generate\(([^)]*)\)/g)].map((m) => m[1]), ["", "info.provider!.other!.id"]);
   assert.equal((panel.match(/body:/g) ?? []).length, 1, "nothing else is ever sent as a body");
-  // The one DELETE names a concept in its address and carries nothing.
-  const del = /fetch\(conceptUrl\(info\.requestId, conceptId\), \{([\s\S]*?)\}\);/.exec(panel);
+  // The one DELETE names an image in its address and carries nothing. (Changed after the
+  // review: it used to be given a concept's address only; a temporary image is now deleted
+  // the same way, so the address is passed in. It is always one of this site's two routes.)
+  const del = /fetch\(address, \{([\s\S]*?)\}\);/.exec(panel);
   assert.ok(del);
   assert.match(del[1]!, /method: "DELETE"/);
   assert.equal(/body/.test(del[1]!), false);
+  assert.deepEqual([...panel.matchAll(/removeStored\(([^;]*?)\)(?: : false)?;/g)].map((m) => m[1]), [
+    "conceptUrl(info.requestId, conceptId)",
+    "tempImageUrl(item.tempId)",
+  ]);
+  assert.equal(tempImageUrl("abc"), "/api/admin/design-help/images/abc");
+  // Review M1: no picture arrives in the answer; each is read by its own GET from an admin-only address.
+  assert.equal(/atob\(|base64/.test(panel), false);
+  assert.match(panel, /if \(image\.kind === "concept"\) return requestId \? conceptUrl\(requestId, image\.id\) : null;/);
+  assert.match(panel, /return image\.kind === "temp" \? tempImageUrl\(image\.id\) : null;/);
+  assert.match(panel, /const file = await fetchPrivateImage\(address, \(type\) => backgroundName\(key, type\)\);/);
+  // Without migration 0015 and without a Custom request: the sentence, and no button.
+  assert.match(panel, /const tempBlocked = !info\.keeps && !info\.tempReady;/);
+  assert.match(panel, /\) : tempBlocked \? \(\s*<p className=\{HELP\}>\{TEMP_MIGRATION_NEEDED_TEXT\}<\/p>/);
+  // Review L8: how much will be trimmed is said before the press.
+  assert.match(panel, /\{trim && <p className=\{HELP\}>\{trim\}<\/p>\}/);
+  assert.ok(panel.indexOf("{trim && <p") < panel.indexOf("void generate()"));
   assert.equal(/FormData|\.toDataURL\(|toBlob\(|sendBeacon|XMLHttpRequest|WebSocket|"use server"|@\/app\/actions|localStorage|sessionStorage/.test(panel), false);
   // The colours are found in this tab from a small copy of the picture; only they are sent.
   assert.match(panel, /paletteFromPixels\(ctx\.getImageData\(0, 0, SAMPLE_SIDE_PX, SAMPLE_SIDE_PX\)\.data\)/);
@@ -1145,7 +1290,7 @@ test("the panel posts fields to one address and deletes by address; it never sen
     "react",
   ]);
   assert.match(panel, /import \{ fetchPrivateImage \} from "@\/components\/admin\/RequestContextPanel";/);
-  assert.match(panel, /import type \{ ImageProviderId \} from "@\/lib\/design-help\/providers";/);
+  assert.match(panel, /import \{ googleAspectRatio, keptShare, nearestGoogleAspect, trimNote, type ImageProviderId \} from "@\/lib\/design-help\/providers";/);
   for (const pure of ["background-request", "config", "palette", "providers", "routes"]) {
     assert.equal(/\bfetch\(|XMLHttpRequest|sendBeacon|"use server"/.test(read(`src/lib/design-help/${pure}.ts`)), false, pure);
   }

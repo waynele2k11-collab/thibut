@@ -1861,6 +1861,24 @@ model DesignHelpRunDetail {
   createdAt     DateTime @default(now())
 }
 
+/// A generated background of a run that belongs to no Custom request (migration 0015): kept
+/// privately for the admin who made it, for a day at most. Nothing about a customer is here.
+model DesignHelpTempImage {
+  id        String    @id @default(uuid())
+  adminId   String
+  runId     String
+  objectKey String    @unique
+  mimeType  String
+  width     Int
+  height    Int
+  sizeBytes Int
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([adminId, createdAt])
+  @@index([createdAt])
+}
+
 /// A generated background kept with a Custom request. Admin only: no customer page or route
 /// reads this table. The file is in private storage and is deleted with the request's files.
 model DesignRequestConcept {
