@@ -55,7 +55,7 @@ export type Action =
    * Puts a generated background on the Back layer, edge to edge, behind everything. It takes
    * the place of an earlier generated background and of no other block. One undo step.
    */
-  | { type: "setBackground"; id: string; fileName: string; sourceAspect: number; storedId?: string | null }
+  | { type: "setBackground"; id: string; fileName: string; sourceAspect: number; storedId?: string | null; own?: boolean }
   /**
    * Puts another file (the upscaled version) in the generated background that is already in
    * the design. Its place, size in millimetres, crop and layer stay as they are, and it stays
@@ -291,8 +291,14 @@ export function reduce(state: Scene, action: Action): Scene {
         widthMm: clamp(filmW, MIN_IMAGE_WIDTH_MM, MAX_IMAGE_WIDTH_MM),
         rotationDeg: 0,
         crop,
-        generated: true,
-        ...(typeof action.storedId === "string" && STORED_ID.test(action.storedId) ? { storedId: action.storedId } : {}),
+        // `own`: a background the admin uploaded himself with "Add my own background". It is
+        // placed the same way but is his picture: never marked generated, so nothing replaces it.
+        ...(action.own === true
+          ? {}
+          : {
+              generated: true,
+              ...(typeof action.storedId === "string" && STORED_ID.test(action.storedId) ? { storedId: action.storedId } : {}),
+            }),
       };
       // First in the list: drawn before every other block of its layer.
       return { ...state, blocks: [block, ...kept] };

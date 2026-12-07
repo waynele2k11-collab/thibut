@@ -378,10 +378,15 @@ export function KeepsakeEditor({
     return first ? (liveImages.get(first.id)?.bitmap ?? null) : null;
   }, [scene.blocks, liveImages]);
 
-  const setBackground = async (file: File, storedId?: string | null) => {
+  const setBackground = async (file: File, storedId?: string | null, own = false) => {
     if (busy) return;
     if (!canSetBackground(scene)) {
-      setMessage({ kind: "error", text: "This design already holds three pictures you added. Remove one before using a generated background." });
+      setMessage({
+        kind: "error",
+        text: own
+          ? "This design already holds three pictures you added. Remove one before adding a background."
+          : "This design already holds three pictures you added. Remove one before using a generated background.",
+      });
       return;
     }
     setBusy(true);
@@ -389,7 +394,12 @@ export function KeepsakeEditor({
       const image = await readImage(file);
       const id = newId("i");
       setImages((prev) => new Map(prev).set(id, image));
-      dispatch({ type: "setBackground", id, fileName: file.name, sourceAspect: image.h / image.w, storedId: storedId ?? null });
+      if (own) {
+        // His own file: placed the same way, never marked generated, no stored copy anywhere.
+        dispatch({ type: "setBackground", id, fileName: file.name, sourceAspect: image.h / image.w, own: true });
+      } else {
+        dispatch({ type: "setBackground", id, fileName: file.name, sourceAspect: image.h / image.w, storedId: storedId ?? null });
+      }
       setSelectedId(id);
       setMessage({ kind: "ok", text: "Background placed on the Back layer, edge to edge. “Undo last change” brings back what was there." });
     } catch (error) {
@@ -679,6 +689,7 @@ export function KeepsakeEditor({
               canUse={canSetBackground(scene)}
               busy={busy}
               onUse={setBackground}
+              onAddOwn={(file) => setBackground(file, null, true)}
               placedId={placedBackgroundId}
               onSwap={swapBackground}
             />

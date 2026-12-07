@@ -1309,3 +1309,29 @@ test("the panel posts fields to one address and deletes by address; it never sen
   // With no key the button is not drawn at all.
   assert.ok(panel.indexOf("{!info.configured ? (") < panel.indexOf("void generate()"));
 });
+
+test("Own background: placed like a generated one, but it is the admin's picture and nothing replaces it", async () => {
+  const { reduce } = await import("@/lib/keepsake-editor/reducer");
+  const { emptyScene, isGeneratedBackground } = await import("@/lib/keepsake-editor/scene");
+  const start = emptyScene(102, 152, 3);
+  // A generated background first, then the admin's own: his takes its place.
+  const generated = reduce(start, { type: "setBackground", id: "i-gen1", fileName: "ai-background-a.jpg", sourceAspect: 1.5 });
+  assert.equal(generated.blocks.filter(isGeneratedBackground).length, 1);
+  const own = reduce(generated, { type: "setBackground", id: "i-own1", fileName: "my-lotus.png", sourceAspect: 1.2, own: true, storedId: "00000000-0000-4000-8000-000000000001" });
+  assert.equal(own.blocks.length, 1);
+  const block = own.blocks[0];
+  assert.ok(block && block.kind === "image");
+  assert.equal(block.layer, "back");
+  assert.equal(isGeneratedBackground(block), false);
+  assert.equal("storedId" in block, false, "an own picture carries no stored id");
+  assert.equal(block.xMm, 0);
+  assert.equal(block.yMm, 0);
+  // A later generated background is added beside it and never removes it.
+  const again = reduce(own, { type: "setBackground", id: "i-gen2", fileName: "ai-background-b.jpg", sourceAspect: 1.5 });
+  assert.equal(again.blocks.some((b) => b.id === "i-own1"), true);
+  assert.equal(again.blocks.filter(isGeneratedBackground).length, 1);
+  // The panel offers it with a plain file field and sends nothing for it.
+  const panel = read("src/components/admin/BackgroundGenerator.tsx");
+  assert.match(panel, /Add my own background/);
+  assert.match(panel, /if \(file\) void onAddOwn\(file\);/);
+});

@@ -171,6 +171,7 @@ export function BackgroundGenerator({
   onUse,
   placedId = null,
   onSwap,
+  onAddOwn,
 }: {
   info: BackgroundPanelInfo;
   pieceWmm: number;
@@ -188,7 +189,11 @@ export function BackgroundGenerator({
   placedId?: string | null;
   /** Puts the upscaled version in the place of the background it was made from: same position, size and crop. */
   onSwap?: (file: File, detail: SwapDetail) => void | Promise<void>;
+  /** A background file the admin picked himself: placed like a generated one, never sent anywhere. */
+  onAddOwn?: (file: File) => void | Promise<void>;
 }) {
+  const ownId = useId();
+  const ownHelpId = useId();
   const moodId = useId();
   const moodHelpId = useId();
   const [mood, setMood] = useState("");
@@ -513,6 +518,33 @@ export function BackgroundGenerator({
       <h2 id="ke-background-title" className={PANEL_TITLE}>
         Background
       </h2>
+      {onAddOwn && (
+        <div className="space-y-2">
+          <label htmlFor={ownId} className={ADMIN_LABEL}>
+            Add my own background
+          </label>
+          <input
+            id={ownId}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            disabled={busy || !canUse}
+            aria-describedby={ownHelpId}
+            className={ADMIN_FIELD}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              // Cleared so the same file can be picked again after an undo.
+              event.target.value = "";
+              if (file) void onAddOwn(file);
+            }}
+          />
+          <p id={ownHelpId} className={HELP}>
+            {canUse
+              ? "Your own picture, placed on the Back layer edge to edge. The file stays on this computer and is not sent anywhere. It takes the place of a generated background; “Undo last change” brings that back."
+              : "This design already holds three pictures you added. Remove one to add a background."}
+          </p>
+          <p className={ADMIN_LABEL}>Or make one</p>
+        </div>
+      )}
       {!info.configured ? (
         <p className={HELP}>{info.providerProblem ?? NOT_CONFIGURED_TEXT}</p>
       ) : left === null ? (
