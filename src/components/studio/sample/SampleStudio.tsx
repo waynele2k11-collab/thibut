@@ -884,8 +884,8 @@ export function SampleStudio({
             }}
           >
             <p className="font-body-md text-xs text-on-surface-variant">
-              Saves what is on the stage as a design in the shop, marked “Concept render”: an
-              illustration of the idea, not a photograph of a finished piece.
+              Saves what is on the stage as a design in the shop, shown there as “Sample design”
+              (stored as a Concept render): an example of the design, not a photograph of a finished piece.
             </p>
             <div>
               <label className={LABEL} htmlFor={`${ids}-title`}>

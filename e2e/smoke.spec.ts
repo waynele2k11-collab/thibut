@@ -80,7 +80,7 @@ test.describe("Thi Bút E2E Hydration, CSP & Accessibility Smoke Suite (R-601)",
     const runtimeErrors = await attachCspViolationCollector(page);
     await page.goto("/design/wedding-tram-nam-hanh-phuc");
 
-    await expect(page.getByText("Concept render").first()).toBeVisible();
+    await expect(page.getByText("Sample design").first()).toBeVisible();
 
     const price = page.locator("main [aria-live]");
     await page.getByText("Large", { exact: true }).click();

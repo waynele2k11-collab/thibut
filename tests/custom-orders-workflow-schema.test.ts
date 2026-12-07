@@ -159,7 +159,12 @@ test("the customer's page: token re-checked, same not-found for every failure, p
   assert.equal(/style=\{\{|\[#|dangerouslySetInnerHTML/.test(page), false);
   // Batch B: the page's own words come from the dictionaries; the label still says what it is.
   assert.match(page, /\{t\.conceptNote\}/);
-  assert.match(en.privatePage.conceptNote, /^Concept preview\. .*not a photo of the\s+finished piece/);
+  // 7 Dec 2026 (founder): what the customer approves is what is made. The note says so, and
+  // keeps the one honest limit (colour in print against a screen).
+  assert.equal(
+    en.privatePage.conceptNote,
+    "This is your design. We make your piece from exactly this: the same photo, wording and layout. Colours can look slightly different in print than on a screen."
+  );
   assert.match(page, /depositRuleSentences\(/);
   assert.match(page, /PAYMENT_PENDING_MESSAGE/);
   // Messages after an action come from a fixed table, never from the address

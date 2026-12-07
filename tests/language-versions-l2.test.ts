@@ -888,7 +888,11 @@ test("promises read the same in English as before, and say the same thing in Vie
   assert.match(vi.custom.steps[4][1], /báo số tiền trước khi/);
   assert.match(vi.custom.steps[2][1], /trước khi bạn trả bất kỳ khoản nào/);
   assert.match(vi.how.customNote, /khi chưa có sự đồng ý của bạn/);
-  assert.match(vi.design.renderNote, /không phải ảnh chụp sản phẩm đã hoàn thiện/);
+  // 7 Dec 2026: catalog pictures are samples. The note promises approval only where the page
+  // offers a path with that step; the made-to-order note promises none.
+  assert.match(vi.design.renderNote, /^Mẫu thiết kế\. .*quý khách duyệt trước khi chúng tôi làm\.$/);
+  assert.match(vi.design.renderNoteMadeToOrder, /^Mẫu thiết kế\. /);
+  assert.equal(/duyệt/.test(vi.design.renderNoteMadeToOrder), false);
   // Transactional pages address the customer as "quý khách"; browsing pages are warmer.
   for (const sentence of [vi.cart.emptyTitle, vi.cart.emptyBody, vi.purchase.note, vi.cartErrors.tooMany, vi.design.beingUpdated]) {
     assert.match(sentence, /quý khách/i);
@@ -1072,7 +1076,7 @@ test("the shopping pages take every sentence from the dictionaries and keep the 
   // Sentences these pages used to carry in English. None may be written in a page again.
   const before = [
     "Not Found", "Categories", "Designs", "are being prepared", "Start a Custom Design", "coming soon",
-    "For a custom design we work from", "alternate view", "Concept render, not a photo",
+    "For a custom design we work from", "alternate view", "Concept render, not a photo", "Sample design.",
     "priced by quotation", "not available to buy online", "Request a Quote",
     "Verse Library", "Vietnamese · English", "Use a Verse", "How It Works", "Made to Order",
     "From Order to Delivery", "Ways to order", "Choose Your Format", "Sizes &amp; Pricing",

@@ -74,6 +74,25 @@ Any change to a consent, deposit or terms sentence from here on makes one test f
 the wording's recorded version is updated (`CONSENT_TEXT_RECORD`). Tell Claude the key and
 the new sentence and that is handled.
 
+### Changed 7 Dec 2026: "what you approve is what we make"
+
+The founder's rule: "After Thi Bút designs and the customer approves, they can expect the same
+product." These sentences changed in English and Vietnamese together; the Vietnamese is new and
+unread by a Vietnamese speaker. The `request` section is still held.
+
+| Key | Was (English) | Now (English) | Now (Vietnamese) |
+|---|---|---|---|
+| `privatePage.conceptNote` | Concept preview. It shows the layout and wording; it is not a photo of the finished piece, and the engraved result will look different on the material. | This is your design. We make your piece from exactly this: the same photo, wording and layout. Colours can look slightly different in print than on a screen. | Đây là bản thiết kế của quý khách. Chúng tôi làm sản phẩm của quý khách đúng theo bản này: cùng ảnh, lời chữ và bố cục. Màu sắc khi in có thể hơi khác so với trên màn hình. |
+| `requestEmails.DESIGN_READY.body` (middle sentence) | It is a concept preview, not a photograph of the finished piece. | It shows your design as we will make it. | Bản này cho thấy bản thiết kế đúng như chúng tôi sẽ làm. |
+| `privatePage.proofCaption`, `proofAlt` | Concept preview: {side}, version {version} | Your design: {side}, version {version} | Bản thiết kế của quý khách: {side}, phiên bản {version} |
+| `privatePage.earlier`, `earlierAlt` | Earlier concept previews | Earlier versions of your design | Các phiên bản trước của bản thiết kế |
+
+Not changed: `privatePage.approveNote` ("Approving means the names, dates and wording are right.
+We make the piece from the approved design."). None of these sentences is in the consent
+fingerprint, so the recorded consent versions did not change. This is a stronger promise than
+before: the proof the founder attaches must be the design as it will be made (use "Download
+proof picture" under Show on block in Prepare Films).
+
 ## Founder to decide
 
 | # | Question | Now | An alternative |
@@ -177,12 +196,12 @@ English promise itself, for you and your counsel, not a translation choice.
 | `received.noReceipt` | Your request is with us. We will write to the email address you gave when your quote is ready. | Chúng tôi đã nhận yêu cầu của quý khách. Chúng tôi sẽ viết thư đến địa chỉ email quý khách đã cung cấp khi báo giá sẵn sàng. |  |
 | `privatePage.shippingTax` | Shipping and tax are added when you order. | Phí vận chuyển và thuế được cộng thêm khi quý khách đặt hàng. |  |
 | `privatePage.balance` | Balance before shipping and tax: {amount} | Số tiền còn lại, chưa gồm phí vận chuyển và thuế: {amount} |  |
-| `privatePage.conceptNote` | Concept preview. It shows the layout and wording; it is not a photo of the finished piece, and the engraved result will look different on the material. | Bản xem trước ý tưởng. Bản này cho thấy bố cục và lời chữ; đây không phải ảnh chụp sản phẩm đã hoàn thiện, và kết quả khắc trên chất liệu sẽ trông khác. |  |
+| `privatePage.conceptNote` | This is your design. We make your piece from exactly this: the same photo, wording and layout. Colours can look slightly different in print than on a screen. | Đây là bản thiết kế của quý khách. Chúng tôi làm sản phẩm của quý khách đúng theo bản này: cùng ảnh, lời chữ và bố cục. Màu sắc khi in có thể hơi khác so với trên màn hình. | Changed 7 Dec 2026 (sample wording): founder to confirm |
 | `privatePage.approveNote` | Approving means the names, dates and wording are right. We make the piece from the approved design. | Duyệt nghĩa là tên, ngày tháng và lời chữ đã đúng. Chúng tôi làm sản phẩm theo bản thiết kế đã được duyệt. |  |
 | `privatePage.privateNote` | This page is private to you. Please do not share or forward its address. | Trang này là của riêng quý khách. Xin đừng chia sẻ hay chuyển tiếp địa chỉ của trang. |  |
 | `requestEmails.REQUEST_RECEIVED.body` | We read every request ourselves and reply with a quote. No design work starts, and nothing is charged, before you agree to the quote. | Chúng tôi tự đọc từng yêu cầu và phản hồi kèm báo giá. Không có việc thiết kế nào bắt đầu, và không có khoản nào bị tính, trước khi quý khách đồng ý với báo giá. |  |
 | `requestEmails.QUOTE_READY.body` | Open your private page to see the price and what happens next. | Xin mở trang riêng của quý khách để xem giá và các bước tiếp theo. |  |
-| `requestEmails.DESIGN_READY.body` | Open your private page to see the design. It is a concept preview, not a photograph of the finished piece. You can approve it or ask for a change. | Xin mở trang riêng của quý khách để xem bản thiết kế. Đây là bản xem trước ý tưởng, không phải ảnh chụp sản phẩm đã hoàn thiện. Quý khách có thể duyệt hoặc yêu cầu chỉnh sửa. |  |
+| `requestEmails.DESIGN_READY.body` | Open your private page to see the design. It shows your design as we will make it. You can approve it or ask for a change. | Xin mở trang riêng của quý khách để xem bản thiết kế. Bản này cho thấy bản thiết kế đúng như chúng tôi sẽ làm. Quý khách có thể duyệt hoặc yêu cầu chỉnh sửa. | Changed 7 Dec 2026 (sample wording): founder to confirm |
 | `requestEmails.CHANGE_RECEIVED.body` | We are working on your design again and will write when the new version is ready. | Chúng tôi đang làm lại bản thiết kế của quý khách và sẽ viết thư khi phiên bản mới sẵn sàng. |  |
 | `requestEmails.UNPAID_REMINDER.body` | Your quote has not been answered yet. If we do not hear from you, the request will close on its own. This email carries a new private link; the earlier one no longer works. | Báo giá của quý khách chưa được trả lời. Nếu chúng tôi không nhận được phản hồi của quý khách, yêu cầu sẽ tự đóng. Email này có một đường dẫn riêng mới; đường dẫn trước không còn dùng được. |  |
 | `PERSONALIZED_EMAIL_TEXT.PERSONALIZED_RECEIVED.body` | Open your private page to see the fixed price and what happens next. We place your photo in the design and send you a preview. Nothing is made before you approve it. | Xin mở trang riêng của quý khách để xem giá cố định và các bước tiếp theo. Chúng tôi đặt ảnh của quý khách vào mẫu và gửi quý khách bản xem trước. Không sản phẩm nào được làm trước khi quý khách duyệt. |  |
@@ -531,16 +550,16 @@ These read "bạn" where the shopping pages do; they are not shown on the reques
 | `privatePage.acceptRevised` | Accept revised quote | Chấp nhận báo giá điều chỉnh |  |
 | `privatePage.accept` | Accept quote | Chấp nhận báo giá |  |
 | `privatePage.yourDesign` | Your design | Bản thiết kế của quý khách |  |
-| `privatePage.conceptNote` | Concept preview. It shows the layout and wording; it is not a photo of the finished piece, and the engraved result will look different on the material. | Bản xem trước ý tưởng. Bản này cho thấy bố cục và lời chữ; đây không phải ảnh chụp sản phẩm đã hoàn thiện, và kết quả khắc trên chất liệu sẽ trông khác. |  |
+| `privatePage.conceptNote` | This is your design. We make your piece from exactly this: the same photo, wording and layout. Colours can look slightly different in print than on a screen. | Đây là bản thiết kế của quý khách. Chúng tôi làm sản phẩm của quý khách đúng theo bản này: cùng ảnh, lời chữ và bố cục. Màu sắc khi in có thể hơi khác so với trên màn hình. | Changed 7 Dec 2026 (sample wording): founder to confirm |
 | `privatePage.sideFront` | front | mặt trước |  |
 | `privatePage.sideBack` | back | mặt sau |  |
-| `privatePage.proofAlt` | Concept preview, {side}, version {version} | Bản xem trước ý tưởng, {side}, phiên bản {version} |  |
-| `privatePage.proofCaption` | Concept preview: {side}, version {version} | Bản xem trước ý tưởng: {side}, phiên bản {version} |  |
+| `privatePage.proofAlt` | Your design, {side}, version {version} | Bản thiết kế của quý khách, {side}, phiên bản {version} | Changed 7 Dec 2026 (sample wording): founder to confirm |
+| `privatePage.proofCaption` | Your design: {side}, version {version} | Bản thiết kế của quý khách: {side}, phiên bản {version} | Changed 7 Dec 2026 (sample wording): founder to confirm |
 | `privatePage.approveNote` | Approving means the names, dates and wording are right. We make the piece from the approved design. | Duyệt nghĩa là tên, ngày tháng và lời chữ đã đúng. Chúng tôi làm sản phẩm theo bản thiết kế đã được duyệt. |  |
 | `privatePage.approve` | Approve design | Duyệt bản thiết kế |  |
 | `privatePage.requestChange` | Request a change | Yêu cầu chỉnh sửa |  |
-| `privatePage.earlier` | Earlier concept previews | Các bản xem trước ý tưởng trước đây |  |
-| `privatePage.earlierAlt` | Earlier concept preview, {side}, version {version} | Bản xem trước ý tưởng trước đây, {side}, phiên bản {version} |  |
+| `privatePage.earlier` | Earlier versions of your design | Các phiên bản trước của bản thiết kế | Changed 7 Dec 2026 (sample wording): founder to confirm |
+| `privatePage.earlierAlt` | Earlier version of your design, {side}, version {version} | Phiên bản trước của bản thiết kế, {side}, phiên bản {version} | Changed 7 Dec 2026 (sample wording): founder to confirm |
 | `privatePage.earlierCaption` | Version {version}, {side} | Phiên bản {version}, {side} |  |
 | `privatePage.privateNote` | This page is private to you. Please do not share or forward its address. | Trang này là của riêng quý khách. Xin đừng chia sẻ hay chuyển tiếp địa chỉ của trang. |  |
 
@@ -561,7 +580,7 @@ These read "bạn" where the shopping pages do; they are not shown on the reques
 | `requestEmails.QUOTE_READY.button` | See your quote | Xem báo giá |  |
 | `requestEmails.DESIGN_READY.subject` | Your Thi Bút design is ready to review | Bản thiết kế Thi Bút của quý khách đã sẵn sàng để xem |  |
 | `requestEmails.DESIGN_READY.heading` | Your design is ready | Bản thiết kế của quý khách đã sẵn sàng |  |
-| `requestEmails.DESIGN_READY.body` | Open your private page to see the design. It is a concept preview, not a photograph of the finished piece. You can approve it or ask for a change. | Xin mở trang riêng của quý khách để xem bản thiết kế. Đây là bản xem trước ý tưởng, không phải ảnh chụp sản phẩm đã hoàn thiện. Quý khách có thể duyệt hoặc yêu cầu chỉnh sửa. |  |
+| `requestEmails.DESIGN_READY.body` | Open your private page to see the design. It shows your design as we will make it. You can approve it or ask for a change. | Xin mở trang riêng của quý khách để xem bản thiết kế. Bản này cho thấy bản thiết kế đúng như chúng tôi sẽ làm. Quý khách có thể duyệt hoặc yêu cầu chỉnh sửa. | Changed 7 Dec 2026 (sample wording): founder to confirm |
 | `requestEmails.DESIGN_READY.button` | See your design | Xem bản thiết kế |  |
 | `requestEmails.CHANGE_RECEIVED.subject` | We received your change request | Chúng tôi đã nhận yêu cầu chỉnh sửa của quý khách |  |
 | `requestEmails.CHANGE_RECEIVED.heading` | Change request received | Đã nhận yêu cầu chỉnh sửa |  |

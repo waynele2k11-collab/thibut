@@ -69,6 +69,15 @@ together.
   ("4 × 6 in (10 × 15 cm)"), the English wording of each verse, and anything a customer or
   the founder typed that has no Vietnamese text of its own.
 
+- **Changed 7 Dec 2026 (sample wording).** The founder's rule: catalog pictures are samples
+  ("most of our products require the customer's input, so it is not exactly the product
+  image"). `design.renderNote` now says "Sample design. Yours is made with your own photo and
+  words, and you approve it before we make it." and is shown only where the page offers
+  Personalize or Custom Design with a template; a design sold as it is shows the new
+  `design.renderNoteMadeToOrder`, which promises no approval. The label on pictures
+  (`card.conceptRender`, in the L1 list) is "Sample design" / "Mẫu thiết kế". Both Vietnamese
+  sentences are new and unread by a Vietnamese speaker.
+
 ## Size and side words
 
 Shown on the design page, the Custom Design page and in the cart. A size is stored once, by its English name; only what a customer reads is translated.
@@ -121,7 +130,8 @@ The title and description of each page. `{name}` is the collection's name.
 |---|---|---|---|
 | `design.home` | Home | Trang chủ |  |
 | `design.alternateView` | {title}, alternate view {number} | {title}, góc nhìn khác {number} |  |
-| `design.renderNote` | Concept render, not a photo of a finished piece. Each piece is cast by hand, so yours will vary. | Ảnh minh họa, không phải ảnh chụp sản phẩm đã hoàn thiện. Mỗi sản phẩm được đúc thủ công nên sản phẩm của quý khách sẽ có khác biệt. |  |
+| `design.renderNote` | Sample design. Yours is made with your own photo and words, and you approve it before we make it. | Mẫu thiết kế. Sản phẩm của quý khách được làm với ảnh và lời chữ của chính quý khách, và quý khách duyệt trước khi chúng tôi làm. | Changed 7 Dec 2026 (sample wording): founder to confirm |
+| `design.renderNoteMadeToOrder` | Sample design. This piece is made to order. | Mẫu thiết kế. Sản phẩm này được làm theo đơn đặt hàng. | New 7 Dec 2026 (shown on a design sold as it is, where no approval is promised): founder to confirm |
 | `design.personalizeButton` | Personalize With Your Photo | Cá nhân hóa với ảnh của quý khách |  |
 | `design.customDesignButton` | Custom Design | Thiết kế riêng |  |
 | `design.personalizeButtonsNote` | Personalize keeps this design exactly as shown and adds your photo, at a fixed price. Custom Design changes the wording, layout or size, and is quoted. | Cá nhân hóa giữ nguyên mẫu này đúng như hình và thêm ảnh của quý khách, với giá cố định. Thiết kế riêng thay đổi lời chữ, bố cục hoặc kích thước, và được báo giá riêng. |  |

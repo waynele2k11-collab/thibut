@@ -73,7 +73,7 @@ export const vi: Dictionary = {
   card: {
     from: "Từ {price}",
     byQuotation: "Giá theo báo giá",
-    conceptRender: "Ảnh minh họa",
+    conceptRender: "Mẫu thiết kế",
   },
   notFound: {
     badge: "404 · Trang giấy chưa viết",
@@ -138,7 +138,8 @@ export const vi: Dictionary = {
     home: "Trang chủ",
     alternateView: "{title}, góc nhìn khác {number}",
     renderNote:
-      "Ảnh minh họa, không phải ảnh chụp sản phẩm đã hoàn thiện. Mỗi sản phẩm được đúc thủ công nên sản phẩm của quý khách sẽ có khác biệt.",
+      "Mẫu thiết kế. Sản phẩm của quý khách được làm với ảnh và lời chữ của chính quý khách, và quý khách duyệt trước khi chúng tôi làm.",
+    renderNoteMadeToOrder: "Mẫu thiết kế. Sản phẩm này được làm theo đơn đặt hàng.",
     personalizeButton: "Cá nhân hóa với ảnh của quý khách",
     customDesignButton: "Thiết kế riêng",
     personalizeButtonsNote:
@@ -822,17 +823,17 @@ export const vi: Dictionary = {
     accept: "Chấp nhận báo giá",
     yourDesign: "Bản thiết kế của quý khách",
     conceptNote:
-      "Bản xem trước ý tưởng. Bản này cho thấy bố cục và lời chữ; đây không phải ảnh chụp sản phẩm đã hoàn thiện, và kết quả khắc trên chất liệu sẽ trông khác.",
+      "Đây là bản thiết kế của quý khách. Chúng tôi làm sản phẩm của quý khách đúng theo bản này: cùng ảnh, lời chữ và bố cục. Màu sắc khi in có thể hơi khác so với trên màn hình.",
     sideFront: "mặt trước",
     sideBack: "mặt sau",
-    proofAlt: "Bản xem trước ý tưởng, {side}, phiên bản {version}",
-    proofCaption: "Bản xem trước ý tưởng: {side}, phiên bản {version}",
+    proofAlt: "Bản thiết kế của quý khách, {side}, phiên bản {version}",
+    proofCaption: "Bản thiết kế của quý khách: {side}, phiên bản {version}",
     approveNote:
       "Duyệt nghĩa là tên, ngày tháng và lời chữ đã đúng. Chúng tôi làm sản phẩm theo bản thiết kế đã được duyệt.",
     approve: "Duyệt bản thiết kế",
     requestChange: "Yêu cầu chỉnh sửa",
-    earlier: "Các bản xem trước ý tưởng trước đây",
-    earlierAlt: "Bản xem trước ý tưởng trước đây, {side}, phiên bản {version}",
+    earlier: "Các phiên bản trước của bản thiết kế",
+    earlierAlt: "Phiên bản trước của bản thiết kế, {side}, phiên bản {version}",
     earlierCaption: "Phiên bản {version}, {side}",
     privateNote: "Trang này là của riêng quý khách. Xin đừng chia sẻ hay chuyển tiếp địa chỉ của trang.",
   },
@@ -855,7 +856,7 @@ export const vi: Dictionary = {
     DESIGN_READY: {
       subject: "Bản thiết kế Thi Bút của quý khách đã sẵn sàng để xem",
       heading: "Bản thiết kế của quý khách đã sẵn sàng",
-      body: "Xin mở trang riêng của quý khách để xem bản thiết kế. Đây là bản xem trước ý tưởng, không phải ảnh chụp sản phẩm đã hoàn thiện. Quý khách có thể duyệt hoặc yêu cầu chỉnh sửa.",
+      body: "Xin mở trang riêng của quý khách để xem bản thiết kế. Bản này cho thấy bản thiết kế đúng như chúng tôi sẽ làm. Quý khách có thể duyệt hoặc yêu cầu chỉnh sửa.",
       button: "Xem bản thiết kế",
     },
     CHANGE_RECEIVED: {

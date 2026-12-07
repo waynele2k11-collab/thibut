@@ -49,6 +49,8 @@ export type Action =
   | { type: "setSize"; pieceWmm: number; pieceHmm: number }
   | { type: "setMargin"; marginMm: number }
   | { type: "setSafeZone"; safeZoneMm: number }
+  /** The block's thickness in the "Show on block" picture. No print file depends on it. */
+  | { type: "setBlockThickness"; thicknessMm: number }
   /** Centre-crops an image to the film's proportions and places it edge to edge. */
   | { type: "fillFilm"; id: string; sourceAspect: number }
   /**
@@ -242,6 +244,11 @@ export function reduce(state: Scene, action: Action): Scene {
       const z = action.safeZoneMm;
       if (typeof z !== "number" || !Number.isFinite(z) || z < 0 || z > MAX_SAFE_ZONE_MM) return state;
       return { ...state, safeZoneMm: z };
+    }
+    case "setBlockThickness": {
+      const t = action.thicknessMm;
+      if (typeof t !== "number" || !Number.isFinite(t) || t < 3 || t > 50) return state;
+      return { ...state, blockThicknessMm: t };
     }
     case "fillFilm": {
       const index = state.blocks.findIndex((b) => b.id === action.id);

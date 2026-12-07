@@ -60,6 +60,19 @@ export function exportFileName(
   return `keepsake-${job}-film-${index}of${total}-${layer}${mirror ? "-mirrored" : ""}.png`;
 }
 
+/**
+ * A "Show on block" picture. A proof made from a customer request carries the request number
+ * (letters, digits and hyphens only), never a name.
+ */
+export function blockPictureFileName(code: string, kind: "sample" | "proof", requestNumber?: string | null): string {
+  const job = safeJobCode(code);
+  const request =
+    kind === "proof" && typeof requestNumber === "string"
+      ? requestNumber.replace(/[^A-Za-z0-9-]+/g, "").replace(/^-+|-+$/g, "").slice(0, 24)
+      : "";
+  return `keepsake-${job}-${kind}-on-block${request ? `-${request}` : ""}.png`;
+}
+
 /** The project file is the admin's own working file, so it keeps the project name. */
 export function projectFileName(scene: Scene): string {
   return `${projectSlug(scene.name)}.keepsake.json`;

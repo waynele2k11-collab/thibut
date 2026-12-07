@@ -71,7 +71,7 @@ export const en = {
   card: {
     from: "From {price}",
     byQuotation: "By quotation",
-    conceptRender: "Concept render",
+    conceptRender: "Sample design",
   },
   notFound: {
     badge: "404 · Unwritten Scroll",
@@ -137,7 +137,8 @@ export const en = {
     home: "Home",
     alternateView: "{title}, alternate view {number}",
     renderNote:
-      "Concept render, not a photo of a finished piece. Each piece is cast by hand, so yours will vary.",
+      "Sample design. Yours is made with your own photo and words, and you approve it before we make it.",
+    renderNoteMadeToOrder: "Sample design. This piece is made to order.",
     personalizeButton: "Personalize With Your Photo",
     customDesignButton: "Custom Design",
     personalizeButtonsNote:
@@ -847,17 +848,17 @@ export const en = {
     accept: "Accept quote",
     yourDesign: "Your design",
     conceptNote:
-      "Concept preview. It shows the layout and wording; it is not a photo of the finished piece, and the engraved result will look different on the material.",
+      "This is your design. We make your piece from exactly this: the same photo, wording and layout. Colours can look slightly different in print than on a screen.",
     sideFront: "front",
     sideBack: "back",
-    proofAlt: "Concept preview, {side}, version {version}",
-    proofCaption: "Concept preview: {side}, version {version}",
+    proofAlt: "Your design, {side}, version {version}",
+    proofCaption: "Your design: {side}, version {version}",
     approveNote:
       "Approving means the names, dates and wording are right. We make the piece from the approved design.",
     approve: "Approve design",
     requestChange: "Request a change",
-    earlier: "Earlier concept previews",
-    earlierAlt: "Earlier concept preview, {side}, version {version}",
+    earlier: "Earlier versions of your design",
+    earlierAlt: "Earlier version of your design, {side}, version {version}",
     earlierCaption: "Version {version}, {side}",
     privateNote: "This page is private to you. Please do not share or forward its address.",
   },
@@ -881,7 +882,7 @@ export const en = {
     DESIGN_READY: {
       subject: "Your Thi Bút design is ready to review",
       heading: "Your design is ready",
-      body: "Open your private page to see the design. It is a concept preview, not a photograph of the finished piece. You can approve it or ask for a change.",
+      body: "Open your private page to see the design. It shows your design as we will make it. You can approve it or ask for a change.",
       button: "See your design",
     },
     CHANGE_RECEIVED: {

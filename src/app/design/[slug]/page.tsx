@@ -13,7 +13,7 @@ import { fill } from "@/i18n/dictionaries";
 import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 import { storefrontTemplateStanding } from "@/lib/custom-orders/template-offer";
-import { designButtons, personalizePath } from "@/lib/custom-orders/template-rules";
+import { designButtons, personalizePath, sampleNoteKind } from "@/lib/custom-orders/template-rules";
 import { formatMinor } from "@/lib/money";
 
 interface Props {
@@ -57,6 +57,15 @@ export default async function DesignPage({ params }: Props) {
     sellable: standing.state === "offer",
   });
   const customRequestHref = `/custom/request?design=${encodeURIComponent(design.slug)}`;
+  // The note under the sample pictures promises approval only where this page offers a path
+  // with that step; a design sold as shown is told only that it is made to order.
+  const sampleNote =
+    sampleNoteKind({
+      personalizeOffered: buttons.personalize && offer !== null,
+      hasActiveTemplate: standing.state !== "none",
+    }) === "withApproval"
+      ? d.renderNote
+      : d.renderNoteMadeToOrder;
   // A template's sizes arrive as "Small · 4 × 4 in (10 × 10 cm)"; the size word is shown in
   // the page's language and the measurements stay as they are.
   const sizeRowLabel = (size: { name: string; label: string }) =>
@@ -125,7 +134,7 @@ export default async function DesignPage({ params }: Props) {
             })}
             {design.imageKind === "CONCEPT_RENDER" && (
               <p className="font-body-md text-sm text-on-surface-variant">
-                {d.renderNote}
+                {sampleNote}
               </p>
             )}
           </div>

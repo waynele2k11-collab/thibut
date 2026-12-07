@@ -11,7 +11,7 @@ Marks such as `{price}` are filled in by the site and must stay as they are.
 
 | # | Question | On the site now | An alternative |
 |---|---|---|---|
-| 1 | The label on a picture that is not a photo of a finished piece (`card.conceptRender`). It must say plainly that this is not the real product (rule APR-009). | Ảnh minh họa | Ảnh dựng mẫu (không phải ảnh sản phẩm thật) |
+| 1 | The label on a picture that is not a photo of a finished piece (`card.conceptRender`). Settled by the founder's rule of 7 Dec 2026 (catalog pictures are samples): English "Sample design". The Vietnamese is Claude's wording and still needs the founder's eye. | Mẫu thiết kế | Thiết kế mẫu |
 | 2 | How we address the visitor. | "Bạn" on the home page, header and footer; "quý khách" on the error and not-found pages. Forms, order pages and emails (phase L3) will use "Quý khách". | "Quý khách" everywhere, the home page included |
 
 ## Founder to confirm
@@ -103,7 +103,7 @@ Marks such as `{price}` are filled in by the site and must stay as they are.
 |---|---|---|---|
 | `card.from` | From {price} | Từ {price} |  |
 | `card.byQuotation` | By quotation | Giá theo báo giá |  |
-| `card.conceptRender` | Concept render | Ảnh minh họa | Founder to decide (see top) |
+| `card.conceptRender` | Sample design | Mẫu thiết kế | Changed 7 Dec 2026 (sample wording): founder to confirm |
 
 ## Page not found
 

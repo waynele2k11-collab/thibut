@@ -73,6 +73,11 @@ export type Scene = {
   innerMarks: boolean;
   /** Export each layer with a 5 mm border holding crop marks and a label. */
   cropBorder: boolean;
+  /**
+   * The block's thickness for "Show on block" (3 to 50 mm). Absent until the admin changes
+   * it; absent means the default, 25 mm. It changes no print file.
+   */
+  blockThicknessMm?: number;
   blocks: Block[];
 };
 
@@ -176,6 +181,8 @@ export const SceneSchema = z
     mirror: z.boolean(),
     innerMarks: z.boolean(),
     cropBorder: z.boolean(),
+    // Optional: only a project where the thickness was changed carries it.
+    blockThicknessMm: z.number().finite().min(3).max(50).optional(),
     blocks: z
       .array(z.discriminatedUnion("kind", [textBlockSchema, imageBlockSchema]))
       .max(MAX_TEXT_BLOCKS + MAX_IMAGE_BLOCKS),

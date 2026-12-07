@@ -159,11 +159,14 @@ export function ExportPanel({
       </div>
 
       <div className="space-y-2">
-        <p className={ADMIN_LABEL}>Preview for the customer&apos;s proof</p>
+        <p className={ADMIN_LABEL}>Flat preview</p>
         <button type="button" className={SMALL_BUTTON} disabled={disabled} onClick={onDownloadPreview}>
           Preview only
         </button>
-        <p className={HELP}>The preview always carries this line: &quot;{CONCEPT_PREVIEW_BAND}&quot;</p>
+        <p className={HELP}>
+          A working picture of the layers, without the block. It always carries this line: &quot;{CONCEPT_PREVIEW_BAND}&quot;
+          For a customer&apos;s proof, use &quot;Download proof picture&quot; under Show on block.
+        </p>
       </div>
 
       <div className="space-y-2 border-t border-surface-variant pt-4">

@@ -7,6 +7,12 @@
 // the tab is typed by the admin: the Background panel (a separate admin component) sends a
 // mood line, a style, colours and the piece size to make a text-free background.
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+  blockPictureRefusal,
+  captionLocaleFor,
+  type BlockBackdropId,
+  type BlockPictureKind,
+} from "@/lib/keepsake-editor/block-view";
 import { blocksExport, describeIssues, sceneIssues, warningKey, warningsOf } from "@/lib/keepsake-editor/issues";
 import { initialEditorState, reduceEditor, sameAspect } from "@/lib/keepsake-editor/reducer";
 import {
@@ -41,6 +47,7 @@ import {
 } from "@/components/admin/RequestContextPanel";
 import { BackgroundGenerator, type BackgroundPanelInfo } from "@/components/admin/BackgroundGenerator";
 import { BlockPanel } from "./BlockPanel";
+import { BlockPicturePanel } from "./BlockPicturePanel";
 import { ExportPanel } from "./ExportPanel";
 import { PreviewCanvas } from "./PreviewCanvas";
 import { SizePanel } from "./SizePanel";
@@ -56,6 +63,7 @@ import {
   ExportError,
   assertFontsReady,
   downloadBlob,
+  exportBlockPicturePng,
   exportLayerPng,
   exportPreviewPng,
   nonEmptyLayers,
@@ -186,6 +194,16 @@ export function KeepsakeEditor({
   const accepted = warnKey === "" || acceptedKey === warnKey;
   const fingerprint = useMemo(() => sceneFingerprint(scene, assets), [scene, assets]);
   const layers = useMemo(() => nonEmptyLayers(scene), [scene]);
+  // "Show on block": the proof's fixed line is in the language the request's customer reads.
+  const captionLocale = captionLocaleFor(request?.customerLanguage);
+  const blockRefusal = blockPictureRefusal({
+    hasSheet: sheet !== null,
+    hasArtwork: layers.length > 0,
+    blocking: issues.filter((issue) => issue.level === "block").length,
+    warnings: warningsOf(issues).length,
+    warningsAccepted: accepted,
+  });
+  const fontsPending = scene.blocks.some((block) => block.kind === "text" && block.text.trim() !== "" && fontStatus[block.fontId] !== "ready");
   const attachedIds = useMemo(() => new Set(liveImages.keys()), [liveImages]);
   const redrawKey = useMemo(() => JSON.stringify(fontStatus), [fontStatus]);
 
@@ -527,6 +545,27 @@ export function KeepsakeEditor({
     );
   };
 
+  /** "Show on block": one picture, from the same snapshot and under the same checks as the films. */
+  const downloadBlockPicture = (
+    kind: BlockPictureKind,
+    options: { backdropId: BlockBackdropId; scaleCue: boolean }
+  ) => {
+    void runExport(
+      async (job, sheetSpec) => {
+        const { blob, fileName } = await exportBlockPicturePng(job, sheetSpec, assets, {
+          kind,
+          backdropId: options.backdropId,
+          scaleCue: options.scaleCue,
+          captionLocale,
+          requestNumber: request?.requestNumber ?? null,
+        });
+        downloadBlob(blob, fileName);
+        return [fileName];
+      },
+      (files) => `Downloaded the ${kind} picture: ${files[0]}.`
+    );
+  };
+
   const saveProject = () => {
     const { blob, fileName } = projectBlob(scene);
     downloadBlob(blob, fileName);
@@ -707,6 +746,19 @@ export function KeepsakeEditor({
             onAddImage={(file, isCustomerPhoto) => void addImage(file, isCustomerPhoto)}
             onAttach={(blockId, file) => void attachImage(blockId, file)}
             onFillFilm={fillFilm}
+          />
+          <BlockPicturePanel
+            scene={scene}
+            sheet={sheet}
+            assets={assets}
+            redrawKey={redrawKey}
+            captionLocale={captionLocale}
+            fromRequest={request !== null}
+            refusal={blockRefusal}
+            fontsPending={fontsPending}
+            busy={busy}
+            dispatch={dispatch}
+            onDownload={downloadBlockPicture}
           />
           <ExportPanel
             scene={scene}

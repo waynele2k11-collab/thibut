@@ -60,6 +60,7 @@ to start without Stripe keys, and there is no "requests only" mode yet.
 | Request opens in Studio and editor | Built | `REQUEST_TO_STUDIO_REVIEW.md` |
 | Vietnamese version under `/vi` with the globe switch | Shop and information pages live on the branch; request path built but switched OFF | `LANGUAGE_VERSIONS_PLAN.md`, `LANGUAGE_VERSIONS_CHECKLIST.md` |
 | AI background generator, own-background upload, upscale (in the editor) | Built; never run against a real service | `ORDER_AUTOMATION_PLAN.md` |
+| "Show on block" in the editor (the design on a plain clear block, drawn by our own code; sample and proof pictures) and the "Sample design" / "This is your design" wording | Built 7 Dec; never seen in a browser | `ORDER_AUTOMATION_PLAN.md` ("As built: Show on block") |
 
 ## Switches in the code
 
@@ -93,7 +94,7 @@ the Google key). Vercel does not see the Mac's `.env`: add what the preview need
 - Flattened single-image and white-ink export for a UV printer (`ORDER_AUTOMATION_PLAN.md`, part 1).
 - Remove background on customer photos (part 2; waits on a consent sentence and counsel).
 - Translation batch C: shop order emails, Pay button reasons, return from Stripe.
-- The rest of the UI audit: real product photos, size comparison picture, shorter request
+- The rest of the UI audit: one real product photo to set beside the sample pictures, size comparison picture, shorter request
   form in steps, "Use this verse" buttons, a quote form for business partners.
 
 ## Decisions waiting for the founder
