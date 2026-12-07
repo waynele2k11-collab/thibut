@@ -163,7 +163,7 @@ test("the customer's page: token re-checked, same not-found for every failure, p
   // keeps the one honest limit (colour in print against a screen).
   assert.equal(
     en.privatePage.conceptNote,
-    "This is your design. We make your piece from exactly this: the same photo, wording and layout. Colours can look slightly different in print than on a screen."
+    "This is your design. Your piece is made with the same photo, wording and layout. This is a picture of the design, not a photograph of the finished piece: colours can look different, and pale or clear areas can be see-through."
   );
   assert.match(page, /depositRuleSentences\(/);
   assert.match(page, /PAYMENT_PENDING_MESSAGE/);

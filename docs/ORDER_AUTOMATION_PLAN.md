@@ -964,77 +964,144 @@ lint and tests only. No migration, no new dependency, nothing sent anywhere.
 - "After Thi Bút designs and the customer approves, they can expect the same product."
 - Pictures must be "as realistic as we can".
 
-The old AI product pictures showed glow, sparkle and crystal light that a printed acrylic block
+The old AI product pictures showed glow, sparkle and crystal light that a real clear block
 cannot have. So the product picture is now drawn by our own code from the real artwork, and the
 words on the site say "sample design" for the catalog and "your design" for a proof.
 
 ### What was built
 
+As it stands after the review fixes below.
+
 | Part | What | Where |
 |---|---|---|
-| Show on block | A panel in Prepare Films, above "3. Print files". It draws the design (all three layers, un-mirrored, by the same drawing code as the films) on a plain clear block seen from the front: a light surface, a soft shadow where the block stands, the front face, the top and right edges, thin edge lines. No glow, sparkle, flare, reflection or decoration, and no image generator. | `src/components/keepsake-editor/BlockPicturePanel.tsx`, `block-picture.ts`; rules in `src/lib/keepsake-editor/block-view.ts` |
-| Thickness | 25 mm unless changed (3 to 50 mm), kept in the project file once changed. The edge is drawn at half its real depth (the usual way to draw an object seen slightly from one side); the face and the artwork are at one scale and are never stretched. | `blockThicknessMm` in `scene.ts`, `setBlockThickness` in `reducer.ts` |
+| Show on block | A panel in Prepare Films, above "3. Print files". It draws the design (all three layers, un-mirrored, by the same drawing code as the films) on a plain clear block seen from the front: a light surface, a soft shadow where the block stands, the front face, an edge band along the top and right, thin edge lines. No glow, sparkle, flare, reflection or decoration, and no image generator. The artwork is the last thing painted on the face; no line or highlight is drawn over it. | `src/components/keepsake-editor/BlockPicturePanel.tsx`, `block-picture.ts`; rules in `src/lib/keepsake-editor/block-view.ts` |
+| Thickness | 25 mm unless changed (3 to 50 mm), kept in the project file once changed. The edge band is drawn at half its real depth: a drawing convention, not a measurement. The face and the artwork are at one scale and are never stretched. | `blockThicknessMm` in `scene.ts`, `setBlockThickness` in `reducer.ts` |
 | Surfaces | Warm white, light grey, pale wood. Drawn, never photographs. | `BLOCK_BACKDROPS` |
-| Real size | A thin line the width of the block with "4 × 6 in (10.2 × 15.2 cm), 1 in (2.5 cm) thick". On by default for a sample picture; never on a proof picture. | `scaleCueLabel` |
-| Download sample picture | For the catalog. 2000 px on the longer side (3:2 for a wide piece, 4:5 otherwise), PNG. Fixed line: "Sample design. Yours is made with your own photo and words." | `exportBlockPicturePng` in `export.ts` |
-| Download proof picture | For one customer. Same view, no size line, the request number in the file name when the editor was opened from a request. Fixed line: "Your design. We make your piece from exactly this." In Vietnamese when the request's customer reads Vietnamese. | same |
-| Checks | The same gate as the films: nothing downloads while a block stops export, while warnings are unread, or while a brush font has not loaded. The panel says which. | `blockPictureRefusal`, `runExport` |
+| Real size | In the band at the head of the picture, under the caption: "4 × 6 in (10 × 15 cm), 1 in (2.5 cm) thick. Edge not to scale.", with a thin ruler the width of the face under the block. Width and height come from the shop's own size formatter, so the picture and the size list on the site show the same numbers. On unless switched off, for a sample and for a proof. | `sizeLineText` (uses `dimensionsText` from `src/lib/catalog/sizeLabel.ts`) |
+| Download sample picture | For the shop. Always 3:2 (the shape the shop shows its pictures in, so nothing is cut off there), 2000 px wide, PNG. The band is at the head and the foot is left empty, clear of the shop's badge in the bottom left corner. Fixed line, chosen in the panel by "This sample is for": "Sample design. Yours is made with your own photo." (a design the customer personalizes) or "Sample design. Made to order." (a ready-made design). English unless Vietnamese is chosen in the panel; never taken from a request. | `exportBlockPicturePng` in `export.ts`, `SAMPLE_CAPTIONS` |
+| Download proof picture | For one customer. 3:2 for a wide piece, 4:5 otherwise; tighter margins so the artwork fills most of the frame; the request number in the file name when the editor was opened from a request. Fixed line: "Your design. Your piece is made with the same photo, wording and layout." In Vietnamese when the request's customer reads Vietnamese. | same, `PROOF_CAPTIONS` |
+| White ink | A tick box, "White ink is printed behind the artwork", off by default, saved with the project. The picture paints every colour solid and does not simulate transparency. While the box is off and the design carries the editor's faint-colour warning, "Download proof picture" is refused, with the reason and what to do (tick the box if the piece is made that way, or darken the colour). "Download anyway" does not lift this for the proof picture: it accepts the warning for the films only. | `whiteInkBehind` in `scene.ts`, `setWhiteInkBehind`, `proofPictureRefusal`, `faintColourCount` |
+| Job code | The block's thickness and the white-ink tick are not part of the films' job code: the films are the same whatever they say. | `sceneHash` in `filenames.ts` |
+| Checks | The same gate as the films: nothing downloads while a block stops export, while warnings are unread, or while a brush font has not loaded. The panel says which, and each disabled button points at its reason. | `blockPictureRefusal`, `runExport` |
 | Attaching | Unchanged: the editor sends nothing. "Download, then attach it on the request page." | |
-| Wording | See the table below. | `src/i18n/en.ts`, `src/i18n/vi.ts` |
+| Shop pictures | Not built: there is no "Upload sample picture". Catalog has no upload for a design's pictures; they are files in the site's public folder, named on the design in Catalog, Designs. The panel says so. Adding an upload needs its own store, checks and admin page and is not a contained change. | `BLOCK_PICTURE_SHOP_NOTE` |
+| Private page | Under each proof picture, a link "Open at full size" to the same private file route as the picture. No new route. | `src/app/r/[token]/page.tsx`, `privatePage.openFullSize` |
+| Wording | See the table below. | `src/i18n/en.ts`, `src/i18n/vi.ts`, `customer-text.ts`, `customer-text.vi.ts` |
 
-The existing flat preview (with its line "Concept preview. Not a photograph of the finished
-piece.") and the film exports are unchanged. The Export panel now calls it "Flat preview" and
+The film exports are unchanged. The flat preview keeps its own band, which now reads "Design
+preview. Not a photograph of the finished piece." The Export panel calls it "Flat preview" and
 points to "Download proof picture" for a customer's proof.
+
+### The promise, and what backs it
+
+The founder's promise is about content: after Thi Bút designs and the customer approves, the
+piece has the same photo, wording and layout. No sentence claims more than every proof can
+back, whichever tool made it.
+
+- A proof can be attached from three places: "Download proof picture" (Show on block), the
+  flat preview, or the Admin Studio. The Admin Studio attaches its stage picture as a proof
+  directly, and its "Download proof PNG" carries no line of its own. The note on the private
+  page is therefore the one place every proof is explained, and it is true of all three.
+- Requests already waiting for approval need no special handling: the new note is true of the
+  proofs already attached.
+- Material is not settled. The shop text says resin with a printed film; a UV-printed acrylic
+  block is being tested. Customer text and the words on pictures say "block" or nothing about
+  material, never "acrylic" or "printed" as fact. Admin notes may name both.
+
+### What is recorded
+
+No migration; existing records only.
+
+| When | Record | Holds |
+|---|---|---|
+| A proof is attached | the proof row (as before) | the stored file's SHA-256 content hash, side, version |
+| A proof is attached | event `PROOF_ATTACHED`, detail | `side`, and now `sha256` (the same hash) |
+| The customer approves | the approval (as before) | the proof id and the customer's e-mail |
+| The customer approves | event `DESIGN_APPROVED`, detail | `proofVersion`, and now `proofIds`: the ids of every picture of the approved version (front, and back if any), joined by commas |
+
+The hash is of the file as stored, after the upload check. Nothing verifies where a proof came
+from, and the sentence the customer was shown is not stored with the approval (a question for
+counsel, at the top of `LANGUAGE_VERSIONS_B_TEXT.md`).
 
 ### Wording changed (English and Vietnamese together)
 
-| Where the customer reads it | Was | Now |
+| Where the customer reads it | Before 7 Dec | Now |
 |---|---|---|
-| Label on catalog pictures (home, lists, design page) | Concept render | Sample design / Mẫu thiết kế |
-| Under the pictures on a design page with Personalize, or with a template being updated | Concept render, not a photo of a finished piece. Each piece is cast by hand, so yours will vary. | Sample design. Yours is made with your own photo and words, and you approve it before we make it. |
+| Label on catalog pictures (home, lists, design page) | Concept render | Sample design / Mẫu tham khảo |
+| Under the pictures on a design page with Personalize, or with a template being updated | Concept render, not a photo of a finished piece. Each piece is cast by hand, so yours will vary. | Sample design. Yours is made with your own photo, and you approve it before we make it. |
 | Under the pictures on any other design page (Buy Now, quote by e-mail) | the same old sentence | Sample design. This piece is made to order. |
-| Under the customer's proof on the private page | Concept preview. It shows the layout and wording; it is not a photo of the finished piece, and the engraved result will look different on the material. | This is your design. We make your piece from exactly this: the same photo, wording and layout. Colours can look slightly different in print than on a screen. |
+| Under the customer's proof on the private page | Concept preview. It shows the layout and wording; it is not a photo of the finished piece, and the engraved result will look different on the material. | This is your design. Your piece is made with the same photo, wording and layout. This is a picture of the design, not a photograph of the finished piece: colours can look different, and pale or clear areas can be see-through. |
 | Captions and spoken names of the proof pictures | Concept preview: front, version 2 / Earlier concept previews | Your design: front, version 2 / Earlier versions of your design |
-| "Design ready" e-mail, middle sentence | It is a concept preview, not a photograph of the finished piece. | It shows your design as we will make it. |
+| "Design ready" e-mail, middle sentence | It is a concept preview, not a photograph of the finished piece. | It shows the design we will make for you. |
+| Personalized request: heading over the proof, approve note, accept button, headline when the design is ready | Your Preview / …the photo and the preview are right. We make the piece from the approved preview. / Accept and Start My Preview / Your preview is ready to review. | Your Design / …the photo and the design are right. We make the piece from the approved design. / Accept and Start My Design / Your design is ready to review. |
+| How It Works | You receive a flat proof and a simulated product preview. / …prepares a realistic preview. | You receive a picture of your design. / …prepares a picture of your design. |
 
 Left as they are: "Approving means the names, dates and wording are right. We make the piece
-from the approved design."; the stored value `CONCEPT_RENDER`; admin wording that names the
-stored kind. None of the changed sentences is in the consent fingerprint, so the recorded
-consent versions did not change. The Vietnamese `request` section stays held.
+from the approved design."; the stored value `CONCEPT_RENDER`; the other Personalized sentences
+that say "preview" for the step (several are in the consent fingerprint). None of the changed
+sentences is in the consent fingerprint, so the recorded consent versions did not change. The
+Vietnamese `request` section stays held.
 
-This is a stronger promise than before. The proof attached to a request must be the design as
-it will be made: use "Download proof picture", not an AI picture of a product.
+### Fixes after review (7 Dec 2026)
+
+The independent review is `docs/SHOW_ON_BLOCK_REVIEW.md`: approve with fixes, two High.
+
+| Finding | Fix |
+|---|---|
+| SB-H1, SB-H2 "exactly this" claimed more than a picture, or a proof from another tool, can back | The private-page note, the e-mail sentence and the proof caption now promise the same photo, wording and layout, and say it is a picture of the design. "Exactly" is gone in both languages. The flat preview's band says "Design preview." White-ink tick box and the proof refusal added. `sha256` and `proofIds` added to the event records. |
+| SB-M1 size | The size line uses the shop's formatter ("10 × 15 cm"), is on by default for the proof too, and says "Edge not to scale". The front view and edge band are kept. |
+| SB-M2 "and words" | The catalog note and the sample caption promise the photo only; the caption is chosen by what the sample is for. |
+| SB-M3 cropping and the badge | A sample is always 3:2; band at the head; foot left clear. The panel's instruction says what Catalog really supports. Upload not built. |
+| SB-M4, SB-L9 admin sentences | Request page, Catalog designs, Sample Studio (two places), the preview's spoken label and the editor's help line now say what the customer sees. |
+| SB-M5 full size | "Open at full size" on the private page; tighter margins on the proof picture. |
+| SB-M6 one name per thing | "Sample design" for catalog pictures, "your design" for a proof, on custom and Personalized pages and in How It Works. |
+| SB-L1 comment | The "never rounded up" comment is corrected. |
+| SB-L2 job code | Thickness and white ink left out of the job code. |
+| SB-L3 lines over artwork | The face line is drawn before the artwork; edges are clipped off the face. A test records the drawing calls and checks the order. |
+| SB-L4 Vietnamese label | "Mẫu tham khảo" (founder to confirm; alternative "Thiết kế mẫu"). "Bản thiết kế" stays for the customer's own design. |
+| SB-L5 accessibility | The picture's words are given as text under it, each in one language; disabled buttons are tied to their reason. |
+| SB-L6 sample language | English unless Vietnamese is chosen in the panel. |
+| SB-L7 tests | The old-words scan now reads sentences built by functions, the status words, every customer e-mail in both languages and the words on pictures, for "concept", "engraved", "simulated", "exactly this". |
+| SB-L8 this plan | Studio attach path, in-flight requests and material wording corrected above. |
 
 ### What the picture does not model
 
 - White ink: where white sits behind the colour, and how see-through the colours are without it.
-- The real tint of the acrylic and how the artwork looks through 25 mm of it (the artwork is
-  shown flat on the front face; on the piece it is printed on the back).
+- The real tint of the block (cast resin or acrylic) and how the artwork looks through 25 mm
+  of it (the artwork is shown flat on the front face).
 - The polish of the edges, reflections of the room, and how light passes through the edges.
-- Colour in print against colour on a screen.
-- The edge is at half depth (stated in the panel); the size line gives the real thickness.
+- Colour on the piece against colour on a screen.
+- Depth: the edge band is at half depth and says "Edge not to scale"; the size line gives the
+  real thickness.
 
 ### Where a customer can still read "concept"
 
-- A proof image attached before this change, or made with the "Flat preview" button, carries
-  the line "Concept preview. Not a photograph of the finished piece." inside the picture.
-- The Admin Studio's "Download proof PNG" (not changed here) may carry its own line.
+- A proof image attached before this change with the "Flat preview" button carries the line
+  "Concept preview. Not a photograph of the finished piece." inside the picture.
 - Catalog images made earlier by AI still show their glow; only the label beside them changed.
 
 ### Hand tests
 
 1. Prepare Films, a design with a background, a photo and a verse. Press "Show on block".
-   Look first at this: does it read as a plain clear acrylic block, and is anything
-   exaggerated (shine, depth, colour)? Compare it with a real block when there is one.
+   Look first at this: does it read as a plain clear block, and is anything exaggerated
+   (shine, depth, colour)? Compare it with a real block when there is one.
 2. Change the thickness to 12 and to 40: only the edge changes; the artwork does not move or
-   stretch. Save the project, open it again: the thickness is kept.
+   stretch. Save the project, open it again: the thickness is kept. The job code on the films
+   does not change.
 3. Try the three surfaces. On pale wood the clear parts of the design show the wood through.
-4. "Download sample picture": 2000 px on the longer side, the size line under the block, the
-   line "Sample design. Yours is made with your own photo and words." at the foot.
-5. Open the editor from a request (English, then Vietnamese). "Download proof picture": no size
-   line, the proof's line in the customer's language, the request number in the file name.
-   Attach it on the request page and open the customer's link: the note under it reads "This
-   is your design. We make your piece from exactly this…".
-6. Move a block off the film: both buttons are disabled and the panel says why.
-7. Shop: a design page with Buy Now shows "Sample design. This piece is made to order."; one
-   with Personalize shows the sentence that promises approval. The badge reads "Sample design".
+4. "Download sample picture": 3:2, the caption and the size line in the band at the head, the
+   foot empty. Switch "This sample is for" and the caption's language and download again.
+   Place it on a design in the shop: nothing is cut off, and the badge covers no words.
+5. Give a text block a pale colour. The editor warns as before. Tick "Download anyway": the
+   sample downloads; "Download proof picture" stays refused and says why. Tick "White ink is
+   printed behind the artwork": it downloads. Save and reopen: the tick is kept.
+6. Open the editor from a request (English, then Vietnamese). "Download proof picture": the
+   proof's line in the customer's language, the size line, the request number in the file
+   name. Attach it on the request page and open the customer's link: the note under it reads
+   "This is your design. Your piece is made with the same photo, wording and layout…", and
+   "Open at full size" opens the picture alone.
+7. Move a block off the film: both buttons are disabled and the panel says why.
+8. Shop: a design page with Buy Now shows "Sample design. This piece is made to order."; one
+   with Personalize shows the sentence that promises approval. The badge reads "Sample design"
+   ("Mẫu tham khảo" in Vietnamese).
+9. A Personalized request at review: the heading reads "Your Design".

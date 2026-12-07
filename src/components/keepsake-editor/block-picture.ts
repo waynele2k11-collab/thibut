@@ -4,13 +4,11 @@
 // same code that draws the print layers, so the picture cannot differ from the films.
 //
 // What is drawn, and nothing more: a light surface, a soft shadow where the block stands, the
-// block's front face with the artwork, its top and right edges, and thin lines on its edges.
-// No glow, bloom, sparkle, flare, reflection or decoration is ever added.
-import {
-  blockBackdrop,
-  captionBandSpec,
-  type BlockPictureLayout,
-} from "@/lib/keepsake-editor/block-view";
+// block's front face with the artwork, an edge band along its top and right, and thin lines on
+// its edges. No glow, bloom, sparkle, flare, reflection or decoration is ever added, and no
+// line or fill is ever drawn over the artwork: everything on the face is painted before the
+// artwork, and everything after it is clipped to outside the face.
+import { blockBackdrop, type BlockPictureLayout } from "@/lib/keepsake-editor/block-view";
 import { BAND_FILL, BAND_TEXT } from "@/lib/keepsake-editor/palette";
 import type { Scene } from "@/lib/keepsake-editor/scene";
 import { mmToPxExact, type SheetSpec } from "@/lib/keepsake-editor/units";
@@ -25,8 +23,7 @@ const FACE_TINT = "rgba(196, 216, 220, 0.14)";
 const TOP_EDGE_FILL = "rgba(255, 255, 255, 0.5)";
 const SIDE_EDGE_FILL = "rgba(150, 166, 170, 0.26)";
 const EDGE_LINE = "rgba(70, 82, 86, 0.3)";
-const EDGE_HIGHLIGHT = "rgba(255, 255, 255, 0.85)";
-const INNER_LINE = "rgba(255, 255, 255, 0.4)";
+const FACE_LINE = "rgba(255, 255, 255, 0.7)";
 const SHADOW_COLOR = "rgba(40, 34, 26, 0.3)";
 
 /** A repeatable sequence in 0..1, so the wood grain is the same every time it is drawn. */
@@ -70,18 +67,18 @@ function path(ctx: Ctx, points: readonly (readonly [number, number])[]): void {
   ctx.closePath();
 }
 
-/** The caption band at the foot of the picture, and the words on it. */
-function drawCaption(ctx: Ctx, y: number, width: number, height: number, caption: readonly [string, string]): void {
-  const spec = captionBandSpec(width, caption);
+/** The band at the head of the picture: the caption, then the size line when it is shown. */
+function drawBand(ctx: Ctx, layout: BlockPictureLayout): void {
+  const { canvasW, bandH, bandLines, bandFontPx } = layout;
   ctx.save();
   ctx.fillStyle = BAND_FILL;
-  ctx.fillRect(0, y, width, height);
+  ctx.fillRect(0, 0, canvasW, bandH);
   ctx.fillStyle = BAND_TEXT;
-  ctx.font = `${spec.fontPx}px Arial, Helvetica, sans-serif`;
+  ctx.font = `${bandFontPx}px Arial, Helvetica, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  spec.lines.forEach((line, i) => {
-    ctx.fillText(line, width / 2, y + (height * (i + 0.5)) / spec.lines.length, width * 0.94);
+  bandLines.forEach((line, i) => {
+    ctx.fillText(line, canvasW / 2, (bandH * (i + 0.5)) / bandLines.length, canvasW * 0.94);
   });
   ctx.restore();
 }
@@ -89,7 +86,7 @@ function drawCaption(ctx: Ctx, y: number, width: number, height: number, caption
 /**
  * Draws the whole picture into a canvas of `layout.canvasW × layout.canvasH`. The artwork is
  * placed on the front face at one scale in both directions and is never mirrored: it is the
- * piece as the customer looks at it.
+ * piece as the customer looks at it. The words on the band come from the layout.
  */
 export function drawBlockPicture(
   ctx: Ctx,
@@ -97,7 +94,7 @@ export function drawBlockPicture(
   sheet: SheetSpec,
   assets: DrawAssets,
   layout: BlockPictureLayout,
-  options: { backdropId: string; caption: readonly [string, string] }
+  options: { backdropId: string }
 ): void {
   const { canvasW, canvasH, bandH, face, edge } = layout;
   const line = Math.max(1, canvasW / 1000);
@@ -120,7 +117,10 @@ export function drawBlockPicture(
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvasW, canvasH);
+  ctx.save();
+  ctx.translate(0, bandH);
   drawSurface(ctx, options.backdropId, canvasW, canvasH - bandH);
+  ctx.restore();
 
   // A soft shadow where the block stands. The block's own shape is filled with the surface
   // colour, so the shadow shows only around and below it, never through it.
@@ -137,15 +137,20 @@ export function drawBlockPicture(
   ctx.save();
   path(ctx, outline);
   ctx.clip();
+  ctx.translate(0, bandH);
   drawSurface(ctx, options.backdropId, canvasW, canvasH - bandH);
   ctx.restore();
 
-  // Front face: a faint tint, then the artwork exactly as the layers hold it.
+  // Front face. First the faint tint and the face's own thin line; then, last on the face,
+  // the artwork exactly as the layers hold it. Nothing is painted on the face after this.
   ctx.save();
   path(ctx, front);
   ctx.clip();
   ctx.fillStyle = FACE_TINT;
   ctx.fillRect(x0, y0, face.w, face.h);
+  ctx.lineWidth = line * 2;
+  ctx.strokeStyle = FACE_LINE;
+  ctx.strokeRect(x0, y0, face.w, face.h);
   ctx.translate(x0, y0);
   const scale = face.w / mmToPxExact(sheet.pieceWmm, sheet.dpi);
   drawPreview(ctx, scene, sheet, scale, assets, {
@@ -155,8 +160,13 @@ export function drawBlockPicture(
   });
   ctx.restore();
 
-  // The edges: the top catches a little more light than the side. Flat fills, no shine.
+  // The edge band and the block's outline, clipped to everything except the face, so not even
+  // half a line's width falls on the artwork. Flat fills, no shine.
   ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, bandH, canvasW, canvasH - bandH);
+  ctx.rect(x0, y0, face.w, face.h);
+  ctx.clip("evenodd");
   ctx.fillStyle = TOP_EDGE_FILL;
   path(ctx, top);
   ctx.fill();
@@ -170,42 +180,20 @@ export function drawBlockPicture(
   ctx.stroke();
   path(ctx, front);
   ctx.stroke();
-  // A thin line just inside the face, where the polished edge meets it.
-  const inset = Math.max(2, canvasW * 0.004);
-  ctx.strokeStyle = INNER_LINE;
-  ctx.strokeRect(x0 + inset, y0 + inset, face.w - 2 * inset, face.h - 2 * inset);
-  // The lit edges of the face: top and left.
-  ctx.strokeStyle = EDGE_HIGHLIGHT;
-  ctx.lineWidth = line * 1.5;
-  ctx.beginPath();
-  ctx.moveTo(x0, y1);
-  ctx.lineTo(x0, y0);
-  ctx.lineTo(x1, y0);
-  ctx.stroke();
+  if (layout.ruler) {
+    const ruler = layout.ruler;
+    ctx.strokeStyle = CUE_COLOR;
+    ctx.beginPath();
+    ctx.moveTo(ruler.x0, ruler.y);
+    ctx.lineTo(ruler.x1, ruler.y);
+    ctx.moveTo(ruler.x0, ruler.y - ruler.tick);
+    ctx.lineTo(ruler.x0, ruler.y + ruler.tick);
+    ctx.moveTo(ruler.x1, ruler.y - ruler.tick);
+    ctx.lineTo(ruler.x1, ruler.y + ruler.tick);
+    ctx.stroke();
+  }
   ctx.restore();
 
-  if (layout.cue) {
-    const cue = layout.cue;
-    const tick = cue.fontPx * 0.4;
-    ctx.save();
-    ctx.strokeStyle = CUE_COLOR;
-    ctx.fillStyle = CUE_COLOR;
-    ctx.lineWidth = line;
-    ctx.beginPath();
-    ctx.moveTo(cue.x0, cue.y);
-    ctx.lineTo(cue.x1, cue.y);
-    ctx.moveTo(cue.x0, cue.y - tick);
-    ctx.lineTo(cue.x0, cue.y + tick);
-    ctx.moveTo(cue.x1, cue.y - tick);
-    ctx.lineTo(cue.x1, cue.y + tick);
-    ctx.stroke();
-    ctx.font = `${cue.fontPx}px Arial, Helvetica, sans-serif`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(cue.label, (cue.x0 + cue.x1) / 2, cue.labelY, canvasW * 0.94);
-    ctx.restore();
-  }
-
-  drawCaption(ctx, canvasH - bandH, canvasW, bandH, options.caption);
+  drawBand(ctx, layout);
   ctx.restore();
 }

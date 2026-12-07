@@ -49,8 +49,10 @@ export type Action =
   | { type: "setSize"; pieceWmm: number; pieceHmm: number }
   | { type: "setMargin"; marginMm: number }
   | { type: "setSafeZone"; safeZoneMm: number }
-  /** The block's thickness in the "Show on block" picture. No print file depends on it. */
+  /** The block's thickness in the "Show on block" picture. No film and no job code depends on it. */
   | { type: "setBlockThickness"; thicknessMm: number }
+  /** "White ink is printed behind the artwork" (Show on block). No film depends on it. */
+  | { type: "setWhiteInkBehind"; whiteInkBehind: boolean }
   /** Centre-crops an image to the film's proportions and places it edge to edge. */
   | { type: "fillFilm"; id: string; sourceAspect: number }
   /**
@@ -249,6 +251,12 @@ export function reduce(state: Scene, action: Action): Scene {
       const t = action.thicknessMm;
       if (typeof t !== "number" || !Number.isFinite(t) || t < 3 || t > 50) return state;
       return { ...state, blockThicknessMm: t };
+    }
+    case "setWhiteInkBehind": {
+      if (typeof action.whiteInkBehind !== "boolean") return state;
+      const rest: Scene = { ...state };
+      delete rest.whiteInkBehind;
+      return action.whiteInkBehind ? { ...rest, whiteInkBehind: true } : rest;
     }
     case "fillFilm": {
       const index = state.blocks.findIndex((b) => b.id === action.id);

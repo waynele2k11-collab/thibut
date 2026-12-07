@@ -71,12 +71,21 @@ together.
 
 - **Changed 7 Dec 2026 (sample wording).** The founder's rule: catalog pictures are samples
   ("most of our products require the customer's input, so it is not exactly the product
-  image"). `design.renderNote` now says "Sample design. Yours is made with your own photo and
-  words, and you approve it before we make it." and is shown only where the page offers
+  image"). `design.renderNote` now says "Sample design. Yours is made with your own photo, and
+  you approve it before we make it." and is shown only where the page offers
   Personalize or Custom Design with a template; a design sold as it is shows the new
   `design.renderNoteMadeToOrder`, which promises no approval. The label on pictures
-  (`card.conceptRender`, in the L1 list) is "Sample design" / "Mẫu thiết kế". Both Vietnamese
+  (`card.conceptRender`, in the L1 list) is "Sample design" / "Mẫu tham khảo". Both Vietnamese
   sentences are new and unread by a Vietnamese speaker.
+- **Changed again 7 Dec 2026, after the review (`docs/SHOW_ON_BLOCK_REVIEW.md`). Founder to
+  confirm each row.**
+
+  | Key | Before the review | Now (English) | Now (Vietnamese) | Why |
+  |---|---|---|---|---|
+  | `design.renderNote` | Sample design. Yours is made with your own photo and words, and you approve it before we make it. | Sample design. Yours is made with your own photo, and you approve it before we make it. | Mẫu tham khảo. Sản phẩm của quý khách được làm với ảnh của chính quý khách, và quý khách duyệt trước khi chúng tôi làm. | SB-M2: a Personalized piece keeps the design's own wording, so "and words" promised too much |
+  | `design.renderNoteMadeToOrder` | (Vietnamese only) Mẫu thiết kế. Sản phẩm này được làm theo đơn đặt hàng. | Sample design. This piece is made to order. (unchanged) | Mẫu tham khảo. Sản phẩm này được làm theo đơn đặt hàng. | SB-L4: the label word |
+  | `how.stages.3.1` | You receive a flat proof and a simulated product preview. | You receive a picture of your design. | Bạn nhận hình bản thiết kế của mình. | SB-M6: one name for the customer's proof |
+  | `custom.steps.3.1` (last clause) | …and prepares a realistic preview. | …and prepares a picture of your design. | …rồi chuẩn bị hình bản thiết kế của bạn. | SB-M6 |
 
 ## Size and side words
 
@@ -130,8 +139,8 @@ The title and description of each page. `{name}` is the collection's name.
 |---|---|---|---|
 | `design.home` | Home | Trang chủ |  |
 | `design.alternateView` | {title}, alternate view {number} | {title}, góc nhìn khác {number} |  |
-| `design.renderNote` | Sample design. Yours is made with your own photo and words, and you approve it before we make it. | Mẫu thiết kế. Sản phẩm của quý khách được làm với ảnh và lời chữ của chính quý khách, và quý khách duyệt trước khi chúng tôi làm. | Changed 7 Dec 2026 (sample wording): founder to confirm |
-| `design.renderNoteMadeToOrder` | Sample design. This piece is made to order. | Mẫu thiết kế. Sản phẩm này được làm theo đơn đặt hàng. | New 7 Dec 2026 (shown on a design sold as it is, where no approval is promised): founder to confirm |
+| `design.renderNote` | Sample design. Yours is made with your own photo, and you approve it before we make it. | Mẫu tham khảo. Sản phẩm của quý khách được làm với ảnh của chính quý khách, và quý khách duyệt trước khi chúng tôi làm. | Changed 7 Dec 2026 (sample wording): founder to confirm |
+| `design.renderNoteMadeToOrder` | Sample design. This piece is made to order. | Mẫu tham khảo. Sản phẩm này được làm theo đơn đặt hàng. | New 7 Dec 2026 (shown on a design sold as it is, where no approval is promised): founder to confirm |
 | `design.personalizeButton` | Personalize With Your Photo | Cá nhân hóa với ảnh của quý khách |  |
 | `design.customDesignButton` | Custom Design | Thiết kế riêng |  |
 | `design.personalizeButtonsNote` | Personalize keeps this design exactly as shown and adds your photo, at a fixed price. Custom Design changes the wording, layout or size, and is quoted. | Cá nhân hóa giữ nguyên mẫu này đúng như hình và thêm ảnh của quý khách, với giá cố định. Thiết kế riêng thay đổi lời chữ, bố cục hoặc kích thước, và được báo giá riêng. |  |
@@ -229,7 +238,7 @@ The verses themselves are not listed here: they already have both languages. The
 | `how.stages.2.0` | Internal review | Kiểm tra nội bộ |  |
 | `how.stages.2.1` | We verify likeness, spelling, dimensions and print feasibility. | Chúng tôi kiểm tra nét giống, chính tả, kích thước và khả năng in. |  |
 | `how.stages.3.0` | Proof ready | Bản thiết kế sẵn sàng |  |
-| `how.stages.3.1` | You receive a flat proof and a simulated product preview. | Bạn nhận bản thiết kế phẳng và hình mô phỏng sản phẩm. |  |
+| `how.stages.3.1` | You receive a picture of your design. | Bạn nhận hình bản thiết kế của mình. |  |
 | `how.stages.4.0` | Approved | Đã duyệt |  |
 | `how.stages.4.1` | Your approval locks the exact production artwork. | Khi bạn duyệt, bản in dùng để sản xuất được chốt đúng như vậy. |  |
 | `how.stages.5.0` | In production | Đang sản xuất |  |
@@ -281,7 +290,7 @@ The verses themselves are not listed here: they already have both languages. The
 | `custom.steps.2.0` | Quote | Báo giá |  |
 | `custom.steps.2.1` | We send a quote. Design starts once you accept it. If a deposit applies, your quote says so before you pay anything. | Chúng tôi gửi báo giá. Việc thiết kế bắt đầu khi bạn chấp nhận báo giá. Nếu cần đặt cọc, báo giá sẽ ghi rõ trước khi bạn trả bất kỳ khoản nào. |  |
 | `custom.steps.3.0` | We design your artwork | Chúng tôi thiết kế |  |
-| `custom.steps.3.1` | A Thi Bút designer composes the piece by hand, checks faces and spelling, and prepares a realistic preview. | Nhà thiết kế của Thi Bút tự tay dựng bố cục, kiểm tra gương mặt và chính tả, rồi chuẩn bị hình xem trước chân thực. |  |
+| `custom.steps.3.1` | A Thi Bút designer composes the piece by hand, checks faces and spelling, and prepares a picture of your design. | Nhà thiết kế của Thi Bút tự tay dựng bố cục, kiểm tra gương mặt và chính tả, rồi chuẩn bị hình bản thiết kế của bạn. |  |
 | `custom.steps.4.0` | Review and approve | Xem và duyệt |  |
 | `custom.steps.4.1` | You receive a digital proof to approve. You can ask for changes; if a change carries a charge, you are told the amount before we redo the design. Nothing is produced until you approve. | Bạn nhận bản thiết kế để duyệt. Bạn có thể yêu cầu chỉnh sửa; nếu việc chỉnh sửa có tính phí, bạn sẽ được báo số tiền trước khi chúng tôi làm lại thiết kế. Chúng tôi không sản xuất gì cho đến khi bạn duyệt. |  |
 | `custom.steps.5.0` | Production and shipping | Sản xuất và giao hàng |  |

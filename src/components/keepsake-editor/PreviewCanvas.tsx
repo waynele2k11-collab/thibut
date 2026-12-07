@@ -103,7 +103,7 @@ export function PreviewCanvas({
     <canvas
       ref={canvasRef}
       role="img"
-      aria-label="Concept preview of the piece, not a photograph. Drag a block to move it, or use the position boxes."
+      aria-label="Design preview of the piece, not a photograph. Drag a block to move it, or use the position boxes."
       className="block h-auto max-w-full touch-none rounded border border-outline-variant"
       onPointerDown={(event) => {
         const ctx = event.currentTarget.getContext("2d");

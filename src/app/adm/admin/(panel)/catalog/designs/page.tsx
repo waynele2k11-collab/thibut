@@ -171,7 +171,7 @@ function DesignForm({
             defaultValue={design?.imageKind ?? "CONCEPT_RENDER"}
             className={ADMIN_FIELD}
           >
-            <option value="CONCEPT_RENDER">Concept render (labelled on the site)</option>
+            <option value="CONCEPT_RENDER">Sample design (shown on the site as “Sample design”)</option>
             <option value="PRODUCT_PHOTO">Photograph of a finished product</option>
           </select>
         </div>

@@ -22,7 +22,12 @@ export function projectSlug(name: string): string {
  * films be told apart when they came from different states of the project.
  */
 export function sceneHash(scene: Scene, extra = ""): string {
-  const text = `${serializeProject(scene)}\u0000${extra}`;
+  // What only the "Show on block" picture uses is left out: the films are the same whatever
+  // the block's thickness or the white-ink tick say, so their job code must be too.
+  const films: Scene = { ...scene };
+  delete films.blockThicknessMm;
+  delete films.whiteInkBehind;
+  const text = `${serializeProject(films)}\u0000${extra}`;
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) {
     hash ^= text.charCodeAt(i);

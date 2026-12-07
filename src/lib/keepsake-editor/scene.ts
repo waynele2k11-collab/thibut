@@ -75,9 +75,15 @@ export type Scene = {
   cropBorder: boolean;
   /**
    * The block's thickness for "Show on block" (3 to 50 mm). Absent until the admin changes
-   * it; absent means the default, 25 mm. It changes no print file.
+   * it; absent means the default, 25 mm. It is not drawn in any film and is left out of the
+   * job code (see `sceneHash`), so changing it never makes films look out of date.
    */
   blockThicknessMm?: number;
+  /**
+   * "White ink is printed behind the artwork", for "Show on block". Present (true) only when
+   * the admin ticked it. Like the thickness, it is not part of any film or of the job code.
+   */
+  whiteInkBehind?: true;
   blocks: Block[];
 };
 
@@ -183,6 +189,7 @@ export const SceneSchema = z
     cropBorder: z.boolean(),
     // Optional: only a project where the thickness was changed carries it.
     blockThicknessMm: z.number().finite().min(3).max(50).optional(),
+    whiteInkBehind: z.literal(true).optional(),
     blocks: z
       .array(z.discriminatedUnion("kind", [textBlockSchema, imageBlockSchema]))
       .max(MAX_TEXT_BLOCKS + MAX_IMAGE_BLOCKS),

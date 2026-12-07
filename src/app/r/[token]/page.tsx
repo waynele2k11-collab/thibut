@@ -298,6 +298,16 @@ export default async function CustomerRequestPage({
                   />
                   <figcaption className={MUTED}>
                     {fill(t.proofCaption, { side: sideWord(proof.side), version: proof.version })}
+                    {" "}
+                    <a
+                      href={proofUrl(proof.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      referrerPolicy="no-referrer"
+                      className="underline"
+                    >
+                      {t.openFullSize}
+                    </a>
                   </figcaption>
                 </figure>
               ))}

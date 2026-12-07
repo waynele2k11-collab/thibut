@@ -1013,7 +1013,7 @@ test("the sample builder is for administrators only, and the public Studio is un
   const builder = read("src/components/studio/sample/SampleStudio.tsx");
   assert.match(builder, /data-admin-only="sample-builder"/);
   assert.match(builder, /\/api\/admin\/studio\/samples/);
-  assert.match(builder, /Concept render/);
+  assert.match(builder, /Sample design/);
   assert.match(builder, /Save and start another|start another/i);
 });
 

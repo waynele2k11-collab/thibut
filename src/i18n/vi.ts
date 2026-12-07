@@ -73,7 +73,7 @@ export const vi: Dictionary = {
   card: {
     from: "Từ {price}",
     byQuotation: "Giá theo báo giá",
-    conceptRender: "Mẫu thiết kế",
+    conceptRender: "Mẫu tham khảo",
   },
   notFound: {
     badge: "404 · Trang giấy chưa viết",
@@ -138,8 +138,8 @@ export const vi: Dictionary = {
     home: "Trang chủ",
     alternateView: "{title}, góc nhìn khác {number}",
     renderNote:
-      "Mẫu thiết kế. Sản phẩm của quý khách được làm với ảnh và lời chữ của chính quý khách, và quý khách duyệt trước khi chúng tôi làm.",
-    renderNoteMadeToOrder: "Mẫu thiết kế. Sản phẩm này được làm theo đơn đặt hàng.",
+      "Mẫu tham khảo. Sản phẩm của quý khách được làm với ảnh của chính quý khách, và quý khách duyệt trước khi chúng tôi làm.",
+    renderNoteMadeToOrder: "Mẫu tham khảo. Sản phẩm này được làm theo đơn đặt hàng.",
     personalizeButton: "Cá nhân hóa với ảnh của quý khách",
     customDesignButton: "Thiết kế riêng",
     personalizeButtonsNote:
@@ -224,7 +224,7 @@ export const vi: Dictionary = {
       ["Đã nhận đơn", "Chúng tôi ghi nhận lựa chọn, tệp đã gửi và yêu cầu của bạn."],
       ["Đang thiết kế", "Nhà thiết kế dựng hình từ các tư liệu đã được duyệt."],
       ["Kiểm tra nội bộ", "Chúng tôi kiểm tra nét giống, chính tả, kích thước và khả năng in."],
-      ["Bản thiết kế sẵn sàng", "Bạn nhận bản thiết kế phẳng và hình mô phỏng sản phẩm."],
+      ["Bản thiết kế sẵn sàng", "Bạn nhận hình bản thiết kế của mình."],
       ["Đã duyệt", "Khi bạn duyệt, bản in dùng để sản xuất được chốt đúng như vậy."],
       ["Đang sản xuất", "In phim và đúc nhựa resin trong suốt."],
       ["Kiểm tra chất lượng", "Chúng tôi kiểm tra độ cân chỉnh, bề mặt hoàn thiện, kích thước, bọt khí và hư hại."],
@@ -278,7 +278,7 @@ export const vi: Dictionary = {
       ],
       [
         "Chúng tôi thiết kế",
-        "Nhà thiết kế của Thi Bút tự tay dựng bố cục, kiểm tra gương mặt và chính tả, rồi chuẩn bị hình xem trước chân thực.",
+        "Nhà thiết kế của Thi Bút tự tay dựng bố cục, kiểm tra gương mặt và chính tả, rồi chuẩn bị hình bản thiết kế của bạn.",
       ],
       [
         "Xem và duyệt",
@@ -823,11 +823,12 @@ export const vi: Dictionary = {
     accept: "Chấp nhận báo giá",
     yourDesign: "Bản thiết kế của quý khách",
     conceptNote:
-      "Đây là bản thiết kế của quý khách. Chúng tôi làm sản phẩm của quý khách đúng theo bản này: cùng ảnh, lời chữ và bố cục. Màu sắc khi in có thể hơi khác so với trên màn hình.",
+      "Đây là bản thiết kế của quý khách. Sản phẩm của quý khách được làm với cùng ảnh, lời chữ và bố cục. Đây là hình của bản thiết kế, không phải ảnh chụp sản phẩm đã hoàn thiện: màu sắc có thể trông khác, và những vùng nhạt màu hoặc trong suốt có thể nhìn xuyên qua được.",
     sideFront: "mặt trước",
     sideBack: "mặt sau",
     proofAlt: "Bản thiết kế của quý khách, {side}, phiên bản {version}",
     proofCaption: "Bản thiết kế của quý khách: {side}, phiên bản {version}",
+    openFullSize: "Mở ở kích thước đầy đủ",
     approveNote:
       "Duyệt nghĩa là tên, ngày tháng và lời chữ đã đúng. Chúng tôi làm sản phẩm theo bản thiết kế đã được duyệt.",
     approve: "Duyệt bản thiết kế",
@@ -856,7 +857,7 @@ export const vi: Dictionary = {
     DESIGN_READY: {
       subject: "Bản thiết kế Thi Bút của quý khách đã sẵn sàng để xem",
       heading: "Bản thiết kế của quý khách đã sẵn sàng",
-      body: "Xin mở trang riêng của quý khách để xem bản thiết kế. Bản này cho thấy bản thiết kế đúng như chúng tôi sẽ làm. Quý khách có thể duyệt hoặc yêu cầu chỉnh sửa.",
+      body: "Xin mở trang riêng của quý khách để xem bản thiết kế. Đây là bản thiết kế chúng tôi sẽ làm cho quý khách. Quý khách có thể duyệt hoặc yêu cầu chỉnh sửa.",
       button: "Xem bản thiết kế",
     },
     CHANGE_RECEIVED: {

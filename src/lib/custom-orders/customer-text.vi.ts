@@ -224,8 +224,8 @@ export const PHOTO_SWAP_HELP =
   "Xin thêm tấm ảnh quý khách muốn chúng tôi dùng thay thế, rồi gửi đi. Chúng tôi làm bản xem trước mới và viết thư cho quý khách.";
 export const PHOTO_SWAP_NOT_CHARGED_NOW = `Lần đổi ảnh này không tính phí. ${NO_PAYMENT_NOW}`;
 export const PERSONALIZED_APPROVE_NOTE =
-  "Duyệt nghĩa là ảnh và bản xem trước đã đúng. Chúng tôi làm sản phẩm theo bản xem trước đã được duyệt.";
-export const PERSONALIZED_ACCEPT_BUTTON = "Chấp nhận và bắt đầu bản xem trước";
+  "Duyệt nghĩa là ảnh và bản thiết kế đã đúng. Chúng tôi làm sản phẩm theo bản thiết kế đã được duyệt.";
+export const PERSONALIZED_ACCEPT_BUTTON = "Chấp nhận và bắt đầu bản thiết kế";
 
 export function personalizedHeadline(
   status: DesignRequestStatus,
@@ -243,7 +243,7 @@ export function personalizedHeadline(
   if (status === "IN_DESIGN") {
     return "Chúng tôi đang đặt ảnh của quý khách vào mẫu. Chúng tôi sẽ viết thư khi bản xem trước sẵn sàng.";
   }
-  if (status === "DESIGN_READY") return "Bản xem trước của quý khách đã sẵn sàng để xem.";
+  if (status === "DESIGN_READY") return "Bản thiết kế của quý khách đã sẵn sàng để xem.";
   if (status === "CHANGE_AWAITING_DEPOSIT" && !depositsActive) {
     return "Chúng tôi đã nhận ảnh mới của quý khách và đang làm bản xem trước mới.";
   }
@@ -317,7 +317,7 @@ export const PERSONALIZE_SIZE_GONE = "Kích thước đó không còn nữa. Xin
 export const PERSONALIZE_PHOTO_REQUIRED = "Xin thêm ít nhất một tấm ảnh.";
 
 export const PERSONALIZED_PRICE_HEADING = "Giá cố định";
-export const PERSONALIZED_PREVIEW_HEADING = "Bản xem trước của quý khách";
+export const PERSONALIZED_PREVIEW_HEADING = "Bản thiết kế của quý khách";
 export const PERSONALIZED_APPROVE_BUTTON = "Duyệt";
 export const PHOTO_SWAP_SEND_BUTTON = "Gửi ảnh này";
 export const PHOTO_SWAP_PHOTO_LABEL = "Ảnh dùng thay thế";

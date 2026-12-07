@@ -6,6 +6,7 @@ import {
   blockThicknessOf,
   type BlockPictureKind,
   type CaptionLocale,
+  type SamplePurpose,
 } from "@/lib/keepsake-editor/block-view";
 import { blockPictureFileName, exportFileName, jobCode, projectFileName, sceneHash } from "@/lib/keepsake-editor/filenames";
 import { sheetLabel } from "@/lib/keepsake-editor/marks";
@@ -170,8 +171,8 @@ export async function exportPreviewPng(
 }
 
 /**
- * "Show on block": the design on a plain clear block, with its fixed caption. A sample picture
- * is for the catalog; a proof picture is for one customer and never carries the scale cue.
+ * "Show on block": the design on a plain clear block, with its fixed line. A sample picture is
+ * for the shop (always 3:2, the shape the shop shows); a proof picture is for one customer.
  */
 export async function exportBlockPicturePng(
   job: FilmJob,
@@ -180,21 +181,26 @@ export async function exportBlockPicturePng(
   options: {
     kind: BlockPictureKind;
     backdropId: string;
-    scaleCue: boolean;
+    /** Show the real size on the picture. */
+    sizeLine: boolean;
+    /** A proof: the request's customer language. A sample: the admin's own choice. */
     captionLocale: CaptionLocale;
+    /** A sample only: how the design it shows is sold. */
+    samplePurpose: SamplePurpose;
     requestNumber?: string | null;
   }
 ): Promise<{ blob: Blob; fileName: string }> {
-  const caption = blockCaption(options.kind, options.captionLocale);
   const layout = blockPictureLayout({
+    kind: options.kind,
     pieceWmm: sheet.pieceWmm,
     pieceHmm: sheet.pieceHmm,
     thicknessMm: blockThicknessOf(job.scene),
-    scaleCue: options.kind === "sample" && options.scaleCue,
-    caption,
+    sizeLine: options.sizeLine,
+    caption: blockCaption(options.kind, options.captionLocale, options.samplePurpose),
+    locale: options.captionLocale,
   });
   const { canvas, ctx } = newCanvas(layout.canvasW, layout.canvasH);
-  drawBlockPicture(ctx, job.scene, sheet, assets, layout, { backdropId: options.backdropId, caption });
+  drawBlockPicture(ctx, job.scene, sheet, assets, layout, { backdropId: options.backdropId });
   const blob = await canvasToPng(canvas, Math.max(1, Math.round(layout.pxPerMm * 25.4)));
   return { blob, fileName: blockPictureFileName(job.code, options.kind, options.requestNumber) };
 }

@@ -416,7 +416,7 @@ export function SampleStudio({
       download(new Blob([withDpi as BlobPart], { type: "image/png" }), `studio-proof-${stamp()}.png`);
       setMessage({
         tone: "info",
-        text: `Proof downloaded at ${pixels.width} × ${pixels.height} pixels (${pixels.dpi} dpi${pixels.reduced ? ", reduced from 300 dpi to keep the picture under 12 megapixels" : ""}). It is a concept image, not a photograph of a finished piece.`,
+        text: `Proof downloaded at ${pixels.width} × ${pixels.height} pixels (${pixels.dpi} dpi${pixels.reduced ? ", reduced from 300 dpi to keep the picture under 12 megapixels" : ""}). It is a picture of the design, not a photograph of a finished piece, and it carries no line of its own: the customer’s page gives the note.`,
       });
     });
 
@@ -885,7 +885,7 @@ export function SampleStudio({
           >
             <p className="font-body-md text-xs text-on-surface-variant">
               Saves what is on the stage as a design in the shop, shown there as “Sample design”
-              (stored as a Concept render): an example of the design, not a photograph of a finished piece.
+              (kept in Catalog as the “Sample design” kind): an example of the design, not a photograph of a finished piece.
             </p>
             <div>
               <label className={LABEL} htmlFor={`${ids}-title`}>

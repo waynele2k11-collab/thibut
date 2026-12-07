@@ -709,7 +709,7 @@ export default async function AdminCustomOrderPage({
       <Card className="p-6 space-y-4">
         <h2 className={HEADING}>Design</h2>
         <p className={MUTED}>
-          The customer sees each image labelled as a concept preview, not the finished piece.
+          The customer sees each image as “Your design”, with a note that the piece is made with the same photo, wording and layout, and that it is a picture of the design, not a photograph of the finished piece.
           {detail.approvedAt ? ` Approved ${dateTime.format(detail.approvedAt)}.` : ""}
         </p>
         {proofs.unsent.length > 0 && (

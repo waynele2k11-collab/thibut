@@ -40,7 +40,7 @@ export type DrawAssets = {
 
 export type Backdrop = "light" | "dark" | "checked";
 
-export const CONCEPT_PREVIEW_BAND = "Concept preview. Not a photograph of the finished piece.";
+export const CONCEPT_PREVIEW_BAND = "Design preview. Not a photograph of the finished piece.";
 
 type Ctx = CanvasRenderingContext2D;
 

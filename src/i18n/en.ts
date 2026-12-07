@@ -137,7 +137,7 @@ export const en = {
     home: "Home",
     alternateView: "{title}, alternate view {number}",
     renderNote:
-      "Sample design. Yours is made with your own photo and words, and you approve it before we make it.",
+      "Sample design. Yours is made with your own photo, and you approve it before we make it.",
     renderNoteMadeToOrder: "Sample design. This piece is made to order.",
     personalizeButton: "Personalize With Your Photo",
     customDesignButton: "Custom Design",
@@ -224,7 +224,7 @@ export const en = {
       ["Order submitted", "We record your configuration, uploads and requirements."],
       ["Designing", "A designer prepares artwork from approved assets."],
       ["Internal review", "We verify likeness, spelling, dimensions and print feasibility."],
-      ["Proof ready", "You receive a flat proof and a simulated product preview."],
+      ["Proof ready", "You receive a picture of your design."],
       ["Approved", "Your approval locks the exact production artwork."],
       ["In production", "Film printing and clear resin casting."],
       ["Quality control", "We inspect alignment, finish, dimensions, bubbles and damage."],
@@ -278,7 +278,7 @@ export const en = {
       ],
       [
         "We design your artwork",
-        "A Thi Bút designer composes the piece by hand, checks faces and spelling, and prepares a realistic preview.",
+        "A Thi Bút designer composes the piece by hand, checks faces and spelling, and prepares a picture of your design.",
       ],
       [
         "Review and approve",
@@ -848,11 +848,12 @@ export const en = {
     accept: "Accept quote",
     yourDesign: "Your design",
     conceptNote:
-      "This is your design. We make your piece from exactly this: the same photo, wording and layout. Colours can look slightly different in print than on a screen.",
+      "This is your design. Your piece is made with the same photo, wording and layout. This is a picture of the design, not a photograph of the finished piece: colours can look different, and pale or clear areas can be see-through.",
     sideFront: "front",
     sideBack: "back",
     proofAlt: "Your design, {side}, version {version}",
     proofCaption: "Your design: {side}, version {version}",
+    openFullSize: "Open at full size",
     approveNote:
       "Approving means the names, dates and wording are right. We make the piece from the approved design.",
     approve: "Approve design",
@@ -882,7 +883,7 @@ export const en = {
     DESIGN_READY: {
       subject: "Your Thi Bút design is ready to review",
       heading: "Your design is ready",
-      body: "Open your private page to see the design. It shows your design as we will make it. You can approve it or ask for a change.",
+      body: "Open your private page to see the design. It shows the design we will make for you. You can approve it or ask for a change.",
       button: "See your design",
     },
     CHANGE_RECEIVED: {

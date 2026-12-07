@@ -10,7 +10,8 @@ import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   blockPictureRefusal,
   captionLocaleFor,
-  type BlockBackdropId,
+  faintColourCount,
+  proofPictureRefusal,
   type BlockPictureKind,
 } from "@/lib/keepsake-editor/block-view";
 import { blocksExport, describeIssues, sceneIssues, warningKey, warningsOf } from "@/lib/keepsake-editor/issues";
@@ -47,7 +48,7 @@ import {
 } from "@/components/admin/RequestContextPanel";
 import { BackgroundGenerator, type BackgroundPanelInfo } from "@/components/admin/BackgroundGenerator";
 import { BlockPanel } from "./BlockPanel";
-import { BlockPicturePanel } from "./BlockPicturePanel";
+import { BlockPicturePanel, type BlockPictureChoice } from "./BlockPicturePanel";
 import { ExportPanel } from "./ExportPanel";
 import { PreviewCanvas } from "./PreviewCanvas";
 import { SizePanel } from "./SizePanel";
@@ -195,7 +196,11 @@ export function KeepsakeEditor({
   const fingerprint = useMemo(() => sceneFingerprint(scene, assets), [scene, assets]);
   const layers = useMemo(() => nonEmptyLayers(scene), [scene]);
   // "Show on block": the proof's fixed line is in the language the request's customer reads.
-  const captionLocale = captionLocaleFor(request?.customerLanguage);
+  const proofLocale = captionLocaleFor(request?.customerLanguage);
+  const proofRefusal = proofPictureRefusal({
+    whiteInkBehind: scene.whiteInkBehind === true,
+    faintColours: faintColourCount(issues),
+  });
   const blockRefusal = blockPictureRefusal({
     hasSheet: sheet !== null,
     hasArtwork: layers.length > 0,
@@ -546,17 +551,18 @@ export function KeepsakeEditor({
   };
 
   /** "Show on block": one picture, from the same snapshot and under the same checks as the films. */
-  const downloadBlockPicture = (
-    kind: BlockPictureKind,
-    options: { backdropId: BlockBackdropId; scaleCue: boolean }
-  ) => {
+  const downloadBlockPicture = (kind: BlockPictureKind, choice: BlockPictureChoice) => {
+    // A proof picture has one more rule than the films: see `proofPictureRefusal`.
+    if (kind === "proof" && proofRefusal !== null) return;
     void runExport(
       async (job, sheetSpec) => {
         const { blob, fileName } = await exportBlockPicturePng(job, sheetSpec, assets, {
           kind,
-          backdropId: options.backdropId,
-          scaleCue: options.scaleCue,
-          captionLocale,
+          backdropId: choice.backdropId,
+          sizeLine: choice.sizeLine,
+          // A proof speaks the customer's language; a sample speaks the one chosen in the panel.
+          captionLocale: kind === "proof" ? proofLocale : choice.sampleLocale,
+          samplePurpose: choice.samplePurpose,
           requestNumber: request?.requestNumber ?? null,
         });
         downloadBlob(blob, fileName);
@@ -752,9 +758,10 @@ export function KeepsakeEditor({
             sheet={sheet}
             assets={assets}
             redrawKey={redrawKey}
-            captionLocale={captionLocale}
+            proofLocale={proofLocale}
             fromRequest={request !== null}
             refusal={blockRefusal}
+            proofRefusal={proofRefusal}
             fontsPending={fontsPending}
             busy={busy}
             dispatch={dispatch}

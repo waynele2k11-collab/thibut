@@ -60,7 +60,7 @@ to start without Stripe keys, and there is no "requests only" mode yet.
 | Request opens in Studio and editor | Built | `REQUEST_TO_STUDIO_REVIEW.md` |
 | Vietnamese version under `/vi` with the globe switch | Shop and information pages live on the branch; request path built but switched OFF | `LANGUAGE_VERSIONS_PLAN.md`, `LANGUAGE_VERSIONS_CHECKLIST.md` |
 | AI background generator, own-background upload, upscale (in the editor) | Built; never run against a real service | `ORDER_AUTOMATION_PLAN.md` |
-| "Show on block" in the editor (the design on a plain clear block, drawn by our own code; sample and proof pictures) and the "Sample design" / "This is your design" wording | Built 7 Dec; never seen in a browser | `ORDER_AUTOMATION_PLAN.md` ("As built: Show on block") |
+| "Show on block" in the editor (the design on a plain clear block, drawn by our own code; sample and proof pictures) and the "Sample design" / "This is your design" wording | Built 7 Dec and fixed after its review the same day (`SHOW_ON_BLOCK_REVIEW.md`); never seen in a browser | `ORDER_AUTOMATION_PLAN.md` ("As built: Show on block", "Fixes after review") |
 
 ## Switches in the code
 
@@ -94,6 +94,12 @@ the Google key). Vercel does not see the Mac's `.env`: add what the preview need
 - Flattened single-image and white-ink export for a UV printer (`ORDER_AUTOMATION_PLAN.md`, part 1).
 - Remove background on customer photos (part 2; waits on a consent sentence and counsel).
 - Translation batch C: shop order emails, Pay button reasons, return from Stripe.
+- "Upload sample picture" in Catalog. There is no upload for a design's shop pictures: they are files in the site's public
+  folder, named on the design in Catalog, Designs. "Download sample picture" (Show on block) makes the file; someone who
+  deploys the site still has to place it. Not built in the review fix (7 Dec): it needs its own store, checks and admin
+  page, which is not a contained change.
+- Checking where an attached proof came from. The request records the stored file's content hash and what was approved;
+  nothing checks that a proof was made by "Download proof picture".
 - The rest of the UI audit: one real product photo to set beside the sample pictures, size comparison picture, shorter request
   form in steps, "Use this verse" buttons, a quote form for business partners.
 

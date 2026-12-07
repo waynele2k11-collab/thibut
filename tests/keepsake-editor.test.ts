@@ -964,7 +964,7 @@ test("wording: the product is never called glass or crystal, and the preview ban
     assert.equal(/\b(glass|crystal)\b/i.test(read(file)), false, file);
   }
   const draw = read("src/components/keepsake-editor/draw.ts");
-  assert.match(draw, /CONCEPT_PREVIEW_BAND = "Concept preview\. Not a photograph of the finished piece\."/);
+  assert.match(draw, /CONCEPT_PREVIEW_BAND = "Design preview\. Not a photograph of the finished piece\."/);
   const exporter = code("src/components/keepsake-editor/export.ts");
   assert.match(exporter, /drawConceptBand\(ctx, height, width, band\)/);
   assert.match(exporter, /withPngDpi/);
@@ -1198,19 +1198,19 @@ test("KE-L13: crop marks sit on whole pixels and are drawn at an even width of a
 
 test("KE-L5: the concept band keeps its words readable: one line when it fits, two when it does not", () => {
   const wide = conceptBandSpec(1200);
-  assert.deepEqual(wide.lines, ["Concept preview. Not a photograph of the finished piece."]);
+  assert.deepEqual(wide.lines, ["Design preview. Not a photograph of the finished piece."]);
   assert.ok(wide.fontPx >= 20);
   const usual = conceptBandSpec(480);
   assert.equal(usual.lines.length, 1);
   assert.ok(usual.fontPx >= 11 && usual.height >= 28);
   const narrow = conceptBandSpec(200);
-  assert.deepEqual(narrow.lines, ["Concept preview.", "Not a photograph of the finished piece."]);
+  assert.deepEqual(narrow.lines, ["Design preview.", "Not a photograph of the finished piece."]);
   assert.ok(narrow.height >= narrow.fontPx * 3, "room for two lines");
   for (const width of [60, 200, 480, 1200, 4000]) {
     const spec = conceptBandSpec(width);
     const longest = Math.max(...spec.lines.map((line) => line.length));
     if (width >= 200) assert.ok(longest * spec.fontPx * 0.5 <= width * 0.94 + 1e-9, `fits at ${width}`);
-    assert.equal(spec.lines.join(" "), "Concept preview. Not a photograph of the finished piece.");
+    assert.equal(spec.lines.join(" "), "Design preview. Not a photograph of the finished piece.");
   }
 });
 
@@ -1222,7 +1222,7 @@ test("the band is drawn on screen as well as on the download, and the safe-zone 
   drawConceptBand(narrow.ctx, 100, 200, 60);
   assert.deepEqual(
     narrow.calls.filter((c) => c.name === "fillText").map((c) => c.args[0]),
-    ["Concept preview.", "Not a photograph of the finished piece."]
+    ["Design preview.", "Not a photograph of the finished piece."]
   );
   const options = { backdrop: "light" as const, visible: { back: true, middle: true, front: true } };
   const screen = recordingContext();

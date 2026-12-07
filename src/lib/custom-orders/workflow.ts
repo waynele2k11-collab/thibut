@@ -482,7 +482,8 @@ export async function approveDesign(deps: WorkflowDeps, token: unknown): Promise
   if (quoteView(detail).pending) {
     return refuse("Please accept the revised quote first, then approve the design.");
   }
-  const proof = proofView(detail).latestSent[0];
+  const approvedSides = proofView(detail).latestSent;
+  const proof = approvedSides[0];
   if (!proof) return refuse("There is no design waiting for your approval.");
   if (!canTransition("DESIGN_READY", "APPROVED", "CUSTOMER")) return refuse(MOVED);
   const done = await deps.store.moveStatus({
@@ -496,7 +497,13 @@ export async function approveDesign(deps: WorkflowDeps, token: unknown): Promise
     expectLatestSentProof: { id: proof.id, version: proof.version },
     expectNoSentQuote: true,
     expectNotHeld: true,
-    event: { actor: "CUSTOMER", type: "DESIGN_APPROVED", detail: { proofVersion: proof.version } },
+    // The record of what was approved: the version and every picture of it (front, and back if any).
+    // Each picture's content hash is on its proof row and on its PROOF_ATTACHED event.
+    event: {
+      actor: "CUSTOMER",
+      type: "DESIGN_APPROVED",
+      detail: { proofVersion: proof.version, proofIds: approvedSides.map((p) => p.id).join(",") },
+    },
   });
   if (!done) return refuse("This was already answered. Reload the page to see where things stand.");
   if ((await deps.store.getSettings()).notifyFounder) {
@@ -1004,7 +1011,8 @@ export async function addProofImage(
         mimeType: stored.image.mimeType,
         sha256: stored.image.sha256,
       },
-      { actor: "ADMIN", type: "PROOF_ATTACHED", detail: { side } }
+      // The record of what was attached: the side and the stored file's content hash (also on the proof row).
+      { actor: "ADMIN", type: "PROOF_ATTACHED", detail: { side, sha256: stored.image.sha256 } }
     );
   } finally {
     // Stored but not recorded: take the file back, or write it down for the clean-up.
