@@ -1,0 +1,141 @@
+# Thi Bút: where the project stands (7 Dec 2026)
+
+A wrap-up of the work done with Claude from mid-November to 7 December 2026, written so the
+project can be picked up later by the founder or anyone else. Each feature has its own plan and
+review document in this folder; this page says where to look and what is still open.
+
+## One-minute summary
+
+- Everything built is on the branch `feat/design-help`. It contains all earlier branches.
+- Nothing has been merged into `main`. The public site (production) still runs the old code.
+- The newest work has been checked by type check, lint, automated tests and an independent
+  code review, but most of it has NOT been tried in a browser, and no real payment, AI image
+  or email has been sent through it.
+- No physical product has been made or sold yet.
+
+## Getting the code safe and running
+
+```
+cd ~/thibut
+git push -u origin feat/design-help            # not pushed yet: the only copy is on this Mac
+node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+npx prisma generate
+rm -rf .next
+npm test
+npm run dev
+```
+
+- Migrations 0004 to 0016 are in the repo. 0011 to 0016 add new tables only. Apply migrations
+  before deploying code that needs them (each feature also fails soft without its table).
+- `npm test`: on the Mac everything should pass. In Claude's Linux sandbox nine tests fail for
+  missing image libraries; those are not real failures.
+- GitHub CI runs on pull requests into `main`. Its last known state: the lock file and CI
+  settings were fixed; one run failed downloading a Google font (re-run it).
+
+## Branches
+
+| Branch | State |
+|---|---|
+| `feat/design-help` | Everything. Local only: push it. |
+| `feat/language-versions` | Pull request open; three small commits not pushed (superseded by pushing `feat/design-help`). |
+| Earlier `feat/*` branches | All contained in the two above. |
+| `backup/studio-samples-before-rewrite` | Local backup from a history rewrite. Never push; delete once `feat/design-help` is safely on GitHub. |
+| `main` | Old marketplace code. Production deploys from here. |
+
+Do not merge into `main` until the "Before going live" list below is done: production refuses
+to start without Stripe keys, and there is no "requests only" mode yet.
+
+## What was built, and where it is written down
+
+| Area | State | Read |
+|---|---|---|
+| Keepsake editor (Prepare Films) | Built; used by the founder | `KEEPSAKE_EDITOR_PLAN.md` |
+| Admin-only sign-in at `/adm/admin` (password, authenticator, recovery codes) | Built; works | `AUTH_MOVE_PLAN.md` |
+| Removal of Printful and Supabase | Done (steps 1 to 3) | `ADMIN_CLEANUP_PLAN.md` |
+| Custom orders: request form, admin queue, quotes, proofs, private link `/r/<token>` | Built (Phase 1a). Deposits and payment NOT built | `CUSTOM_ORDER_PLAN.md` |
+| Personalized tier (template plus customer photo) | Built; untested end to end | `CUSTOM_ORDER_PLAN.md`, `PERSONALIZED_TEMPLATES_REVIEW.md` |
+| Admin Studio sample builder, image sizes for web and print | Built | `CUSTOM_ORDER_PLAN.md` ("As built" sections) |
+| Category management, size dimensions | Built | `CATEGORY_MANAGEMENT_NOTES.md` |
+| Storefront clean-up after the UI audit | Partly done (footer, Support, empty categories, phone design page) | chat audit of 29 Nov; commit `8d4c05c` |
+| Request opens in Studio and editor | Built | `REQUEST_TO_STUDIO_REVIEW.md` |
+| Vietnamese version under `/vi` with the globe switch | Shop and information pages live on the branch; request path built but switched OFF | `LANGUAGE_VERSIONS_PLAN.md`, `LANGUAGE_VERSIONS_CHECKLIST.md` |
+| AI background generator, own-background upload, upscale (in the editor) | Built; never run against a real service | `ORDER_AUTOMATION_PLAN.md` |
+
+## Switches in the code
+
+| Switch | Where | Now |
+|---|---|---|
+| Vietnamese sections | `src/i18n/release.ts` | foundation, shopping, info released; `request` held |
+| Deposits | `DEPOSIT_PAYMENT_BUILT` in `src/lib/custom-orders/settings.ts` | false (payment not built) |
+| Google 4K images | `GOOGLE_4K_ENABLED` in `src/lib/design-help/providers.ts` | false |
+| Admin address | `ADMIN_BASE_PATH` in `src/lib/admin-path.ts` | `/adm/admin` |
+
+## Settings (names only; values live in `.env` / `.env.local` on the Mac and in Vercel)
+
+Database (`DATABASE_URL`, `DATABASE_URL_UNPOOLED`), `ADMIN_SESSION_SECRET` and four other signing
+secrets, `BLOB_READ_WRITE_TOKEN`, `GEMINI_API_KEY`, `FAL_KEY`, `OPENAI_API_KEY`; not yet set:
+Stripe keys, `RESEND_API_KEY`, `NEXT_PUBLIC_APP_URL`. Never set `GOOGLE_GENAI_DEBUG` (it prints
+the Google key). Vercel does not see the Mac's `.env`: add what the preview needs there.
+
+## Security items still open (do these first)
+
+1. Replace the Gemini API key: it was shown in full in a screenshot on 4 Dec.
+2. Reset the admin authenticator (`scripts/create-admin.ts --reset-authenticator`): its setup
+   key and recovery codes were pasted into a chat in November.
+3. Revoke the old Printful API key: it is in the git history (commit `fabb491`), which is on GitHub.
+4. Confirm the GitHub repository is private.
+5. Delete the empty duplicate `FAL_KEY=` line in `.env`.
+
+## Not built
+
+- Payments: deposits, change deposits, balance checkout (needs Stripe test keys).
+- "Requests only" launch mode (Buy Now off).
+- Flattened single-image and white-ink export for a UV printer (`ORDER_AUTOMATION_PLAN.md`, part 1).
+- Remove background on customer photos (part 2; waits on a consent sentence and counsel).
+- Translation batch C: shop order emails, Pay button reasons, return from Stripe.
+- The rest of the UI audit: real product photos, size comparison picture, shorter request
+  form in steps, "Use this verse" buttons, a quote form for business partners.
+
+## Decisions waiting for the founder
+
+Claude's suggested answers are in the chat of 6 Dec. The founder has not confirmed them.
+
+- Vietnamese wording: read `LANGUAGE_VERSIONS_L1_TEXT.md`, `_L2_TEXT.md`, `_A_TEXT.md` and
+  above all the "Read these line by line" table in `_B_TEXT.md` before releasing `request`.
+- "How It Works" says "Submit and pay", which contradicts the quote-first flow.
+- AI tools: whether colour names sampled from a customer's photo may be sent; where background
+  removal runs; daily limits.
+- Catalog: simpler portrait-plus-calligraphy designs; the current sample image has a spelling
+  error ("Trãi Ra") and a large logo.
+
+## For counsel
+
+Deposit and refund wording (what "cannot deliver" means, when work starts, refund timing, when a
+request closes); whether "đặt cọc" carries a heavier meaning than "deposit"; Vietnamese consent
+linking to English-only Terms; photo retention and telling customers; Terms and Legal pages that
+still describe the old marketplace; the consent clause needed before any customer photo is sent
+to an outside image tool.
+
+## Before going live
+
+1. Security items above.
+2. One real piece made and photographed (plan: clear acrylic block, UV printed at a local shop).
+3. Hand tests of request → Studio or editor → proof → private link, in a browser.
+4. Email working (Resend) so customers receive their private link.
+5. A "requests only" mode, or Stripe set up and payments built.
+6. Production database migrated, then merge to `main`.
+
+## Business notes from the review (30 Nov)
+
+The idea is sound but unproven: no piece has been made or sold. Prove the product through a
+local UV print shop before buying a printer; sell the first five by hand to people the founder
+knows; narrow the launch to one occasion (parents and family); keep written costs and hours per
+piece. Stripe can be opened as a sole proprietor; test keys need no verification.
+
+## Working method used
+
+Claude acted as lead: a developer agent built each piece from a written directive, a separate
+reviewer agent read the commit and wrote a review document, fixes followed, and the founder
+pushed and tested. Review fix rounds were not re-reviewed. Claude could not push to GitHub, run
+a production build, reach the database, or call outside services, so anything described as
+"unverified" in the plans has never been observed working.
