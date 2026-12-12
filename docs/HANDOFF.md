@@ -60,7 +60,7 @@ to start without Stripe keys, and there is no "requests only" mode yet.
 | Request opens in Studio and editor | Built | `REQUEST_TO_STUDIO_REVIEW.md` |
 | Vietnamese version under `/vi` with the globe switch | Shop and information pages live on the branch; request path built but switched OFF | `LANGUAGE_VERSIONS_PLAN.md`, `LANGUAGE_VERSIONS_CHECKLIST.md` |
 | AI background generator, own-background upload, upscale (in the editor) | Built; never run against a real service | `ORDER_AUTOMATION_PLAN.md` |
-| "New Buy Now design from an image" (Catalog, Designs): upload one finished artwork and it becomes a Buy Now design as it is, hidden until published, sold only in the sizes its print file suits. It covers that one picture: the same upload is the shop's picture and the print file. A separate "display picture" upload (a different picture for the shop than the one printed) is NOT built | Built 12 Dec; needs migration 0017; never run against a database, storage or a browser | `CUSTOM_ORDER_PLAN.md` ("As built: Buy Now design by upload") |
+| "New Buy Now design from an image" (Catalog, Designs): upload one finished artwork and it becomes a Buy Now design as it is, hidden until published, sold only in the sizes switched on for it: by itself only where the artwork's shape matches the size, otherwise by the founder's choice per size (whole artwork with a margin, or filled and trimmed, which the shop says beside the size). It covers that one picture: the same upload is the shop's picture and the print file. A separate "display picture" upload (a different picture for the shop than the one printed) is NOT built | Built 12 Dec and fixed after its review the same day (`UPLOADED_DESIGN_REVIEW.md`); needs migration 0017, which was changed in place by the fixes and has not been applied anywhere; never run against a database, storage or a browser | `CUSTOM_ORDER_PLAN.md` ("As built: Buy Now design by upload", with the founder's steps in order) |
 | "Show on block" in the editor (the design on a plain clear block, drawn by our own code; sample and proof pictures) and the "Sample design" / "This is your design" wording | Built 7 Dec and fixed after its review the same day (`SHOW_ON_BLOCK_REVIEW.md`); never seen in a browser | `ORDER_AUTOMATION_PLAN.md` ("As built: Show on block", "Fixes after review") |
 
 ## Switches in the code
@@ -90,7 +90,10 @@ the Google key). Vercel does not see the Mac's `.env`: add what the preview need
 
 ## Not built
 
-- Payments: deposits, change deposits, balance checkout (needs Stripe test keys).
+- Payments: deposits, change deposits, balance checkout (needs Stripe test keys). When the order webhook is built it
+  must re-check a design made from an uploaded image (its size still on, its picture not replaced since the checkout was
+  opened) and flag the order when not: see "Payments note" in `CUSTOM_ORDER_PLAN.md`, "As built: Buy Now design by upload".
+- Deleting a design or a draft. Catalog, Designs lists uploaded drafts older than 30 days that were never published.
 - "Requests only" launch mode (Buy Now off).
 - Flattened single-image and white-ink export for a UV printer (`ORDER_AUTOMATION_PLAN.md`, part 1).
 - Remove background on customer photos (part 2; waits on a consent sentence and counsel).

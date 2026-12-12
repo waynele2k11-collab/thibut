@@ -1,165 +1,253 @@
 import "server-only";
 /**
- * The records of uploaded designs (migration 0017): reading which sizes a design can be
- * bought in, for the shop, the cart and checkout, and the hand-typed table shapes. Kept apart
- * from the saving code so the catalog design service can read it without a circular import.
- * The two tables are typed by hand so this file type-checks against a database client
- * generated before them; tests/uploaded-design.test.ts pins the names against
- * prisma/schema.prisma and the migration. Nothing here runs inside a transaction.
+ * The records of uploaded designs (migration 0017) on the real database: the readers of
+ * uploadedDesignReads.ts bound to it, and the writes of the judgement. Kept apart from the
+ * saving code (uploadedDesignStore.ts) so the catalog design service can use it without a
+ * circular import. The two tables are typed by hand so this file type-checks against a
+ * database client generated before them; tests/uploaded-design.test.ts pins the names
+ * against prisma/schema.prisma and the migration.
+ *
+ * A transaction here holds only this feature's own change (the record and its history row,
+ * and for "Replace image" the design's cover): a step that is only ever taken by an upload
+ * action, which needs migration 0017 anyway. No other feature's write waits on these tables.
  */
+import crypto from "node:crypto";
 import prisma from "@/lib/prisma";
-import { anyLineNotOffered } from "@/lib/catalog/uploadedDesign";
+import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
+import {
+  ARTWORK_IMAGE_KIND,
+  judgeSizes,
+  offeredVariantIds,
+  toChoices,
+  type PixelSize,
+  type SizeChoice,
+  type SizeToJudge,
+  type UploadRecord,
+} from "@/lib/catalog/uploadedDesign";
+import { uploadReads, type DesignUploadRow, type UploadReadDb } from "@/lib/catalog/uploadedDesignReads";
 
-export const DESIGN_UPLOAD_COLUMNS = [
-  "designId",
-  "imageId",
-  "rightsBy",
-  "rightsText",
-  "rightsAt",
-  "offeredVariantIds",
-  "forcedVariantIds",
-  "sizesChosen",
-  "sourceWidth",
-  "sourceHeight",
-  "createdAt",
-  "updatedAt",
-] as const;
+export {
+  DESIGN_UPLOAD_COLUMNS,
+  DESIGN_UPLOAD_EVENT_COLUMNS,
+  isUploadSchemaMissing,
+  type AdminUpload,
+  type DesignUploadRow,
+} from "@/lib/catalog/uploadedDesignReads";
 
-export const DESIGN_UPLOAD_EVENT_COLUMNS = [
-  "id",
-  "designId",
-  "kind",
-  "adminId",
-  "imageId",
-  "rightsText",
-  "detail",
-  "createdAt",
-] as const;
+/** The kinds of history row. "RIGHTS": one row per tick of the rights sentence, never changed. */
+export type UploadEventKind = "RIGHTS" | "REPLACED" | "SIZES";
 
-export interface DesignUploadRow {
-  designId: string;
-  imageId: string;
-  rightsBy: string;
-  rightsText: string;
-  rightsAt: Date;
-  offeredVariantIds: string[];
-  forcedVariantIds: string[];
-  sizesChosen: boolean;
-  sourceWidth: number | null;
-  sourceHeight: number | null;
-}
-
-export interface UploadDb {
-  designUpload: {
-    findFirst(args: { select: { designId: true } }): Promise<{ designId: string } | null>;
-    findMany(args: { where: { designId: { in: string[] } } }): Promise<DesignUploadRow[]>;
-    upsert(args: {
-      where: { designId: string };
-      create: Record<string, unknown>;
-      update: Record<string, unknown>;
-    }): Promise<unknown>;
+interface UploadTables {
+  designUpload: UploadReadDb["designUpload"] & {
+    findUnique(args: { where: { designId: string } }): Promise<DesignUploadRow | null>;
+    create(args: { data: Record<string, unknown> }): Promise<unknown>;
+    upsert(args: { where: { designId: string }; create: Record<string, unknown>; update: Record<string, unknown> }): Promise<unknown>;
     update(args: { where: { designId: string }; data: Record<string, unknown> }): Promise<unknown>;
   };
   designUploadEvent: {
     create(args: { data: Record<string, unknown> }): Promise<unknown>;
+    findFirst(args: { where: { designId: string; imageId: string; kind: UploadEventKind }; select: { id: true } }): Promise<{ id: string } | null>;
   };
+  design: UploadReadDb["design"] & {
+    findUnique(args: { where: { id: string }; select: { catalogImageUrls: true } }): Promise<{ catalogImageUrls: string[] } | null>;
+    update(args: { where: { id: string }; data: { catalogImageUrls: string[] } }): Promise<unknown>;
+  };
+}
+
+export interface UploadDb extends UploadTables {
+  $transaction<T>(run: (tx: UploadTables) => Promise<T>): Promise<T>;
 }
 
 export function uploadDb(): UploadDb {
   return prisma as unknown as UploadDb;
 }
 
-/** True for "the table (or the client's model) is not there": migration 0017 not applied. */
-export function isUploadSchemaMissing(error: unknown): boolean {
-  if (error instanceof TypeError) return true;
-  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : null;
-  return code === "P2021" || code === "P2022";
+const reads = uploadReads(uploadDb);
+export const uploadsReady = reads.uploadsReady;
+export const loadShopUploads = reads.loadShopUploads;
+export const loadOfferedSizes = reads.loadOfferedSizes;
+export const cartSizeRefusal = reads.cartSizeRefusal;
+export const checkoutSizeRefusal = reads.checkoutSizeRefusal;
+export const loadUploadsForAdmin = reads.loadUploadsForAdmin;
+export const noteUploadReadFailure = reads.note;
+
+export function eventRow(input: {
+  designId: string | null;
+  kind: UploadEventKind;
+  adminId: string;
+  imageId?: string | null;
+  rightsText?: string | null;
+  detail?: string | null;
+}): Record<string, unknown> {
+  return {
+    id: crypto.randomUUID(),
+    designId: input.designId,
+    kind: input.kind,
+    adminId: input.adminId,
+    imageId: input.imageId ?? null,
+    rightsText: input.rightsText ?? null,
+    detail: input.detail ?? null,
+  };
 }
 
-function errorCode(error: unknown): string {
-  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : null;
-  return typeof code === "string" ? code : error instanceof Error ? error.name : "unknown";
+/** The switched-on sizes of these products (active, made in-house), with their real dimensions. */
+export async function sizesOfProducts(productIds: readonly string[]): Promise<SizeToJudge[]> {
+  if (productIds.length === 0) return [];
+  const products = await prisma.catalogProduct.findMany({
+    where: { id: { in: [...productIds] }, status: "ACTIVE", fulfillmentMode: "IN_HOUSE" },
+    orderBy: { createdAt: "asc" },
+    select: { variants: { where: { active: true }, orderBy: { baseRetailMinor: "asc" }, select: { id: true, size: true } } },
+  });
+  const variants = products.flatMap((product) => product.variants);
+  const dimensions = await loadVariantDimensions(variants.map((variant) => variant.id));
+  return variants.map((variant) => ({
+    variantId: variant.id,
+    name: variant.size ?? "One size",
+    widthMm: dimensions.get(variant.id)?.widthMm ?? null,
+    heightMm: dimensions.get(variant.id)?.heightMm ?? null,
+  }));
 }
 
-let quietUntil = 0;
-export function noteUploadReadFailure(error: unknown): void {
-  const now = Date.now();
-  if (now < quietUntil) return;
-  quietUntil = now + 60_000;
-  console.error(
-    isUploadSchemaMissing(error)
-      ? "[UploadedDesign] The record of uploaded designs is not there (migration 0017). Uploaded designs cannot be bought until it is applied."
-      : `[UploadedDesign] The record of uploaded designs could not be read (${errorCode(error)}).`
-  );
+/** The sizes of the products a design is offered on. */
+export async function sizesOfDesign(designId: string): Promise<SizeToJudge[]> {
+  const links = await prisma.designProduct.findMany({
+    where: { designId, active: true },
+    select: { catalogProductId: true },
+  });
+  return sizesOfProducts(links.map((link) => link.catalogProductId));
 }
 
-/** False when migration 0017 has not been applied. Any other failure is thrown. */
-export async function uploadsReady(): Promise<boolean> {
+export async function findUploadRecord(designId: string): Promise<UploadRecord | null> {
+  const loaded = await reads.loadUploadsForAdmin([designId]);
+  if (!loaded.ok) throw new Error("The upload record could not be read");
+  const found = loaded.rows.get(designId);
+  return found ? { imageId: found.row.imageId, source: found.source, choices: found.choices } : null;
+}
+
+/** The judgement and its history row, written together or not at all. */
+export async function saveJudgement(input: {
+  designId: string;
+  adminId: string;
+  choices: SizeChoice[];
+  offered: string[];
+  source: PixelSize;
+  reason: string;
+}): Promise<void> {
+  const now = new Date();
+  await uploadDb().$transaction(async (tx) => {
+    await tx.designUploadEvent.create({
+      data: eventRow({
+        designId: input.designId,
+        kind: "SIZES",
+        adminId: input.adminId,
+        detail: `${input.reason}; on: ${input.offered.length} of ${input.choices.length}; fill and trim: ${
+          input.choices.filter((choice) => choice.on && choice.mode === "fill").length
+        }; print file ${input.source.width} x ${input.source.height}`,
+      }),
+    });
+    await tx.designUpload.update({
+      where: { designId: input.designId },
+      data: {
+        offeredVariantIds: input.offered,
+        sizes: input.choices,
+        sourceWidth: input.source.width,
+        sourceHeight: input.source.height,
+        updatedAt: now,
+      },
+    });
+  });
+}
+
+export type RejudgePlan =
+  | { ok: true; onCount: number; changed: boolean; save(adminId: string): Promise<void> }
+  | { ok: false; reason: "no-record" | "no-print-file" | "unreadable" };
+
+/**
+ * Checks an uploaded design's sizes again for a set of products (the ones it is offered on
+ * now, or is about to be): a size whose dimensions are as they were keeps its state, a new
+ * or changed size starts from the default. Nothing is written until `save` is called.
+ */
+export async function planUploadedRejudge(designId: string, productIds: readonly string[]): Promise<RejudgePlan> {
+  let record: UploadRecord | null;
   try {
-    await uploadDb().designUpload.findFirst({ select: { designId: true } });
-    return true;
-  } catch (error: unknown) {
-    if (isUploadSchemaMissing(error)) return false;
-    throw error;
+    record = await findUploadRecord(designId);
+  } catch {
+    return { ok: false, reason: "unreadable" };
   }
+  if (!record) return { ok: false, reason: "no-record" };
+  const source = record.source;
+  if (!source) return { ok: false, reason: "no-print-file" };
+  const sizes = judgeSizes(source, await sizesOfProducts(productIds), { previous: record.choices });
+  const choices = toChoices(sizes);
+  const offered = offeredVariantIds(sizes);
+  return {
+    ok: true,
+    onCount: offered.length,
+    changed: JSON.stringify(choices) !== JSON.stringify(record.choices),
+    save: (adminId) => saveJudgement({ designId, adminId, choices, offered, source, reason: "rechecked" }),
+  };
 }
 
 /**
- * The sizes each uploaded design can be bought in, by design id. A design with no record is
- * left out, and so is every design when the record cannot be read: a design of kind ARTWORK
- * that is left out can be bought in no size. Never throws.
+ * After a size of a product was saved (its dimensions or whether it is switched on may have
+ * changed): checks again every uploaded design offered on that product. Returns how many
+ * were changed and how many could not be checked. Never throws.
  */
-export async function loadOfferedSizes(
-  designIds: ReadonlyArray<string | null | undefined>
-): Promise<Map<string, string[]>> {
-  const wanted = [...new Set(designIds.filter((id): id is string => typeof id === "string" && id.length > 0))];
-  const found = new Map<string, string[]>();
-  if (wanted.length === 0) return found;
+export async function rejudgeUploadedDesignsOfProduct(
+  productId: string,
+  adminId: string
+): Promise<{ changed: number; failed: number }> {
+  let changed = 0;
+  let failed = 0;
   try {
-    for (const row of await uploadDb().designUpload.findMany({ where: { designId: { in: wanted } } })) {
-      found.set(row.designId, Array.isArray(row.offeredVariantIds) ? row.offeredVariantIds : []);
+    const designs = await prisma.design.findMany({
+      where: { imageKind: ARTWORK_IMAGE_KIND, products: { some: { catalogProductId: productId, active: true } } },
+      select: { id: true, products: { where: { active: true }, select: { catalogProductId: true } } },
+    });
+    for (const design of designs) {
+      try {
+        const plan = await planUploadedRejudge(design.id, design.products.map((link) => link.catalogProductId));
+        if (!plan.ok) {
+          // No record or no print file: the design is not sold in any size as it is.
+          if (plan.reason === "unreadable") failed += 1;
+          continue;
+        }
+        if (!plan.changed) continue;
+        await plan.save(adminId);
+        changed += 1;
+      } catch {
+        failed += 1;
+      }
     }
   } catch (error: unknown) {
     noteUploadReadFailure(error);
-    return new Map();
+    failed += 1;
   }
-  return found;
+  return { changed, failed };
 }
+
+/** A draft is "old" after this long without ever being published. */
+export const OLD_DRAFT_AGE_MS = 30 * 24 * 60 * 60_000;
 
 /**
- * For checkout, which does not load the design itself: is any of these cart lines a design
- * with an upload record that is not offered in the line's size? A design with no record is
- * not an uploaded design and is not limited here. A read that fails for a reason other than
- * the missing table refuses (true), so nothing is sold on a guess. Never throws.
+ * Uploaded designs that were never published and are older than 30 days, for the founder to
+ * look at. Nothing is removed: no code in this site deletes a design. Never throws.
  */
-export async function hasSizeNotOffered(
-  lines: ReadonlyArray<{ designId: string | null | undefined; variantId: string | null | undefined }>
-): Promise<boolean> {
-  const designIds = [...new Set(lines.map((line) => line.designId).filter((id): id is string => typeof id === "string" && id.length > 0))];
-  if (designIds.length === 0) return false;
-  let rows: DesignUploadRow[];
+export async function listOldUploadedDrafts(
+  now: Date = new Date()
+): Promise<{ id: string; title: string; createdAt: Date }[]> {
   try {
-    const found = await uploadDb().designUpload.findMany({ where: { designId: { in: designIds } } });
-    rows = Array.isArray(found) ? found : [];
-  } catch (error: unknown) {
-    noteUploadReadFailure(error);
-    return !isUploadSchemaMissing(error);
-  }
-  return anyLineNotOffered(
-    lines,
-    new Map(rows.map((row) => [row.designId, Array.isArray(row.offeredVariantIds) ? row.offeredVariantIds : []]))
-  );
-}
-
-/** The upload records for the admin page, read strictly so a failure is shown, not hidden. */
-export async function loadUploadsForAdmin(
-  designIds: readonly string[]
-): Promise<{ ok: true; rows: Map<string, DesignUploadRow> } | { ok: false; missing: boolean }> {
-  try {
-    const rows = designIds.length > 0 ? await uploadDb().designUpload.findMany({ where: { designId: { in: [...designIds] } } }) : [];
-    return { ok: true, rows: new Map(rows.map((row) => [row.designId, row])) };
-  } catch (error: unknown) {
-    noteUploadReadFailure(error);
-    return { ok: false, missing: isUploadSchemaMissing(error) };
+    return await prisma.design.findMany({
+      where: {
+        imageKind: ARTWORK_IMAGE_KIND,
+        publishedAt: null,
+        createdAt: { lt: new Date(now.getTime() - OLD_DRAFT_AGE_MS) },
+      },
+      orderBy: { createdAt: "asc" },
+      take: 50,
+      select: { id: true, title: true, createdAt: true },
+    });
+  } catch {
+    return [];
   }
 }

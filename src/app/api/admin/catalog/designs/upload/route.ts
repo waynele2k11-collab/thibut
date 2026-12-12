@@ -34,10 +34,12 @@ function refuse(status: number, message: string): NextResponse {
 /**
  * Admin only: "New Buy Now design from an image" and "Replace image" in Catalog, Designs.
  * One request carries the picture the shop's files are made from and the details. The picture
- * is checked by its first bytes, decoded and re-written (which removes camera data), stored
- * privately, and a hidden design of kind ARTWORK is created (or the picture is put on an
- * existing uploaded design). Every size stays switched off until the print original has
- * arrived (catalog-images/[id]/original) and been judged (actions/uploaded-design.ts).
+ * is checked by its first bytes, decoded and re-written (which removes camera data) and
+ * stored privately, and the tick of the rights sentence is recorded. For a new design a
+ * hidden design of kind ARTWORK is created with every size off. For "Replace image" the
+ * design is not touched here. Either way the next steps are the print original
+ * (catalog-images/[id]/original) and then the judging (actions/uploaded-design.ts), which
+ * for a replacement is also the one step that switches the design to the new picture.
  * A route handler, not a server action, because an action's body is limited to 1 MB.
  */
 export async function POST(request: Request) {
@@ -84,14 +86,16 @@ export async function POST(request: Request) {
 
   // The small files the shop shows are made now; if one cannot be made it is made on first request.
   await ensureCatalogImageVariants(result.imageId);
-  revalidatePath("/", "layout");
+  if (!result.pending) revalidatePath("/", "layout");
   return NextResponse.json(
     {
       ok: true,
       designId: result.designId,
       title: result.title,
       imageId: result.imageId,
-      replaced: result.replaced,
+      // True for "Replace image": the design still shows and sells its earlier image until
+      // the print file is in and the sizes are judged (actions/uploaded-design.ts).
+      pending: result.pending,
     },
     { headers: { "Cache-Control": "no-store" } }
   );

@@ -1,23 +1,26 @@
 import "server-only";
 /**
- * Database and storage behind saving "New Buy Now design from an image" (migration 0017):
- * the ports of src/lib/catalog/uploadedDesign.ts. The records themselves are read in
- * uploadedDesignRecords.ts. Nothing here runs inside a transaction with other work.
+ * Database and storage behind "New Buy Now design from an image" and "Replace image"
+ * (migration 0017): the ports of src/lib/catalog/uploadedDesign.ts. The records themselves
+ * are read and their judgement written in uploadedDesignRecords.ts.
  */
-import crypto from "node:crypto";
 import prisma from "@/lib/prisma";
-import { printOriginalDeps, saveSampleDeps } from "@/lib/catalog/catalogImageStore";
-import { catalogImageIdOf } from "@/lib/catalog/catalogImages";
+import { liveCatalogImagePath, printOriginalDeps, saveSampleDeps } from "@/lib/catalog/catalogImageStore";
 import { PLATFORM_CREATOR_SLUG } from "@/lib/catalog/divisions";
 import { saveCatalogDesign } from "@/lib/catalog/saveCatalogDesign";
-import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
 import { SaveKeyTakenError } from "@/lib/studio/sample/save-sample";
-import { noteUploadReadFailure, uploadDb, uploadsReady } from "@/lib/catalog/uploadedDesignRecords";
+import {
+  eventRow,
+  findUploadRecord,
+  saveJudgement,
+  sizesOfDesign,
+  uploadDb,
+  uploadsReady,
+} from "@/lib/catalog/uploadedDesignRecords";
 import {
   ARTWORK_IMAGE_KIND,
   UploadSaveKeyTakenError,
-  type SizeToJudge,
-  type SizesDeps,
+  type CompleteDeps,
   type UploadDesignDeps,
   type UploadedDesignFacts,
 } from "@/lib/catalog/uploadedDesign";
@@ -25,36 +28,26 @@ import {
 async function findUploadedDesign(designId: string): Promise<UploadedDesignFacts | null> {
   const row = await prisma.design.findUnique({
     where: { id: designId },
-    select: { id: true, slug: true, title: true, imageKind: true, catalogImageUrls: true, creator: { select: { slug: true } } },
-  });
-  if (!row || row.creator.slug !== PLATFORM_CREATOR_SLUG) return null;
-  return { id: row.id, slug: row.slug, title: row.title, imageKind: row.imageKind, images: row.catalogImageUrls };
-}
-
-/** The switched-on sizes of the in-house products a design is offered on, with their real dimensions. */
-export async function sizesOfDesign(designId: string): Promise<SizeToJudge[]> {
-  const links = await prisma.designProduct.findMany({
-    where: { designId, active: true },
     select: {
-      catalogProduct: {
-        select: {
-          status: true,
-          fulfillmentMode: true,
-          variants: { where: { active: true }, orderBy: { baseRetailMinor: "asc" }, select: { id: true, size: true } },
-        },
-      },
+      id: true,
+      slug: true,
+      title: true,
+      imageKind: true,
+      status: true,
+      visibility: true,
+      catalogImageUrls: true,
+      creator: { select: { slug: true } },
     },
   });
-  const variants = links
-    .filter((link) => link.catalogProduct.status === "ACTIVE" && link.catalogProduct.fulfillmentMode === "IN_HOUSE")
-    .flatMap((link) => link.catalogProduct.variants);
-  const dimensions = await loadVariantDimensions(variants.map((variant) => variant.id));
-  return variants.map((variant) => ({
-    variantId: variant.id,
-    name: variant.size ?? "One size",
-    widthMm: dimensions.get(variant.id)?.widthMm ?? null,
-    heightMm: dimensions.get(variant.id)?.heightMm ?? null,
-  }));
+  if (!row || row.creator.slug !== PLATFORM_CREATOR_SLUG) return null;
+  return {
+    id: row.id,
+    slug: row.slug,
+    title: row.title,
+    imageKind: row.imageKind,
+    published: row.status === "PUBLISHED" && row.visibility === "PUBLIC",
+    images: row.catalogImageUrls,
+  };
 }
 
 export const uploadDesignDeps: UploadDesignDeps = {
@@ -81,6 +74,18 @@ export const uploadDesignDeps: UploadDesignDeps = {
   },
   attachImage: (imageId, designId) => saveSampleDeps.attachImage(imageId, designId),
   discardImage: (imageId) => saveSampleDeps.discardImage(imageId),
+  async recordRights(input) {
+    // One row per tick, only ever added. Not caught: when it cannot be written the save fails.
+    await uploadDb().designUploadEvent.create({
+      data: eventRow({
+        designId: input.designId,
+        kind: "RIGHTS",
+        adminId: input.adminId,
+        imageId: input.imageId,
+        rightsText: input.rightsText,
+      }),
+    });
+  },
   async createDesign(input) {
     const result = await saveCatalogDesign({
       designId: "",
@@ -99,81 +104,91 @@ export const uploadDesignDeps: UploadDesignDeps = {
     return result.ok ? { ok: true, designId: result.designId, slug: result.slug } : result;
   },
   findUploadedDesign,
-  async replaceCover(designId, imagePath) {
-    const row = await prisma.design.findUnique({ where: { id: designId }, select: { catalogImageUrls: true } });
-    if (!row) throw new Error("Design not found");
-    await prisma.design.update({
-      where: { id: designId },
-      data: { catalogImageUrls: [imagePath, ...row.catalogImageUrls.slice(1)] },
+  async createRecord(input) {
+    await uploadDb().designUpload.create({
+      data: {
+        designId: input.designId,
+        imageId: input.imageId,
+        rightsBy: input.adminId,
+        rightsText: input.rightsText,
+        // Every size is off until the print original has arrived and been judged.
+        offeredVariantIds: [],
+        sizes: [],
+        sourceWidth: null,
+        sourceHeight: null,
+      },
     });
-  },
-  async recordUpload(input) {
-    const now = new Date();
-    const state = {
-      imageId: input.imageId,
-      rightsBy: input.adminId,
-      rightsText: input.rightsText,
-      rightsAt: now,
-      // Every size is off until the print original has arrived and been judged.
-      offeredVariantIds: [],
-      forcedVariantIds: [],
-      sizesChosen: false,
-      sourceWidth: null,
-      sourceHeight: null,
-      updatedAt: now,
-    };
-    await uploadDb().designUpload.upsert({
-      where: { designId: input.designId },
-      create: { designId: input.designId, ...state },
-      update: state,
-    });
-    await uploadDb()
-      .designUploadEvent.create({
-        data: {
-          id: crypto.randomUUID(),
-          designId: input.designId,
-          kind: input.replaced ? "REPLACED" : "CREATED",
-          adminId: input.adminId,
-          imageId: input.imageId,
-          rightsText: input.rightsText,
-        },
-      })
-      .catch((error: unknown) => noteUploadReadFailure(error));
   },
 };
 
-export const sizesDeps: SizesDeps = {
+export const completeDeps: CompleteDeps = {
   uploadsReady,
   findUploadedDesign,
-  async printOriginalSize(imagePath) {
-    const imageId = catalogImageIdOf(imagePath);
-    if (!imageId) return null;
+  findRecord: findUploadRecord,
+  async printOriginalSize(imageId) {
     const original = await printOriginalDeps.findOriginal(imageId);
     return original && original.width > 0 && original.height > 0 ? { width: original.width, height: original.height } : null;
   },
   sizesOfDesign,
-  async saveSizes(input) {
-    await uploadDb().designUpload.update({
-      where: { designId: input.designId },
-      data: {
+  saveSizes: saveJudgement,
+  async rightsRecorded(designId, imageId) {
+    const row = await uploadDb().designUploadEvent.findFirst({
+      where: { designId, imageId, kind: "RIGHTS" },
+      select: { id: true },
+    });
+    return row !== null;
+  },
+  imagePath: liveCatalogImagePath,
+  async switchImage(input) {
+    const now = new Date();
+    // One step: the cover, the record and the history row change together or not at all.
+    await uploadDb().$transaction(async (tx) => {
+      const design = await tx.design.findUnique({ where: { id: input.designId }, select: { catalogImageUrls: true } });
+      if (!design) throw new Error("Design not found");
+      await tx.designUploadEvent.create({
+        data: eventRow({
+          designId: input.designId,
+          kind: "REPLACED",
+          adminId: input.adminId,
+          imageId: input.imageId,
+          detail: `print file ${input.source.width} x ${input.source.height}; on: ${input.offered.length} of ${input.choices.length}`,
+        }),
+      });
+      const state = {
+        imageId: input.imageId,
+        rightsBy: input.adminId,
+        rightsText: await rightsTextOf(tx, input.designId, input.imageId),
+        rightsAt: now,
         offeredVariantIds: input.offered,
-        forcedVariantIds: input.forced,
-        sizesChosen: input.chosen,
+        sizes: input.choices,
         sourceWidth: input.source.width,
         sourceHeight: input.source.height,
-        updatedAt: new Date(),
-      },
+        updatedAt: now,
+      };
+      await tx.designUpload.upsert({
+        where: { designId: input.designId },
+        create: { designId: input.designId, ...state },
+        update: state,
+      });
+      await tx.design.update({
+        where: { id: input.designId },
+        data: { catalogImageUrls: [input.imagePath, ...design.catalogImageUrls.slice(1)] },
+      });
     });
-    await uploadDb()
-      .designUploadEvent.create({
-        data: {
-          id: crypto.randomUUID(),
-          designId: input.designId,
-          kind: "SIZES",
-          adminId: input.adminId,
-          detail: `${input.chosen ? "chosen" : "judged"}; on: ${input.offered.length}; forced: ${input.forced.length}; print file ${input.source.width} x ${input.source.height}`,
-        },
-      })
-      .catch((error: unknown) => noteUploadReadFailure(error));
   },
+  attachImage: (imageId, designId) => saveSampleDeps.attachImage(imageId, designId),
 };
+
+/** The sentence that was ticked for this replacement, as it was recorded. */
+async function rightsTextOf(
+  tx: { designUploadEvent: { findFirst(args: never): Promise<unknown> } },
+  designId: string,
+  imageId: string
+): Promise<string> {
+  const row = (await (tx.designUploadEvent.findFirst as (args: unknown) => Promise<unknown>)({
+    where: { designId, imageId, kind: "RIGHTS" },
+    select: { rightsText: true },
+  })) as { rightsText?: string | null } | null;
+  if (!row || typeof row.rightsText !== "string") throw new Error("No rights record for this replacement");
+  return row.rightsText;
+}

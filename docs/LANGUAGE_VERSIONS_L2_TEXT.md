@@ -65,19 +65,26 @@ together.
 - **One English sentence was reworded.** The cart's description for search engines said
   "Review your personalized calligraphy art before checkout." It now says "Review the pieces
   in your cart before checkout." (the cart is not indexed, so no visitor reads it).
-- **Designs made from an uploaded image (12 Dec 2026).** Five new sentences, none read by a
-  Vietnamese speaker yet. Please confirm the English as well: the label and the note are the
-  honest description of a picture that is the artwork itself, not a picture of a finished piece.
+- **Designs made from an uploaded image (12 Dec 2026, reworded after the review the same
+  day).** Eight sentences, none read by a Vietnamese speaker yet. Please confirm the English
+  as well. The note no longer says "printed": it states no material or process as fact.
 
   | Key | English | Vietnamese | Correction |
   |---|---|---|---|
   | `card.artwork` (label on the picture) | Artwork | Hình thiết kế | |
-  | `design.artworkNote` (under the picture) | This is the artwork printed on your piece. Made to order. | Đây là hình thiết kế được in trên sản phẩm của quý khách. Làm theo đơn đặt hàng. | |
+  | `design.artworkNote` (under the picture) | This is the artwork on your piece. Made to order. | Đây là hình thiết kế trên sản phẩm của quý khách. Làm theo đơn đặt hàng. | |
+  | `purchase.sizeTrimmed` (beside a size set to "Fill and trim") | Edges are trimmed to fit this size. | Mép hình được cắt bớt cho vừa kích thước này. | |
+  | `purchase.sizeMargin` (beside a size that shows the whole artwork on a piece of another shape) | The whole artwork, with a margin around it. | Toàn bộ hình, có khoảng trống xung quanh. | |
+  | `purchase.noteArtworkTrimmed` (under Buy Now, in place of `purchase.note`, when any size on offer is trimmed) | Buy Now ships this artwork. Choose a size to see how it fits. Custom Design adds your own photos, names and wording, with a proof for your approval before production. | Mua ngay: quý khách nhận mẫu này. Xin chọn kích thước để xem hình nằm trên sản phẩm như thế nào. Thiết kế riêng: thêm ảnh, tên và lời chữ của chính quý khách, kèm bản thiết kế để quý khách duyệt trước khi sản xuất. | |
   | `cartErrors.sizeNotOffered` | This design is not available in the selected size | Mẫu này không có ở kích thước quý khách chọn. | |
   | `checkout.refusals.sizeNotOffered` | An item in your cart is no longer available in the size you chose. Remove it and choose another size. | Một sản phẩm trong giỏ hàng không còn đặt được ở kích thước quý khách đã chọn. Xin quý khách bỏ sản phẩm đó và chọn kích thước khác. | |
+  | `checkout.refusals.sizeCheckFailed` | We could not check an item in your cart just now. Please try again in a moment. | Chúng tôi chưa kiểm tra được một sản phẩm trong giỏ hàng. Xin quý khách thử lại sau giây lát. | |
 
-  The label says "Hình thiết kế" while a sample says "Mẫu tham khảo"; `purchase.note` ("Buy Now
-  ships this artwork exactly as shown") is shown on these designs too and is unchanged.
+  Three things to decide. (1) The label says "Hình thiết kế" while a sample says "Mẫu tham
+  khảo". (2) `purchase.sizeMargin`: the review brief suggested "Shown with a clear margin";
+  "clear" was left out so the sentence says nothing about the material. (3) `purchase.note`
+  ("Buy Now ships this artwork exactly as shown") is unchanged and is shown on an uploaded
+  design only while every size on offer shows the whole artwork.
 - **Not translated on purpose:** "Thi Bút" / "ThiBút", prices, the measurements
   ("4 × 6 in (10 × 15 cm)"), the English wording of each verse, and anything a customer or
   the founder typed that has no Vietnamese text of its own.

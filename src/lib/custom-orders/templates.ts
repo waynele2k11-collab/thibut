@@ -34,6 +34,14 @@ const refuse = (message: string): { ok: false; message: string } => ({ ok: false
 
 const NO_DESIGN = "That design was not found.";
 const NO_TEMPLATE = "This design has no template yet. Save one first.";
+/**
+ * A design made from an uploaded image is sold as it is, in the sizes judged for that image.
+ * It has no place for a customer's photo, and a template's sizes are not limited by that
+ * judgement, so it takes no Personalized template for now.
+ */
+export const NO_TEMPLATE_ON_UPLOADED_DESIGN =
+  "This design was made from an uploaded image and is sold as it is: it has no place for a customer’s photo, so it cannot have a Personalized template. Make the design in the Studio instead.";
+const isUploadedDesign = (design: TemplateDesign) => design.imageKind === "ARTWORK";
 
 /** Everything the admin's template page shows for one design. */
 export interface TemplateAdminView {
@@ -159,6 +167,7 @@ export type SaveTemplateResult = TemplateResult<{ templateId: string; cannotBeSo
 export async function saveTemplate(deps: Pick<TemplateDeps, "store">, designId: string, input: TemplateFormInput): Promise<SaveTemplateResult> {
   const design = await deps.store.findDesign(designId);
   if (!design) return refuse(NO_DESIGN);
+  if (isUploadedDesign(design)) return refuse(NO_TEMPLATE_ON_UPLOADED_DESIGN);
   if (input.sides !== "single" && input.sides !== "double") return refuse("Choose single-sided or double-sided.");
   const notes = manyLines(typeof input.notes === "string" ? input.notes : "").trim();
   if (notes.length > TEMPLATE_NOTES_MAX) return refuse(`Notes can be at most ${TEMPLATE_NOTES_MAX} characters.`);
@@ -195,6 +204,7 @@ export async function saveTemplate(deps: Pick<TemplateDeps, "store">, designId: 
 export async function activateTemplate(deps: Pick<TemplateDeps, "store">, designId: string): Promise<TemplateResult> {
   const design = await deps.store.findDesign(designId);
   if (!design) return refuse(NO_DESIGN);
+  if (isUploadedDesign(design)) return refuse(NO_TEMPLATE_ON_UPLOADED_DESIGN);
   const template = await deps.store.getTemplateForDesign(designId);
   if (!template) return refuse(NO_TEMPLATE);
   const { problems } = problemsOf(design, template);

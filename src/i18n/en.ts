@@ -141,7 +141,7 @@ export const en = {
     renderNote:
       "Sample design. Yours is made with your own photo, and you approve it before we make it.",
     renderNoteMadeToOrder: "Sample design. This piece is made to order.",
-    artworkNote: "This is the artwork printed on your piece. Made to order.",
+    artworkNote: "This is the artwork on your piece. Made to order.",
     personalizeButton: "Personalize With Your Photo",
     customDesignButton: "Custom Design",
     personalizeButtonsNote:
@@ -164,6 +164,15 @@ export const en = {
     customWithPhotos: "Custom Design With Your Photos",
     note: "Buy Now ships this artwork exactly as shown. Custom Design adds your own photos, names and wording, with a proof for your approval before production.",
     addFailed: "Unable to add this item to your cart.",
+    /**
+     * Only on a design made from an uploaded image. Beside a size whose shape differs from
+     * the artwork's: its edges are cut there, or it is shown whole with a margin.
+     */
+    sizeTrimmed: "Edges are trimmed to fit this size.",
+    sizeMargin: "The whole artwork, with a margin around it.",
+    /** In place of `note` when any size on offer trims the artwork. */
+    noteArtworkTrimmed:
+      "Buy Now ships this artwork. Choose a size to see how it fits. Custom Design adds your own photos, names and wording, with a proof for your approval before production.",
   },
   /** What the cart says when an item cannot be added. Keys are matched in cartErrors.ts. */
   cartErrors: {
@@ -551,6 +560,7 @@ export const en = {
       itemUnavailable: "One item in your cart is not available right now",
       sizeNotOffered:
         "An item in your cart is no longer available in the size you chose. Remove it and choose another size.",
+      sizeCheckFailed: "We could not check an item in your cart just now. Please try again in a moment.",
       tooMany: "Too many checkout attempts. Please wait a moment, then try again.",
       notOpen:
         "Online payment is not open yet. Please email support@thibut.com and we will help you place your order.",

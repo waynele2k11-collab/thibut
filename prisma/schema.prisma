@@ -2247,11 +2247,12 @@ model CatalogImageVariant {
 }
 
 /// A design made from an uploaded artwork ("New Buy Now design from an image", migration
-/// 0017). Who ticked the rights sentence and when, for which stored picture, and which sizes
-/// of the product can be bought: the ones the print file can print, or the ones the
-/// administrator switched on (`forcedVariantIds` names those that fail the print rule).
-/// `designId` is not a foreign key. A design of kind ARTWORK with no row here can be bought
-/// in no size.
+/// 0017): the stored picture it shows, the latest tick of the rights sentence for that
+/// picture, the sizes that can be bought (`offeredVariantIds`) and the judgement behind them
+/// (`sizes`: for each size the dimensions it was judged for, whether it is on, and how the
+/// artwork sits: "fit" whole with a margin, or "fill" with its edges trimmed).
+/// `designId` is not a foreign key. A design of kind ARTWORK with no row here is not shown
+/// in the shop and can be bought in no size.
 model DesignUpload {
   designId          String   @id
   imageId           String
@@ -2259,19 +2260,20 @@ model DesignUpload {
   rightsText        String
   rightsAt          DateTime @default(now())
   offeredVariantIds String[] @default([])
-  forcedVariantIds  String[] @default([])
-  sizesChosen       Boolean  @default(false)
+  sizes             Json     @default("[]")
   sourceWidth       Int?
   sourceHeight      Int?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @default(now())
 }
 
-/// History of an uploaded design (migration 0017): "CREATED" and "REPLACED" carry the rights
-/// sentence that was ticked; "SIZES" says which sizes were switched on. Never a picture.
+/// History of uploaded designs (migration 0017). Rows are only ever added. "RIGHTS": one row
+/// for every tick of the rights sentence (who, when, the sentence, for which picture; the
+/// design is empty when the tick came before the design existed). "REPLACED": a replacement
+/// image took effect. "SIZES": the sizes were judged, checked again or chosen. Never a picture.
 model DesignUploadEvent {
   id         String   @id @default(uuid())
-  designId   String
+  designId   String?
   kind       String
   adminId    String
   imageId    String?
@@ -2280,4 +2282,5 @@ model DesignUploadEvent {
   createdAt  DateTime @default(now())
 
   @@index([designId, createdAt])
+  @@index([imageId])
 }

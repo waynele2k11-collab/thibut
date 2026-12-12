@@ -1,14 +1,16 @@
 "use client";
 
 // Admin only: "New Buy Now design from an image" and "Replace image" (Catalog, Designs).
-// The administrator chooses a finished artwork; it becomes a Buy Now design as it is. Nothing
-// is edited. The browser reads the picture once and makes two files from it: the picture the
-// shop's sized files are made from (long side at most 2000 pixels) and the private print
-// original (a lossless PNG at the picture's own pixel size). Drawing the picture again leaves
-// camera data (place, device) behind. The rules are in src/lib/catalog/uploadedDesign.ts.
+// The administrator chooses a finished artwork; it becomes a Buy Now design as it is. The
+// picture itself is not edited. The browser reads it once and makes two files from it: the
+// picture the shop's sized files are made from (long side at most 2000 pixels) and the
+// private print original (a lossless PNG at the picture's own pixel size). Drawing the
+// picture again leaves camera data (place, device) behind. On a size of another shape the
+// artwork is shown whole with a margin or trimmed at the edges; the administrator chooses
+// that per size on the design afterwards. The rules are in src/lib/catalog/uploadedDesign.ts.
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
-import { judgeUploadedDesignSizesAction } from "@/app/actions/uploaded-design";
+import { completeUploadedDesignAction } from "@/app/actions/uploaded-design";
 import { ADMIN_BUTTON, ADMIN_FIELD, ADMIN_LABEL } from "@/components/admin/AdminNotice";
 import { uploadPrintOriginal } from "@/lib/catalog/printOriginalClient";
 import {
@@ -154,7 +156,7 @@ export function UploadDesignForm(props: Props) {
     let details: Record<string, unknown>;
     if (props.mode === "replace") {
       const agreed = window.confirm(
-        "Replace the image of this design? Its address stays the same. Every size is switched off until the new print file has been checked, then the sizes it can print are switched on again."
+        "Replace the image of this design? Its address stays the same. Customers keep seeing and buying the current image until the new one is fully stored and checked; then the design switches to it in one step, with its sizes judged afresh. If that does not finish, nothing changes."
       );
       if (!agreed) return;
       details = { designId: props.designId, rightsConfirmed: true, saveKey };
@@ -197,17 +199,17 @@ export function UploadDesignForm(props: Props) {
       const stored = await uploadPrintOriginal(body.imageId, png, DEFAULT_DPI, { saveKey });
 
       setBusy("Checking the sizes…");
-      const judged = await judgeUploadedDesignSizesAction(designId);
+      const judged = await completeUploadedDesignAction(designId, body.imageId);
       if (!judged.ok) throw new Error(judged.message);
       setDone({
         heading:
           props.mode === "replace"
-            ? `The image was replaced. Print file: ${stored.width} × ${stored.height} pixels, lossless PNG.`
-            : `“${body.title ?? title}” was saved as a hidden draft. Print file: ${stored.width} × ${stored.height} pixels, lossless PNG. Open it in the list below, check the sizes, then tick “Published on the storefront”.`,
+            ? `The image was replaced: the design now shows the new image, with its sizes judged afresh. Print file: ${stored.width} × ${stored.height} pixels, lossless PNG.`
+            : `“${body.title ?? title}” was saved as a hidden draft. Print file: ${stored.width} × ${stored.height} pixels, lossless PNG. Open it in the list below, check the sizes and how the artwork sits on each, then tick “Published on the storefront”.`,
         lines: judged.sentences,
         warning:
           judged.switchedOn === 0
-            ? "No size is switched on, so this design cannot be published or bought yet. Switch a size on under “Sizes” on the design, or upload a larger image."
+            ? "No size is switched on: the artwork's shape matches none of them. Open the design, tick the sizes to sell under “Uploaded artwork: sizes” and choose how the artwork sits on each. Until then it cannot be published or bought."
             : null,
       });
       setRights(false);
@@ -220,9 +222,11 @@ export function UploadDesignForm(props: Props) {
     } catch (problem: unknown) {
       const text = problem instanceof Error ? problem.message : "The design could not be saved.";
       setError(
-        designId
-          ? `${text} The design was stored hidden with every size switched off. Reload the page, open the design and use “Replace image” to send the file again.`
-          : text
+        !designId
+          ? text
+          : props.mode === "replace"
+            ? `${text} Nothing was changed: the design keeps its current image and sizes. The unfinished files are removed by the clean-up. You can try again.`
+            : `${text} The design was stored hidden with every size switched off. Reload the page, open the design and use “Replace image” to send the file again.`
       );
       if (designId) router.refresh();
     } finally {
@@ -312,7 +316,9 @@ export function UploadDesignForm(props: Props) {
           className="block w-full min-h-11 font-body-md text-body-md text-on-surface"
         />
         <p className="font-body-md text-body-md text-on-surface-variant mt-1">
-          Up to {UPLOAD_SOURCE_MAX_LABEL}. The image is used as it is: nothing is added, cropped or edited.
+          Up to {UPLOAD_SOURCE_MAX_LABEL}. The image itself is not edited and nothing is added to it. On a size of
+          a different shape the artwork is either shown whole with a margin around it, or fills the piece with its
+          edges trimmed: you choose which, per size, after saving.
         </p>
       </div>
 
@@ -329,17 +335,29 @@ export function UploadDesignForm(props: Props) {
           ) : (
             <ul className="list-disc pl-5 font-body-md text-body-md">
               {fits.map((fit) => (
-                <li key={fit.variantId} className={fit.ok ? "text-on-surface" : "text-error"}>
-                  {fitSentence(fit)}
-                  {!fit.ok && " This size will be switched off for this design."}
+                <li key={fit.variantId} className={fit.defaultOn ? "text-on-surface" : "text-on-surface-variant"}>
+                  {fitSentence(fit)}{" "}
+                  {fit.defaultOn
+                    ? "Switched on."
+                    : fit.known
+                      ? "Starts switched off: to sell it, switch it on after saving and choose how the artwork sits."
+                      : ""}
                 </li>
               ))}
             </ul>
           )}
           <p className="font-body-md text-body-md text-on-surface-variant">
-            The sizes are checked again against the stored print file after saving. You can switch a size on or off
-            on the design afterwards.
+            A size is switched on by itself only when the artwork&rsquo;s shape matches it (at most 3% would be
+            trimmed) and it has at least 150 pixels per inch. The sizes are checked again against the stored print
+            file after saving.
           </p>
+          {props.mode === "replace" && (
+            <p className="font-body-md text-body-md text-on-surface-variant">
+              Customers keep seeing and buying the current image until the new one is fully stored and checked. Then
+              the design switches to it in one step. If the upload is abandoned or fails, nothing changes for
+              customers.
+            </p>
+          )}
         </div>
       )}
 

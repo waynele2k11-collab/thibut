@@ -111,6 +111,11 @@ export function DesignPurchasePanel({
                 <span className="normal-case tracking-normal font-body-md text-body-md">
                   {sides === "double" ? option.doubleLabel : option.singleLabel}
                 </span>
+                {option.fitNote && (
+                  <span className="normal-case tracking-normal font-body-md text-sm text-center">
+                    {option.fitNote === "trimmed" ? p.sizeTrimmed : p.sizeMargin}
+                  </span>
+                )}
               </span>
             </label>
           ))}
@@ -198,7 +203,8 @@ export function DesignPurchasePanel({
           </Link>
         </div>
         <p className="font-body-md text-body-md text-on-surface-variant mt-4">
-          {p.note}
+          {/* "Exactly as shown" only while every size on offer shows the whole artwork. */}
+          {product.sizes.some((option) => option.fitNote === "trimmed") ? p.noteArtworkTrimmed : p.note}
         </p>
       </div>
 

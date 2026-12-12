@@ -23,8 +23,7 @@ import {
 } from "@/lib/print/types";
 import { designIsOfferedPersonalized } from "@/lib/custom-orders/template-offer";
 import { personalizedDesignRefusal } from "@/lib/custom-orders/templates";
-import { SIZE_NOT_OFFERED_AT_CHECKOUT_MESSAGE } from "@/lib/catalog/uploadedDesign";
-import { hasSizeNotOffered } from "@/lib/catalog/uploadedDesignRecords";
+import { checkoutSizeRefusal } from "@/lib/catalog/uploadedDesignRecords";
 import prisma from "@/lib/prisma";
 import { getAppBaseUrl } from "@/lib/security/redirect";
 import {
@@ -214,18 +213,19 @@ export async function assertNoPersonalizedTemplateDesigns(
 }
 
 /**
- * A design made from an uploaded image is sold only in the sizes switched on for it
- * (src/lib/catalog/uploadedDesign.ts). The cart refuses any other size when the item is
- * added; this refuses again before any money moves, for a line added before a size was
- * switched off or sent around the cart. Validation only: it changes no price, ledger line,
- * earning or signature. A design with no upload record is not limited.
+ * A design made from an uploaded image (kind ARTWORK) is sold only in the sizes switched on
+ * for it; with no record, in none (src/lib/catalog/uploadedDesignReads.ts has the rule). The
+ * cart refuses any other size when the item is added; this refuses again before any money
+ * moves, for a line added before a size was switched off or sent around the cart. When the
+ * record cannot be read, only a cart that holds an uploaded design is stopped, and it is
+ * told to try again. Validation only: it changes no price, ledger line, earning or
+ * signature, and every other design is not limited.
  */
 export async function assertUploadedDesignSizesOffered(
-  lines: Parameters<typeof hasSizeNotOffered>[0]
+  lines: Parameters<typeof checkoutSizeRefusal>[0]
 ): Promise<void> {
-  if (await hasSizeNotOffered(lines)) {
-    throw new CheckoutHttpError(409, SIZE_NOT_OFFERED_AT_CHECKOUT_MESSAGE);
-  }
+  const refusal = await checkoutSizeRefusal(lines);
+  if (refusal) throw new CheckoutHttpError(refusal.status, refusal.message);
 }
 
 export function assertStripeConfigured(): void {

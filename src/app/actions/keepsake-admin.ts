@@ -12,6 +12,7 @@ import {
 import { saveCatalogDesign } from "@/lib/catalog/saveCatalogDesign";
 import { VARIANT_DIMENSIONS_PROBLEM_TEXT, parseVariantDimensions } from "@/lib/catalog/sizeLabel";
 import { saveVariantDimensions } from "@/lib/catalog/variantDimensions";
+import { rejudgeUploadedDesignsOfProduct } from "@/lib/catalog/uploadedDesignRecords";
 import {
   planVietnameseChange,
   readVietnameseForm,
@@ -92,7 +93,7 @@ export async function updateProductSettingsFormAction(formData: FormData) {
 }
 
 export async function updateVariantFormAction(formData: FormData) {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const path = adminPath("/catalog");
   const variantId = Uuid.safeParse(formData.get("variantId"));
   if (!variantId.success) finish(path, "error", "Invalid size.");
@@ -144,7 +145,18 @@ export async function updateVariantFormAction(formData: FormData) {
       `${variant.size ?? variant.sku}: the price was saved, but the real size could not be stored. Apply the latest database update, then save again.`
     );
   }
-  finish(path, "notice", `${variant.size ?? variant.sku} updated.`);
+  // A design made from an uploaded image is sold in the sizes its print file suits: a size
+  // whose dimensions changed, or that was switched on or off, is judged again for each such
+  // design on this product. A changed size starts again from the default (off unless the
+  // artwork's shape matches it).
+  const rechecked = await rejudgeUploadedDesignsOfProduct(variant.productId, admin.id);
+  const uploadedNote =
+    rechecked.failed > 0
+      ? " The sizes of some uploaded designs on this product could not be checked again: open Catalog, Designs and use “Check sizes again” on them."
+      : rechecked.changed > 0
+        ? ` The sizes of ${rechecked.changed} uploaded design${rechecked.changed === 1 ? "" : "s"} on this product were checked again: see Catalog, Designs.`
+        : "";
+  finish(path, "notice", `${variant.size ?? variant.sku} updated.${uploadedNote}`);
 }
 
 // Categories are managed in src/app/actions/category-admin.ts.
@@ -152,7 +164,7 @@ export async function updateVariantFormAction(formData: FormData) {
 // ── Catalog designs ──────────────────────────────────────────────────────────
 
 export async function saveCatalogDesignFormAction(formData: FormData) {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const path = adminPath("/catalog/designs");
   // Optional Vietnamese title and description, checked before anything is written, against
   // the English title and description this save stores (trimmed as saveCatalogDesign does).
@@ -177,6 +189,7 @@ export async function saveCatalogDesignFormAction(formData: FormData) {
     productIds: formData.getAll("productIds").map(String),
     published: formData.get("published") === "on",
     slug: String(formData.get("slug") ?? ""),
+    adminId: admin.id,
   });
   if (!result.ok) finish(path, "error", result.message);
   // Stored on its own (table CatalogTextVi, migration 0011), after the design itself.

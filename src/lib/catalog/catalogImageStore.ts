@@ -888,6 +888,18 @@ async function sweepUnlistedCatalogImages(now: Date, batch: number = UNLISTED_SW
   return removed;
 }
 
+/**
+ * The address of a stored picture that has not been removed; null otherwise. For "Replace
+ * image" on an uploaded design, where the picture waits unlisted until its print file is in.
+ */
+export async function liveCatalogImagePath(id: string): Promise<string | null> {
+  const row = await (prisma as unknown as {
+    catalogImage: { findUnique(args: { where: { id: string }; select: { deletedAt: true } }): Promise<{ deletedAt: Date | null } | null> };
+  }).catalogImage.findUnique({ where: { id }, select: { deletedAt: true } });
+  if (!row || row.deletedAt !== null) return null;
+  return pathForRow(id);
+}
+
 async function pathForRow(id: string): Promise<string | null> {
   const row = (await db().catalogImage.findUnique({ where: { id }, select: IMAGE_SELECT })) as CatalogImageRow | null;
   if (!row) return null;

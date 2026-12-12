@@ -1,6 +1,6 @@
 import { cache } from "react";
-import { ARTWORK_IMAGE_KIND, sizeIsOffered } from "@/lib/catalog/uploadedDesign";
-import { loadOfferedSizes } from "@/lib/catalog/uploadedDesignRecords";
+import { ARTWORK_IMAGE_KIND, sizeIsOffered, uploadedDesignIsShown, type ShopSizeNote } from "@/lib/catalog/uploadedDesign";
+import { loadOfferedSizes, loadShopUploads } from "@/lib/catalog/uploadedDesignRecords";
 import prisma from "@/lib/prisma";
 import { formatMinor } from "@/lib/money";
 import { resolveSideSurchargeMinor } from "@/lib/pricing/quote";
@@ -53,6 +53,12 @@ export interface CatalogSizeOption {
   label: string;
   singleLabel: string;
   doubleLabel: string;
+  /**
+   * Only on a design made from an uploaded image, and only when the artwork's shape differs
+   * from this size: "trimmed" (it fills the piece and its edges are cut) or "margin" (the
+   * whole artwork, with a margin around it).
+   */
+  fitNote?: ShopSizeNote | null;
 }
 
 export interface CatalogProductOption {
@@ -295,7 +301,18 @@ export async function listDivisionDesigns(
     include: DESIGN_SUMMARY_INCLUDE,
   });
   const text = await summaryText(locale, rows);
-  return rows.map((row) => toSummary(row, text));
+  return shownSummaries(rows, text);
+}
+
+/**
+ * The cards of a list. A design made from an uploaded image is left out while it has no
+ * size switched on: there is nothing to buy, so it is treated as not published.
+ */
+function shownSummaries(rows: readonly SummaryRow[], text: SummaryText): CatalogDesignSummary[] {
+  return rows
+    .map((row) => ({ row, summary: toSummary(row, text) }))
+    .filter(({ row, summary }) => uploadedDesignIsShown(row.imageKind, summary.fromLabel === null ? 0 : 1))
+    .map(({ summary }) => summary);
 }
 
 export async function listFeaturedDesigns(
@@ -310,7 +327,7 @@ export async function listFeaturedDesigns(
     include: DESIGN_SUMMARY_INCLUDE,
   });
   const text = await summaryText(locale, rows);
-  return rows.map((row) => toSummary(row, text));
+  return shownSummaries(rows, text);
 }
 
 export async function getCatalogDesign(
@@ -358,10 +375,10 @@ async function readCatalogDesign(
   });
   if (!row) return null;
 
-  // An uploaded design shows only the sizes its print file was judged fit for (or the ones
-  // the administrator switched on). With no record it shows none and cannot be bought.
-  const offeredSizes =
-    row.imageKind === ARTWORK_IMAGE_KIND ? ((await loadOfferedSizes([row.id])).get(row.id) ?? []) : null;
+  // An uploaded design shows only the sizes switched on for it, and says beside a size when
+  // the artwork is trimmed or has a margin there. With no record it has no size.
+  const shopUpload = row.imageKind === ARTWORK_IMAGE_KIND ? ((await loadShopUploads([row.id])).get(row.id) ?? null) : null;
+  const offeredSizes = row.imageKind === ARTWORK_IMAGE_KIND ? (shopUpload?.offered ?? []) : null;
   const [dimensions, designText, categoryText, productText] = await Promise.all([
     loadVariantDimensions(
       row.products.flatMap((link) => link.catalogProduct.variants.map((variant) => variant.id))
@@ -404,6 +421,7 @@ async function readCatalogDesign(
               label: sizeLabel(name, dimensions.get(variant.id)),
               singleLabel: formatMinor(single),
               doubleLabel: formatMinor(double),
+              fitNote: shopUpload?.notes.get(variant.id) ?? null,
             };
           })
         : [];
@@ -420,6 +438,12 @@ async function readCatalogDesign(
       sizes,
     });
   }
+
+  // An uploaded design with no size to buy is treated as not published: its page is "not
+  // found", never a page that offers a quote. (A published one always has a size on; this
+  // covers a record that is missing or cannot be read, and a product that lost its sizes.)
+  const sizesToBuy = products.reduce((count, product) => count + (product.status === "ACTIVE" ? product.sizes.length : 0), 0);
+  if (!uploadedDesignIsShown(row.imageKind, sizesToBuy)) return null;
 
   // The design's own page stays open while its category or collection is hidden, and it can
   // still be bought. It then names no category and its back link goes to the home page, so

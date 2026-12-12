@@ -28,17 +28,29 @@ import {
   type VietnameseFieldState,
 } from "@/lib/catalog/vietnameseText";
 import { loadVietnameseTextForAdmin } from "@/lib/catalog/vietnameseTextStore";
-import { saveUploadedDesignSizesFormAction } from "@/app/actions/uploaded-design";
+import {
+  recheckUploadedDesignSizesFormAction,
+  saveUploadedDesignSizesFormAction,
+} from "@/app/actions/uploaded-design";
+import { sweepOrphanCatalogImages } from "@/lib/catalog/catalogImageStore";
 import { UploadDesignForm } from "@/components/admin/UploadDesignForm";
 import {
   ARTWORK_IMAGE_KIND,
   NO_PRINT_FILE_MESSAGE,
   UPLOAD_MIGRATION_TEXT,
+  FIT_CHOICE_LABEL,
+  fillChoiceLabel,
   fitSentence,
-  printFits,
+  judgeSizes,
+  judgementIsStale,
+  printInstructionNote,
   type SizeToJudge,
 } from "@/lib/catalog/uploadedDesign";
-import { loadUploadsForAdmin, uploadsReady as uploadsAreReady } from "@/lib/catalog/uploadedDesignRecords";
+import {
+  listOldUploadedDrafts,
+  loadUploadsForAdmin,
+  uploadsReady as uploadsAreReady,
+} from "@/lib/catalog/uploadedDesignRecords";
 import { CUSTOM_KEEPSAKE_PRODUCT_SLUG } from "@/lib/catalog/divisions";
 import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
 import { CatalogTabs } from "../CatalogTabs";
@@ -257,6 +269,11 @@ export default async function AdminCatalogDesignsPage({
   await requireAdmin();
   const { notice, error } = await searchParams;
 
+  // Tidies up stored pictures no design uses: an upload or a "Replace image" that never
+  // finished (after an hour), and pictures a design no longer lists (after a day). A small
+  // batch each time; never throws. The Admin Studio page does the same.
+  const removedFiles = await sweepOrphanCatalogImages();
+
   const [divisions, products, designs] = await Promise.all([
     prisma.category.findMany({
       where: { parentId: null, slug: { in: [...DIVISION_SLUGS] } },
@@ -335,6 +352,8 @@ export default async function AdminCatalogDesignsPage({
           heightMm: dimensions.get(variant.id)?.heightMm ?? null,
         }))
       );
+  // Abandoned drafts: uploaded designs never published, older than 30 days.
+  const oldDrafts = await listOldUploadedDrafts();
   const uploadProducts = products
     .filter((product) => product.status === "ACTIVE" && product.slug !== CUSTOM_KEEPSAKE_PRODUCT_SLUG)
     .map((product) => ({ id: product.id, name: product.name, sizes: sizesOf([product.id]) }));
@@ -407,16 +426,44 @@ export default async function AdminCatalogDesignsPage({
         </div>
       </details>
 
+      {removedFiles > 0 && (
+        <p className="font-body-md text-body-md text-on-surface-variant">
+          Clean-up: the files of {removedFiles} unused picture{removedFiles === 1 ? "" : "s"} were removed when this page
+          opened.
+        </p>
+      )}
+      {oldDrafts.length > 0 && (
+        <section className="bg-surface-container-lowest border border-surface-variant rounded-lg px-6 py-4 space-y-2">
+          <h2 className="font-headline-sm text-headline-sm text-on-background">
+            Uploaded drafts older than 30 days, never published
+          </h2>
+          <ul className="list-disc pl-5 font-body-md text-body-md text-on-surface">
+            {oldDrafts.map((draft) => (
+              <li key={draft.id}>
+                {draft.title} (created {draft.createdAt.toISOString().slice(0, 10)})
+              </li>
+            ))}
+          </ul>
+          <p className="font-body-md text-body-md text-on-surface-variant">
+            Deleting a design is not built: nothing in this site removes a design safely (orders, carts and history
+            can refer to one). These drafts are hidden and cost only their stored files. Publish one, or reuse it
+            with “Replace image”.
+          </p>
+        </section>
+      )}
+
       {designs.map((design) => {
         const published = design.status === "PUBLISHED" && design.visibility === "PUBLIC";
         const isUpload = design.imageKind === ARTWORK_IMAGE_KIND;
         const upload = isUpload && uploads.ok ? (uploads.rows.get(design.id) ?? null) : null;
         const uploadSizes = isUpload ? sizesOf(design.products.map((link) => link.catalogProductId)) : [];
-        const source =
-          upload && upload.sourceWidth && upload.sourceHeight
-            ? { width: upload.sourceWidth, height: upload.sourceHeight }
-            : null;
-        const uploadFits = source ? printFits(source, uploadSizes) : [];
+        const source = upload?.source ?? null;
+        // What is stored, for the sizes the product has now. When those have changed since the
+        // last check (`stale`) this is what a new check would give.
+        const stale = upload ? judgementIsStale(upload.choices, uploadSizes) : false;
+        const judgedSizes = source && upload ? judgeSizes(source, uploadSizes, { previous: upload.choices }) : [];
+        const sizesOn = upload ? upload.row.offeredVariantIds.length : 0;
+        const instructions = source ? printInstructionNote(design.title, source, judgedSizes) : "";
         return (
           <details
             key={design.id}
@@ -460,12 +507,16 @@ export default async function AdminCatalogDesignsPage({
                   View on storefront
                 </Link>
               )}
-              <Link
-                href={adminPath(`/catalog/templates/${design.id}`)}
-                className="inline-flex items-center min-h-11 ml-4 font-label-caps text-label-caps uppercase text-secondary hover:underline"
-              >
-                Personalized template
-              </Link>
+              {/* An uploaded design is sold as it is and takes no Personalized template (the
+                  template actions refuse it too). */}
+              {!isUpload && (
+                <Link
+                  href={adminPath(`/catalog/templates/${design.id}`)}
+                  className="inline-flex items-center min-h-11 ml-4 font-label-caps text-label-caps uppercase text-secondary hover:underline"
+                >
+                  Personalized template
+                </Link>
+              )}
               {design.catalogImageUrls
                 .map((url) => catalogImageIdOf(url))
                 .filter((id): id is string => id !== null)
@@ -475,10 +526,14 @@ export default async function AdminCatalogDesignsPage({
                       imageId={imageId}
                       label={all.length > 1 ? `Download for print (image ${index + 1})` : "Download for print"}
                     />
-                    <ReplacePrintOriginalButton
-                      imageId={imageId}
-                      label={all.length > 1 ? `Replace print original (image ${index + 1})` : "Replace print original"}
-                    />
+                    {/* An uploaded design's print file changes only through "Replace image", which
+                        judges the sizes again and asks for the rights tick again. */}
+                    {!isUpload && (
+                      <ReplacePrintOriginalButton
+                        imageId={imageId}
+                        label={all.length > 1 ? `Replace print original (image ${index + 1})` : "Replace print original"}
+                      />
+                    )}
                   </div>
                 ))}
               {isUpload && (
@@ -489,63 +544,124 @@ export default async function AdminCatalogDesignsPage({
                   {!uploads.ok ? (
                     <p role="alert" className="font-body-md text-body-md text-error">
                       {uploads.missing ? UPLOAD_MIGRATION_TEXT : "The sizes of this design could not be read. Reload this page."}{" "}
-                      Until they can be read this design cannot be bought in any size.
+                      Until they can be read this design is not shown in the shop and cannot be bought.
                     </p>
                   ) : !upload ? (
                     <p role="alert" className="font-body-md text-body-md text-error">
-                      This design has no upload record, so it cannot be bought in any size. Use “Replace image”
-                      below to upload its image again.
+                      This design has no upload record, so it is not shown in the shop and cannot be bought in any
+                      size. Use “Replace image” below to upload its image again.
                     </p>
                   ) : !source ? (
                     <p role="alert" className="font-body-md text-body-md text-error">
                       {NO_PRINT_FILE_MESSAGE}
                     </p>
                   ) : (
-                    <form action={saveUploadedDesignSizesFormAction} className="space-y-2">
-                      <input type="hidden" name="designId" value={design.id} />
-                      <p className="font-body-md text-body-md text-on-surface-variant">
-                        Print file: {source.width} × {source.height} pixels. Customers can buy this design only
-                        in the sizes ticked here.
-                      </p>
-                      {uploadFits.length === 0 && (
-                        <p className="font-body-md text-body-md text-error">
-                          The product of this design has no size switched on.
+                    <>
+                      {published && sizesOn === 0 && (
+                        <p role="alert" className="rounded border border-error bg-error-container text-on-error-container px-4 py-3 font-body-md text-body-md">
+                          This design is published but has no size switched on, so the shop does not show it. Switch a
+                          size on below, or unpublish it.
                         </p>
                       )}
-                      {uploadFits.map((fit) => {
-                        const on = upload.offeredVariantIds.includes(fit.variantId);
-                        return (
-                          <label
-                            key={fit.variantId}
-                            className="flex items-start gap-2 min-h-11 font-body-md text-body-md text-on-surface"
-                          >
-                            <input
-                              type="checkbox"
-                              name="variantIds"
-                              value={fit.variantId}
-                              defaultChecked={on}
-                              className="w-5 h-5 mt-0.5 accent-black"
-                            />
-                            <span>
-                              {fitSentence(fit)}
-                              {!fit.ok && (
-                                <span className="block text-error">
-                                  {on
-                                    ? "Warning: this size is switched on although the print file is too small or the wrong shape for it. It may print soft or lose part of the picture."
-                                    : "Switched off. Ticking it sells this size although it may print soft or lose part of the picture."}
-                                </span>
-                              )}
-                            </span>
-                          </label>
-                        );
-                      })}
-                      <button type="submit" className={ADMIN_BUTTON}>
-                        Save sizes
-                      </button>
-                      <p className="font-body-md text-body-md text-on-surface-variant">
-                        Rights confirmed on {upload.rightsAt.toISOString().slice(0, 10)}: “{upload.rightsText}”
-                      </p>
-                    </form>
+                      {stale && (
+                        <form action={recheckUploadedDesignSizesFormAction} className="rounded border border-error px-4 py-3 space-y-2">
+                          <input type="hidden" name="designId" value={design.id} />
+                          <p role="alert" className="font-body-md text-body-md text-error">
+                            The sizes of this design&rsquo;s product have changed since they were last checked (a size
+                            was added or removed, or its dimensions changed). What is shown below is what a new check
+                            would give; it is not stored yet.
+                          </p>
+                          <button type="submit" className={ADMIN_BUTTON}>
+                            Check sizes again
+                          </button>
+                        </form>
+                      )}
+                      <form action={saveUploadedDesignSizesFormAction} className="space-y-3">
+                        <input type="hidden" name="designId" value={design.id} />
+                        <p className="font-body-md text-body-md text-on-surface-variant">
+                          Print file: {source.width} × {source.height} pixels. Customers can buy this design only in
+                          the sizes ticked here. A size is ticked by itself only when the artwork&rsquo;s shape matches
+                          it. For any other size, choose how the artwork sits; the shop says so beside the size.
+                        </p>
+                        {uploadSizes.length === 0 && (
+                          <p className="font-body-md text-body-md text-error">
+                            The product of this design has no size switched on.
+                          </p>
+                        )}
+                        {judgedSizes.map((size) => (
+                          <fieldset key={size.variantId} className="border-t border-surface-variant pt-2">
+                            <label className="flex items-start gap-2 min-h-11 font-body-md text-body-md text-on-surface">
+                              <input
+                                type="checkbox"
+                                name="variantIds"
+                                value={size.variantId}
+                                defaultChecked={size.on}
+                                disabled={!size.known}
+                                className="w-5 h-5 mt-0.5 accent-black"
+                              />
+                              <span>{fitSentence(size)}</span>
+                            </label>
+                            {size.known && !size.shapeMatches && (
+                              <div className="pl-7 flex flex-col">
+                                <label className="inline-flex items-center gap-2 min-h-11 font-body-md text-body-md text-on-surface">
+                                  <input
+                                    type="radio"
+                                    name={`mode-${size.variantId}`}
+                                    value="fit"
+                                    defaultChecked={size.mode !== "fill"}
+                                    className="w-5 h-5 accent-black"
+                                  />
+                                  {FIT_CHOICE_LABEL}
+                                </label>
+                                <label className="inline-flex items-center gap-2 min-h-11 font-body-md text-body-md text-on-surface">
+                                  <input
+                                    type="radio"
+                                    name={`mode-${size.variantId}`}
+                                    value="fill"
+                                    defaultChecked={size.mode === "fill"}
+                                    className="w-5 h-5 accent-black"
+                                  />
+                                  {fillChoiceLabel(size)}
+                                </label>
+                              </div>
+                            )}
+                            {size.on && size.lowResolution && (
+                              <p className="pl-7 font-body-md text-body-md text-error">
+                                Warning: this size is switched on with fewer than 150 pixels per inch. It may look soft.
+                              </p>
+                            )}
+                            {size.on && size.trimmed && (
+                              <p className="pl-7 font-body-md text-body-md text-on-surface-variant">
+                                The shop says beside this size: “Edges are trimmed to fit this size.”
+                              </p>
+                            )}
+                          </fieldset>
+                        ))}
+                        <button type="submit" className={ADMIN_BUTTON}>
+                          Save sizes
+                        </button>
+                        <p className="font-body-md text-body-md text-on-surface-variant">
+                          Rights confirmed on {upload.row.rightsAt.toISOString().slice(0, 10)}: “{upload.row.rightsText}”
+                        </p>
+                      </form>
+                      <div className="border-t border-surface-variant pt-3 space-y-2">
+                        <p className="font-label-caps text-label-caps uppercase text-on-surface-variant">
+                          For the person who prints it
+                        </p>
+                        <p className="font-body-md text-body-md text-on-surface-variant">
+                          “Download for print” gives the whole artwork; the file is never cropped. How each size is
+                          made, as stored:
+                        </p>
+                        <pre className="whitespace-pre-wrap font-body-md text-body-md text-on-surface">{instructions}</pre>
+                        <a
+                          href={`data:text/plain;charset=utf-8,${encodeURIComponent(instructions)}`}
+                          download={`${design.slug}-print-instructions.txt`}
+                          className="inline-flex items-center min-h-11 font-label-caps text-label-caps uppercase text-secondary hover:underline"
+                        >
+                          Download print instructions (text)
+                        </a>
+                      </div>
+                    </>
                   )}
                   {uploadsReady && (
                     <details>
@@ -554,8 +670,11 @@ export default async function AdminCatalogDesignsPage({
                       </summary>
                       <div className="pt-3">
                         <p className="font-body-md text-body-md text-on-surface-variant mb-3">
-                          Puts a new image on this design. Its address, title and category stay the same. The
-                          earlier files are removed by the usual clean-up of unlisted images.
+                          Puts a new image on this design. Its address, title and category stay the same. Customers
+                          keep seeing and buying the current image until the new one is fully stored and checked; then
+                          the design switches to it in one step and its sizes are judged afresh. The earlier files are
+                          removed by the clean-up of unused files, a day or more later, when this page or the Admin
+                          Studio is opened. This is the only way to change the print file of an uploaded design.
                         </p>
                         <UploadDesignForm mode="replace" designId={design.id} sizes={uploadSizes} />
                       </div>

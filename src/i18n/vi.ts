@@ -141,7 +141,7 @@ export const vi: Dictionary = {
     renderNote:
       "Mẫu tham khảo. Sản phẩm của quý khách được làm với ảnh của chính quý khách, và quý khách duyệt trước khi chúng tôi làm.",
     renderNoteMadeToOrder: "Mẫu tham khảo. Sản phẩm này được làm theo đơn đặt hàng.",
-    artworkNote: "Đây là hình thiết kế được in trên sản phẩm của quý khách. Làm theo đơn đặt hàng.",
+    artworkNote: "Đây là hình thiết kế trên sản phẩm của quý khách. Làm theo đơn đặt hàng.",
     personalizeButton: "Cá nhân hóa với ảnh của quý khách",
     customDesignButton: "Thiết kế riêng",
     personalizeButtonsNote:
@@ -165,6 +165,10 @@ export const vi: Dictionary = {
     customWithPhotos: "Thiết kế riêng với ảnh của quý khách",
     note: "Mua ngay: quý khách nhận đúng mẫu như hình. Thiết kế riêng: thêm ảnh, tên và lời chữ của chính quý khách, kèm bản thiết kế để quý khách duyệt trước khi sản xuất.",
     addFailed: "Chưa thể thêm sản phẩm này vào giỏ hàng của quý khách.",
+    sizeTrimmed: "Mép hình được cắt bớt cho vừa kích thước này.",
+    sizeMargin: "Toàn bộ hình, có khoảng trống xung quanh.",
+    noteArtworkTrimmed:
+      "Mua ngay: quý khách nhận mẫu này. Xin chọn kích thước để xem hình nằm trên sản phẩm như thế nào. Thiết kế riêng: thêm ảnh, tên và lời chữ của chính quý khách, kèm bản thiết kế để quý khách duyệt trước khi sản xuất.",
   },
   cartErrors: {
     invalid: "Thông tin sản phẩm không hợp lệ.",
@@ -540,6 +544,7 @@ export const vi: Dictionary = {
         "Một sản phẩm trong giỏ hàng hiện không đặt được. Xin quý khách quay lại giỏ hàng và bỏ sản phẩm đó.",
       sizeNotOffered:
         "Một sản phẩm trong giỏ hàng không còn đặt được ở kích thước quý khách đã chọn. Xin quý khách bỏ sản phẩm đó và chọn kích thước khác.",
+      sizeCheckFailed: "Chúng tôi chưa kiểm tra được một sản phẩm trong giỏ hàng. Xin quý khách thử lại sau giây lát.",
       tooMany: "Quý khách đã thử thanh toán quá nhiều lần. Xin chờ một lát rồi thử lại.",
       notOpen:
         "Thanh toán trực tuyến chưa mở. Xin quý khách gửi email đến support@thibut.com, chúng tôi sẽ hỗ trợ quý khách đặt hàng.",

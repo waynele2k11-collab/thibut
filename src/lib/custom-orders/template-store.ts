@@ -54,6 +54,7 @@ interface DesignRow {
   status: string;
   visibility: string;
   catalogImageUrls: string[];
+  imageKind: string;
   category: { parent: { slug: string } | null } | null;
 }
 
@@ -72,6 +73,7 @@ const DESIGN_SELECT = {
   status: true,
   visibility: true,
   catalogImageUrls: true,
+  imageKind: true,
   category: { select: { parent: { select: { slug: true } } } },
 } as const;
 
@@ -150,6 +152,7 @@ function toDesign(row: DesignRow): TemplateDesign {
     published: row.status === "PUBLISHED" && row.visibility === "PUBLIC" && row.catalogImageUrls.length > 0,
     division: division && isDivisionSlug(division) ? division : null,
     imageUrl: row.catalogImageUrls[0] ?? null,
+    imageKind: row.imageKind,
   };
 }
 

@@ -915,10 +915,13 @@ test("cart refusals: every sentence Buy Now can answer has a Vietnamese wording"
   const constants: Record<string, string> = {
     ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE: "This item is not available right now",
     BUY_NOW_REFUSED_FOR_TEMPLATE: customerText.BUY_NOW_REFUSED_FOR_TEMPLATE,
-    // A design made from an uploaded image, asked for in a size not switched on for it.
-    SIZE_NOT_OFFERED_MESSAGE,
   };
   for (const name of Object.keys(constants)) assert.ok(buyNow.includes(`say(${name})`), name);
+  // A design made from an uploaded image, asked for in a size not switched on for it. The
+  // sentence comes from the guard itself, which answers that one sentence or nothing
+  // (tests/uploaded-design.test.ts runs it).
+  assert.ok(buyNow.includes("if (sizeRefusal) return { success: false, error: say(sizeRefusal) };"));
+  constants.SIZE_NOT_OFFERED_MESSAGE = SIZE_NOT_OFFERED_MESSAGE;
   assert.ok(source.includes('const ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE = "This item is not available right now";'));
   const sentences = [...literals, ...Object.values(constants)];
   assert.equal(new Set(sentences.map((sentence) => cartErrorKey(sentence))).size, Object.keys(en.cartErrors).length, "each key is used once");

@@ -11,7 +11,7 @@ import { CUSTOM_KEEPSAKE_PRODUCT_SLUG, PLATFORM_CREATOR_SLUG, isDivisionSlug } f
 import { SAMPLE_SLUG_ATTEMPTS, sampleSlugBase, sampleSlugCandidate } from "@/lib/catalog/sampleSlug";
 import prisma from "@/lib/prisma";
 import { ARTWORK_IMAGE_KIND } from "@/lib/catalog/uploadedDesign";
-import { loadOfferedSizes } from "@/lib/catalog/uploadedDesignRecords";
+import { planUploadedRejudge, type RejudgePlan } from "@/lib/catalog/uploadedDesignRecords";
 
 const Uuid = z.string().uuid();
 
@@ -39,6 +39,8 @@ export interface SaveCatalogDesignInput {
    * the uploaded artwork). The catalog form cannot create that kind or move a design to it.
    */
   allowArtwork?: boolean;
+  /** Who saved, for the history row when an uploaded design's sizes are checked again. */
+  adminId?: string;
 }
 
 /** True for the database's "this value must be unique" error on a design's URL name. */
@@ -149,18 +151,22 @@ export async function saveCatalogDesign(input: SaveCatalogDesignInput): Promise<
 
   // An uploaded design (kind ARTWORK) is sold only in the sizes judged for its own picture.
   // So its kind and its pictures cannot be changed from the catalog form (only "Replace
-  // image" changes the picture), no other design can be turned into one, and it is published
-  // only while at least one size is switched on.
+  // image" changes the picture) and no other design can be turned into one. Its sizes are
+  // checked again for the products chosen in this save (a product may have been changed),
+  // and it is published only when that judgement leaves at least one size switched on.
   const wasArtwork = existing?.imageKind === ARTWORK_IMAGE_KIND;
   let kind: string = imageKind.data;
+  let rejudge: RejudgePlan | null = null;
   if (wasArtwork) {
     kind = ARTWORK_IMAGE_KIND;
     images = existing.catalogImageUrls;
-    if (published) {
-      const offered = (await loadOfferedSizes([existing.id])).get(existing.id) ?? [];
-      if (offered.length === 0) {
-        return refuse("This uploaded design has no size switched on yet. Switch on at least one size before publishing it.");
-      }
+    rejudge = await planUploadedRejudge(existing.id, productIds.data);
+    if (published && (!rejudge.ok || rejudge.onCount === 0)) {
+      return refuse(
+        rejudge.ok
+          ? "This uploaded design has no size switched on for the chosen product. Save it unpublished, switch on at least one size under “Uploaded artwork: sizes”, then publish it."
+          : "The sizes of this uploaded design could not be checked, so it cannot be published. Open it and use “Replace image”, or try again."
+      );
     }
   } else if (kind === ARTWORK_IMAGE_KIND && !(input.allowArtwork === true && !existing)) {
     return refuse("Choose an image type.");
@@ -260,6 +266,14 @@ export async function saveCatalogDesign(input: SaveCatalogDesignInput): Promise<
 
   if (!autoSlug) {
     const saved = await write(slug);
+    // The judgement made above is stored once the design itself is. If this fails the page
+    // shows the sizes as out of date ("Check sizes again"), and the shop sells only sizes
+    // that are both in the stored judgement and on the design's product.
+    if (rejudge?.ok && rejudge.changed) {
+      await rejudge.save(input.adminId ?? "catalog-form").catch((error: unknown) => {
+        console.error("[UploadedDesign] sizes not re-checked after a save:", error instanceof Error ? error.name : "UnknownError");
+      });
+    }
     return { ok: true, designId: saved.id, slug: saved.slug, title, published };
   }
 
