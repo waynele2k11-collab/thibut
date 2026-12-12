@@ -74,6 +74,7 @@ export const vi: Dictionary = {
     from: "Từ {price}",
     byQuotation: "Giá theo báo giá",
     conceptRender: "Mẫu tham khảo",
+    artwork: "Hình thiết kế",
   },
   notFound: {
     badge: "404 · Trang giấy chưa viết",
@@ -140,6 +141,7 @@ export const vi: Dictionary = {
     renderNote:
       "Mẫu tham khảo. Sản phẩm của quý khách được làm với ảnh của chính quý khách, và quý khách duyệt trước khi chúng tôi làm.",
     renderNoteMadeToOrder: "Mẫu tham khảo. Sản phẩm này được làm theo đơn đặt hàng.",
+    artworkNote: "Đây là hình thiết kế được in trên sản phẩm của quý khách. Làm theo đơn đặt hàng.",
     personalizeButton: "Cá nhân hóa với ảnh của quý khách",
     customDesignButton: "Thiết kế riêng",
     personalizeButtonsNote:
@@ -172,6 +174,7 @@ export const vi: Dictionary = {
     templateRefused:
       "Mẫu này được làm với ảnh của quý khách. Xin chọn Cá nhân hóa với ảnh của quý khách trên trang của mẫu.",
     notInProduct: "Mẫu này không có cho sản phẩm quý khách chọn.",
+    sizeNotOffered: "Mẫu này không có ở kích thước quý khách chọn.",
     tooMany: "Có quá nhiều yêu cầu. Xin quý khách chờ một lát rồi thử lại.",
     addFailed: "Chưa thể thêm sản phẩm vào giỏ hàng.",
   },
@@ -535,6 +538,8 @@ export const vi: Dictionary = {
     refusals: {
       itemUnavailable:
         "Một sản phẩm trong giỏ hàng hiện không đặt được. Xin quý khách quay lại giỏ hàng và bỏ sản phẩm đó.",
+      sizeNotOffered:
+        "Một sản phẩm trong giỏ hàng không còn đặt được ở kích thước quý khách đã chọn. Xin quý khách bỏ sản phẩm đó và chọn kích thước khác.",
       tooMany: "Quý khách đã thử thanh toán quá nhiều lần. Xin chờ một lát rồi thử lại.",
       notOpen:
         "Thanh toán trực tuyến chưa mở. Xin quý khách gửi email đến support@thibut.com, chúng tôi sẽ hỗ trợ quý khách đặt hàng.",

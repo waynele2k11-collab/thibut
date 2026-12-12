@@ -72,6 +72,8 @@ export const en = {
     from: "From {price}",
     byQuotation: "By quotation",
     conceptRender: "Sample design",
+    /** On a design whose picture is the uploaded artwork itself (not a picture of a piece). */
+    artwork: "Artwork",
   },
   notFound: {
     badge: "404 · Unwritten Scroll",
@@ -139,6 +141,7 @@ export const en = {
     renderNote:
       "Sample design. Yours is made with your own photo, and you approve it before we make it.",
     renderNoteMadeToOrder: "Sample design. This piece is made to order.",
+    artworkNote: "This is the artwork printed on your piece. Made to order.",
     personalizeButton: "Personalize With Your Photo",
     customDesignButton: "Custom Design",
     personalizeButtonsNote:
@@ -171,6 +174,7 @@ export const en = {
     templateRefused:
       "This design is made with your photo. Choose Personalize With Your Photo on its page.",
     notInProduct: "This design is not available in the selected product",
+    sizeNotOffered: "This design is not available in the selected size",
     tooMany: "Too many cart requests. Please wait a moment and try again.",
     addFailed: "Unable to add item to cart",
   },
@@ -545,6 +549,8 @@ export const en = {
      */
     refusals: {
       itemUnavailable: "One item in your cart is not available right now",
+      sizeNotOffered:
+        "An item in your cart is no longer available in the size you chose. Remove it and choose another size.",
       tooMany: "Too many checkout attempts. Please wait a moment, then try again.",
       notOpen:
         "Online payment is not open yet. Please email support@thibut.com and we will help you place your order.",

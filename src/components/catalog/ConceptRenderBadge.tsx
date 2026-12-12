@@ -13,10 +13,13 @@ export function ConceptRenderBadge({
   imageKind: ImageKind;
   locale?: Locale;
 }) {
-  if (imageKind !== "CONCEPT_RENDER") return null;
+  // A product photograph carries no label. An uploaded artwork says what it is: the artwork
+  // itself, not a picture of a finished piece.
+  if (imageKind === "PRODUCT_PHOTO") return null;
+  const card = getDictionary(locale).card;
   return (
     <span className="absolute left-2 bottom-2 z-10 rounded bg-inverse-surface/90 text-inverse-on-surface px-2 py-1 font-label-caps text-label-caps uppercase">
-      {getDictionary(locale).card.conceptRender}
+      {imageKind === "ARTWORK" ? card.artwork : card.conceptRender}
     </span>
   );
 }

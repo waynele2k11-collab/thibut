@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { adminPath } from "@/lib/admin-path";
 import {
   updateProductSettingsFormAction,
@@ -75,6 +76,13 @@ export default async function AdminCatalogPage({
         </h1>
         <p className="font-body-md text-body-md text-on-surface-variant">
           Made-to-order products, size prices and the double-sided multiplier.
+        </p>
+        <p className="font-body-md text-body-md text-on-surface-variant mt-2">
+          To sell a finished artwork as it is, with no editing:{" "}
+          <Link href={`${adminPath("/catalog/designs")}#upload`} className="text-secondary underline">
+            New Buy Now design from an image
+          </Link>
+          .
         </p>
         <p className="font-body-md text-body-md text-on-surface-variant mt-2">
           Each size can carry its real width and height. Customers see them beside the size

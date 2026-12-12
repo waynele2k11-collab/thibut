@@ -2245,3 +2245,39 @@ model CatalogImageVariant {
   @@unique([imageId, kind, bucket])
   @@index([kind, createdAt])
 }
+
+/// A design made from an uploaded artwork ("New Buy Now design from an image", migration
+/// 0017). Who ticked the rights sentence and when, for which stored picture, and which sizes
+/// of the product can be bought: the ones the print file can print, or the ones the
+/// administrator switched on (`forcedVariantIds` names those that fail the print rule).
+/// `designId` is not a foreign key. A design of kind ARTWORK with no row here can be bought
+/// in no size.
+model DesignUpload {
+  designId          String   @id
+  imageId           String
+  rightsBy          String
+  rightsText        String
+  rightsAt          DateTime @default(now())
+  offeredVariantIds String[] @default([])
+  forcedVariantIds  String[] @default([])
+  sizesChosen       Boolean  @default(false)
+  sourceWidth       Int?
+  sourceHeight      Int?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @default(now())
+}
+
+/// History of an uploaded design (migration 0017): "CREATED" and "REPLACED" carry the rights
+/// sentence that was ticked; "SIZES" says which sizes were switched on. Never a picture.
+model DesignUploadEvent {
+  id         String   @id @default(uuid())
+  designId   String
+  kind       String
+  adminId    String
+  imageId    String?
+  rightsText String?
+  detail     String?
+  createdAt  DateTime @default(now())
+
+  @@index([designId, createdAt])
+}

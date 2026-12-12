@@ -1,4 +1,6 @@
 import { cache } from "react";
+import { ARTWORK_IMAGE_KIND, sizeIsOffered } from "@/lib/catalog/uploadedDesign";
+import { loadOfferedSizes } from "@/lib/catalog/uploadedDesignRecords";
 import prisma from "@/lib/prisma";
 import { formatMinor } from "@/lib/money";
 import { resolveSideSurchargeMinor } from "@/lib/pricing/quote";
@@ -38,7 +40,8 @@ function storedVietnamese(
   return locale === "vi" ? loadVietnameseText(kind, ids) : Promise.resolve(NO_TEXT);
 }
 
-export type ImageKind = "CONCEPT_RENDER" | "PRODUCT_PHOTO";
+/** "ARTWORK": the picture is the uploaded artwork itself (uploadedDesign.ts). */
+export type ImageKind = "CONCEPT_RENDER" | "PRODUCT_PHOTO" | "ARTWORK";
 
 export interface CatalogSizeOption {
   variantId: string;
@@ -112,7 +115,7 @@ const DESIGN_SUMMARY_INCLUDE = {
           status: true,
           variants: {
             where: { active: true },
-            select: { baseRetailMinor: true },
+            select: { id: true, baseRetailMinor: true },
           },
         },
       },
@@ -134,6 +137,7 @@ export function formatMultiplierBps(bps: number): string {
 }
 
 function toImageKind(value: string): ImageKind {
+  if (value === ARTWORK_IMAGE_KIND) return "ARTWORK";
   return value === "PRODUCT_PHOTO" ? "PRODUCT_PHOTO" : "CONCEPT_RENDER";
 }
 
@@ -154,7 +158,7 @@ type SummaryRow = {
   products: {
     catalogProduct: {
       status: string;
-      variants: { baseRetailMinor: bigint }[];
+      variants: { id: string; baseRetailMinor: bigint }[];
     };
   }[];
 };
@@ -163,14 +167,19 @@ interface SummaryText {
   locale: Locale;
   designs: ReadonlyMap<string, StoredVietnamese>;
   categories: ReadonlyMap<string, StoredVietnamese>;
+  /** By design id, for uploaded designs only: the sizes each can be bought in. */
+  offered: ReadonlyMap<string, readonly string[]>;
 }
 
 async function summaryText(locale: Locale, rows: readonly SummaryRow[]): Promise<SummaryText> {
-  const [designs, categories] = await Promise.all([
+  // Read only when the list holds an uploaded design; every other design is not limited.
+  const uploaded = rows.filter((row) => row.imageKind === ARTWORK_IMAGE_KIND).map((row) => row.id);
+  const [designs, categories, offered] = await Promise.all([
     storedVietnamese(locale, "DESIGN", rows.map((row) => row.id)),
     storedVietnamese(locale, "CATEGORY", rows.map((row) => row.category?.id)),
+    uploaded.length > 0 ? loadOfferedSizes(uploaded) : Promise.resolve(new Map<string, string[]>()),
   ]);
-  return { locale, designs, categories };
+  return { locale, designs, categories, offered };
 }
 
 function toSummary(row: SummaryRow, text: SummaryText): CatalogDesignSummary {
@@ -190,7 +199,10 @@ function toSummary(row: SummaryRow, text: SummaryText): CatalogDesignSummary {
     : null;
   const prices = row.products
     .filter((link) => link.catalogProduct.status === "ACTIVE")
-    .flatMap((link) => link.catalogProduct.variants.map((v) => v.baseRetailMinor));
+    .flatMap((link) => link.catalogProduct.variants)
+    // An uploaded design is priced from the sizes it can really be bought in.
+    .filter((v) => sizeIsOffered(row.imageKind, text.offered.get(row.id) ?? null, v.id))
+    .map((v) => v.baseRetailMinor);
   const lowest = prices.reduce<bigint | null>(
     (min, price) => (min === null || price < min ? price : min),
     null
@@ -346,6 +358,10 @@ async function readCatalogDesign(
   });
   if (!row) return null;
 
+  // An uploaded design shows only the sizes its print file was judged fit for (or the ones
+  // the administrator switched on). With no record it shows none and cannot be bought.
+  const offeredSizes =
+    row.imageKind === ARTWORK_IMAGE_KIND ? ((await loadOfferedSizes([row.id])).get(row.id) ?? []) : null;
   const [dimensions, designText, categoryText, productText] = await Promise.all([
     loadVariantDimensions(
       row.products.flatMap((link) => link.catalogProduct.variants.map((variant) => variant.id))
@@ -367,7 +383,9 @@ async function readCatalogDesign(
     if (product.status !== "ACTIVE" && product.status !== "QUOTE_ONLY") continue;
     const sizes: CatalogSizeOption[] =
       product.status === "ACTIVE"
-        ? product.variants.map((variant) => {
+        ? product.variants
+            .filter((variant) => sizeIsOffered(row.imageKind, offeredSizes, variant.id))
+            .map((variant) => {
             const quoteVariant = {
               id: variant.id,
               active: variant.active,

@@ -1261,3 +1261,97 @@ Where this table and the sections above disagree, this table is the current stat
 | RS-L6 | Not changed, known: each 144 px thumbnail loads the full stored picture, uncached, and "Add" downloads it again. A thumbnail size on the admin file route would need the image library on that route |
 | RS-L7 | The panel shows the name as the customer gave it, as the admin's request page already does (`Customer` field). It is not cut to a first word, which for a Vietnamese name is the family name |
 | RS-L8 | The disabled-attach hint ends "If the status has changed since, reload this page." |
+
+
+## As built: Buy Now design by upload (12 Dec 2026)
+
+The founder asked for a way, in admin Catalog, to upload a finished artwork and have it become
+a Buy Now design as it is, with no editing in the Studio or the editor. Built on branch
+`feat/design-help`. Nothing here has been run against a database, file storage or a browser.
+
+### What the founder does
+
+1. Catalog, Designs, "New Buy Now design from an image" (there is a link on the Catalog product
+   page). Title, optional description, collection and category, product, the image file (JPEG,
+   PNG or WebP, up to 48 MB), and the tick box "I made this artwork or have the right to sell
+   it on a product." Saving is refused without the tick.
+2. Before saving, the form shows a print check for each size of the chosen product.
+3. "Save as a hidden draft" stores the picture and the print file and creates the design
+   hidden. The sizes are then checked again against the stored print file, and the sizes that
+   pass are switched on.
+4. In the list, the design has a "Uploaded artwork: sizes" panel (each size with its check, a
+   tick box, "Save sizes"), "Replace image", and the usual "Download for print". The founder
+   publishes it with the existing "Published on the storefront" box. Publishing is refused
+   while no size is switched on.
+
+### Rules
+
+| Subject | Rule | Where |
+|---|---|---|
+| Nothing is edited | The picture is drawn once at a size and stored. No crop, text, filter or background. A picture taken sideways by a camera is turned upright | `UploadDesignForm.tsx` |
+| The shop's picture | Made in the browser: long side at most 2000 px, JPEG for a JPEG, PNG for a PNG or WebP (which may have see-through parts), under 4 MB. On the server it is checked by its first bytes, decoded and written again by the same store as a Studio sample, kept privately, and served through `/catalog-image` in the usual widths. Camera data (place, device) is not carried over | `uploadedDesign.ts`, `uploadedDesignStore.ts`, route `api/admin/catalog/designs/upload` |
+| The print file | A lossless PNG at the picture's own pixel size, sent in parts through the existing print-original route with the save key, within one hour, same shape as the shop's picture. Never enlarged. A picture over 5000 px on a side or 12.5 million pixels is made smaller to fit those existing limits, and the form says so | `printOriginalClient.ts` (unchanged), `printTargetSize` |
+| Different from the request | The request said a JPEG stays the same bytes. It does not: the existing print-original store accepts a PNG only, so a JPEG is decoded once and kept as a PNG from then on (no further loss; a larger file) | |
+| Print check | For each size, with the picture filling the piece and the piece turned portrait or landscape, whichever keeps more of the picture: pixels per inch, and the share of the picture trimmed away. Under 150 per inch, or more than 15% trimmed, or a size with no stored dimensions: the size is switched off for this design | `printFit` |
+| Example | A 1600 × 2400 picture: Small (square) loses a third, off; Medium about 400 per inch, on; Large about 266 per inch with 11% trimmed, on; Extra Large 200 per inch with 17% trimmed, off | `tests/uploaded-design.test.ts` |
+| Switching a size on anyway | Allowed in the sizes panel. The size is recorded as forced and the panel shows a warning on it each time | `chooseOffered`, designs page |
+| What can be bought | A design of kind `ARTWORK` shows, prices and sells only its switched-on sizes. With no record, or when the record cannot be read, it sells in no size. The cart refuses another size; checkout refuses again before any money moves (409). Designs of the other kinds are not affected | `keepsakeCatalog.ts`, `actions/cart.ts`, `CheckoutService.ts` (`assertUploadedDesignSizesOffered`) |
+| Kind | `Design.imageKind = "ARTWORK"` (the column is text; no change to the table). Only the upload can create it. The catalog form cannot turn a design into one, turn one back, or change its picture | `saveCatalogDesign.ts` |
+| Replace image | Same checks and the tick box again. The address, title, category and product stay. Every size is switched off first, then judged again for the new print file, so a published design cannot be bought for the short time between. The earlier picture and print file are removed by the existing clean-up of unlisted pictures (after 24 hours) | `saveUploadedDesign` |
+| Access | The route and both actions check the admin session first; the route also checks the request came from this site and stops reading at the size cap. No rate limit was added: the neighbouring admin upload routes have none | |
+
+### What a customer sees
+
+- On lists and on the design page the picture carries the label "Artwork" (Vietnamese: "Hình
+  thiết kế") where a sample shows "Sample design".
+- Under the picture: "This is the artwork printed on your piece. Made to order." (Vietnamese:
+  "Đây là hình thiết kế được in trên sản phẩm của quý khách. Làm theo đơn đặt hàng.")
+- Only the switched-on sizes, and "From" the lowest price among them. Buy Now as usual. No
+  Personalize button unless a template is set up for the design by hand.
+- Asking for another size by a hand-made request: "This design is not available in the
+  selected size"; at checkout: "An item in your cart is no longer available in the size you
+  chose. Remove it and choose another size."
+
+### The rights tick box: what is recorded
+
+Table `DesignUpload` (one row per uploaded design): the admin user's id (`rightsBy`), the
+sentence as shown (`rightsText`), the time (`rightsAt`), the picture it was ticked for
+(`imageId`). Table `DesignUploadEvent` keeps the history: one `CREATED` row, one `REPLACED` row
+per replacement (each with the admin id, the picture and the sentence), and a `SIZES` row each
+time sizes are judged or chosen. The sizes panel shows the date and the sentence. If the
+history row cannot be written the save still succeeds and the `DesignUpload` row holds the
+latest tick.
+
+### Migration 0017 (`0017_uploaded_designs`)
+
+Two new tables, nothing altered, no foreign keys. Apply it before using the upload. Without
+it: the upload form is replaced by "Uploading a design needs database migration 0017 (uploaded
+designs). Apply it, then reload this page. Nothing was stored."; the route answers the same
+sentence and stores nothing; every other page, the cart and checkout work as before (there can
+be no uploaded design yet, so nothing is limited).
+
+### Not built
+
+- A separate "display picture" (a different picture for the shop than the one printed, for
+  example a photo of the finished piece). The label is one per design, so a second picture
+  would be labelled "Artwork" too; it needs its own decision.
+- More than one uploaded picture per design. Vietnamese title and description are typed
+  afterwards in the design's own form.
+- A rate limit on the upload route.
+- Keeping a JPEG's own bytes as the print file (see "Different from the request").
+
+### Hand tests for the founder
+
+1. Before migration 0017: Catalog, Designs shows the migration sentence in place of the form;
+   every existing design, the shop, the cart and checkout behave as before.
+2. After it: upload a 1600 × 2400 JPEG with the tick. The design appears hidden, with Medium
+   and Large ticked and Small and Extra Large not.
+3. Try to save without the tick: refused, nothing stored.
+4. Publish it. The shop shows "Artwork", the note, two sizes, and the "From" price of Medium.
+5. "Download for print" gives a PNG of 1600 × 2400.
+6. Tick Small, "Save sizes": the warning shows on Small; the shop then offers Small.
+7. Untick every size, save: the design page offers no size. Hide the design, then try to
+   publish it again: refused while no size is on.
+8. "Replace image" with a different picture: same address, new picture, sizes judged again.
+9. Upload a photo taken with a phone: the stored files carry no place or device data.
+10. Upload a file over 48 MB, and a text file renamed `.jpg`: both refused.

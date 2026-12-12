@@ -23,6 +23,8 @@ import {
 } from "@/lib/print/types";
 import { designIsOfferedPersonalized } from "@/lib/custom-orders/template-offer";
 import { personalizedDesignRefusal } from "@/lib/custom-orders/templates";
+import { SIZE_NOT_OFFERED_AT_CHECKOUT_MESSAGE } from "@/lib/catalog/uploadedDesign";
+import { hasSizeNotOffered } from "@/lib/catalog/uploadedDesignRecords";
 import prisma from "@/lib/prisma";
 import { getAppBaseUrl } from "@/lib/security/redirect";
 import {
@@ -209,6 +211,21 @@ export async function assertNoPersonalizedTemplateDesigns(
 ): Promise<void> {
   const refusal = await personalizedDesignRefusal(designIds, designIsOfferedPersonalized);
   if (refusal) throw new CheckoutHttpError(409, refusal);
+}
+
+/**
+ * A design made from an uploaded image is sold only in the sizes switched on for it
+ * (src/lib/catalog/uploadedDesign.ts). The cart refuses any other size when the item is
+ * added; this refuses again before any money moves, for a line added before a size was
+ * switched off or sent around the cart. Validation only: it changes no price, ledger line,
+ * earning or signature. A design with no upload record is not limited.
+ */
+export async function assertUploadedDesignSizesOffered(
+  lines: Parameters<typeof hasSizeNotOffered>[0]
+): Promise<void> {
+  if (await hasSizeNotOffered(lines)) {
+    throw new CheckoutHttpError(409, SIZE_NOT_OFFERED_AT_CHECKOUT_MESSAGE);
+  }
 }
 
 export function assertStripeConfigured(): void {
@@ -908,6 +925,10 @@ async function executeCartCheckout(
   assertPhysicalItemsMadeInHouse(cart.items.map((item) => item.catalogVariant));
   // And none of the designs may have become a Personalized (photo) design since it was added.
   await assertNoPersonalizedTemplateDesigns(cart.items.map((item) => item.designId));
+  // And an uploaded design only in a size that is switched on for it.
+  await assertUploadedDesignSizesOffered(
+    cart.items.map((item) => ({ designId: item.designId, variantId: item.catalogVariant?.id }))
+  );
 
   const reusable = await tryFindReusableCartOrder({
     cartId: cart.id,
@@ -1250,6 +1271,9 @@ async function executeDirectCheckout(
   assertPhysicalItemsMadeInHouse([variant]);
   // A session can carry a catalog design: the same refusal as the cart's (review PT-M2).
   await assertNoPersonalizedTemplateDesigns([resolvedSession.designId]);
+  await assertUploadedDesignSizesOffered([
+    { designId: resolvedSession.designId, variantId: variant?.id },
+  ]);
 
   const licenseOffer = input.licenseOfferId
     ? await prisma.licenseOffer.findUnique({

@@ -34,6 +34,7 @@ import { localizeCategoryTree, treeCategoryIds } from "@/lib/catalog/categoryTre
 import { DIVISIONS } from "@/lib/catalog/divisions";
 import { localizedSizeName, sidesLabel } from "@/lib/catalog/sizeNames";
 import { STANDARD_KEEPSAKE_SIZES } from "@/lib/catalog/sizeLabel";
+import { SIZE_NOT_OFFERED_MESSAGE } from "@/lib/catalog/uploadedDesign";
 import {
   fillCatalogVietnamese,
   planCatalogVietnameseFill,
@@ -914,6 +915,8 @@ test("cart refusals: every sentence Buy Now can answer has a Vietnamese wording"
   const constants: Record<string, string> = {
     ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE: "This item is not available right now",
     BUY_NOW_REFUSED_FOR_TEMPLATE: customerText.BUY_NOW_REFUSED_FOR_TEMPLATE,
+    // A design made from an uploaded image, asked for in a size not switched on for it.
+    SIZE_NOT_OFFERED_MESSAGE,
   };
   for (const name of Object.keys(constants)) assert.ok(buyNow.includes(`say(${name})`), name);
   assert.ok(source.includes('const ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE = "This item is not available right now";'));

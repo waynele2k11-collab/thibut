@@ -102,6 +102,7 @@ export function payRefusalText(
   const en = getDictionary("en");
   if (serverSentence === en.checkout.refusals.itemUnavailable) return t.checkout.refusals.itemUnavailable;
   if (serverSentence === en.cartErrors.templateRefused) return t.cartErrors.templateRefused;
+  if (serverSentence === en.checkout.refusals.sizeNotOffered) return t.checkout.refusals.sizeNotOffered;
   if (status === 429) return t.checkout.refusals.tooMany;
   if (status === 503) return t.checkout.refusals.notOpen;
   return t.checkout.payFailed;

@@ -137,6 +137,11 @@ export default async function DesignPage({ params }: Props) {
                 {sampleNote}
               </p>
             )}
+            {design.imageKind === "ARTWORK" && (
+              <p className="font-body-md text-sm text-on-surface-variant">
+                {d.artworkNote}
+              </p>
+            )}
           </div>
 
           <div className="lg:col-start-2 lg:row-start-2 lg:sticky lg:top-28">

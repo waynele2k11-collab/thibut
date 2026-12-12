@@ -37,6 +37,8 @@ import { isInHouseProduct } from "@/lib/catalog/fulfilmentMode";
 import { BUY_NOW_REFUSED_FOR_TEMPLATE } from "@/lib/custom-orders/customer-text";
 import { designIsOfferedPersonalized } from "@/lib/custom-orders/template-offer";
 import { buyNowRefusedForTemplate } from "@/lib/custom-orders/template-rules";
+import { ARTWORK_IMAGE_KIND, SIZE_NOT_OFFERED_MESSAGE, sizeIsOffered } from "@/lib/catalog/uploadedDesign";
+import { loadOfferedSizes } from "@/lib/catalog/uploadedDesignRecords";
 
 const ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE = "This item is not available right now";
 
@@ -464,6 +466,16 @@ export async function addCatalogItemToCartAction(
         success: false,
         error: say("This design is not available in the selected product"),
       };
+    }
+
+    // A design made from an uploaded image is sold only in the sizes its print file was
+    // judged fit for (or the administrator switched on). Its page shows only those sizes;
+    // a request for another size sent here anyway is refused. No record: no size.
+    if (design.imageKind === ARTWORK_IMAGE_KIND) {
+      const offered = (await loadOfferedSizes([design.id])).get(design.id) ?? null;
+      if (!sizeIsOffered(design.imageKind, offered, variant.id)) {
+        return { success: false, error: say(SIZE_NOT_OFFERED_MESSAGE) };
+      }
     }
 
     const unitQuote = calculateItemQuote({

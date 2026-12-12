@@ -65,6 +65,19 @@ together.
 - **One English sentence was reworded.** The cart's description for search engines said
   "Review your personalized calligraphy art before checkout." It now says "Review the pieces
   in your cart before checkout." (the cart is not indexed, so no visitor reads it).
+- **Designs made from an uploaded image (12 Dec 2026).** Five new sentences, none read by a
+  Vietnamese speaker yet. Please confirm the English as well: the label and the note are the
+  honest description of a picture that is the artwork itself, not a picture of a finished piece.
+
+  | Key | English | Vietnamese | Correction |
+  |---|---|---|---|
+  | `card.artwork` (label on the picture) | Artwork | Hình thiết kế | |
+  | `design.artworkNote` (under the picture) | This is the artwork printed on your piece. Made to order. | Đây là hình thiết kế được in trên sản phẩm của quý khách. Làm theo đơn đặt hàng. | |
+  | `cartErrors.sizeNotOffered` | This design is not available in the selected size | Mẫu này không có ở kích thước quý khách chọn. | |
+  | `checkout.refusals.sizeNotOffered` | An item in your cart is no longer available in the size you chose. Remove it and choose another size. | Một sản phẩm trong giỏ hàng không còn đặt được ở kích thước quý khách đã chọn. Xin quý khách bỏ sản phẩm đó và chọn kích thước khác. | |
+
+  The label says "Hình thiết kế" while a sample says "Mẫu tham khảo"; `purchase.note` ("Buy Now
+  ships this artwork exactly as shown") is shown on these designs too and is unchanged.
 - **Not translated on purpose:** "Thi Bút" / "ThiBút", prices, the measurements
   ("4 × 6 in (10 × 15 cm)"), the English wording of each verse, and anything a customer or
   the founder typed that has no Vietnamese text of its own.
