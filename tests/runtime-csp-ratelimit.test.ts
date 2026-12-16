@@ -359,6 +359,10 @@ const {
   buildCspHeader,
 } = await import("@/lib/security/headers");
 const { POST: cspReportPost } = await import("@/app/api/csp-report/route");
+// The public Studio is paused (security audit SEC-H2): to a visitor these services now answer
+// 404, or need the admin session. This suite still exercises the paused code as a visitor,
+// so it opens the gate. The closure itself is tested in tests/legacy-api-closed.test.ts.
+(await import("@/lib/security/legacy-api")).setLegacyApiGateForTests("open");
 const { ensureStudioSessionAction } = await import("@/app/actions/composition");
 const analyzeRoute = await import("@/app/api/personalization/analyze/route");
 const generateRoute = await import("@/app/api/personalization/generate/route");

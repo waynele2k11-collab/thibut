@@ -871,6 +871,10 @@ const {
 const { buildNonTextualFallbackSvg, visualAI } = await import(
   "@/lib/ai/visual-provider"
 );
+// The public Studio is paused (security audit SEC-H2): to a visitor these services now answer
+// 404, or need the admin session. This suite still exercises the paused code as a visitor,
+// so it opens the gate. The closure itself is tested in tests/legacy-api-closed.test.ts.
+(await import("@/lib/security/legacy-api")).setLegacyApiGateForTests("open");
 const { POST: analyzePost } = await import(
   "@/app/api/personalization/analyze/route"
 );

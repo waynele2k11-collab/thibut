@@ -1,5 +1,6 @@
 import "server-only";
 import { NextResponse } from "next/server";
+import { legacyApiClosed } from "@/lib/security/legacy-api";
 import { z } from "zod";
 import { PricingValidationError } from "@/lib/pricing/quote";
 import {
@@ -16,6 +17,10 @@ import {
 } from "@/lib/services/CheckoutService";
 
 export async function POST(req: Request) {
+  // Paused with the public Studio (SEC-H2): answers 404 and does nothing.
+  const closed = legacyApiClosed("/api/checkout/gallery");
+  if (closed) return closed;
+
   try {
     assertStripeConfigured();
   } catch (err: unknown) {

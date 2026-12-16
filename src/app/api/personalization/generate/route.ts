@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { legacyApiClosed } from "@/lib/security/legacy-api";
 import {
   ProviderLicenseError,
   ProviderUnavailableError,
@@ -29,6 +30,10 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
+  // Paused with the public Studio (SEC-H2): answers 404 and does nothing.
+  const closed = legacyApiClosed("/api/personalization/generate");
+  if (closed) return closed;
+
   try {
     const caller = await requireStudioCaller(req);
 

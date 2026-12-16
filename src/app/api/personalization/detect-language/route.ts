@@ -5,6 +5,7 @@
  * Uses deterministic script heuristics first, Gemini (15s timeout + Zod schema) as fallback.
  */
 import { NextRequest, NextResponse } from "next/server";
+import { legacyApiClosed } from "@/lib/security/legacy-api";
 import {
   enforceDistributedRateLimit,
   getClientIpFromHeaders,
@@ -26,6 +27,10 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
+  // Paused with the public Studio (SEC-H2): answers 404 and does nothing.
+  const closed = legacyApiClosed("/api/personalization/detect-language");
+  if (closed) return closed;
+
   try {
     const caller = await resolveOrMintAnonSession({
       request: req,

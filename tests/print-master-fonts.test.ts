@@ -336,6 +336,10 @@ const {
 const { resetRateLimitStore } = await import("@/lib/security/rate-limit");
 const nextConfigModule = await import("../next.config");
 const { GET: fontByIdGet } = await import("@/app/api/fonts/[id]/route");
+// The public Studio is paused (security audit SEC-H2): to a visitor these services now answer
+// 404, or need the admin session. This suite still exercises the paused code as a visitor,
+// so it opens the gate. The closure itself is tested in tests/legacy-api-closed.test.ts.
+(await import("@/lib/security/legacy-api")).setLegacyApiGateForTests("open");
 const { POST: backgroundGeneratePost } = await import(
   "@/app/api/backgrounds/generate/route"
 );
