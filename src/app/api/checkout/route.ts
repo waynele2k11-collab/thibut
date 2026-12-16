@@ -2,6 +2,7 @@ import "server-only";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { PricingValidationError } from "@/lib/pricing/quote";
+import { legacyDirectCheckoutClosed } from "@/lib/security/legacy-api";
 import {
   RateLimitError,
   enforceDistributedRateLimit,
@@ -44,6 +45,14 @@ export async function POST(req: Request) {
       { error: "Invalid checkout request payload" },
       { status: 400 }
     );
+  }
+
+  // While the Studio is paused only the cart form, `{ cartId }`, is accepted. The old
+  // Studio's direct purchase (`{ sessionId, … }`, the digital download included) gets the
+  // closed answer before anything is looked up (security review HF-M2).
+  if (!("cartId" in parsed.data)) {
+    const closed = legacyDirectCheckoutClosed();
+    if (closed) return closed;
   }
 
   try {

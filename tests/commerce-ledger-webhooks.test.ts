@@ -1392,6 +1392,11 @@ globalThis.prismaGlobalV2 = sharedMockDb as unknown as PrismaClient;
 // 1. QUOTE & PRICING ENGINE TESTS (T-200, INV-005, INV-006)
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The old Studio's direct purchase and add-to-cart are paused too (security review HF-M1,
+// HF-M2). This suite still exercises them as a visitor, so it opens the legacy gate; the
+// closure itself is tested in tests/legacy-api-closed.test.ts.
+(await import("@/lib/security/legacy-api")).setLegacyApiGateForTests("open");
+
 test("T-200: quote.ts enforces exact BigInt placement fees and physical variant invariants", () => {
   assert.equal(PLACEMENT_FEE_MINOR.front, 0n);
   assert.equal(PLACEMENT_FEE_MINOR.FRONT_CENTER, 0n);

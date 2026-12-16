@@ -88,7 +88,7 @@ type RouteClass =
   | { kind: "ADMIN_LEGACY" }
   | { kind: "CLOSED" }
   | { kind: "WEBHOOK"; proof: RegExp }
-  | { kind: "PUBLIC"; reason: string };
+  | { kind: "PUBLIC"; reason: string; accepts: string };
 
 const ADMIN: RouteClass = { kind: "ADMIN" };
 
@@ -130,14 +130,38 @@ const ROUTES: Record<string, RouteClass> = {
   "/api/webhooks/stripe": { kind: "WEBHOOK", proof: /constructEvent\(/ },
   "/api/inngest": { kind: "WEBHOOK", proof: /\bserve\(/ },
 
-  "/api/checkout": { kind: "PUBLIC", reason: "Cart checkout; acts only on the cart of the caller's own guest cookie." },
-  "/api/csp-report": { kind: "PUBLIC", reason: "Browsers report blocked content here; capped and summarised." },
-  "/api/custom-requests/uploads": { kind: "PUBLIC", reason: "Photos for the request form; same-origin with a server-issued ticket." },
-  "/api/download": { kind: "PUBLIC", reason: "Needs a signed download token." },
-  "/api/fonts/[id]": { kind: "PUBLIC", reason: "Fonts enabled for web embedding, for pages that draw calligraphy." },
-  "/api/fonts/active": { kind: "PUBLIC", reason: "The list of those fonts." },
-  "/catalog-image/[file]": { kind: "PUBLIC", reason: "Published catalog pictures at fixed widths." },
-  "/r/[token]/files/[proofId]": { kind: "PUBLIC", reason: "Proof pictures for the holder of the private order link." },
+  "/api/checkout": {
+    kind: "PUBLIC",
+    reason: "The shop's cart checkout; acts only on the cart of the caller's own guest cookie.",
+    accepts: "POST JSON { cartId, shippingCountry? } only. The old Studio's { sessionId | personalizationVersionId, … } form is refused (404) while the Studio is paused.",
+  },
+  "/api/csp-report": {
+    kind: "PUBLIC",
+    reason: "Browsers report blocked content here; capped and summarised.",
+    accepts: "POST of a browser's CSP report, 16 KB at most; nothing is stored.",
+  },
+  "/api/custom-requests/uploads": {
+    kind: "PUBLIC",
+    reason: "Photos for the request form; same-origin with a server-issued ticket.",
+    accepts: "POST multipart form with one image and the upload ticket; 4 MB a file, 16 files a session.",
+  },
+  "/api/download": { kind: "PUBLIC", reason: "Needs a signed download token.", accepts: "GET ?token=<signed download token>." },
+  "/api/fonts/[id]": {
+    kind: "PUBLIC",
+    reason: "Fonts enabled for web embedding, for pages that draw calligraphy.",
+    accepts: "GET by font id; read only.",
+  },
+  "/api/fonts/active": { kind: "PUBLIC", reason: "The list of those fonts, for the same pages.", accepts: "GET, no input; read only." },
+  "/catalog-image/[file]": {
+    kind: "PUBLIC",
+    reason: "Published catalog pictures at fixed widths.",
+    accepts: "GET <image id>-<fixed width>.<type>; read only.",
+  },
+  "/r/[token]/files/[proofId]": {
+    kind: "PUBLIC",
+    reason: "Proof pictures for the holder of the private order link.",
+    accepts: "GET with the private link's token in the address; read only.",
+  },
 };
 
 const routeFiles = collect(APP, "route.ts");
@@ -203,6 +227,8 @@ test("every route handler is classified once: admin, admin-only legacy, closed, 
       assert.match(source, rule.proof, `${address} must verify its sender`);
     } else {
       assert.ok(rule.reason.length > 20, `${address} needs a reason to be public`);
+      // The reason must also say what the route accepts: method and request shape.
+      assert.match(rule.accepts, /^(GET|POST)\b.{15,}/, `${address} must name the request it accepts`);
       assert.equal(address.startsWith("/api/admin/") || address.startsWith("/adm/"), false, address);
     }
   }
@@ -448,6 +474,256 @@ test("the old Studio's server actions refuse a visitor before doing anything", a
     const body = source.slice((match.index ?? 0) + match[0].length);
     assert.match(body, /^\s*(?:\/\/[^\n]*\n\s*)*if \(!\(await legacyActionAllowed\(\)\)\) \{/, match[1]);
   }
+});
+
+// ── The old Studio's purchase and add-to-cart (security review HF-M1, HF-M2) ───
+
+const FAKE_TEST_KEY = ["sk", "test", "legacySuiteNotARealKey0000"].join("_");
+const SOME_ID = "11111111-1111-4111-8111-111111111111";
+
+test("/api/checkout accepts the cart form only: the old Studio's direct purchase gets the closed answer and nothing happens", async () => {
+  setLegacyApiGateForTests("enforce");
+  // An admin is refused too: this form is closed, not admin only.
+  setLegacyAdminCheckForTests(async () => true);
+  const savedKey = process.env.STRIPE_SECRET_KEY;
+  process.env.STRIPE_SECRET_KEY = FAKE_TEST_KEY;
+  const { POST } = (await import("../src/app/api/checkout/route")) as { POST: (request: Request) => Promise<Response> };
+  const service = await import("../src/lib/services/CheckoutService");
+  const seen = watch();
+  const send = (body: unknown) =>
+    new Request(`${ORIGIN}/api/checkout`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const directForms = [
+      { sessionId: SOME_ID, isDigital: true, placement: "front", quantity: 1 },
+      { sessionId: SOME_ID, catalogVariantId: SOME_ID, placement: "front", quantity: 1 },
+      { personalizationVersionId: SOME_ID, isDigital: true, placement: "front", quantity: 1 },
+    ];
+    let refusedForms = 0;
+    for (const body of directForms) {
+      // Only a body the route would otherwise have taken proves anything: skip a shape the
+      // schema itself rejects (that one is a 400, as before).
+      if (!service.CheckoutRequestSchema.safeParse(body).success) continue;
+      refusedForms += 1;
+      db.__legacyDbTouches = 0;
+      const response = await POST(send(body));
+      assert.equal(response.status, 404, JSON.stringify(body));
+      assert.equal(await response.text(), '{"error":"Not found"}');
+      assert.equal(response.headers.get("set-cookie"), null);
+      assert.equal(db.__legacyDbTouches, 0, "nothing is looked up");
+      assert.equal(seen.rateLimitCalls, 0);
+      assert.equal(seen.fetchCalls, 0);
+      assert.equal(seen.logCalls, 0);
+      // The function behind the route refuses on its own as well, before anything else.
+      await assert.rejects(
+        service.createCheckoutSession(body as never, { userId: null, anonId: null } as never),
+        (error: unknown) => error instanceof service.CheckoutHttpError && error.status === 404 && error.message === "Not found"
+      );
+      assert.equal(db.__legacyDbTouches, 0);
+    }
+    assert.ok(refusedForms >= 1, "at least one direct form was a valid request and was refused");
+
+    // The cart form is not refused by this rule: it goes on (and stops at this file's stand-in
+    // database, which is how we know it went on).
+    db.__legacyDbTouches = 0;
+    const cart = await POST(send({ cartId: SOME_ID }));
+    assert.notEqual(cart.status, 404);
+    assert.ok((db.__legacyDbTouches ?? 0) > 0 || seen.rateLimitCalls > 0, "the cart form reached the checkout code");
+    // A body that is neither form is a plain 400, as before.
+    assert.equal((await POST(send({ nonsense: true }))).status, 400);
+  } finally {
+    db.__legacyDbTouches = 0;
+    seen.restore();
+    setLegacyAdminCheckForTests(null);
+    if (savedKey === undefined) delete process.env.STRIPE_SECRET_KEY;
+    else process.env.STRIPE_SECRET_KEY = savedKey;
+  }
+  const route = read("src/app/api/checkout/route.ts");
+  assert.ok(route.indexOf("legacyDirectCheckoutClosed()") < route.indexOf("resolveCallerIdentity()"), "before the caller is looked up");
+  const serviceSource = read("src/lib/services/CheckoutService.ts");
+  const body = serviceSource.slice(serviceSource.indexOf("export async function createCheckoutSession("));
+  assert.match(
+    body.slice(body.indexOf("): Promise<CheckoutSessionResult> {\n")),
+    /^\): Promise<CheckoutSessionResult> \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(!\("cartId" in input\) && legacyDirectCheckoutPaused\(\)\) \{/
+  );
+});
+
+test("the old Studio's add-to-cart refuses a visitor before doing anything", async () => {
+  setLegacyApiGateForTests("enforce");
+  const { addToCartAction } = await import("../src/app/actions/cart");
+  const seen = watch();
+  try {
+    for (const check of [async () => false, null]) {
+      setLegacyAdminCheckForTests(check);
+      db.__legacyDbTouches = 0;
+      assert.deepEqual(await addToCartAction({ variantId: SOME_ID, sessionId: SOME_ID, quantity: 1 }), {
+        success: false,
+        error: "Not available",
+      });
+      // The same answer for a body it would have rejected: nothing is learned from the error.
+      assert.deepEqual(await addToCartAction(null), { success: false, error: "Not available" });
+      assert.equal(db.__legacyDbTouches, 0);
+    }
+    assert.equal(seen.rateLimitCalls, 0);
+    assert.equal(seen.fetchCalls, 0);
+    assert.equal(seen.logCalls, 0);
+  } finally {
+    seen.restore();
+    setLegacyAdminCheckForTests(null);
+  }
+});
+
+// ── Every server action, classified ──────────────────────────────────────────
+
+type ActionClass =
+  /** Starts by asking for the admin session. */
+  | "ADMIN"
+  /** Old Studio: starts with the legacy gate (admin session, while the Studio is paused). */
+  | "ADMIN_LEGACY"
+  /** Needs a signed-in customer, and there are no customer accounts: nobody can call it. */
+  | "NOBODY"
+  | { public: string };
+
+const SHOP_CART = { public: "The shop's own cart: acts only on the cart of the caller's guest cookie." };
+const PRIVATE_LINK = { public: "Acts on one request, for the holder of its private link." };
+const SIGN_IN = { public: "Admin sign-in itself: password and code checks with a database lockout." };
+
+/**
+ * Every exported function of every "use server" file. A visitor can call any of them by its
+ * action id, whether or not a page shows a button for it, so a new action fails this test
+ * until someone decides who may call it.
+ */
+const ACTIONS: Record<string, ActionClass> = {
+  "src/app/actions/cart.ts#addCatalogItemToCartAction": SHOP_CART,
+  "src/app/actions/cart.ts#addToCartAction": "ADMIN_LEGACY",
+  "src/app/actions/cart.ts#getCartCountAction": SHOP_CART,
+  "src/app/actions/cart.ts#removeFromCartAction": SHOP_CART,
+  "src/app/actions/cart.ts#removeFromCartFormAction": SHOP_CART,
+  "src/app/actions/cart.ts#updateCartItemQuantityAction": SHOP_CART,
+  "src/app/actions/cart.ts#updateCartItemQuantityFormAction": SHOP_CART,
+  "src/app/actions/category-admin.ts#createSubcategoryFormAction": "ADMIN",
+  "src/app/actions/category-admin.ts#updateSubcategoryFormAction": "ADMIN",
+  "src/app/actions/category-admin.ts#changeSubcategoryAddressFormAction": "ADMIN",
+  "src/app/actions/category-admin.ts#moveSubcategoryPositionFormAction": "ADMIN",
+  "src/app/actions/category-admin.ts#reviewMoveCategoryDesignsFormAction": "ADMIN",
+  "src/app/actions/category-admin.ts#moveCategoryDesignsFormAction": "ADMIN",
+  "src/app/actions/category-admin.ts#deleteSubcategoryFormAction": "ADMIN",
+  "src/app/actions/category-admin.ts#updateDivisionFormAction": "ADMIN",
+  "src/app/actions/category-admin.ts#moveDivisionPositionFormAction": "ADMIN",
+  "src/app/actions/composition.ts#ensureStudioSessionAction": "ADMIN_LEGACY",
+  "src/app/actions/composition.ts#saveCompositionToSession": "ADMIN_LEGACY",
+  "src/app/actions/creator-studio.ts#onboardCreatorProfileAction": "NOBODY",
+  "src/app/actions/creator-studio.ts#createCreatorDesignListingAction": "NOBODY",
+  "src/app/actions/creator-studio.ts#updateDesignPolicyAction": "NOBODY",
+  "src/app/actions/creator-studio.ts#connectCreatorStripeAction": "NOBODY",
+  "src/app/actions/fonts.ts#toggleFontStatus": "ADMIN",
+  "src/app/actions/gallery.ts#createGalleryItem": "ADMIN",
+  "src/app/actions/gallery.ts#getGalleryItemById": "ADMIN",
+  "src/app/actions/indexnow.ts#pingIndexNow": "ADMIN",
+  "src/app/actions/keepsake-admin.ts#updateProductSettingsFormAction": "ADMIN",
+  "src/app/actions/keepsake-admin.ts#updateVariantFormAction": "ADMIN",
+  "src/app/actions/keepsake-admin.ts#saveCatalogDesignFormAction": "ADMIN",
+  "src/app/actions/keepsake-admin.ts#updateOrderFulfillmentFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/background-presets/actions.ts#createPreset": "ADMIN",
+  "src/app/adm/admin/(panel)/background-presets/actions.ts#updatePreset": "ADMIN",
+  "src/app/adm/admin/(panel)/background-presets/actions.ts#togglePresetStatus": "ADMIN",
+  "src/app/adm/admin/(panel)/background-presets/actions.ts#deletePreset": "ADMIN",
+  "src/app/adm/admin/(panel)/catalog/templates/actions.ts#saveTemplateAction": "ADMIN",
+  "src/app/adm/admin/(panel)/catalog/templates/actions.ts#activateTemplateAction": "ADMIN",
+  "src/app/adm/admin/(panel)/catalog/templates/actions.ts#deactivateTemplateAction": "ADMIN",
+  "src/app/adm/admin/(panel)/catalog/templates/actions.ts#removeTemplateLayerAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#saveQuoteAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#sendQuoteAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#withdrawQuoteAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#sendDesignAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#releaseHeldAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#grantPhotoSwapAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#discardProofAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#newLinkAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#updateBriefAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#saveNotesAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#moveRequestAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#deleteRequestFilesAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#closeExpiredAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#deleteExpiredFilesAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#saveSettingsAction": "ADMIN",
+  "src/app/adm/admin/(sign-in)/login/actions.ts#signInWithPasswordAction": SIGN_IN,
+  "src/app/adm/admin/(sign-in)/login/actions.ts#verifySignInCodeAction": SIGN_IN,
+  "src/app/adm/admin/(sign-in)/login/actions.ts#signOutAction": { public: "Ends the caller's own admin session, if there is one." },
+  "src/app/adm/admin/(sign-in)/login/actions.ts#signOutEverywhereAction": { public: "Ends the caller's own admin sessions; does nothing without one." },
+  "src/app/custom/request/actions.ts#submitCustomRequestAction": {
+    public: "The Custom request form: stores a request, with flood limits and an upload ticket.",
+  },
+  "src/app/design/[slug]/personalize/actions.ts#submitPersonalizedAction": {
+    public: "The Personalized form: stores a request for a design's active template, with the same limits.",
+  },
+  "src/app/r/[token]/actions.ts#acceptQuoteAction": PRIVATE_LINK,
+  "src/app/r/[token]/actions.ts#approveDesignAction": PRIVATE_LINK,
+  "src/app/r/[token]/actions.ts#requestChangeAction": PRIVATE_LINK,
+  "src/app/r/[token]/swap-actions.ts#swapPhotoAction": PRIVATE_LINK,
+};
+
+function sourceFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) sourceFiles(full, out);
+    else if (/\.tsx?$/.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+test("every server action is classified once: admin, admin-only legacy, nobody, or public with a reason", () => {
+  const found = new Map<string, string>();
+  for (const file of sourceFiles(path.join(ROOT, "src"))) {
+    const source = fs.readFileSync(file, "utf8");
+    const rel = path.relative(ROOT, file).split(path.sep).join("/");
+    if (!/^\s*["']use server["']/.test(source)) {
+      // An action can also be declared inside a function; none may be, so none hides here.
+      assert.equal(/\n\s+["']use server["'];?\n/.test(source), false, `${rel} declares an inline server action`);
+      continue;
+    }
+    // Every export of an action file is callable: functions only, declared in the one plain way.
+    const exported = [...source.matchAll(/^export\s+(?!type\b|interface\b)(.*)$/gm)];
+    const functions = [...source.matchAll(/^export async function (\w+)\s*\(/gm)];
+    assert.equal(exported.length, functions.length, `${rel}: every export must be "export async function"`);
+    functions.forEach((match, index) => {
+      const start = (match.index ?? 0) + match[0].length;
+      found.set(`${rel}#${match[1]}`, source.slice(start, functions[index + 1]?.index ?? source.length));
+    });
+  }
+  assert.deepEqual([...found.keys()].sort(), Object.keys(ACTIONS).sort(), "a server action was added or removed: classify it in ACTIONS");
+
+  const GUARD = /\b(requireAdmin|assertAdminApi)\(/;
+  for (const [key, body] of found) {
+    const rule = ACTIONS[key];
+    const opening = body.slice(body.indexOf("{\n", body.indexOf(")")));
+    if (rule === "ADMIN") {
+      const guardAt = body.search(GUARD);
+      assert.ok(guardAt >= 0, `${key} must ask for the admin session`);
+      const firstData = body.search(/\bprisma\.|\bformData\.get\(/);
+      assert.ok(firstData === -1 || guardAt < firstData, `${key}: the admin check comes before anything is read`);
+    } else if (rule === "ADMIN_LEGACY") {
+      assert.match(
+        opening,
+        /^\{\n(?:\s*\/\/[^\n]*\n)*\s*if \(!\(await legacyActionAllowed\(\)\)\) \{/,
+        `${key}: the legacy gate must be the first statement`
+      );
+    } else if (rule === "NOBODY") {
+      assert.match(body, /await requireTrustedCreatorCaller\(\)/, `${key} must ask for a signed-in creator`);
+    } else {
+      assert.ok(rule.public.length > 30, `${key} needs a reason to be public`);
+      assert.equal(GUARD.test(body) && !key.includes("(sign-in)"), false, `${key} is marked public but asks for the admin`);
+    }
+  }
+  // "Nobody" rests on two facts: the creator check needs a signed-in customer, and there is none.
+  const creator = read("src/app/actions/creator-studio.ts");
+  const check = creator.slice(creator.indexOf("async function requireTrustedCreatorCaller("));
+  assert.match(check.slice(0, check.indexOf("\n}\n")), /await getSessionUser\(\)/);
+  assert.match(read("src/lib/auth/session.ts"), /export async function getSessionUser\(\): Promise<SessionUser \| null> \{\n  return null;\n\}/);
+  // The legacy class is exactly the old Studio's three writers.
+  assert.deepEqual(
+    Object.entries(ACTIONS).filter(([, rule]) => rule === "ADMIN_LEGACY").map(([key]) => key.split("#")[1]).sort(),
+    ["addToCartAction", "ensureStudioSessionAction", "saveCompositionToSession"]
+  );
 });
 
 // ── The proxy ────────────────────────────────────────────────────────────────
