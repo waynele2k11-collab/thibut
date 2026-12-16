@@ -17,7 +17,7 @@ export function CatalogTabs({ current }: { current: string }) {
           href={tab.href}
           aria-current={tab.href === current ? "page" : undefined}
           className={`${ADMIN_TAB} ${
-            tab.href === current ? "bg-primary text-on-primary border-primary hover:bg-primary" : ""
+            tab.href === current ? "bg-primary text-on-primary! border-primary hover:bg-primary" : ""
           }`}
         >
           {tab.label}

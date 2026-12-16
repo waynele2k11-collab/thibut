@@ -390,15 +390,6 @@ export default async function AdminCatalogDesignsPage({
       <CatalogTabs current={adminPath("/catalog/designs")} />
       <AdminNotice notice={notice} error={error} />
 
-      <details className="bg-surface-container-lowest border border-surface-variant rounded-lg">
-        <summary className="cursor-pointer min-h-11 px-6 py-4 font-headline-sm text-headline-sm text-on-background">
-          Add a design
-        </summary>
-        <div className="px-6 pb-6">
-          <DesignForm design={null} categories={categories} products={products} vietnamese={vietnameseFor(null)} />
-        </div>
-      </details>
-
       <details id="upload" className="bg-surface-container-lowest border border-surface-variant rounded-lg">
         <summary className="cursor-pointer min-h-11 px-6 py-4 font-headline-sm text-headline-sm text-on-background">
           New Buy Now design from an image
@@ -423,6 +414,19 @@ export default async function AdminCatalogDesignsPage({
                 : "Uploaded designs could not be read, so nothing can be uploaded right now. Reload this page."}
             </p>
           )}
+        </div>
+      </details>
+
+      <details className="bg-surface-container-lowest border border-surface-variant rounded-lg">
+        <summary className="cursor-pointer min-h-11 px-6 py-4 font-headline-sm text-headline-sm text-on-background">
+          Add a design from pictures already on the site (advanced)
+        </summary>
+        <div className="px-6 pb-6 space-y-4">
+          <p className="font-body-md text-body-md text-on-surface-variant">
+            For pictures that are already in the site&apos;s files. To upload a picture from this computer, use
+            &quot;New Buy Now design from an image&quot; above.
+          </p>
+          <DesignForm design={null} categories={categories} products={products} vietnamese={vietnameseFor(null)} />
         </div>
       </details>
 
