@@ -7,6 +7,7 @@ import {
 import { isPrismaUniqueConstraintError } from "@/lib/services/stripe/webhookLease";
 import { stripe } from "@/lib/stripe";
 import { paymentsStore, stripeMessageVerdict } from "@/lib/payments/gate";
+import { paymentsEnvironment } from "@/lib/payments/online-payments";
 
 export async function POST(req: Request) {
   const body = await req.text();
@@ -42,16 +43,25 @@ export async function POST(req: Request) {
     );
   }
 
-  // The signature is good. Is this a message of the kind the shop is switched to (live or
-  // test)? If not, it is acknowledged so Stripe stops resending it, nothing is processed,
-  // and it is written down for the admin (Finance, Online payments).
-  const verdict = await stripeMessageVerdict(constructedEvent.livemode === true);
-  if (!verdict.process) {
+  // The signature is good. Is this message this server's own: of the same kind (live or
+  // test) as the Stripe key loaded here? The online payments switch is not asked: it governs
+  // starting new payments, never whether one that happened is recorded.
+  //  - its own: processed.
+  //  - the other kind: acknowledged (200), not processed, written down for the admin.
+  //  - a live message that cannot be processed here now (the live site holding a test key,
+  //    a live key off the live site, no usable key): 503, so Stripe sends it again. A live
+  //    message is never answered "received" and dropped.
+  const verdict = stripeMessageVerdict(constructedEvent.livemode === true);
+  if (verdict.outcome !== "process") {
     await paymentsStore().recordSkippedWebhook(
+      paymentsEnvironment(),
       { id: constructedEvent.id, type: constructedEvent.type, livemode: constructedEvent.livemode === true },
       verdict.reason
     );
     console.error(`[Stripe Webhook] Message ${constructedEvent.id} not processed: ${verdict.reason}`);
+    if (verdict.outcome === "retry") {
+      return Response.json({ error: "Not processed here; send again" }, { status: 503 });
+    }
     return Response.json({ received: true, processed: false }, { status: 200 });
   }
 

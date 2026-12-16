@@ -152,7 +152,7 @@ export const en = {
     notOnline: "This design is not available to buy online yet.",
     /** Shown in place of Buy Now while the admin has online payments switched off. */
     paymentsClosedNote:
-      "Online ordering is not open yet. Send us a request for this design and we will reply by email with the price and the next step.",
+      "Online ordering is not open yet. Send us a request for this design and we will reply by email.",
     requestThisDesign: "Request This Design",
     requestQuote: "Request a Quote",
   },
@@ -190,6 +190,9 @@ export const en = {
     sizeNotOffered: "This design is not available in the selected size",
     tooMany: "Too many cart requests. Please wait a moment and try again.",
     addFailed: "Unable to add item to cart",
+    /** While online payments are switched off. The same words as checkout.refusals.notOpen. */
+    notOpen:
+      "Online payment is not open yet. Please email support@thibut.com and we will help you place your order.",
   },
   verse: {
     badge: "Vietnamese · English",

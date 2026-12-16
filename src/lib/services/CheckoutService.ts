@@ -860,8 +860,8 @@ export async function createCheckoutSession(
   if (!("cartId" in input) && legacyDirectCheckoutPaused()) {
     throw new CheckoutHttpError(404, "Not found");
   }
-  assertStripeConfigured();
   await assertOnlinePaymentsOpen();
+  assertStripeConfigured();
   const appBaseUrl = getAppBaseUrl();
   const { userId, anonId, cookieCartId } = caller;
   const callerTag = userId ?? anonId ?? cookieCartId ?? "guest";
@@ -1617,8 +1617,8 @@ export async function createGalleryCheckoutSession(
   input: GalleryCheckoutInput,
   caller: Pick<CallerIdentity, "userId" | "anonId">
 ): Promise<CheckoutSessionResult> {
-  assertStripeConfigured();
   await assertOnlinePaymentsOpen();
+  assertStripeConfigured();
   const appBaseUrl = getAppBaseUrl();
   const callerTag = caller.userId ?? caller.anonId ?? "guest";
   const variantRef = input.catalogVariantId ?? input.variantId ?? "default";

@@ -9,6 +9,8 @@ import { cartErrorText } from "@/i18n/cartErrors";
 import { sectionLocale } from "@/i18n/release";
 import prisma from "@/lib/prisma";
 import { legacyActionAllowed } from "@/lib/security/legacy-api";
+import { onlinePaymentsOpen } from "@/lib/payments/gate";
+import { PAYMENTS_CLOSED_PUBLIC_MESSAGE } from "@/lib/payments/online-payments";
 import {
   PricingValidationError,
   calculateItemQuote,
@@ -409,6 +411,12 @@ export async function addCatalogItemToCartAction(
   // The refusals below are decided in English; `say` gives each in the language of the page
   // the customer is on (the proxy marks the request, also for this action's POST).
   const say = await cartSayer();
+  // While online payments are closed (admin, Finance, Online payments) nothing can be bought,
+  // so nothing is put in the cart either: refused before anything is read or looked up, with
+  // the same sentence the Pay button gives (security review PS-L5).
+  if (!(await onlinePaymentsOpen())) {
+    return { success: false, error: say(PAYMENTS_CLOSED_PUBLIC_MESSAGE) };
+  }
   const parsed = AddCatalogItemInputSchema.safeParse(rawPayload);
   if (!parsed.success) {
     return { success: false, error: say("Invalid cart item payload") };

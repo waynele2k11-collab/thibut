@@ -113,7 +113,9 @@ jobs:
       DOWNLOAD_TOKEN_SECRET: ci-download-token-secret-minimum-32-chars!!
       ANON_SESSION_SECRET: ci-anon-session-secret-minimum-32-chars!!
       FULFILLMENT_SECRET_KEY: ci-fulfillment-secret-minimum-32-chars!!
-      STRIPE_SECRET_KEY: sk_test_ci_e2e_key_non_placeholder
+      # A made-up test key. It must not contain a template word ("placeholder", "example"):
+      # such a value counts as no key (src/lib/payments/online-payments.ts, src/lib/env.ts).
+      STRIPE_SECRET_KEY: sk_test_ci_e2e_key_for_smoke_tests_only
       STRIPE_WEBHOOK_SECRET: whsec_ci_e2e_webhook_secret_key
       INNGEST_SIGNING_KEY: signkey-prod-ci-e2e-minimum-32-chars!!
       BLOB_READ_WRITE_TOKEN: vercel_blob_rw_ci_test_token
@@ -140,7 +142,8 @@ jobs:
           npx prisma migrate deploy
           # Online payments are Off until the admin switches them on (migration 0018). The
           # smoke tests buy with this job's Stripe test key, so they run with the switch on Test.
-          echo "INSERT INTO \"PaymentSettings\" (\"id\", \"mode\") VALUES (1, 'TEST') ON CONFLICT (\"id\") DO UPDATE SET \"mode\" = 'TEST';" | npx prisma db execute --stdin --schema prisma/schema.prisma
+          # The row is per environment; a server that is not on Vercel is "development".
+          echo "INSERT INTO \"PaymentSettings\" (\"environment\", \"mode\") VALUES ('development', 'TEST') ON CONFLICT (\"environment\") DO UPDATE SET \"mode\" = 'TEST';" | npx prisma db execute --stdin --schema prisma/schema.prisma
           npm run build
 
       - name: Run Playwright E2E smoke tests

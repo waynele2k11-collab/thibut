@@ -1398,6 +1398,10 @@ globalThis.prismaGlobalV2 = sharedMockDb as unknown as PrismaClient;
 (await import("@/lib/payments/gate")).setPaymentSettingsStoreForTests(
   (await import("./helpers/payments-switch")).paymentsSwitchStandIn("TEST")
 );
+// A message from Stripe is processed only on a server holding a Stripe key of its kind (test
+// messages need a test key). Set outright, not only when missing: on a developer's machine the
+// database client loads the local .env, whose key must never be the one a test runs with.
+process.env.STRIPE_SECRET_KEY = ["sk", "test", "ledgerSuiteNotARealKey0000"].join("_");
 // The old Studio's direct purchase and add-to-cart are paused too (security review HF-M1,
 // HF-M2). This suite still exercises them as a visitor, so it opens the legacy gate; the
 // closure itself is tested in tests/legacy-api-closed.test.ts.

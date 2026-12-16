@@ -68,52 +68,60 @@ None found. No finding lets an outsider read private customer data, take over ad
 
 ## Fixes from the security audit (15 Dec 2026)
 
-Built the same day, after the audit above was written. The findings above are left as they
-were found; this section says what changed. Not yet run in a browser, against a database or
-against Stripe.
+Built the same day, after the audit above was written, then reviewed independently
+(`SECURITY_FIXES_REVIEW_2026-12-15.md`) and corrected. The findings above are left as they
+were found; this section says what changed. **Not yet run in a browser, against a database or
+against Stripe.**
 
-### SEC-H2: the old Studio's open services are closed
+Two branches:
+
+- `fix/close-legacy-endpoints`: two commits on top of GitHub's `main` (`3676fab`, `98d921e`).
+  The closures only. No migration, no setting.
+- `feat/design-help`: contains both of those (merged), plus the Online payments switch.
+
+### SEC-H2: the old Studio's open services are closed (both branches)
 
 One list decides it: `src/lib/security/legacy-api-paths.ts`.
 
-| Service | Now | Why |
+| What | Now | Why |
 |---|---|---|
 | `/api/personalization/detect-language` | Closed: 404, does nothing | Nothing on the site calls it |
 | `/api/personalization/generate` | Closed: 404, does nothing | Nothing calls it. It was the only visitor-reachable code that sent a job event |
 | `/api/checkout/gallery` | Closed: 404, does nothing | Only the redirected gallery pages called it |
+| `/api/checkout` with a Studio session (`{ sessionId, … }`, the digital download included) | Closed: 404, nothing looked up (review HF-M2) | The old Studio's own purchase. `/api/checkout` now accepts the cart form `{ cartId }` only |
 | `/api/personalization/analyze` | Admin session first; 404 otherwise | The Admin Studio (sample builder) still uses it |
 | `/api/backgrounds/generate` | Admin session first; 404 otherwise | Admin Studio |
 | `/api/uploads/background` (POST and GET) | Admin session first; 404 otherwise | Admin Studio and the admin gallery form |
 | Server actions `ensureStudioSessionAction`, `saveCompositionToSession` | Admin session first; refused otherwise | Admin Studio |
+| Server action `addToCartAction` (the old Studio's add-to-cart; not the shop's) | Admin session first; refused otherwise (review HF-M1) | Admin Studio only |
 
 - A closed service is refused twice: `src/proxy.ts` refuses the address before any handler
   starts (also with `/vi` in front, percent-encoded or in upper case), and the handler's first
   line refuses again, because a request sent with a prefetch header skips the proxy.
-- A refusal reads no body, looks nothing up, calls no outside service, hands out no guest
-  cookie and logs nothing.
+- A refusal looks nothing up, calls no outside service, hands out no guest cookie and logs
+  nothing. (The direct-purchase refusal has to read the request body to see which form it is.)
 - "Admin session first" also asks, for anything but a read, that the request came from a page
   of this site.
-- No legacy code was deleted. To reopen a service for visitors, take it off the list.
-- `tests/legacy-api-closed.test.ts` puts every route handler of the site in exactly one class
-  (admin, admin-only legacy, closed, webhook, public with a reason). A new route fails that
-  test until it is classified.
+- No legacy code was deleted. To reopen something for visitors, change the list.
+- `tests/legacy-api-closed.test.ts` puts **every route handler and every server action** of the
+  site in exactly one class. A new route or action fails that test until it is classified, and
+  a public route must name the request it accepts.
 - The older Studio suites still test the paused code as a visitor; they open the gate through
-  a test-only switch that nothing under `src/` may call (a test checks).
-- Hotfix branch for `main`: `fix/close-legacy-endpoints` (one commit on top of `origin/main`).
-  The same commit is merged into `feat/design-help`.
+  a test-only switch that nothing under `src/` may call and that throws on a live build.
 
-Left open, on purpose: `creator-studio.ts` actions (nobody can sign in as a customer, so
-nobody can call them) and `/api/fonts/*`, `/api/download`, `/api/custom-requests/uploads`,
-`/api/csp-report`, `/catalog-image/*`, `/r/<token>/files/*`, each public for the reason
-written beside it in the test.
-
-### SEC-M4: an "Online payments" switch, and a check on Stripe's messages
+### SEC-M4: an "Online payments" switch (`feat/design-help` only)
 
 Admin, Finance, "Online payments: Off, Test or Live" (`/adm/admin/finance/payments`). Stored in
-the database (migration 0018, two new tables, nothing altered). **Off is the default**, and
+the database (migration 0018: three new tables, nothing altered). **Off is the default**, and
 also the answer when the table is missing, the row is missing or the read fails.
 
-| Switch | Stripe key on the server | Where | Checkout |
+**One switch per environment** (review PS-M1). The row is keyed by environment: `production`
+(Vercel production), `preview` (a Vercel preview) or `development` (the Mac, or any server not
+on Vercel; a local production build on the Mac is still `development`). Saving Test on the Mac
+or on a preview cannot change what the live site does, even if they share one database. The
+page says which environment it is editing and shows only that one.
+
+| Switch (this environment) | Stripe key on the server | Where | Checkout |
 |---|---|---|---|
 | Off | any | anywhere | Closed |
 | Test | test key | anywhere | Open (test cards, no money moves) |
@@ -121,46 +129,107 @@ also the answer when the table is missing, the row is missing or the read fails.
 | Live | live key | live site (Vercel production) | Open |
 | Live | test key | anywhere | Closed (mismatch) |
 | any | live key | preview, local build, development machine | **Always closed**; the server log and the admin pages say "A live Stripe key is loaded on a development machine. Use test keys here." |
-| Test or Live | no key, or a key that is neither | anywhere | Closed |
+| Test or Live | no key, a template value, or a key that is neither | anywhere | Closed |
 
-- Enforced on the server, before the request body is read, in `/api/checkout` (and the closed
-  gallery route), and again as the first lines of the two functions that create an order and
-  call Stripe (`createCheckoutSession`, `createGalleryCheckoutSession`). A closed checkout
-  creates nothing and calls nothing.
-- A visitor is told one fixed sentence whatever the reason ("Online payment is not open
-  yet…"), in English or Vietnamese.
-- While closed: a design page shows "Request this design" in place of Buy Now and Add to
-  cart; the cart shows a sentence and "Send a request" in place of the checkout button; the
-  checkout page says payment is not open yet.
+- Enforced on the server before the request body is read, in `/api/checkout`, and again in the
+  functions that create an order and call Stripe. A closed checkout creates nothing and calls
+  nothing.
+- A visitor is told **one fixed sentence whatever the reason**, no key included (review PS-L1):
+  "Online payment is not open yet…", in English or Vietnamese.
+- While closed: a design page keeps showing its sizes and prices, to read, with "Request This
+  Design" in place of Buy Now (PS-L6); **adding to the cart is refused on the server** with the
+  same sentence, for an old tab or a direct call (PS-L5); the cart shows a sentence and "Send a
+  request" in place of the checkout button; the checkout page says payment is not open yet.
 - The kind of key (test or live) is read from the key's first letters on the server. The key
-  itself is never shown, logged or sent to a page.
+  itself is never shown, logged or sent to a page. A template value (containing "placeholder",
+  "example", "replace_me", "changeme", the word "your", six or more x in a row, or shorter than
+  20 characters) counts as no key (PS-L2). Bare "your" or "xxx" inside a long random key is not
+  treated as a template, because a real key could contain them by chance.
 - The admin can always choose Off. Test or Live is saved only when the key on that server is
   of that kind (and, for Live, the server is the live site), with a confirmation tick.
-- Stripe's messages (`/api/webhooks/stripe`): after the signature check, a test message while
-  the switch is on Live, a live message while it is on Test, and any live message off the
-  live site are answered 200, **not processed**, and listed on the Online payments page
-  (Stripe's event id and type only). With the switch Off, a message of the same kind as the
-  key loaded there is still processed, so switching off never loses a refund or a payment
-  finished a minute later.
+- Every change is appended to a history shown on the page (when, from → to, which admin, per
+  environment) and written once to the server log, without any secret (PS-L3).
 - "Live site" means Vercel's production deployment (`VERCEL_ENV=production`). If the shop ever
-  moves off Vercel, change `isLiveSite` in `src/lib/payments/online-payments.ts`.
-- Tests: `tests/online-payments-switch.test.ts` runs the real payment route and the real
-  webhook route in every state. The older checkout suites say which position they run under
-  through a stand-in (Test). GitHub's browser test job sets the switch to Test in its own
-  throwaway database (`.github/workflows/ci.yml`); that step has not been run yet.
+  moves off Vercel, change `isLiveSite` and `paymentsEnvironment` in
+  `src/lib/payments/online-payments.ts`.
 - In Test, anyone who visits that site can go through checkout with Stripe's test cards. Such
   orders are not real. Use Test on a preview or on the Mac, or only briefly on the live site.
+- A Stripe payment page that was already open when the switch is turned Off can still be paid,
+  and that payment is recorded. Off stops new checkouts.
+
+**Stripe's messages (`/api/webhooks/stripe`): the switch is never asked** (review PS-M1). It
+governs starting new payments, not recording what Stripe says has happened. After the
+signature check, the kind of key on the server and the place decide:
+
+| Server | Key loaded | Message | Switch | What happens |
+|---|---|---|---|---|
+| Live site | live | live | Off, Test or Live | **Processed** |
+| Live site | live | test | any | Answered 200, not processed, listed for the admin (it belongs to a test environment) |
+| Live site | test | live | any | **503**: not processed, Stripe sends it again until the live key is back; listed for the admin |
+| Live site | test | test | any | Processed |
+| Preview or development | test | test | any | Processed |
+| Preview or development | test | live | any | Answered 200, not processed, listed (it belongs to the live site) |
+| Preview or development | live | live | any | **503**: a live key is never used off the live site; Stripe sends it again; listed |
+| Preview or development | live | test | any | Answered 200, not processed, listed |
+| anywhere | none, a template value, or unrecognised | any | any | **503**: Stripe sends it again; listed |
+
+So a live message that reaches the live site is either processed or asked for again. Nothing
+answers a message that belongs to this server "received" and drops it.
+
+- Tests: `tests/online-payments-switch.test.ts` runs the real payment route, the real webhook
+  route (with real signatures) and the shop's add-to-cart in every state, and shows that a save
+  in development does not change production's row. The older checkout suites say which
+  position they run under through a stand-in (Test). GitHub's browser test job sets the switch
+  to Test in its own throwaway database; that step has not been run yet.
 
 ### SEC-H3: rate limits not shared (warning only)
 
-The limiter is unchanged. The Online payments page now says whether Upstash is configured and
+The limiter is unchanged. The Online payments page says whether Upstash is configured and
 warns when it is not, and the server logs one line at start-up in production when it is not.
 Still to do by the founder: create the Upstash database and set both variables in Vercel.
 
-### Still open from the list above
+### Review findings and where each stands
 
-SEC-H1 and SEC-H4 (rotate the keys: only the founder can), SEC-H3 (Upstash), SEC-M1, M2, M3,
-M5, M6 and the Low items.
+| Id | What | Status |
+|---|---|---|
+| HF-M1 | Old Studio add-to-cart open to visitors | Fixed in `98d921e` (hotfix branch); every server action classified |
+| HF-M2 | `/api/checkout` accepted the old direct purchase | Fixed in `98d921e`: cart form only |
+| HF-M3 | Browser test job has no seeded catalog | **Not fixed.** The repo's seed script makes products DRAFT when `NODE_ENV=production`, which that job sets, so whether adding it makes the Buy Now smoke test pass could not be established. The job may already be red on `main` for this reason. That is not a reason to hold the hotfix: judge it on the `verify` job |
+| HF-L1 | Hotfix must be merged with a merge commit | In the hand-off |
+| HF-L2 | Public reasons did not name what is accepted | Fixed: each public route names its request |
+| HF-L3 | Second origin check | On `feat/design-help` the legacy guard uses the shared `sentFromThisSite`. On the hotfix branch it keeps its own copy, because `main` has no shared one to import |
+| PS-M1 | Live messages could be answered and dropped; one switch per database | Fixed: rule above; one row per environment |
+| PS-M2 | Old direct purchase opened with Buy Now | Fixed through HF-M1 and HF-M2; tested with the switch on Test |
+| PS-L1 | Different sentence with no key | Fixed |
+| PS-L2 | Template keys read as test keys | Fixed, with the caution about "your" and "xxx" above |
+| PS-L3 | No history of the switch | Fixed: history table, shown on the page; one log line |
+| PS-L4 | Test-only setter had no guard | Fixed: throws on a live build; a test walks all of `src/` |
+| PS-L5 | Add-to-cart not checked against the switch | Fixed: refused on the server while closed |
+| PS-L6 | No price shown while Off | Fixed: sizes and prices stay, read-only; sentence changed. Founder to confirm the wording |
+| PS-L7 | Migration 0017 was changed in place | Check query and steps in the hand-off |
+| PS-L8 | Which database the commands change | Said in the hand-off |
+
+### Still open after these changes
+
+What a visitor without sign-in can still call that costs money, writes data or sends mail.
+
+| What | What it does | Status |
+|---|---|---|
+| `/api/checkout` with `{ cartId }` | Creates an order and a Stripe session for the caller's own cart | On `feat/design-help`: behind the switch (Off by default). **On `main` after the hotfix alone it is still open whenever a real Stripe key is loaded**: the hotfix does not contain the switch. Until `feat/design-help` is deployed, keep a test key (or none) on production |
+| The shop's cart actions (add, remove, change quantity, count) | Write cart rows for the caller's guest cookie | Accepted: the shop's own cart. On `feat/design-help` adding is refused while payments are closed. Limits are per server instance until Upstash is set (SEC-H3) |
+| `submitCustomRequestAction`, `submitPersonalizedAction` | Store a request; send two emails once Resend is configured, one to an address the visitor types | Accepted in purpose. Set Upstash before `RESEND_API_KEY` (SEC-H3) |
+| `/api/custom-requests/uploads` | Stores re-encoded photos privately; same-site, ticket, 4 MB a file, 16 a session | Accepted; same Upstash caveat |
+| `/r/<token>` actions and files | Act on one request; need the private link | Accepted |
+| Admin sign-in actions | Password and code checks; database lockout | Accepted (SEC-M3 stays open) |
+| `/api/csp-report`, `/api/fonts/*`, `/catalog-image/*`, `/api/download` | Logging of a capped summary; read-only | Accepted |
+| `/api/webhooks/stripe`, `/api/inngest` | Signature required | Accepted; the webhook rule is above |
+| `creator-studio.ts` actions (two call Stripe Connect) | Need a signed-in customer; none can exist | Accepted while `getSessionUser()` returns null (a test pins this). Gate them before customer accounts return |
+| The checkout page opened with `?sessionId=` | Shows the old Studio's summary for the caller's own session; its Pay button is refused | Left as it is: read-only |
+| Old Studio services, direct purchase, old add-to-cart | | **Closed** (above) |
+
+Not changed by either branch and still the founder's to do: SEC-H1 and SEC-H4 (rotate the
+keys), SEC-H3 (Upstash), SEC-M1 (which database each environment uses), SEC-M2, M3, M5, M6 and
+the Low items.
 
 ## What becomes urgent, and when
 

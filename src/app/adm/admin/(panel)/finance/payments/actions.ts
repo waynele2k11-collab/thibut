@@ -9,6 +9,7 @@ import {
   PAYMENTS_MODES,
   PAYMENTS_MODE_LABELS,
   decidePayments,
+  paymentsEnvironment,
   type PaymentsMode,
 } from "@/lib/payments/online-payments";
 import { requireAdmin } from "@/utils/admin/auth";
@@ -20,7 +21,8 @@ function finish(kind: "notice" | "error", message: string): never {
 }
 
 /**
- * Finance, Online payments: Off, Test or Live. Off can always be chosen. Test or Live is
+ * Finance, Online payments: Off, Test or Live, for the environment this server is (each has
+ * its own stored position). Off can always be chosen. Test or Live is
  * saved only when the Stripe key loaded on this server is of that kind and (for a live key)
  * this is the live site; checkout checks the same again on every request.
  */
@@ -47,7 +49,9 @@ export async function saveOnlinePaymentsModeAction(formData: FormData) {
     }
   }
 
-  const saved = await paymentsStore().saveMode(mode, admin.id);
+  // Saved for this server's own environment only (production, preview or development): a save
+  // made on the Mac or a preview never changes what the live site does.
+  const saved = await paymentsStore().saveMode(paymentsEnvironment(), mode, admin.id);
   if (!saved) {
     finish(
       "error",
@@ -56,5 +60,5 @@ export async function saveOnlinePaymentsModeAction(formData: FormData) {
         : "The switch could not be saved. Database migration 0018 (online payments switch) may not be applied yet. Until it is, online payments are off."
     );
   }
-  finish("notice", `Online payments: ${PAYMENTS_MODE_LABELS[mode]}.`);
+  finish("notice", `Online payments in ${paymentsEnvironment()}: ${PAYMENTS_MODE_LABELS[mode]}.`);
 }

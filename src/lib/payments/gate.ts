@@ -8,12 +8,13 @@ import prisma from "@/lib/prisma";
 import {
   decidePayments,
   isLiveSite,
+  paymentsEnvironment,
   stripeKeyKind,
   webhookVerdict,
   type PaymentsDecision,
+  type PaymentsEnvironment,
   type PaymentsMode,
   type StripeKeyKind,
-  type WebhookSkipReason,
 } from "./online-payments";
 import { paymentSettingsStore, type PaymentSettingsStore, type PaymentsDb, type PaymentsModeRead } from "./payment-settings";
 
@@ -29,12 +30,17 @@ export function paymentsStore(): PaymentSettingsStore {
   return realStore;
 }
 
-/** Tests only: stand in for the stored switch (null restores the database). */
+/** Tests only: stand in for the stored switch (null restores the database). Refused on a live build. */
 export function setPaymentSettingsStoreForTests(store: PaymentSettingsStore | null): void {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("setPaymentSettingsStoreForTests is not available in production");
+  }
   storeOverride = store;
 }
 
 export interface PaymentsState {
+  /** Which environment's switch this is: each has its own stored position. */
+  environment: PaymentsEnvironment;
   decision: PaymentsDecision;
   mode: PaymentsMode;
   read: PaymentsModeRead;
@@ -47,13 +53,14 @@ let warnedLiveKeyOffSite = false;
 export async function paymentsState(env: Record<string, string | undefined> = process.env): Promise<PaymentsState> {
   const keyKind = stripeKeyKind(env.STRIPE_SECRET_KEY);
   const liveSite = isLiveSite(env);
-  const read = await paymentsStore().loadMode();
+  const environment = paymentsEnvironment(env);
+  const read = await paymentsStore().loadMode(environment);
   const decision = decidePayments({ mode: read.mode, keyKind, liveSite });
   if (!decision.open && decision.reason === "live-key-off-site" && !warnedLiveKeyOffSite) {
     warnedLiveKeyOffSite = true;
     console.error("[Payments] A live Stripe key is loaded on a development machine. Use test keys here. Checkout is refused.");
   }
-  return { decision, mode: read.mode, read, keyKind, liveSite };
+  return { environment, decision, mode: read.mode, read, keyKind, liveSite };
 }
 
 /** For pages: true when a visitor can pay online right now. Never throws. */
@@ -65,11 +72,10 @@ export async function onlinePaymentsOpen(): Promise<boolean> {
   }
 }
 
-/** Whether a signed message from Stripe is processed, and why not. */
-export async function stripeMessageVerdict(
-  livemode: boolean
-): Promise<{ process: true } | { process: false; reason: WebhookSkipReason }> {
-  const keyKind = stripeKeyKind(process.env.STRIPE_SECRET_KEY);
-  const read = await paymentsStore().loadMode();
-  return webhookVerdict({ mode: read.mode, keyKind, liveSite: isLiveSite(), livemode });
+/**
+ * What to do with a signed message from Stripe (the rule is in online-payments.ts). The
+ * switch is not read: it never decides whether a payment that happened is recorded.
+ */
+export function stripeMessageVerdict(livemode: boolean, env: Record<string, string | undefined> = process.env) {
+  return webhookVerdict({ keyKind: stripeKeyKind(env.STRIPE_SECRET_KEY), liveSite: isLiveSite(env), livemode });
 }

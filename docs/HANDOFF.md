@@ -19,32 +19,109 @@ Read `SECURITY_AUDIT_2026-12-15.md` first. It corrects two statements in this no
 
 ## Fixes after the audit (15 Dec 2026): what to do, in order
 
-Details: `SECURITY_AUDIT_2026-12-15.md`, section "Fixes from the security audit".
+Details: `SECURITY_AUDIT_2026-12-15.md`, section "Fixes from the security audit", and the
+independent review `SECURITY_FIXES_REVIEW_2026-12-15.md`.
 
-1. **Close the old Studio's open services on the live site.** Branch
-   `fix/close-legacy-endpoints` is one commit on top of GitHub's `main`:
+**1. Close the old Studio's open services on the live site.** Branch
+`fix/close-legacy-endpoints` is two commits on top of GitHub's `main`. It needs no migration
+and no setting, and changes nothing a customer can see.
 
-   ```
-   cd ~/thibut
-   git push -u origin fix/close-legacy-endpoints
-   ```
+```
+cd ~/thibut
+git push -u origin fix/close-legacy-endpoints
+```
 
-   Open a pull request into `main` on GitHub, wait for the checks to go green, merge.
-   It needs no migration and changes nothing a visitor can see.
-2. **Then push the main work** (it already contains the same fix, so it merges cleanly later):
+Open a pull request into `main` on GitHub.
 
-   ```
-   git push -u origin feat/design-help
-   ```
+- Merge it with **"Create a merge commit"**. Not "Squash and merge", not "Rebase and merge":
+  `feat/design-help` already contains these two commits themselves, and only a merge commit
+  lets it merge cleanly later (squash or rebase gives conflicts in three security files).
+- Judge it on the **`verify`** check (typecheck, lint, unit tests, build). The browser check
+  ("Playwright") may already be red on `main`: its Buy Now test needs catalog data that the
+  job does not load. Look at the last run of that job on `main`; if it is red there too, it is
+  not a reason to hold this fix. It has not been fixed here, because it could not be shown
+  that the seed script makes it pass in that job.
+- Until step 2 is deployed, `main` has no payments switch: cart checkout works whenever a real
+  Stripe key is loaded on production. Keep a test key (or none) there until then.
 
-3. **Before deploying `feat/design-help`**, apply migration 0018 with the others
-   (`migrate deploy`, below). Without it online payments are simply off.
-4. **Online payments are OFF** until switched on in Admin, Finance, "Online payments". Design
-   pages then offer "Request this design" in place of Buy Now. To test checkout: put Stripe
-   **test** keys in the Mac's `.env.local` (or a Vercel preview), switch to Test, tick the
-   confirmation. Live works only on Vercel production with a live key.
-5. With the Mac's present `.env` (a live key) the site refuses checkout and says so on the
-   admin dashboard. That is intended. Roll that key; use test keys on the Mac.
+**2. Push the main work.**
+
+```
+git push -u origin feat/design-help
+```
+
+**3. Migrations: know which database before you run anything.** Every command below acts on
+the database that `DATABASE_URL` and `DATABASE_URL_UNPOOLED` in the Mac's `.env.local` point
+at. The code cannot tell whether that is the live database, and the audit could not either
+(SEC-M1). Check it yourself first; this command changes nothing and prints the database name
+and host on its first lines:
+
+```
+node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+```
+
+Compare that host with the one Neon shows for your production database. If it is not the
+database you mean to change, stop and fix `.env.local` first.
+
+Two migrations were rewritten after they were first written. `migrate deploy` never runs an
+applied migration again, so check each database once (Neon, SQL Editor, on that database):
+
+```sql
+SELECT table_name, column_name FROM information_schema.columns
+WHERE table_name IN ('DesignUpload', 'PaymentSettings')
+  AND column_name IN ('sizes', 'sizesChosen', 'environment', 'id');
+```
+
+| It lists | Meaning | Do |
+|---|---|---|
+| nothing | Neither 0017 nor 0018 has been applied there | Go on to `migrate deploy` |
+| `DesignUpload.sizes` (and `id`) | 0017 is the current version | Go on |
+| `DesignUpload.sizesChosen` | The first version of 0017 was applied | Before `migrate deploy`, run the first block below |
+| `PaymentSettings.environment` | 0018 is the current version | Nothing to do for 0018 |
+| `PaymentSettings.id` | The first version of 0018 was applied (it was never given to you to run, so this is unlikely) | Run the second block below, then `migrate deploy` |
+
+```sql
+-- Only if DesignUpload.sizesChosen was listed. These two tables hold no customer data.
+DROP TABLE IF EXISTS "DesignUploadEvent";
+DROP TABLE IF EXISTS "DesignUpload";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '0017_uploaded_designs';
+```
+
+```sql
+-- Only if PaymentSettings.id was listed. These tables hold no customer data.
+DROP TABLE IF EXISTS "PaymentWebhookSkip";
+DROP TABLE IF EXISTS "PaymentSettingsChange";
+DROP TABLE IF EXISTS "PaymentSettings";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '0018_online_payments_switch';
+```
+
+Until 0018 is in a database, online payments there are simply off (the site works). Then:
+
+```
+node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+npx prisma generate
+npm test
+```
+
+`migrate deploy` applies every migration not yet applied to that one database (0011 to 0018
+only add tables). Each database (production, and any separate one for previews or the Mac)
+needs it once. Apply it to a database before deploying `feat/design-help` to the site that
+uses it.
+
+**4. Online payments are OFF** until switched on in Admin, Finance, "Online payments".
+
+- The switch is kept **per environment**: production, preview, development (the Mac). The
+  page says which one you are editing. Switching the Mac to Test does not touch production.
+- While off, a design page shows its sizes and prices with "Request This Design" in place of
+  Buy Now, and nothing can be added to the cart.
+- To test checkout: put Stripe **test** keys in the Mac's `.env.local` (or on a Vercel
+  preview), switch that environment to Test, tick the confirmation.
+- Live works only on Vercel production with a live key.
+- Payments, refunds and disputes that Stripe reports are recorded whatever the switch says.
+
+**5. The Mac's present `.env` holds a live key.** With it the site refuses checkout and says
+so on the admin dashboard and in the server log. That is intended. Roll that key and use test
+keys on the Mac.
 
 ## One-minute summary
 
@@ -113,8 +190,8 @@ to start without Stripe keys, and there is no "requests only" mode yet.
 | Deposits | `DEPOSIT_PAYMENT_BUILT` in `src/lib/custom-orders/settings.ts` | false (payment not built) |
 | Google 4K images | `GOOGLE_4K_ENABLED` in `src/lib/design-help/providers.ts` | false |
 | Admin address | `ADMIN_BASE_PATH` in `src/lib/admin-path.ts` | `/adm/admin` |
-| Online payments | Admin, Finance, Online payments (database, migration 0018) | Off (default); Test or Live need a matching Stripe key |
-| Old Studio services | `src/lib/security/legacy-api-paths.ts` | three closed, three admin only |
+| Online payments | Admin, Finance, Online payments (database, migration 0018; one position per environment) | Off (default); Test or Live need a matching Stripe key |
+| Old Studio services | `src/lib/security/legacy-api-paths.ts` | three closed, three admin only; direct purchase and old add-to-cart closed |
 
 ## Settings (names only; values live in `.env` / `.env.local` on the Mac and in Vercel)
 

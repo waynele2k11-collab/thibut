@@ -3,6 +3,7 @@
  * pages, Vietnamese text for catalog rows, the admin fields, the fill script and the sitemap.
  * (No database and no generated Prisma client here.)
  */
+import { PAYMENTS_CLOSED_PUBLIC_MESSAGE } from "../src/lib/payments/online-payments";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -917,6 +918,9 @@ test("cart refusals: every sentence Buy Now can answer has a Vietnamese wording"
     BUY_NOW_REFUSED_FOR_TEMPLATE: customerText.BUY_NOW_REFUSED_FOR_TEMPLATE,
   };
   for (const name of Object.keys(constants)) assert.ok(buyNow.includes(`say(${name})`), name);
+  // While online payments are closed (tests/online-payments-switch.test.ts runs it).
+  constants.PAYMENTS_CLOSED_PUBLIC_MESSAGE = PAYMENTS_CLOSED_PUBLIC_MESSAGE;
+  assert.ok(buyNow.includes("say(PAYMENTS_CLOSED_PUBLIC_MESSAGE)"));
   // A design made from an uploaded image, asked for in a size not switched on for it. The
   // sentence comes from the guard itself, which answers that one sentence or nothing
   // (tests/uploaded-design.test.ts runs it).

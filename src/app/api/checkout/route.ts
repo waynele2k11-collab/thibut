@@ -18,11 +18,12 @@ import {
 } from "@/lib/services/CheckoutService";
 
 export async function POST(req: Request) {
-  // Before the body is read or anything is looked up: is a Stripe key loaded, and has the
-  // admin switched online payments on (Test or Live, matching that key)?
+  // Before the body is read or anything is looked up: has the admin switched online payments
+  // on (Test or Live), with a Stripe key of that kind loaded? Asked first, so that every
+  // closed case, no key included, gets the same one sentence.
   try {
-    assertStripeConfigured();
     await assertOnlinePaymentsOpen();
+    assertStripeConfigured();
   } catch (err: unknown) {
     if (err instanceof CheckoutHttpError) {
       return NextResponse.json({ error: err.message }, { status: err.status });

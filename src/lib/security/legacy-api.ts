@@ -15,6 +15,8 @@ import {
   type LegacyAdminOnlyApiPath,
   type LegacyClosedApiPath,
 } from "./legacy-api-paths";
+// The one origin check of the admin routes (a pure module).
+import { sentFromThisSite } from "@/lib/design-help/routes";
 
 type Gate = "enforce" | "open";
 type AdminCheck = () => Promise<boolean>;
@@ -30,23 +32,6 @@ async function isSignedInAdmin(): Promise<boolean> {
 
 function notFound(): Response {
   return new Response(LEGACY_CLOSED_BODY, { status: 404, headers: LEGACY_CLOSED_HEADERS });
-}
-
-/**
- * True when a request that changes something was sent by a page of this site. `main` has no
- * shared origin check to import (six admin routes each carry a private copy of this same
- * comparison). Where the shared helper exists (`sentFromThisSite` in
- * src/lib/design-help/routes.ts, on the design-help work) this copy is replaced by it.
- */
-function sameOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-  if (!origin || !host) return false;
-  try {
-    return new URL(origin).host === host;
-  } catch {
-    return false;
-  }
 }
 
 async function adminAllowed(): Promise<boolean> {
@@ -79,7 +64,7 @@ export async function legacyApiAdminOnly(
   if (gate === "open") return null;
   if (!(LEGACY_ADMIN_ONLY_API_PATHS as readonly string[]).includes(path)) return null;
   const method = request.method.toUpperCase();
-  if (method !== "GET" && method !== "HEAD" && !sameOrigin(request)) return notFound();
+  if (method !== "GET" && method !== "HEAD" && !sentFromThisSite(request.headers)) return notFound();
   return (await adminAllowed()) ? null : notFound();
 }
 

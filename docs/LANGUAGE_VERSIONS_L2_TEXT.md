@@ -50,16 +50,19 @@ together.
 
   | Where | Key | English | Vietnamese | Correction |
   |---|---|---|---|---|
-  | Design page, in place of Buy Now | `design.paymentsClosedNote` | Online ordering is not open yet. Send us a request for this design and we will reply by email with the price and the next step. | Đặt hàng trực tuyến chưa mở. Xin quý khách gửi yêu cầu cho mẫu này, chúng tôi sẽ trả lời qua email về giá và bước tiếp theo. |  |
+  | Design page, in place of Buy Now | `design.paymentsClosedNote` | Online ordering is not open yet. Send us a request for this design and we will reply by email. | Đặt hàng trực tuyến chưa mở. Xin quý khách gửi yêu cầu cho mẫu này, chúng tôi sẽ trả lời qua email. |  |
   | Design page, button | `design.requestThisDesign` | Request This Design | Yêu cầu mẫu này |  |
   | Cart, in place of the checkout button | `cart.paymentsClosed` | Online payment is not open yet. To order what is in your cart, send us a request or email support@thibut.com and we will help you. | Thanh toán trực tuyến chưa mở. Để đặt những món trong giỏ hàng, xin quý khách gửi yêu cầu hoặc gửi email đến support@thibut.com, chúng tôi sẽ hỗ trợ quý khách. |  |
   | Cart, button | `cart.requestInstead` | Send a Request | Gửi yêu cầu |  |
   | Checkout page, title | `checkout.paymentsClosedTitle` | Online Payment Is Not Open Yet | Thanh toán trực tuyến chưa mở |  |
   | Checkout page and Pay button (already existed) | `checkout.refusals.notOpen` | Online payment is not open yet. Please email support@thibut.com and we will help you place your order. | Thanh toán trực tuyến chưa mở. Xin quý khách gửi email đến support@thibut.com, chúng tôi sẽ hỗ trợ quý khách đặt hàng. |  |
 
-  Two things to decide: the design page's sentence promises a reply "with the price" (the panel
-  with sizes and prices is not shown while payments are off); and "Request this design" opens the Custom request
-  form, which is still English-only on a Vietnamese page (the `request` section is held).
+  Changed after the review of 15 Dec: the design page keeps showing the sizes and prices
+  (to read, nothing to press) while payments are off, so the sentence no longer promises a
+  reply "with the price". The same "not open yet" sentence is also what a customer gets if an
+  old tab still shows Buy Now (`cartErrors.notOpen`, same words as `checkout.refusals.notOpen`).
+  One thing to decide: "Request this design" opens the Custom request form, which is still
+  English-only on a Vietnamese page (the `request` section is held).
 
 - **Promises.** These sentences carry a promise and were translated to mean exactly what the
   English means, no more and no less: `purchase.note` ("ships exactly as shown", "proof for

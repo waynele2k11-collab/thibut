@@ -23,12 +23,35 @@ export function paymentsModeOrOff(value: unknown): PaymentsMode {
 /** What kind of Stripe secret key is loaded. Decided from its first letters; never shown. */
 export type StripeKeyKind = "none" | "test" | "live" | "unknown";
 
+/** Shorter than any real Stripe secret key by a wide margin. */
+const SHORTEST_PLAUSIBLE_KEY = 20;
+
+/**
+ * A value copied from a template is not a key: `sk_test_placeholder`, `sk_test_your_key_here`,
+ * `sk_live_xxxxxxxxxxxx`, `sk_test_example`, `sk_test_replace_me`, or anything too short.
+ * "your" counts only as a whole word and "x" only six or more in a row, because a real key is
+ * about a hundred random letters and digits and could hold "your" or "xxx" by chance.
+ */
+function looksLikeTemplateKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  return (
+    key.length < SHORTEST_PLAUSIBLE_KEY ||
+    lower.includes("placeholder") ||
+    lower.includes("example") ||
+    lower.includes("replace_me") ||
+    lower.includes("changeme") ||
+    /(^|[_-])your([_-]|$)/.test(lower) ||
+    /x{6,}/.test(lower)
+  );
+}
+
 export function stripeKeyKind(raw: string | undefined | null): StripeKeyKind {
   const key = raw?.trim() ?? "";
-  if (!key || key === "sk_test_placeholder") return "none";
-  if (/^(sk|rk)_test_/.test(key)) return "test";
-  if (/^(sk|rk)_live_/.test(key)) return "live";
-  return "unknown";
+  if (!key) return "none";
+  const prefix = /^(?:sk|rk)_(test|live)_/.exec(key);
+  if (prefix && looksLikeTemplateKey(key)) return "none";
+  if (!prefix) return /placeholder|example|replace_me|changeme/i.test(key) ? "none" : "unknown";
+  return prefix[1] === "live" ? "live" : "test";
 }
 
 export const STRIPE_KEY_KIND_LABELS: Record<StripeKeyKind, string> = {
@@ -46,6 +69,27 @@ export const STRIPE_KEY_KIND_LABELS: Record<StripeKeyKind, string> = {
 export function isLiveSite(env: Record<string, string | undefined> = process.env): boolean {
   return env.VERCEL_ENV === "production";
 }
+
+/**
+ * Which environment this server is, for the stored switch: each has its own row, so saving
+ * Test on the Mac or on a preview that shares a database with the live site cannot change
+ * what the live site does. Decided from VERCEL_ENV alone: NODE_ENV is "production" on a local
+ * build on the Mac as well, and that must never count as the live site.
+ */
+export const PAYMENTS_ENVIRONMENTS = ["production", "preview", "development"] as const;
+export type PaymentsEnvironment = (typeof PAYMENTS_ENVIRONMENTS)[number];
+
+export function paymentsEnvironment(env: Record<string, string | undefined> = process.env): PaymentsEnvironment {
+  if (env.VERCEL_ENV === "production") return "production";
+  if (env.VERCEL_ENV === "preview") return "preview";
+  return "development";
+}
+
+export const PAYMENTS_ENVIRONMENT_LABELS: Record<PaymentsEnvironment, string> = {
+  production: "Production (the live site)",
+  preview: "Preview (a Vercel preview deployment)",
+  development: "Development (this computer, or any server that is not on Vercel)",
+};
 
 export type PaymentsClosedReason =
   /** The switch is Off (or could not be read). */
@@ -89,33 +133,57 @@ export const PAYMENTS_CLOSED_ADMIN_TEXT: Record<PaymentsClosedReason, string> = 
 };
 
 /**
- * Whether a signed message from Stripe is processed. Stripe marks every message as live or
- * test ("livemode"). With the switch on Test or Live the message must be of that kind. With
- * the switch Off, messages still arrive for orders already paid (a refund, a dispute, a
- * checkout finished a minute after switching off); they are processed when they are of the
- * kind of the key loaded here, so switching off never loses a payment. A live message is
- * never processed off the live site.
+ * What happens to a message from Stripe whose signature is good. Stripe marks every message
+ * live or test ("livemode"). The switch is NOT asked: it governs starting new payments, not
+ * recording what Stripe says has happened (security review PS-M1). What decides is the kind
+ * of key loaded on this server and where the server is:
+ *
+ * - The message is of the same kind as the key: it is this server's own. It is processed.
+ *   The one exception is a live message with a live key off the live site, where a live key
+ *   is never used: it is refused with a 503 so that Stripe sends it again, never thrown away.
+ * - The message is of the other kind than the key: it belongs to the other environment. On
+ *   the live site a LIVE message is still never thrown away (a test key may be loaded there
+ *   by mistake while customers are paying): 503, Stripe sends it again. Everywhere else it is
+ *   acknowledged (200), not processed, and written down.
+ * - No usable key is loaded: nothing can be told. 503, Stripe sends it again.
+ *
+ * So a live message that reaches the live site is either processed or asked for again;
+ * nothing answers it "received" and drops it.
  */
-export type WebhookSkipReason = "live-message-off-site" | "test-message-while-live" | "live-message-while-test" | "no-matching-key";
+export type WebhookOutcome = "process" | "acknowledge" | "retry";
+export type WebhookSkipReason =
+  | "test-message-live-key"
+  | "live-message-test-key"
+  | "live-message-test-key-live-site"
+  | "live-message-off-site"
+  | "no-usable-key";
 
 export function webhookVerdict(facts: {
-  mode: PaymentsMode;
   keyKind: StripeKeyKind;
   liveSite: boolean;
   livemode: boolean;
-}): { process: true } | { process: false; reason: WebhookSkipReason } {
-  if (facts.livemode && !facts.liveSite) return { process: false, reason: "live-message-off-site" };
-  if (facts.mode === "LIVE") return facts.livemode ? { process: true } : { process: false, reason: "test-message-while-live" };
-  if (facts.mode === "TEST") return facts.livemode ? { process: false, reason: "live-message-while-test" } : { process: true };
-  const expected = facts.keyKind === "live" ? true : facts.keyKind === "test" ? false : null;
-  return expected === facts.livemode ? { process: true } : { process: false, reason: "no-matching-key" };
+}): { outcome: "process" } | { outcome: "acknowledge" | "retry"; reason: WebhookSkipReason } {
+  if (facts.keyKind !== "live" && facts.keyKind !== "test") return { outcome: "retry", reason: "no-usable-key" };
+  const keyIsLive = facts.keyKind === "live";
+  if (keyIsLive === facts.livemode) {
+    if (facts.livemode && !facts.liveSite) return { outcome: "retry", reason: "live-message-off-site" };
+    return { outcome: "process" };
+  }
+  if (facts.livemode) {
+    return facts.liveSite
+      ? { outcome: "retry", reason: "live-message-test-key-live-site" }
+      : { outcome: "acknowledge", reason: "live-message-test-key" };
+  }
+  return { outcome: "acknowledge", reason: "test-message-live-key" };
 }
 
 export const WEBHOOK_SKIP_ADMIN_TEXT: Record<WebhookSkipReason, string> = {
-  "live-message-off-site": "A live message arrived somewhere that is not the live site",
-  "test-message-while-live": "A test message arrived while the switch was on Live",
-  "live-message-while-test": "A live message arrived while the switch was on Test",
-  "no-matching-key": "The message did not match the Stripe key loaded here (switch Off)",
+  "test-message-live-key": "A test message arrived at a server with a live key. Acknowledged, not processed",
+  "live-message-test-key": "A live message arrived at a server with a test key (not the live site). Acknowledged, not processed",
+  "live-message-test-key-live-site":
+    "A LIVE message arrived at the live site while a test key was loaded. Not processed; Stripe will send it again. Put the live key back",
+  "live-message-off-site": "A live message arrived at a server that is not the live site. Not processed; Stripe will send it again",
+  "no-usable-key": "A message arrived while no usable Stripe key was loaded. Not processed; Stripe will send it again",
 };
 
 /**

@@ -23,8 +23,8 @@ export async function POST(req: Request) {
   if (closed) return closed;
 
   try {
-    assertStripeConfigured();
     await assertOnlinePaymentsOpen();
+    assertStripeConfigured();
   } catch (err: unknown) {
     if (err instanceof CheckoutHttpError) {
       return NextResponse.json({ error: err.message }, { status: err.status });

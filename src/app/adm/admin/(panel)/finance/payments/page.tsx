@@ -6,6 +6,7 @@ import { readAdminNotice } from "@/lib/custom-orders/runtime";
 import { paymentsState, paymentsStore } from "@/lib/payments/gate";
 import {
   PAYMENTS_CLOSED_ADMIN_TEXT,
+  PAYMENTS_ENVIRONMENT_LABELS,
   PAYMENTS_MODES,
   PAYMENTS_MODE_LABELS,
   STRIPE_KEY_KIND_LABELS,
@@ -39,7 +40,9 @@ export default async function AdminOnlinePaymentsPage({
   const { notice, error } = await searchParams;
   const pagePath = adminPath("/finance/payments");
   const state = await paymentsState();
-  const skipped = await paymentsStore().recentSkippedWebhooks(10);
+  const skipped = await paymentsStore().recentSkippedWebhooks(state.environment, 10);
+  const changes = await paymentsStore().recentChanges(state.environment, 20);
+  const when = (date: Date) => `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
   const sharedLimits = sharedRateLimitConfigured();
   const closedReason = state.decision.open ? null : state.decision.reason;
 
@@ -70,6 +73,11 @@ export default async function AdminOnlinePaymentsPage({
       )}
 
       <Card className="p-6 space-y-4">
+        <p className="font-body-md text-body-md text-on-surface">
+          You are editing: <strong>{PAYMENTS_ENVIRONMENT_LABELS[state.environment]}</strong>. Each environment has its
+          own switch. What is shown and saved here is this one only; the others are not changed from here, even when
+          they use the same database.
+        </p>
         <p className="font-body-md text-body-md text-on-surface">
           Now: <strong>{state.decision.open ? `Open (${PAYMENTS_MODE_LABELS[state.decision.mode]})` : "Closed"}</strong>.{" "}
           {closedReason && closedReason !== "live-key-off-site" ? PAYMENTS_CLOSED_ADMIN_TEXT[closedReason] : ""}
@@ -147,7 +155,7 @@ export default async function AdminOnlinePaymentsPage({
           <ul className="space-y-2">
             {skipped.map((item) => (
               <li key={item.eventId} className="font-body-md text-body-md text-on-surface">
-                {item.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC · {item.eventType} ·{" "}
+                {when(item.createdAt)} · {item.eventType} ·{" "}
                 {item.livemode ? "live" : "test"} ·{" "}
                 {WEBHOOK_SKIP_ADMIN_TEXT[item.reason as WebhookSkipReason] ?? item.reason} · {item.eventId}
               </li>
@@ -155,9 +163,28 @@ export default async function AdminOnlinePaymentsPage({
           </ul>
         )}
         <p className={`${MUTED} mt-3`}>
-          A message is skipped when it is a test message while the switch is on Live, or a live message while it is on
-          Test or on a development machine. Stripe is told it arrived; nothing in the shop changes.
+          The switch does not decide this: a payment, refund or dispute that Stripe reports is recorded whether the
+          switch is Off, Test or Live. A message is left unprocessed only when it is of the other kind (test or live)
+          than the Stripe key loaded on this server. A live message is never dropped: where it cannot be processed,
+          Stripe is asked to send it again.
         </p>
+      </Card>
+
+      <Card className="p-6">
+        <h2 className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-3">
+          Changes of the switch in this environment
+        </h2>
+        {changes.length === 0 ? (
+          <p className={MUTED}>None recorded.</p>
+        ) : (
+          <ul className="space-y-2">
+            {changes.map((change, index) => (
+              <li key={`${change.createdAt.toISOString()}-${index}`} className="font-body-md text-body-md text-on-surface">
+                {when(change.createdAt)} · {change.fromMode} → {change.toMode} · admin {change.adminId}
+              </li>
+            ))}
+          </ul>
+        )}
       </Card>
     </div>
   );

@@ -196,8 +196,19 @@ export default async function DesignPage({ params }: Props) {
               </div>
             ) : buttons.buyNow && buyable && !paymentsOpen ? (
               // Online payments are switched off (admin, Finance, Online payments): the design
-              // cannot be bought or put in the cart; it can be asked for.
-              <div className="border-t border-surface-variant pt-5 flex flex-col gap-3">
+              // cannot be bought or put in the cart; it can be asked for. Its sizes and prices
+              // stay on the page, to read: they are known, so the customer is not left to ask.
+              <div className="border-t border-surface-variant pt-5 flex flex-col gap-5">
+                <ul className="flex flex-col gap-2">
+                  {buyable.sizes.map((size) => (
+                    <li key={size.variantId} className="flex flex-col gap-0.5 font-body-md text-body-md text-on-surface">
+                      <span>{sizeRowLabel({ name: size.size, label: size.label })}</span>
+                      <span className="text-on-surface-variant">
+                        {t.sizes.singleSided}: {size.singleLabel} · {t.sizes.doubleSided}: {size.doubleLabel}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
                 <p className="font-body-md text-body-md text-on-surface-variant">{d.paymentsClosedNote}</p>
                 <Link
                   href={customRequestHref}

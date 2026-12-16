@@ -152,7 +152,7 @@ export const vi: Dictionary = {
     quoteOnly: "Sản phẩm này được làm theo kích thước của quý khách và tính giá theo báo giá.",
     notOnline: "Mẫu này chưa thể mua trực tuyến.",
     paymentsClosedNote:
-      "Đặt hàng trực tuyến chưa mở. Xin quý khách gửi yêu cầu cho mẫu này, chúng tôi sẽ trả lời qua email về giá và bước tiếp theo.",
+      "Đặt hàng trực tuyến chưa mở. Xin quý khách gửi yêu cầu cho mẫu này, chúng tôi sẽ trả lời qua email.",
     requestThisDesign: "Yêu cầu mẫu này",
     requestQuote: "Yêu cầu báo giá",
   },
@@ -184,6 +184,8 @@ export const vi: Dictionary = {
     sizeNotOffered: "Mẫu này không có ở kích thước quý khách chọn.",
     tooMany: "Có quá nhiều yêu cầu. Xin quý khách chờ một lát rồi thử lại.",
     addFailed: "Chưa thể thêm sản phẩm vào giỏ hàng.",
+    notOpen:
+      "Thanh toán trực tuyến chưa mở. Xin quý khách gửi email đến support@thibut.com, chúng tôi sẽ hỗ trợ quý khách đặt hàng.",
   },
   verse: {
     badge: "Tiếng Việt · Tiếng Anh",
