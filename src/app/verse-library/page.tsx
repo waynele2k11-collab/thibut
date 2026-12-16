@@ -41,7 +41,7 @@ export default async function VerseLibraryPage() {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter max-w-5xl mx-auto mb-16 md:mb-20">
           {VERSES.map((verse) => (
-            <Card key={verse.occasion} className="p-6 md:p-8">
+            <Card key={verse.id} className="p-6 md:p-8">
               <h2 className="font-label-caps text-label-caps uppercase text-secondary mb-4">
                 {occasions[verse.id] ?? verse.occasion}
               </h2>
