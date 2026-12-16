@@ -6,6 +6,7 @@ import {
 } from "@/lib/services/stripe/StripeWebhookService";
 import { isPrismaUniqueConstraintError } from "@/lib/services/stripe/webhookLease";
 import { stripe } from "@/lib/stripe";
+import { paymentsStore, stripeMessageVerdict } from "@/lib/payments/gate";
 
 export async function POST(req: Request) {
   const body = await req.text();
@@ -39,6 +40,19 @@ export async function POST(req: Request) {
       { error: "Invalid webhook signature" },
       { status: 400 }
     );
+  }
+
+  // The signature is good. Is this a message of the kind the shop is switched to (live or
+  // test)? If not, it is acknowledged so Stripe stops resending it, nothing is processed,
+  // and it is written down for the admin (Finance, Online payments).
+  const verdict = await stripeMessageVerdict(constructedEvent.livemode === true);
+  if (!verdict.process) {
+    await paymentsStore().recordSkippedWebhook(
+      { id: constructedEvent.id, type: constructedEvent.type, livemode: constructedEvent.livemode === true },
+      verdict.reason
+    );
+    console.error(`[Stripe Webhook] Message ${constructedEvent.id} not processed: ${verdict.reason}`);
+    return Response.json({ received: true, processed: false }, { status: 200 });
   }
 
   try {

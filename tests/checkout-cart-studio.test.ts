@@ -1128,6 +1128,12 @@ const {
 } = await import("@/lib/security/tokens");
 const { CompositionSchema } = await import("@/lib/print/types");
 const { DIGITAL_TOTAL_MINOR } = await import("@/lib/pricing/quote");
+// The online payments switch (src/lib/payments) is Off unless the admin turns it on, and Off
+// refuses checkout. This suite tests paying with test keys, so it runs with the switch on
+// Test, set here through a stand-in. The switch itself: tests/online-payments-switch.test.ts.
+(await import("@/lib/payments/gate")).setPaymentSettingsStoreForTests(
+  (await import("./helpers/payments-switch")).paymentsSwitchStandIn("TEST")
+);
 // The public Studio is paused (security audit SEC-H2): to a visitor these services now answer
 // 404, or need the admin session. This suite still exercises the paused code as a visitor,
 // so it opens the gate. The closure itself is tested in tests/legacy-api-closed.test.ts.

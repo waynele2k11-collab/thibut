@@ -138,6 +138,9 @@ jobs:
       - name: Apply Prisma migrations & build production app
         run: |
           npx prisma migrate deploy
+          # Online payments are Off until the admin switches them on (migration 0018). The
+          # smoke tests buy with this job's Stripe test key, so they run with the switch on Test.
+          echo "INSERT INTO \"PaymentSettings\" (\"id\", \"mode\") VALUES (1, 'TEST') ON CONFLICT (\"id\") DO UPDATE SET \"mode\" = 'TEST';" | npx prisma db execute --stdin --schema prisma/schema.prisma
           npm run build
 
       - name: Run Playwright E2E smoke tests

@@ -151,6 +151,9 @@ export const vi: Dictionary = {
       "Mẫu này đang được cập nhật; xin quý khách quay lại sau hoặc yêu cầu Thiết kế riêng.",
     quoteOnly: "Sản phẩm này được làm theo kích thước của quý khách và tính giá theo báo giá.",
     notOnline: "Mẫu này chưa thể mua trực tuyến.",
+    paymentsClosedNote:
+      "Đặt hàng trực tuyến chưa mở. Xin quý khách gửi yêu cầu cho mẫu này, chúng tôi sẽ trả lời qua email về giá và bước tiếp theo.",
+    requestThisDesign: "Yêu cầu mẫu này",
     requestQuote: "Yêu cầu báo giá",
   },
   purchase: {
@@ -328,6 +331,9 @@ export const vi: Dictionary = {
     total: "Tổng ước tính",
     checkout: "Tiến hành thanh toán an toàn",
     secure: "Thanh toán được mã hóa · Làm theo đơn",
+    paymentsClosed:
+      "Thanh toán trực tuyến chưa mở. Để đặt những món trong giỏ hàng, xin quý khách gửi yêu cầu hoặc gửi email đến support@thibut.com, chúng tôi sẽ hỗ trợ quý khách.",
+    requestInstead: "Gửi yêu cầu",
   },
   // ── Batch A: các trang thông tin (docs/LANGUAGE_VERSIONS_A_TEXT.md) ───────────────────
   site: {
@@ -536,6 +542,7 @@ export const vi: Dictionary = {
     viewCart: "Xem giỏ hàng",
     backToCart: "Quay lại giỏ hàng",
     returnToStudio: "Quay lại Studio",
+    paymentsClosedTitle: "Thanh toán trực tuyến chưa mở",
     emptyGenericTitle: "Chưa thể thanh toán",
     emptyGenericBody:
       "Chúng tôi chưa thể chuẩn bị bước thanh toán này. Xin quý khách thử lại sau, hoặc liên hệ với chúng tôi qua trang Hỗ trợ.",

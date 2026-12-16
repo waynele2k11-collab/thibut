@@ -1,3 +1,4 @@
+import { onlinePaymentsOpen } from "@/lib/payments/gate";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { ArrowLeft } from "lucide-react";
@@ -39,11 +40,18 @@ export default async function CheckoutPage({
   searchParams: Promise<CheckoutSearchParams>;
 }) {
   const params = await searchParams;
-  const loaded = await loadCheckoutViewData(params);
-
   // On-screen words only: the loader, the prices and what the order stores are unchanged.
   const { locale, t } = await getSectionDictionary("info");
   const c = t.checkout;
+
+  // While the admin has online payments switched off (or the Stripe key here does not match
+  // the switch) there is nothing to check out: say so before anything is loaded. The payment
+  // route refuses on its own as well.
+  if (!(await onlinePaymentsOpen())) {
+    return <EmptyCheckoutView title={c.paymentsClosedTitle} message={c.refusals.notOpen} t={c} />;
+  }
+
+  const loaded = await loadCheckoutViewData(params);
 
   if (loaded.status === "empty") {
     const said = checkoutEmptyText(loaded.title, loaded.message, locale);

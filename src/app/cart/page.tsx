@@ -1,3 +1,4 @@
+import { onlinePaymentsOpen } from "@/lib/payments/gate";
 import Image from "next/image";
 import { CatalogThumb } from "@/components/catalog/CatalogThumb";
 import Link from "@/i18n/Link";
@@ -140,6 +141,7 @@ export default async function CartPage() {
   const { userId, anonId, cookieCartId } = await resolveCallerIds();
   const { locale, t } = await getSectionDictionary("shopping");
   const c = t.cart;
+  const paymentsOpen = await onlinePaymentsOpen();
 
   let activeCart: ActiveCartWithItems | null = null;
 
@@ -520,19 +522,37 @@ export default async function CartPage() {
           </div>
         </section>
 
-        <Link
-          href={`/checkout?cartId=${encodeURIComponent(activeCart.id)}`}
-          className="w-full bg-secondary text-on-secondary py-4 rounded-lg font-label-caps text-label-caps uppercase hover:opacity-95 transition-opacity motion-reduce:transition-none flex items-center justify-center gap-2"
-        >
-          {c.checkout}{" "}
-          <ArrowRight className="w-4 h-4" aria-hidden="true" />
-        </Link>
-        <div className="flex items-center justify-center gap-2 text-on-surface-variant mt-4">
-          <ShieldCheck className="w-4 h-4 text-primary" aria-hidden="true" />
-          <span className="font-label-caps text-label-caps uppercase">
-            {c.secure}
-          </span>
-        </div>
+        {paymentsOpen ? (
+          <>
+            <Link
+              href={`/checkout?cartId=${encodeURIComponent(activeCart.id)}`}
+              className="w-full bg-secondary text-on-secondary py-4 rounded-lg font-label-caps text-label-caps uppercase hover:opacity-95 transition-opacity motion-reduce:transition-none flex items-center justify-center gap-2"
+            >
+              {c.checkout}{" "}
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </Link>
+            <div className="flex items-center justify-center gap-2 text-on-surface-variant mt-4">
+              <ShieldCheck className="w-4 h-4 text-primary" aria-hidden="true" />
+              <span className="font-label-caps text-label-caps uppercase">
+                {c.secure}
+              </span>
+            </div>
+          </>
+        ) : (
+          // Online payments are switched off (admin, Finance, Online payments): no checkout.
+          <div className="flex flex-col gap-4">
+            <p role="status" className="font-body-md text-body-md text-on-surface-variant border border-surface-variant rounded-lg p-4">
+              {c.paymentsClosed}
+            </p>
+            <Link
+              href="/custom"
+              className="w-full bg-secondary text-on-secondary py-4 rounded-lg font-label-caps text-label-caps uppercase hover:opacity-95 transition-opacity motion-reduce:transition-none flex items-center justify-center gap-2"
+            >
+              {c.requestInstead}{" "}
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </Link>
+          </div>
+        )}
       </div>
     </div>
   );

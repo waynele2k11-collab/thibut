@@ -10,6 +10,7 @@ import {
   PAID_ORDERS_NEEDING_ATTENTION_WHERE,
   ordersNeedingAttentionHref,
 } from "@/lib/catalog/orderAttention";
+import { PAYMENTS_CLOSED_ADMIN_TEXT, isLiveSite, stripeKeyKind } from "@/lib/payments/online-payments";
 import { formatUsdMinor } from "@/lib/pricing/quote";
 import { requireAdmin } from "@/utils/admin/auth";
 
@@ -22,6 +23,8 @@ export default async function AdminDashboard() {
   // Each page checks access itself; the layout is not a security boundary.
   await requireAdmin();
   const signInNotices = await loadSignInNoticesForCurrentAdmin();
+  // Decided from the kind of key only; the key itself is never read into the page.
+  const liveKeyOffSite = stripeKeyKind(process.env.STRIPE_SECRET_KEY) === "live" && !isLiveSite();
   const monthStart = startOfThisMonthUtc(new Date());
 
   const [
@@ -96,6 +99,15 @@ export default async function AdminDashboard() {
             className="inline-flex shrink-0 items-center justify-center px-4 py-2 rounded-lg bg-error text-on-primary font-label-caps text-label-caps uppercase hover:opacity-90"
           >
             Review {needsAttentionCount === 1 ? "order" : "orders"}
+          </Link>
+        </div>
+      )}
+
+      {liveKeyOffSite && (
+        <div role="alert" className="p-4 bg-error-container border border-error/30 rounded-lg text-on-error-container font-medium text-sm">
+          {PAYMENTS_CLOSED_ADMIN_TEXT["live-key-off-site"]}{" "}
+          <Link href={adminPath("/finance/payments")} className="underline underline-offset-4">
+            Online payments
           </Link>
         </div>
       )}

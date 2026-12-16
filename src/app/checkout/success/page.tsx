@@ -17,6 +17,7 @@ import {
   verifyAnonSessionToken,
 } from "@/lib/security/tokens";
 import { stripe } from "@/lib/stripe";
+import { isLiveSite, stripeKeyKind } from "@/lib/payments/online-payments";
 import { getSessionUser } from "@/lib/auth/session";
 import { orderStateText } from "@/i18n/checkoutText";
 import { fill } from "@/i18n/dictionaries";
@@ -140,7 +141,9 @@ export default async function CheckoutSuccessPage({
     dbOrder.status === "PENDING_PAYMENT" &&
     cleanSessionId &&
     stripeSecret &&
-    stripeSecret !== "sk_test_placeholder"
+    stripeSecret !== "sk_test_placeholder" &&
+    // A live key is never used off the live site (src/lib/payments/online-payments.ts).
+    !(stripeKeyKind(stripeSecret) === "live" && !isLiveSite())
   ) {
     try {
       const retrieved = await stripe.checkout.sessions.retrieve(cleanSessionId);

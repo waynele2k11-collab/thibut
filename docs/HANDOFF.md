@@ -17,6 +17,35 @@ Read `SECURITY_AUDIT_2026-12-15.md` first. It corrects two statements in this no
   never displayed). `npm run dev` loads that file, so local checkout would create real,
   chargeable payment sessions. Roll those keys and use test keys locally.
 
+## Fixes after the audit (15 Dec 2026): what to do, in order
+
+Details: `SECURITY_AUDIT_2026-12-15.md`, section "Fixes from the security audit".
+
+1. **Close the old Studio's open services on the live site.** Branch
+   `fix/close-legacy-endpoints` is one commit on top of GitHub's `main`:
+
+   ```
+   cd ~/thibut
+   git push -u origin fix/close-legacy-endpoints
+   ```
+
+   Open a pull request into `main` on GitHub, wait for the checks to go green, merge.
+   It needs no migration and changes nothing a visitor can see.
+2. **Then push the main work** (it already contains the same fix, so it merges cleanly later):
+
+   ```
+   git push -u origin feat/design-help
+   ```
+
+3. **Before deploying `feat/design-help`**, apply migration 0018 with the others
+   (`migrate deploy`, below). Without it online payments are simply off.
+4. **Online payments are OFF** until switched on in Admin, Finance, "Online payments". Design
+   pages then offer "Request this design" in place of Buy Now. To test checkout: put Stripe
+   **test** keys in the Mac's `.env.local` (or a Vercel preview), switch to Test, tick the
+   confirmation. Live works only on Vercel production with a live key.
+5. With the Mac's present `.env` (a live key) the site refuses checkout and says so on the
+   admin dashboard. That is intended. Roll that key; use test keys on the Mac.
+
 ## One-minute summary
 
 - Everything built is on the branch `feat/design-help`. It contains all earlier branches.
@@ -38,7 +67,7 @@ npm test
 npm run dev
 ```
 
-- Migrations 0004 to 0017 are in the repo. 0011 to 0017 add new tables only. Apply migrations
+- Migrations 0004 to 0018 are in the repo. 0011 to 0018 add new tables only. Apply migrations
   before deploying code that needs them (each feature also fails soft without its table).
 - `npm test`: on the Mac everything should pass. In Claude's Linux sandbox nine tests fail for
   missing image libraries; those are not real failures.
@@ -84,6 +113,8 @@ to start without Stripe keys, and there is no "requests only" mode yet.
 | Deposits | `DEPOSIT_PAYMENT_BUILT` in `src/lib/custom-orders/settings.ts` | false (payment not built) |
 | Google 4K images | `GOOGLE_4K_ENABLED` in `src/lib/design-help/providers.ts` | false |
 | Admin address | `ADMIN_BASE_PATH` in `src/lib/admin-path.ts` | `/adm/admin` |
+| Online payments | Admin, Finance, Online payments (database, migration 0018) | Off (default); Test or Live need a matching Stripe key |
+| Old Studio services | `src/lib/security/legacy-api-paths.ts` | three closed, three admin only |
 
 ## Settings (names only; values live in `.env` / `.env.local` on the Mac and in Vercel)
 

@@ -10,14 +10,18 @@ import {
 import {
   CheckoutHttpError,
   CheckoutRequestSchema,
+  assertOnlinePaymentsOpen,
   assertStripeConfigured,
   createCheckoutSession,
   resolveCallerIdentity,
 } from "@/lib/services/CheckoutService";
 
 export async function POST(req: Request) {
+  // Before the body is read or anything is looked up: is a Stripe key loaded, and has the
+  // admin switched online payments on (Test or Live, matching that key)?
   try {
     assertStripeConfigured();
+    await assertOnlinePaymentsOpen();
   } catch (err: unknown) {
     if (err instanceof CheckoutHttpError) {
       return NextResponse.json({ error: err.message }, { status: err.status });

@@ -66,6 +66,102 @@ None found. No finding lets an outsider read private customer data, take over ad
 | SEC-L11 | `.github/workflows/ci.yml` | Actions are pinned by tag (`@v4`), not by commit. The workflow has `contents: read`, no secrets and uses `pull_request`, so the exposure is small. | Pin by commit hash when convenient. |
 | SEC-L12 | `docs/AUTH_MOVE_PLAN.md`, `AUTH_MOVE_REVIEW.md`, this file, `src/lib/admin-path.ts:1` | The admin address and the full design of sign-in and lockout are written in the repository. Harmless while private; it removes the small benefit of an unlisted admin address if the repository becomes public. | Keep the repository private; do not rely on the address being secret. |
 
+## Fixes from the security audit (15 Dec 2026)
+
+Built the same day, after the audit above was written. The findings above are left as they
+were found; this section says what changed. Not yet run in a browser, against a database or
+against Stripe.
+
+### SEC-H2: the old Studio's open services are closed
+
+One list decides it: `src/lib/security/legacy-api-paths.ts`.
+
+| Service | Now | Why |
+|---|---|---|
+| `/api/personalization/detect-language` | Closed: 404, does nothing | Nothing on the site calls it |
+| `/api/personalization/generate` | Closed: 404, does nothing | Nothing calls it. It was the only visitor-reachable code that sent a job event |
+| `/api/checkout/gallery` | Closed: 404, does nothing | Only the redirected gallery pages called it |
+| `/api/personalization/analyze` | Admin session first; 404 otherwise | The Admin Studio (sample builder) still uses it |
+| `/api/backgrounds/generate` | Admin session first; 404 otherwise | Admin Studio |
+| `/api/uploads/background` (POST and GET) | Admin session first; 404 otherwise | Admin Studio and the admin gallery form |
+| Server actions `ensureStudioSessionAction`, `saveCompositionToSession` | Admin session first; refused otherwise | Admin Studio |
+
+- A closed service is refused twice: `src/proxy.ts` refuses the address before any handler
+  starts (also with `/vi` in front, percent-encoded or in upper case), and the handler's first
+  line refuses again, because a request sent with a prefetch header skips the proxy.
+- A refusal reads no body, looks nothing up, calls no outside service, hands out no guest
+  cookie and logs nothing.
+- "Admin session first" also asks, for anything but a read, that the request came from a page
+  of this site.
+- No legacy code was deleted. To reopen a service for visitors, take it off the list.
+- `tests/legacy-api-closed.test.ts` puts every route handler of the site in exactly one class
+  (admin, admin-only legacy, closed, webhook, public with a reason). A new route fails that
+  test until it is classified.
+- The older Studio suites still test the paused code as a visitor; they open the gate through
+  a test-only switch that nothing under `src/` may call (a test checks).
+- Hotfix branch for `main`: `fix/close-legacy-endpoints` (one commit on top of `origin/main`).
+  The same commit is merged into `feat/design-help`.
+
+Left open, on purpose: `creator-studio.ts` actions (nobody can sign in as a customer, so
+nobody can call them) and `/api/fonts/*`, `/api/download`, `/api/custom-requests/uploads`,
+`/api/csp-report`, `/catalog-image/*`, `/r/<token>/files/*`, each public for the reason
+written beside it in the test.
+
+### SEC-M4: an "Online payments" switch, and a check on Stripe's messages
+
+Admin, Finance, "Online payments: Off, Test or Live" (`/adm/admin/finance/payments`). Stored in
+the database (migration 0018, two new tables, nothing altered). **Off is the default**, and
+also the answer when the table is missing, the row is missing or the read fails.
+
+| Switch | Stripe key on the server | Where | Checkout |
+|---|---|---|---|
+| Off | any | anywhere | Closed |
+| Test | test key | anywhere | Open (test cards, no money moves) |
+| Test | live key | live site | Closed (mismatch) |
+| Live | live key | live site (Vercel production) | Open |
+| Live | test key | anywhere | Closed (mismatch) |
+| any | live key | preview, local build, development machine | **Always closed**; the server log and the admin pages say "A live Stripe key is loaded on a development machine. Use test keys here." |
+| Test or Live | no key, or a key that is neither | anywhere | Closed |
+
+- Enforced on the server, before the request body is read, in `/api/checkout` (and the closed
+  gallery route), and again as the first lines of the two functions that create an order and
+  call Stripe (`createCheckoutSession`, `createGalleryCheckoutSession`). A closed checkout
+  creates nothing and calls nothing.
+- A visitor is told one fixed sentence whatever the reason ("Online payment is not open
+  yet…"), in English or Vietnamese.
+- While closed: a design page shows "Request this design" in place of Buy Now and Add to
+  cart; the cart shows a sentence and "Send a request" in place of the checkout button; the
+  checkout page says payment is not open yet.
+- The kind of key (test or live) is read from the key's first letters on the server. The key
+  itself is never shown, logged or sent to a page.
+- The admin can always choose Off. Test or Live is saved only when the key on that server is
+  of that kind (and, for Live, the server is the live site), with a confirmation tick.
+- Stripe's messages (`/api/webhooks/stripe`): after the signature check, a test message while
+  the switch is on Live, a live message while it is on Test, and any live message off the
+  live site are answered 200, **not processed**, and listed on the Online payments page
+  (Stripe's event id and type only). With the switch Off, a message of the same kind as the
+  key loaded there is still processed, so switching off never loses a refund or a payment
+  finished a minute later.
+- "Live site" means Vercel's production deployment (`VERCEL_ENV=production`). If the shop ever
+  moves off Vercel, change `isLiveSite` in `src/lib/payments/online-payments.ts`.
+- Tests: `tests/online-payments-switch.test.ts` runs the real payment route and the real
+  webhook route in every state. The older checkout suites say which position they run under
+  through a stand-in (Test). GitHub's browser test job sets the switch to Test in its own
+  throwaway database (`.github/workflows/ci.yml`); that step has not been run yet.
+- In Test, anyone who visits that site can go through checkout with Stripe's test cards. Such
+  orders are not real. Use Test on a preview or on the Mac, or only briefly on the live site.
+
+### SEC-H3: rate limits not shared (warning only)
+
+The limiter is unchanged. The Online payments page now says whether Upstash is configured and
+warns when it is not, and the server logs one line at start-up in production when it is not.
+Still to do by the founder: create the Upstash database and set both variables in Vercel.
+
+### Still open from the list above
+
+SEC-H1 and SEC-H4 (rotate the keys: only the founder can), SEC-H3 (Upstash), SEC-M1, M2, M3,
+M5, M6 and the Low items.
+
 ## What becomes urgent, and when
 
 - **Today, before anything else:** SEC-H1, SEC-H4.

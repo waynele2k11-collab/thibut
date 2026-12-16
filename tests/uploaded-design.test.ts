@@ -999,7 +999,8 @@ test("the checkout guard, run: sizes, kind without a record (UD-L1), and failed 
 test("migration 0017 adds two tables and alters nothing; names match the schema and the hand-typed columns", () => {
   const migrations = fs.readdirSync(path.join(ROOT, "prisma/migrations")).filter((name) => /^\d{4}_/.test(name)).sort();
   assert.equal(migrations[migrations.indexOf("0016_design_help_upscale") + 1], "0017_uploaded_designs");
-  assert.equal(migrations.at(-1), "0017_uploaded_designs");
+  // 0018 (the online payments switch) came after; tests/online-payments-switch.test.ts has it.
+  assert.equal(migrations[migrations.indexOf("0017_uploaded_designs") + 1], "0018_online_payments_switch");
   assert.deepEqual(fs.readdirSync(path.join(ROOT, "prisma/migrations/0017_uploaded_designs")), ["migration.sql"]);
   const sql = read("prisma/migrations/0017_uploaded_designs/migration.sql").replace(/^\s*--.*$/gm, "");
   assert.deepEqual([...sql.matchAll(/CREATE TABLE "(\w+)"/g)].map((m) => m[1]), ["DesignUpload", "DesignUploadEvent"]);

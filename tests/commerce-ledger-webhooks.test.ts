@@ -1392,6 +1392,13 @@ globalThis.prismaGlobalV2 = sharedMockDb as unknown as PrismaClient;
 // 1. QUOTE & PRICING ENGINE TESTS (T-200, INV-005, INV-006)
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The online payments switch (src/lib/payments) is Off unless the admin turns it on, and Off
+// refuses checkout. This suite tests paying with test keys, so it runs with the switch on
+// Test, set here through a stand-in. The switch itself: tests/online-payments-switch.test.ts.
+(await import("@/lib/payments/gate")).setPaymentSettingsStoreForTests(
+  (await import("./helpers/payments-switch")).paymentsSwitchStandIn("TEST")
+);
+
 test("T-200: quote.ts enforces exact BigInt placement fees and physical variant invariants", () => {
   assert.equal(PLACEMENT_FEE_MINOR.front, 0n);
   assert.equal(PLACEMENT_FEE_MINOR.FRONT_CENTER, 0n);

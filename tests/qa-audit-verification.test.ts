@@ -1039,6 +1039,13 @@ function readPngPhysChunk(png: Buffer): ParsedPhysChunk | null {
 // SUITE 1: STATIC SOURCE-CODE SECURITY & INVARIANT VERIFICATION
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The online payments switch (src/lib/payments) is Off unless the admin turns it on, and Off
+// refuses checkout. This suite tests paying with test keys, so it runs with the switch on
+// Test, set here through a stand-in. The switch itself: tests/online-payments-switch.test.ts.
+(await import("@/lib/payments/gate")).setPaymentSettingsStoreForTests(
+  (await import("./helpers/payments-switch")).paymentsSwitchStandIn("TEST")
+);
+
 test("QA Static Sweep: zero backdoors, banned literals, client secrets, or legacy middleware/dead files across src/", async () => {
   const allSrcFiles = collectSourceFiles(SRC_ROOT);
   assert.ok(allSrcFiles.length > 50, "Expected to scan full src/ directory tree");

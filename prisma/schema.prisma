@@ -2284,3 +2284,27 @@ model DesignUploadEvent {
   @@index([designId, createdAt])
   @@index([imageId])
 }
+
+/// The online payments switch (migration 0018): "OFF", "TEST" or "LIVE". One row, id 1.
+/// A table of its own, so a database without 0018 keeps working with payments off.
+model PaymentSettings {
+  id        Int      @id @default(1)
+  mode      String   @default("OFF")
+  /// The admin who last changed it. Not a foreign key: the record stays.
+  updatedBy String?
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+/// A payment message from Stripe that passed its signature check but was not processed,
+/// because it was a test message while Live is on (or the other way round). Stripe's event
+/// id and type only: nothing about a customer or an amount.
+model PaymentWebhookSkip {
+  id        String   @id @default(uuid())
+  eventId   String   @unique
+  eventType String
+  livemode  Boolean
+  reason    String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}

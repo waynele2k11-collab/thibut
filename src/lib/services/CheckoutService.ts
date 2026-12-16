@@ -31,6 +31,8 @@ import {
   verifyAnonSessionToken,
 } from "@/lib/security/tokens";
 import { STRIPE_CURRENCY, stripe } from "@/lib/stripe";
+import { paymentsState } from "@/lib/payments/gate";
+import { PAYMENTS_CLOSED_PUBLIC_MESSAGE } from "@/lib/payments/online-payments";
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 const PLATFORM_STUDIO_USER_EMAIL = "studio-platform@thibut.internal";
@@ -40,7 +42,7 @@ const PLATFORM_GALLERY_DESIGN_SLUG = "thibut-gallery-curated";
 
 export const CHECKOUT_QUOTE_WINDOW_MS = 30 * 60 * 1000;
 
-const ALLOWED_SHIPPING_COUNTRIES: Stripe.Checkout.SessionCreateParams.ShippingAddressCollection.AllowedCountry[] =
+export const ALLOWED_SHIPPING_COUNTRIES: Stripe.Checkout.SessionCreateParams.ShippingAddressCollection.AllowedCountry[] =
   ["US", "CA", "GB", "AU", "VN", "JP", "KR", "SG", "DE", "FR"];
 
 export const CartCheckoutSchema = z
@@ -232,6 +234,20 @@ export function assertStripeConfigured(): void {
   const stripeSecret = process.env.STRIPE_SECRET_KEY?.trim();
   if (!stripeSecret || stripeSecret === "sk_test_placeholder") {
     throw new CheckoutHttpError(503, "Payment service is not configured");
+  }
+}
+
+/**
+ * The online payments switch (src/lib/payments). Refuses unless the admin has switched
+ * payments to Test or Live and the Stripe key loaded here is of that kind; a live key is
+ * refused everywhere but the live site. Called by the payment route and again at the top of
+ * each function that creates an order or talks to Stripe, before either happens. The answer
+ * is one fixed sentence whatever the reason.
+ */
+export async function assertOnlinePaymentsOpen(): Promise<void> {
+  const state = await paymentsState();
+  if (!state.decision.open) {
+    throw new CheckoutHttpError(503, PAYMENTS_CLOSED_PUBLIC_MESSAGE);
   }
 }
 
@@ -840,6 +856,7 @@ export async function createCheckoutSession(
   caller: CallerIdentity
 ): Promise<CheckoutSessionResult> {
   assertStripeConfigured();
+  await assertOnlinePaymentsOpen();
   const appBaseUrl = getAppBaseUrl();
   const { userId, anonId, cookieCartId } = caller;
   const callerTag = userId ?? anonId ?? cookieCartId ?? "guest";
@@ -1596,6 +1613,7 @@ export async function createGalleryCheckoutSession(
   caller: Pick<CallerIdentity, "userId" | "anonId">
 ): Promise<CheckoutSessionResult> {
   assertStripeConfigured();
+  await assertOnlinePaymentsOpen();
   const appBaseUrl = getAppBaseUrl();
   const callerTag = caller.userId ?? caller.anonId ?? "guest";
   const variantRef = input.catalogVariantId ?? input.variantId ?? "default";

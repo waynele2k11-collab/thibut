@@ -150,6 +150,10 @@ export const en = {
     beingUpdated: "This design is being updated; please check back or request a Custom Design.",
     quoteOnly: "This piece is made to your dimensions and priced by quotation.",
     notOnline: "This design is not available to buy online yet.",
+    /** Shown in place of Buy Now while the admin has online payments switched off. */
+    paymentsClosedNote:
+      "Online ordering is not open yet. Send us a request for this design and we will reply by email with the price and the next step.",
+    requestThisDesign: "Request This Design",
     requestQuote: "Request a Quote",
   },
   purchase: {
@@ -334,6 +338,10 @@ export const en = {
     total: "Estimated Total",
     checkout: "Proceed to Secure Checkout",
     secure: "Encrypted Checkout · Made to Order",
+    /** Shown in place of the checkout button while online payments are switched off. */
+    paymentsClosed:
+      "Online payment is not open yet. To order what is in your cart, send us a request or email support@thibut.com and we will help you.",
+    requestInstead: "Send a Request",
   },
   // ── Batch A: information pages (docs/LANGUAGE_VERSIONS_A_TEXT.md) ─────────────────────
   /** The site's default title, description and shared-link card (src/app/layout.tsx). */
@@ -548,6 +556,8 @@ export const en = {
     backToCart: "Back to Cart",
     returnToStudio: "Return to Studio",
     // Shown on a Vietnamese page for a refusal that has no wording of its own below.
+    /** The checkout page while online payments are switched off; the body is refusals.notOpen. */
+    paymentsClosedTitle: "Online Payment Is Not Open Yet",
     emptyGenericTitle: "Checkout Is Not Available",
     emptyGenericBody: "We could not prepare this checkout. Please try again later, or reach us through the Support page.",
     /**

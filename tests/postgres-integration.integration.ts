@@ -308,6 +308,13 @@ if (!testPostgresUrl) {
     const origInngestSend = inngest.send.bind(inngest);
     inngest.send = (async () => ({ ids: ["evt-pg-mock"] })) as typeof inngest.send;
 
+    // Stripe's messages are checked against the online payments switch (src/lib/payments).
+    // This test sends a test message, so it runs with the switch on Test, through a stand-in.
+    const paymentsGate = await import("@/lib/payments/gate");
+    paymentsGate.setPaymentSettingsStoreForTests(
+      (await import("./helpers/payments-switch")).paymentsSwitchStandIn("TEST")
+    );
+
     try {
       const { POST: stripeWebhookPost } = await import(
         "@/app/api/webhooks/stripe/route"

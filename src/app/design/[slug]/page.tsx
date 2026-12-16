@@ -15,6 +15,7 @@ import { getSectionDictionary } from "@/i18n/server";
 import { storefrontTemplateStanding } from "@/lib/custom-orders/template-offer";
 import { designButtons, personalizePath, sampleNoteKind } from "@/lib/custom-orders/template-rules";
 import { formatMinor } from "@/lib/money";
+import { onlinePaymentsOpen } from "@/lib/payments/gate";
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -57,6 +58,7 @@ export default async function DesignPage({ params }: Props) {
     sellable: standing.state === "offer",
   });
   const customRequestHref = `/custom/request?design=${encodeURIComponent(design.slug)}`;
+  const paymentsOpen = await onlinePaymentsOpen();
   // The note under the sample pictures promises approval only where this page offers a path
   // with that step; a design sold as shown is told only that it is made to order.
   const sampleNote =
@@ -190,6 +192,19 @@ export default async function DesignPage({ params }: Props) {
                 <p className="font-body-md text-body-md text-on-surface-variant">{d.beingUpdated}</p>
                 <Link href={customRequestHref} className={QUIET_LINK}>
                   {d.customDesignButton}
+                </Link>
+              </div>
+            ) : buttons.buyNow && buyable && !paymentsOpen ? (
+              // Online payments are switched off (admin, Finance, Online payments): the design
+              // cannot be bought or put in the cart; it can be asked for.
+              <div className="border-t border-surface-variant pt-5 flex flex-col gap-3">
+                <p className="font-body-md text-body-md text-on-surface-variant">{d.paymentsClosedNote}</p>
+                <Link
+                  href={customRequestHref}
+                  className="inline-flex w-full items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                >
+                  {d.requestThisDesign}
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </Link>
               </div>
             ) : buttons.buyNow && buyable ? (
