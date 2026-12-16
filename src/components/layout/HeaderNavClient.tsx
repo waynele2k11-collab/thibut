@@ -7,6 +7,7 @@ import { Menu, X } from "lucide-react";
 import { useDictionary } from "@/i18n/LocaleProvider";
 import { stripLocale } from "@/i18n/locale";
 import { LanguageSwitch } from "./LanguageSwitch";
+import { Logo } from "@/components/layout/Logo";
 
 export interface NavLinkItem {
   href: string;
@@ -145,8 +146,8 @@ export function HeaderNavClient({
         {...dialogClosedByAttr}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-variant">
-          <span className="font-display-lg-mobile text-headline-sm text-primary">
-            Thi Bút
+          <span className="inline-flex text-primary">
+            <Logo size="small" />
           </span>
           <button
             type="button"

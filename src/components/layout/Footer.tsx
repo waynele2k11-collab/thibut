@@ -3,6 +3,7 @@ import { fill } from "@/i18n/dictionaries";
 import { sectionLocale } from "@/i18n/release";
 import { getLocaleDictionary } from "@/i18n/server";
 import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
+import { Logo } from "@/components/layout/Logo";
 
 export async function Footer() {
   // Division links follow the Category table, like the header.
@@ -27,9 +28,9 @@ export async function Footer() {
           <div className="space-y-3 max-w-sm">
             <Link
               href="/"
-              className="font-headline-sm text-headline-sm text-on-tertiary hover:opacity-90 transition-opacity motion-reduce:transition-none"
+              className="inline-flex text-on-tertiary hover:opacity-90 transition-opacity motion-reduce:transition-none"
             >
-              Thi Bút
+              <Logo size="small" />
             </Link>
             <p className="font-body-md text-body-md text-on-tertiary-container">
               {t.footer.tagline}
