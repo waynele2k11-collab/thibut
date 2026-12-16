@@ -11,6 +11,11 @@ import {
   shouldSuggestVietnamese,
 } from "@/i18n/locale";
 import { isReleased } from "@/i18n/release";
+import {
+  LEGACY_CLOSED_BODY,
+  LEGACY_CLOSED_HEADERS,
+  isLegacyClosedApiPath,
+} from "@/lib/security/legacy-api-paths";
 
 /**
  * Security headers for every page request, and the Vietnamese addresses.
@@ -24,6 +29,13 @@ import { isReleased } from "@/i18n/release";
  * "?lang=vi" marks it Vietnamese, once its section is released (src/i18n/release.ts).
  */
 export async function proxy(request: NextRequest) {
+  // The old Studio's closed services (SEC-H2) are refused here, before any handler starts,
+  // however the address is spelled ("/vi" in front, percent-encoded, upper case). Each
+  // handler refuses again on its own: a request can be sent so that it skips this function.
+  if (isLegacyClosedApiPath(request.nextUrl.pathname)) {
+    return new NextResponse(LEGACY_CLOSED_BODY, { status: 404, headers: LEGACY_CLOSED_HEADERS });
+  }
+
   const decision = decideProxy(request.nextUrl.pathname);
 
   if (decision.kind === "notFound") {
@@ -92,5 +104,11 @@ export const config = {
     // A test checks the names against LOCALE_HEADER and SUGGEST_HEADER.)
     { source: "/:path*", has: [{ type: "header", key: "x-thibut-locale" }] },
     { source: "/:path*", has: [{ type: "header", key: "x-thibut-suggest-vi" }] },
+    // The old Studio's closed services are refused on every request, prefetches included.
+    // (Written out for the same reason; a test checks the list against
+    // LEGACY_CLOSED_API_PATHS in src/lib/security/legacy-api-paths.ts.)
+    "/api/personalization/detect-language/:path*",
+    "/api/personalization/generate/:path*",
+    "/api/checkout/gallery/:path*",
   ],
 };
