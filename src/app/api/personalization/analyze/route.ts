@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { legacyApiAdminOnly } from "@/lib/security/legacy-api";
 import {
   enforceDistributedRateLimit,
   getClientIpFromHeaders,
@@ -20,6 +21,10 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
+  // Paused with the public Studio (SEC-H2): only the Admin Studio may call this.
+  const refused = await legacyApiAdminOnly("/api/personalization/analyze", req);
+  if (refused) return refused;
+
   try {
     const caller = await resolveOrMintAnonSession({
       request: req,

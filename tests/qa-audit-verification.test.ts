@@ -1039,6 +1039,11 @@ function readPngPhysChunk(png: Buffer): ParsedPhysChunk | null {
 // SUITE 1: STATIC SOURCE-CODE SECURITY & INVARIANT VERIFICATION
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The old Studio's direct purchase and add-to-cart are paused too (security review HF-M1,
+// HF-M2). This suite still exercises them as a visitor, so it opens the legacy gate; the
+// closure itself is tested in tests/legacy-api-closed.test.ts.
+(await import("@/lib/security/legacy-api")).setLegacyApiGateForTests("open");
+
 test("QA Static Sweep: zero backdoors, banned literals, client secrets, or legacy middleware/dead files across src/", async () => {
   const allSrcFiles = collectSourceFiles(SRC_ROOT);
   assert.ok(allSrcFiles.length > 50, "Expected to scan full src/ directory tree");

@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import prisma from "@/lib/prisma";
+import { legacyActionAllowed } from "@/lib/security/legacy-api";
 import {
   PricingValidationError,
   calculateItemQuote,
@@ -572,6 +573,12 @@ export async function addCatalogItemToCartAction(
 export async function addToCartAction(
   rawPayload: unknown
 ): Promise<AddToCartResult> {
+  // The old Studio's add-to-cart, paused with the Studio (security review HF-M1): only the
+  // Admin Studio may use it. The shop's cart uses addCatalogItemToCartAction, above.
+  if (!(await legacyActionAllowed())) {
+    return { success: false, error: "Not available" };
+  }
+
   const parsed = AddToCartInputSchema.safeParse(rawPayload);
   if (!parsed.success) {
     return {

@@ -23,6 +23,7 @@ import {
 } from "@/lib/security/tokens";
 import { PolicyGuard } from "@/lib/services/PolicyGuard";
 import { getSessionUser } from "@/lib/auth/session";
+import { legacyActionAllowed } from "@/lib/security/legacy-api";
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 
@@ -267,6 +268,11 @@ async function enforceNewSessionCreationLimit(
 export async function ensureStudioSessionAction(
   rawInput: unknown = {}
 ): Promise<EnsureStudioSessionResult> {
+  // Paused with the public Studio (SEC-H2): only the Admin Studio may use this.
+  if (!(await legacyActionAllowed())) {
+    return { ok: false, sessionId: "", locked: false, error: "Not available" };
+  }
+
   const parsed = EnsureStudioSessionSchema.safeParse(rawInput ?? {});
   if (!parsed.success) {
     return {
@@ -432,6 +438,11 @@ export async function saveCompositionToSession(
   sessionId: string,
   composition: DesignComposition
 ): Promise<SaveCompositionResult> {
+  // Paused with the public Studio (SEC-H2): only the Admin Studio may use this.
+  if (!(await legacyActionAllowed())) {
+    throw new Error("Not available");
+  }
+
   const validSessionId = SessionIdSchema.parse(sessionId);
   const validatedComposition = CompositionSchema.parse(composition);
 

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { legacyApiAdminOnly } from "@/lib/security/legacy-api";
 import {
   enforceDistributedRateLimit,
   getClientIpFromHeaders,
@@ -16,6 +17,10 @@ import { attachAnonCookieIfNeeded } from "@/lib/services/personalization/session
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
+  // Paused with the public Studio (SEC-H2): only the Admin Studio may call this.
+  const refused = await legacyApiAdminOnly("/api/uploads/background", request);
+  if (refused) return refused;
+
   try {
     const clientIp = getClientIpFromHeaders(request.headers);
     await enforceDistributedRateLimit({
@@ -79,6 +84,10 @@ export async function POST(request: Request) {
 }
 
 export async function GET(request: Request) {
+  // Paused with the public Studio (SEC-H2): only the Admin Studio may call this.
+  const refused = await legacyApiAdminOnly("/api/uploads/background", request);
+  if (refused) return refused;
+
   try {
     const { buffer, byteLength, mimeType } =
       await retrieveAuthorizedBackgroundAsset(request);

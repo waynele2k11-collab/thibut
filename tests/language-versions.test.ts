@@ -323,6 +323,10 @@ test("proxy matcher: the old rule is unchanged and Vietnamese addresses are alwa
     // A forged mark makes the proxy run (and replace it) even where the first rule would skip.
     { source: "/:path*", has: [{ type: "header", key: LOCALE_HEADER }] },
     { source: "/:path*", has: [{ type: "header", key: SUGGEST_HEADER }] },
+    // The old Studio's closed services (tests/legacy-api-closed.test.ts checks these).
+    "/api/personalization/detect-language/:path*",
+    "/api/personalization/generate/:path*",
+    "/api/checkout/gallery/:path*",
   ]);
 });
 
