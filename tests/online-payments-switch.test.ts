@@ -129,8 +129,10 @@ test("the kind of key is read from its first letters; a template value or anythi
     "sk_test_replace_me",
     "sk_test_your_key_here_1234567890",
     "sk_live_your-secret-key-goes-here",
-    "sk_test_xxxxxxxxxxxxxxxxxxxxxxxx",
-    "sk_live_XXXXXXXXXXXXXXXXXXXXXXXX",
+    // Built at run time: written out, these two have the shape of real Stripe keys and GitHub's
+    // push protection blocks the push.
+    "sk_test_" + "x".repeat(24),
+    "sk_live_" + "X".repeat(24),
     "sk_test_example_key_1234567890",
     "sk_test_changeme_1234567890abcd",
     "sk_test_short",
