@@ -166,6 +166,51 @@ export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
     },
   ],
   [
+    "tan-gia-dai-cat-blessing",
+    {
+      name: {
+        english: "Tân Gia Đại Cát — New Home Blessing",
+        vietnamese: "Tân Gia Đại Cát — Lời chúc tân gia",
+      },
+      description: {
+        english:
+          "The four-word blessing Tân Gia Đại Cát, great fortune in your new home, in brush calligraphy with a small lotus beneath. A housewarming gift that needs no photo. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
+        vietnamese:
+          "Lời chúc bốn chữ Tân Gia Đại Cát viết theo lối thư pháp, bên dưới là một đóa sen nhỏ. Món quà mừng nhà mới không cần ảnh. Hình là ảnh minh họa ý tưởng: màu vàng kim và đế đèn chỉ để minh họa, chúng tôi sẽ xác nhận cách hoàn thiện với quý khách trước khi làm.",
+      },
+    },
+  ],
+  [
+    "khai-truong-tan-phat-blessing",
+    {
+      name: {
+        english: "Khai Trương Tấn Phát — Grand Opening Blessing",
+        vietnamese: "Khai Trương Tấn Phát — Lời chúc khai trương",
+      },
+      description: {
+        english:
+          "Khai Trương Tấn Phát, a wish for a prosperous opening, in brush calligraphy with a small lotus beneath. A gift for a new shop, salon or office. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
+        vietnamese:
+          "Khai Trương Tấn Phát viết theo lối thư pháp, bên dưới là một đóa sen nhỏ. Món quà mừng tiệm mới, salon hay văn phòng mới khai trương. Hình là ảnh minh họa ý tưởng: màu vàng kim và đế đèn chỉ để minh họa, chúng tôi sẽ xác nhận cách hoàn thiện với quý khách trước khi làm.",
+      },
+    },
+  ],
+  [
+    "phuc-loc-tho-blessing",
+    {
+      name: {
+        english: "Phúc Lộc Thọ — Blessing, Prosperity, Longevity",
+        vietnamese: "Phúc Lộc Thọ — Ba điều chúc lành",
+      },
+      description: {
+        english:
+          "Phúc Lộc Thọ, the three traditional wishes of blessing, prosperity and long life, in expressive brush calligraphy with a small lotus beneath. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
+        vietnamese:
+          "Phúc Lộc Thọ, ba điều chúc lành truyền thống, viết theo lối thư pháp phóng khoáng, bên dưới là một đóa sen nhỏ. Hình là ảnh minh họa ý tưởng: màu vàng kim và đế đèn chỉ để minh họa, chúng tôi sẽ xác nhận cách hoàn thiện với quý khách trước khi làm.",
+      },
+    },
+  ],
+  [
     "di-anh-memorial-portrait",
     {
       name: {

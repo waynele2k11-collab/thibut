@@ -84,6 +84,34 @@ const DESIGNS = [
     subcategory: "parents-family",
     images: ["/keepsakes/parents-pair.webp"],
   },
+  // Added on 16 December 2026: Buy Now calligraphy blessings (the founder's concept pictures).
+  {
+    slug: "tan-gia-dai-cat-blessing",
+    title: "Tân Gia Đại Cát — New Home Blessing",
+    description:
+      "The four-word blessing Tân Gia Đại Cát, great fortune in your new home, in brush calligraphy with a small lotus beneath. A housewarming gift that needs no photo. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
+    division: "living",
+    subcategory: "poetry-calligraphy",
+    images: ["/keepsakes/tan-gia-dai-cat-gold.webp"],
+  },
+  {
+    slug: "khai-truong-tan-phat-blessing",
+    title: "Khai Trương Tấn Phát — Grand Opening Blessing",
+    description:
+      "Khai Trương Tấn Phát, a wish for a prosperous opening, in brush calligraphy with a small lotus beneath. A gift for a new shop, salon or office. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
+    division: "business",
+    subcategory: "grand-opening",
+    images: ["/keepsakes/khai-truong-tan-phat-gold.webp"],
+  },
+  {
+    slug: "phuc-loc-tho-blessing",
+    title: "Phúc Lộc Thọ — Blessing, Prosperity, Longevity",
+    description:
+      "Phúc Lộc Thọ, the three traditional wishes of blessing, prosperity and long life, in expressive brush calligraphy with a small lotus beneath. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
+    division: "living",
+    subcategory: "feng-shui",
+    images: ["/keepsakes/phuc-loc-tho-gold.webp"],
+  },
   {
     // Added on 15 December 2026 (Bàn Thờ group). A Personalized sample: the customer's own
     // photo goes in, so it must never be sold as shown. See seedPersonalizedDesign below.
