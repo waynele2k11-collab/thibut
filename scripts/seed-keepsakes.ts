@@ -155,6 +155,17 @@ const DESIGNS = [
     images: ["/keepsakes/family-photo-keepsake.webp"],
     personalized: true,
   },
+  {
+    // Added on 16 December 2026: a Personalized sample for salons (name and QR code are the customer's).
+    slug: "salon-qr-counter-sign",
+    title: "Salon Counter Sign with QR Code",
+    description:
+      "A counter sign made for your salon: your name, your own picture or colours, and a QR code that opens your booking page, service menu, reviews or payment link. The name, photo and QR code in the picture are examples, and that code does not open anything. We test your code before your piece is made. The lit base is shown for illustration.",
+    division: "business",
+    subcategory: "business-signage",
+    images: ["/keepsakes/salon-qr-counter-sign.webp"],
+    personalized: true,
+  },
 ] as const;
 
 /**

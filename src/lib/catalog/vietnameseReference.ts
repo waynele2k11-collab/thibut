@@ -270,4 +270,19 @@ export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
       },
     },
   ],
+  [
+    "salon-qr-counter-sign",
+    {
+      name: {
+        english: "Salon Counter Sign with QR Code",
+        vietnamese: "Bảng quầy tiệm có mã QR",
+      },
+      description: {
+        english:
+          "A counter sign made for your salon: your name, your own picture or colours, and a QR code that opens your booking page, service menu, reviews or payment link. The name, photo and QR code in the picture are examples, and that code does not open anything. We test your code before your piece is made. The lit base is shown for illustration.",
+        vietnamese:
+          "Bảng đặt quầy làm riêng cho tiệm của quý khách: tên tiệm, hình ảnh hoặc màu sắc riêng, và mã QR mở trang đặt lịch, bảng giá dịch vụ, trang đánh giá hoặc liên kết thanh toán. Tên tiệm, hình ảnh và mã QR trong hình là ví dụ, mã đó không mở trang nào. Chúng tôi quét thử mã của quý khách trước khi làm. Đế đèn trong hình chỉ để minh họa.",
+      },
+    },
+  ],
 ]);
