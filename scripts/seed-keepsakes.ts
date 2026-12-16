@@ -84,7 +84,74 @@ const DESIGNS = [
     subcategory: "parents-family",
     images: ["/keepsakes/parents-pair.webp"],
   },
+  {
+    // Added on 15 December 2026 (Bàn Thờ group). A Personalized sample: the customer's own
+    // photo goes in, so it must never be sold as shown. See seedPersonalizedDesign below.
+    slug: "di-anh-memorial-portrait",
+    title: "Memorial Portrait — Clear Keepsake",
+    description:
+      "A memorial portrait made from your family's own photo, with the name and dates added if you wish. The portrait in the picture is an example. The altar, flowers, candles and incense burner are shown for illustration and are not included.",
+    division: "living",
+    subcategory: "memorial-portraits",
+    images: ["/keepsakes/altar-memorial-portrait.webp"],
+    personalized: true,
+  },
 ] as const;
+
+/**
+ * A Personalized seeded design is created together with its template row, switched on, in
+ * one transaction, so there is no moment at which the shop would sell it as shown. The
+ * template has no project file and no sizes yet: until the founder adds them (admin,
+ * Catalog, Designs, the design's template) its page says the design is being updated and
+ * offers Custom Design alone, and the cart and checkout refuse it.
+ * Only on first create: a design that already exists is left as the administrator has it.
+ * Answers false when the template table is not there (migration 0010 not applied); the
+ * design is then not created at all.
+ */
+interface SeedTemplateTx {
+  designTemplate: {
+    create(args: { data: { designId: string; sides: string; active: boolean } }): Promise<unknown>;
+  };
+}
+
+async function seedPersonalizedDesign(data: {
+  creatorId: string;
+  slug: string;
+  title: string;
+  description: string;
+  categoryId: string | null;
+  images: readonly string[];
+}): Promise<boolean> {
+  if (await prisma.design.findUnique({ where: { slug: data.slug }, select: { id: true } })) return true;
+  try {
+    await prisma.$transaction(async (tx) => {
+      const design = await tx.design.create({
+        data: {
+          creatorId: data.creatorId,
+          slug: data.slug,
+          title: data.title,
+          description: data.description,
+          status: "PUBLISHED",
+          visibility: "PUBLIC",
+          categoryId: data.categoryId,
+          imageKind: "CONCEPT_RENDER",
+          catalogImageUrls: [...data.images],
+          publishedAt: new Date(),
+        },
+      });
+      await (tx as unknown as SeedTemplateTx).designTemplate.create({
+        data: { designId: design.id, sides: "single", active: true },
+      });
+    });
+    return true;
+  } catch (error: unknown) {
+    const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : null;
+    const missing = error instanceof TypeError || code === "P2021" || code === "P2022";
+    if (!missing) throw error;
+    console.log(`Seed: ${data.slug} was not created: the template tables are missing (apply migration 0010, then run the seed again).`);
+    return false;
+  }
+}
 
 /**
  * Categories are managed in the admin (Catalog, Categories), so this step only fills
@@ -332,6 +399,18 @@ async function seedDesigns(keepsakeProductId: string, creatorId: string) {
     );
     if (!categoryId) {
       console.log(`Seed: category for ${config.slug} no longer exists; seeding it uncategorised.`);
+    }
+
+    if ("personalized" in config && config.personalized) {
+      const ready = await seedPersonalizedDesign({
+        creatorId,
+        slug: config.slug,
+        title: config.title,
+        description: config.description,
+        categoryId,
+        images: config.images,
+      });
+      if (!ready) continue;
     }
 
     const design = await prisma.design.upsert({

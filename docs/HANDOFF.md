@@ -123,6 +123,45 @@ uses it.
 so on the admin dashboard and in the server log. That is intended. Roll that key and use test
 keys on the Mac.
 
+## Bàn Thờ group under Living (15 Dec 2026)
+
+**What was added.** Nine subcategories under the existing Living collection (no fourth
+collection, no change to the menu), with the founder's own names:
+Di Ảnh / Memorial Portraits, Bàn Thờ Gia Tiên / Ancestral Altars, Bàn Thờ Phật / Buddhist
+Altars, Bàn Thờ Công Giáo / Catholic Altars, Lư Nhang / Incense Burners, Bình Hoa / Flower
+Vases, Đèn Thờ / Altar Lamps, Bộ Đồ Thờ / Altar Sets, Phụ Kiện Thờ Cúng / Altar Accessories.
+And one sample design in Memorial Portraits: "Memorial Portrait — Clear Keepsake" /
+"Di Ảnh — Kỷ vật trong suốt", picture `public/keepsakes/altar-memorial-portrait.webp`.
+
+**How it reaches a database.**
+- Migration `0019_altar_categories` (data only) adds the nine to a database that already has
+  Living, where each address is free. This follows "Faith & Blessings" in migration 0008,
+  because the seed installs a collection's categories only once and never again.
+- The seed adds the sample design and stores the Vietnamese text. It creates only what is
+  missing and changes nothing that exists.
+
+**The founder's steps**, after the migration steps above, against the database you intend:
+
+```
+node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+node --env-file=.env.local --import ./scripts/test-loader.mjs scripts/seed-keepsakes.ts
+```
+
+**What the shop shows afterwards.** Only Memorial Portraits appears on the storefront (a
+category shows once it has a published design). The sample is a Personalized design: it is
+created with its template switched on but with no project file and no sizes, so its page
+says "This design is being updated" and offers Custom Design alone; it can never be bought
+as shown. To offer "Personalize with your photo", open the design's template in Admin,
+Catalog, Designs, upload a keepsake project file with a photo block and choose sizes.
+
+**To know.**
+- The custom request form lists every active subcategory of a collection as an occasion,
+  stocked or not, so Living now offers 19 there, including altars, lamps and vases. Hide
+  the ones you do not take requests for in Admin, Catalog, Categories.
+- The title avoids naming a material ("crystal", "pha lê"), because the material is not settled.
+- Not verified: the migration has never been applied to a database, the seed has not been
+  run, and no page was seen in a browser.
+
 ## One-minute summary
 
 - Everything built is on the branch `feat/design-help`. It contains all earlier branches.
@@ -144,7 +183,7 @@ npm test
 npm run dev
 ```
 
-- Migrations 0004 to 0018 are in the repo. 0011 to 0018 add new tables only. Apply migrations
+- Migrations 0004 to 0019 are in the repo (0019 adds category rows only). 0011 to 0018 add new tables only. Apply migrations
   before deploying code that needs them (each feature also fails soft without its table).
 - `npm test`: on the Mac everything should pass. In Claude's Linux sandbox nine tests fail for
   missing image libraries; those are not real failures.

@@ -825,7 +825,7 @@ test("the admin sees the switch, the kind of key, the webhook secret, the rate l
 
 test("migration 0018 adds three tables and alters nothing; one row per environment, Off by default", () => {
   const migrations = fs.readdirSync(path.join(ROOT, "prisma/migrations")).filter((name) => /^\d{4}_/.test(name)).sort();
-  assert.equal(migrations.at(-1), "0018_online_payments_switch");
+  assert.equal(migrations[migrations.indexOf("0017_uploaded_designs") + 1], "0018_online_payments_switch");
   assert.deepEqual(fs.readdirSync(path.join(ROOT, "prisma/migrations/0018_online_payments_switch")), ["migration.sql"]);
   const sql = read("prisma/migrations/0018_online_payments_switch/migration.sql").replace(/^\s*--.*$/gm, "");
   assert.deepEqual([...sql.matchAll(/CREATE TABLE "(\w+)"/g)].map((match) => match[1]), ["PaymentSettings", "PaymentSettingsChange", "PaymentWebhookSkip"]);

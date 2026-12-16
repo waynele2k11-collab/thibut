@@ -58,6 +58,16 @@ const CATEGORY_VI: Readonly<Record<string, readonly [name: string, description: 
   "living/decorative-trays": ["Khay trang trí", "Hình dáng, họa tiết, chi tiết trang trí."],
   "living/commercial-interiors": ["Nội thất thương mại", "Logo, vách lễ tân, bề mặt trang trí."],
   "living/faith-blessings": ["Tín ngưỡng & Phước lành", "Chủ đề hoặc biểu tượng tín ngưỡng, câu kinh, lời nguyện hoặc lời chúc phước."],
+  // Bàn Thờ group (15 December 2026). The names are the founder's own.
+  "living/memorial-portraits": ["Di Ảnh", "Ảnh chân dung, tên, ngày tháng, lời tưởng nhớ."],
+  "living/ancestral-altars": ["Bàn Thờ Gia Tiên", "Kích thước và vị trí đặt bàn thờ, truyền thống gia đình, loại gỗ và màu hoàn thiện."],
+  "living/buddhist-altars": ["Bàn Thờ Phật", "Kích thước và vị trí đặt bàn thờ, tượng hoặc tranh thờ, loại gỗ và màu hoàn thiện."],
+  "living/catholic-altars": ["Bàn Thờ Công Giáo", "Kích thước và vị trí đặt bàn thờ, thánh giá, tượng hoặc ảnh thánh, loại gỗ và màu hoàn thiện."],
+  "living/incense-burners": ["Lư Nhang", "Chất liệu, kích thước, hoa văn, bàn thờ sẽ đặt."],
+  "living/flower-vases": ["Bình Hoa", "Chất liệu, chiều cao, hoa văn, một chiếc hoặc một đôi."],
+  "living/altar-lamps": ["Đèn Thờ", "Kiểu dáng, kích thước, đèn nến hoặc đèn điện, một chiếc hoặc một đôi."],
+  "living/altar-sets": ["Bộ Đồ Thờ", "Kích thước bàn thờ, các món cần có, chất liệu, hoa văn."],
+  "living/altar-accessories": ["Phụ Kiện Thờ Cúng", "Món cần tìm, kích thước, chất liệu, bàn thờ sử dụng."],
 };
 
 function buildCategoryReference(): Map<string, ReferenceText> {
@@ -152,6 +162,21 @@ export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
           "Matching mother and father portraits with the folk verse honouring a mother's devotion and a father's labour, framed in orchid and blossom. Sold per piece; the image shows two.",
         vietnamese:
           "Cặp chân dung mẹ và cha cùng câu ca dao ghi nhớ nghĩa mẹ, công cha, viền hoa lan và hoa mai. Bán theo từng chiếc; hình minh họa gồm hai chiếc.",
+      },
+    },
+  ],
+  [
+    "di-anh-memorial-portrait",
+    {
+      name: {
+        english: "Memorial Portrait — Clear Keepsake",
+        vietnamese: "Di Ảnh — Kỷ vật trong suốt",
+      },
+      description: {
+        english:
+          "A memorial portrait made from your family's own photo, with the name and dates added if you wish. The portrait in the picture is an example. The altar, flowers, candles and incense burner are shown for illustration and are not included.",
+        vietnamese:
+          "Di ảnh được làm từ chính tấm ảnh của gia đình quý khách, có thể thêm tên và ngày tháng nếu quý khách muốn. Chân dung trong hình là hình mẫu. Bàn thờ, hoa, nến và lư nhang trong hình chỉ để minh họa, không đi kèm sản phẩm.",
       },
     },
   ],
