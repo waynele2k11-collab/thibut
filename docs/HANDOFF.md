@@ -4,6 +4,19 @@ A wrap-up of the work done with Claude from mid-November to 7 December 2026, wri
 project can be picked up later by the founder or anyone else. Each feature has its own plan and
 review document in this folder; this page says where to look and what is still open.
 
+## Corrections from the security audit (15 Dec 2026)
+
+Read `SECURITY_AUDIT_2026-12-15.md` first. It corrects two statements in this note:
+
+- **`main` on GitHub is not the old code.** `origin/main` is at `52391dc` (pull request 2,
+  merged 30 Nov) and already contains admin sign-in, custom orders, the private link and the
+  old Studio's API routes. Only the local `main` branch on the Mac is stale. Which commit
+  Vercel serves as production must be checked in Vercel.
+- **Stripe and Resend values exist.** The Mac's `.env` holds a LIVE-mode Stripe secret key, a
+  live publishable key, a webhook secret and a Resend key (names and kinds checked, values
+  never displayed). `npm run dev` loads that file, so local checkout would create real,
+  chargeable payment sessions. Roll those keys and use test keys locally.
+
 ## One-minute summary
 
 - Everything built is on the branch `feat/design-help`. It contains all earlier branches.
