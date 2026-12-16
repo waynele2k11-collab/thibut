@@ -96,6 +96,28 @@ const DESIGNS = [
     images: ["/keepsakes/altar-memorial-portrait.webp"],
     personalized: true,
   },
+  {
+    // Added on 16 December 2026. Personalized samples, like the memorial portrait above.
+    slug: "mother-child-photo-keepsake",
+    title: "Mother & Child — Photo Keepsake",
+    description:
+      "A keepsake made from your own photo of a mother and child, with a name, date or short message added if you wish. The photo in the picture is an example; yours takes its place. The lit base and the glowing background are shown for illustration.",
+    division: "personal",
+    subcategory: "parents-family",
+    images: ["/keepsakes/mother-daughter-photo-keepsake.webp"],
+    personalized: true,
+  },
+  {
+    // Added on 16 December 2026. Personalized samples, like the memorial portrait above.
+    slug: "family-photo-keepsake",
+    title: "Family Portrait — Photo Keepsake",
+    description:
+      "A keepsake made from your own family photo, with names, a date or a short message added if you wish. The photo in the picture is an example; yours takes its place. The lit base and the glowing background are shown for illustration.",
+    division: "personal",
+    subcategory: "parents-family",
+    images: ["/keepsakes/family-photo-keepsake.webp"],
+    personalized: true,
+  },
 ] as const;
 
 /**

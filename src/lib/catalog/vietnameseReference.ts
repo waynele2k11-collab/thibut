@@ -180,4 +180,34 @@ export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
       },
     },
   ],
+  [
+    "mother-child-photo-keepsake",
+    {
+      name: {
+        english: "Mother & Child — Photo Keepsake",
+        vietnamese: "Mẹ và Con — Kỷ vật từ ảnh",
+      },
+      description: {
+        english:
+          "A keepsake made from your own photo of a mother and child, with a name, date or short message added if you wish. The photo in the picture is an example; yours takes its place. The lit base and the glowing background are shown for illustration.",
+        vietnamese:
+          "Kỷ vật được làm từ chính tấm ảnh mẹ và con của quý khách, có thể thêm tên, ngày tháng hoặc lời nhắn ngắn nếu quý khách muốn. Tấm ảnh trong hình là hình mẫu; ảnh của quý khách sẽ thay vào đó. Đế đèn và nền sáng trong hình chỉ để minh họa.",
+      },
+    },
+  ],
+  [
+    "family-photo-keepsake",
+    {
+      name: {
+        english: "Family Portrait — Photo Keepsake",
+        vietnamese: "Gia Đình — Kỷ vật từ ảnh",
+      },
+      description: {
+        english:
+          "A keepsake made from your own family photo, with names, a date or a short message added if you wish. The photo in the picture is an example; yours takes its place. The lit base and the glowing background are shown for illustration.",
+        vietnamese:
+          "Kỷ vật được làm từ chính tấm ảnh gia đình của quý khách, có thể thêm tên, ngày tháng hoặc lời nhắn ngắn nếu quý khách muốn. Tấm ảnh trong hình là hình mẫu; ảnh của quý khách sẽ thay vào đó. Đế đèn và nền sáng trong hình chỉ để minh họa.",
+      },
+    },
+  ],
 ]);
