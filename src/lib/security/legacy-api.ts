@@ -11,6 +11,7 @@ import {
   LEGACY_CLOSED_API_PATHS,
   LEGACY_CLOSED_BODY,
   LEGACY_CLOSED_HEADERS,
+  LEGACY_DIRECT_CHECKOUT_PAUSED,
   type LegacyAdminOnlyApiPath,
   type LegacyClosedApiPath,
 } from "./legacy-api-paths";
@@ -31,7 +32,12 @@ function notFound(): Response {
   return new Response(LEGACY_CLOSED_BODY, { status: 404, headers: LEGACY_CLOSED_HEADERS });
 }
 
-/** True when a request that changes something was sent by a page of this site. */
+/**
+ * True when a request that changes something was sent by a page of this site. `main` has no
+ * shared origin check to import (six admin routes each carry a private copy of this same
+ * comparison). Where the shared helper exists (`sentFromThisSite` in
+ * src/lib/design-help/routes.ts, on the design-help work) this copy is replaced by it.
+ */
 function sameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
   const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
@@ -84,6 +90,16 @@ export async function legacyApiAdminOnly(
 export async function legacyActionAllowed(): Promise<boolean> {
   if (gate === "open") return true;
   return adminAllowed();
+}
+
+/** True while the old Studio's direct purchase is refused (see legacy-api-paths.ts). */
+export function legacyDirectCheckoutPaused(): boolean {
+  return gate !== "open" && LEGACY_DIRECT_CHECKOUT_PAUSED;
+}
+
+/** For /api/checkout: the closed answer for a request that is not the cart form, else null. */
+export function legacyDirectCheckoutClosed(): Response | null {
+  return legacyDirectCheckoutPaused() ? notFound() : null;
 }
 
 /**

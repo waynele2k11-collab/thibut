@@ -1398,6 +1398,10 @@ globalThis.prismaGlobalV2 = sharedMockDb as unknown as PrismaClient;
 (await import("@/lib/payments/gate")).setPaymentSettingsStoreForTests(
   (await import("./helpers/payments-switch")).paymentsSwitchStandIn("TEST")
 );
+// The old Studio's direct purchase and add-to-cart are paused too (security review HF-M1,
+// HF-M2). This suite still exercises them as a visitor, so it opens the legacy gate; the
+// closure itself is tested in tests/legacy-api-closed.test.ts.
+(await import("@/lib/security/legacy-api")).setLegacyApiGateForTests("open");
 
 test("T-200: quote.ts enforces exact BigInt placement fees and physical variant invariants", () => {
   assert.equal(PLACEMENT_FEE_MINOR.front, 0n);

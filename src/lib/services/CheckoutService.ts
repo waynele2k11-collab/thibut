@@ -33,6 +33,7 @@ import {
 import { STRIPE_CURRENCY, stripe } from "@/lib/stripe";
 import { paymentsState } from "@/lib/payments/gate";
 import { PAYMENTS_CLOSED_PUBLIC_MESSAGE } from "@/lib/payments/online-payments";
+import { legacyDirectCheckoutPaused } from "@/lib/security/legacy-api";
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 const PLATFORM_STUDIO_USER_EMAIL = "studio-platform@thibut.internal";
@@ -855,6 +856,10 @@ export async function createCheckoutSession(
   input: CheckoutRequestInput,
   caller: CallerIdentity
 ): Promise<CheckoutSessionResult> {
+  // The old Studio's direct purchase is paused with the Studio: only a cart is checked out.
+  if (!("cartId" in input) && legacyDirectCheckoutPaused()) {
+    throw new CheckoutHttpError(404, "Not found");
+  }
   assertStripeConfigured();
   await assertOnlinePaymentsOpen();
   const appBaseUrl = getAppBaseUrl();

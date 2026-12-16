@@ -28,6 +28,14 @@ export const LEGACY_ADMIN_ONLY_API_PATHS = [
   "/api/uploads/background",
 ] as const;
 
+/**
+ * The old Studio's own purchase: /api/checkout (which stays open for the shop's cart) used to
+ * accept a Studio session in place of a cart, `{ sessionId | personalizationVersionId, … }`,
+ * the digital download included. While this is true that form is refused with the closed
+ * answer, in the route and again in CheckoutService, and only `{ cartId }` is accepted.
+ */
+export const LEGACY_DIRECT_CHECKOUT_PAUSED: boolean = true;
+
 export type LegacyClosedApiPath = (typeof LEGACY_CLOSED_API_PATHS)[number];
 export type LegacyAdminOnlyApiPath = (typeof LEGACY_ADMIN_ONLY_API_PATHS)[number];
 

@@ -500,7 +500,12 @@ test("every path that creates an order or calls Stripe asks the switch first", (
   for (const name of ["createCheckoutSession", "createGalleryCheckoutSession"]) {
     const body = service.slice(service.indexOf(`export async function ${name}(`));
     const opening = body.slice(body.indexOf("{\n", body.indexOf("): Promise<CheckoutSessionResult>")));
-    assert.match(opening, /^\{\n  assertStripeConfigured\(\);\n  await assertOnlinePaymentsOpen\(\);\n/, name);
+    // Nothing but the old Studio's own refusal comes before the two checks.
+    assert.match(
+      opening,
+      /^\{\n(?:  \/\/[^\n]*\n  if \(!\("cartId" in input\) && legacyDirectCheckoutPaused\(\)\) \{\n    throw new CheckoutHttpError\(404, "Not found"\);\n  \}\n)?  assertStripeConfigured\(\);\n  await assertOnlinePaymentsOpen\(\);\n/,
+      name
+    );
   }
   // Stripe's session is created in one place, reached only through those two functions.
   assert.equal(service.split("stripe.checkout.sessions.create(").length - 1, 1);
