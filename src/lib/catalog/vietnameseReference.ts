@@ -211,6 +211,21 @@ export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
     },
   ],
   [
+    "khai-truong-hong-phat-horse",
+    {
+      name: {
+        english: "Khai Trương Hồng Phát — Galloping Horse",
+        vietnamese: "Khai Trương Hồng Phát — Tuấn mã phi nước đại",
+      },
+      description: {
+        english:
+          "Khai Trương Hồng Phát, a wish for a flourishing opening, in brush calligraphy beside a galloping horse, the traditional sign of swift success, with a small lotus beneath. A gift for a new shop, salon or office. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
+        vietnamese:
+          "Khai Trương Hồng Phát viết theo lối thư pháp, bên cạnh là tuấn mã phi nước đại, biểu tượng mã đáo thành công, phía dưới là một đóa sen nhỏ. Món quà mừng tiệm mới, salon hay văn phòng mới khai trương. Hình là ảnh minh họa ý tưởng: màu vàng kim và đế đèn chỉ để minh họa, chúng tôi sẽ xác nhận cách hoàn thiện với quý khách trước khi làm.",
+      },
+    },
+  ],
+  [
     "di-anh-memorial-portrait",
     {
       name: {

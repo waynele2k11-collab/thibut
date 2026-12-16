@@ -104,6 +104,15 @@ const DESIGNS = [
     images: ["/keepsakes/khai-truong-tan-phat-gold.webp"],
   },
   {
+    slug: "khai-truong-hong-phat-horse",
+    title: "Khai Trương Hồng Phát — Galloping Horse",
+    description:
+      "Khai Trương Hồng Phát, a wish for a flourishing opening, in brush calligraphy beside a galloping horse, the traditional sign of swift success, with a small lotus beneath. A gift for a new shop, salon or office. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
+    division: "business",
+    subcategory: "grand-opening",
+    images: ["/keepsakes/khai-truong-hong-phat-horse-gold.webp"],
+  },
+  {
     slug: "phuc-loc-tho-blessing",
     title: "Phúc Lộc Thọ — Blessing, Prosperity, Longevity",
     description:
