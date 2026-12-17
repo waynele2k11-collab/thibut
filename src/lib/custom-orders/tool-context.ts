@@ -4,6 +4,7 @@
  * only; everything here is read on the server behind the admin guard and handed to the tool.
  * Left out on purpose: the email, the phone, the link token, prices and private notes.
  */
+import { customerLanguageLabel } from "./request-locale";
 import { ADMIN_STATUS_LABEL } from "./status";
 import type { RequestDetail } from "./workflow-ports";
 
@@ -49,6 +50,8 @@ export interface ToolRequestContext {
   customerName: string | null;
   tier: "Custom" | "Personalized";
   statusLabel: string;
+  /** The language of the wording the customer ticked, from the stored record (in English). */
+  customerLanguage: "Vietnamese" | "English" | "Not recorded";
   sizeText: string;
   /** The piece's real size, when it is known and a tool can open with it. */
   pieceMm: { wMm: number; hMm: number } | null;
@@ -106,6 +109,8 @@ export function buildToolRequestContext(
     /** The chosen catalog size's real dimensions, when the catalog has them. */
     catalogSizeMm: { widthMm: number; heightMm: number } | null;
     template: ToolRequestTemplate | null;
+    /** The request's stored language; absent or null when none is recorded. */
+    customerLocale?: "en" | "vi" | null;
   }
 ): ToolRequestContext {
   const custom =
@@ -131,6 +136,7 @@ export function buildToolRequestContext(
     customerName: toolCustomerName(detail.customerName),
     tier: detail.tier === "PERSONALIZED" ? "Personalized" : "Custom",
     statusLabel: ADMIN_STATUS_LABEL[detail.status],
+    customerLanguage: customerLanguageLabel(facts.customerLocale ?? null),
     sizeText:
       detail.sizeLabel ?? (custom ? `Other: ${custom.widthMm} × ${custom.heightMm} mm` : "Not set"),
     pieceMm,

@@ -25,6 +25,17 @@ import {
 } from "@/lib/catalog/categoryRules";
 import { referenceDescription, subcategorySegment } from "@/lib/catalog/categoryTree";
 import { isDivisionSlug } from "@/lib/catalog/divisions";
+import {
+  VietnameseField,
+  VietnameseFieldsLoaded,
+  VietnameseUnavailable,
+} from "@/components/admin/VietnameseFields";
+import { CATEGORY_REFERENCE } from "@/lib/catalog/vietnameseReference";
+import { vietnameseFieldState, type VietnameseFieldState } from "@/lib/catalog/vietnameseText";
+import { loadVietnameseTextForAdmin } from "@/lib/catalog/vietnameseTextStore";
+
+/** A new category has no stored text and no built-in wording yet. */
+const NO_VIETNAMESE: VietnameseFieldState = { value: "", stale: false, builtIn: null };
 import { requireAdmin } from "@/utils/admin/auth";
 import { CatalogTabs } from "../CatalogTabs";
 
@@ -54,6 +65,27 @@ export default async function AdminCatalogCategoriesPage({
     isDivisionSlug,
     subcategorySegment
   );
+  // Vietnamese names and descriptions (migration 0011), read strictly: when the read fails
+  // the fields are not drawn at all, so a failure can never be saved as "no Vietnamese text".
+  const vietnamese = await loadVietnameseTextForAdmin(
+    "CATEGORY",
+    divisions.flatMap((division) => [division.id, ...division.subcategories.map((sub) => sub.id)])
+  );
+  // What the two fields of one row start with: only what is stored. The built-in wording is
+  // a hint beside the field, never its value.
+  const vietnameseFields = (row: { id: string; slug: string; name: string }, shownDescription: string | null) => {
+    const stored = vietnamese.ok ? vietnamese.rows.get(row.id) : null;
+    const reference = CATEGORY_REFERENCE.get(row.slug);
+    return {
+      name: vietnameseFieldState("name", row.name, stored, reference),
+      description: vietnameseFieldState("description", shownDescription, stored, reference),
+    };
+  };
+  const divisionVi = (division: { id: string; slug: string; name: string; description: string | null }) =>
+    vietnameseFields(
+      division,
+      division.description === null ? referenceDescription(division.slug, null) : division.description
+    );
   const allSubcategories = divisions.flatMap((division) =>
     division.subcategories.map((sub) => ({
       id: sub.id,
@@ -186,6 +218,27 @@ export default async function AdminCatalogCategoriesPage({
               &ldquo;Couple photos, names, wedding date, verse.&rdquo;
             </p>
           </div>
+          {vietnamese.ok ? (
+            <>
+              <VietnameseFieldsLoaded />
+              <VietnameseField
+                id="new-category-name-vi"
+                field="name"
+                label="Vietnamese name (optional)"
+                state={NO_VIETNAMESE}
+                maxLength={CATEGORY_NAME_MAX}
+              />
+              <VietnameseField
+                id="new-category-description-vi"
+                field="description"
+                label="Vietnamese description (optional)"
+                state={NO_VIETNAMESE}
+                maxLength={CATEGORY_DESCRIPTION_MAX}
+              />
+            </>
+          ) : (
+            <VietnameseUnavailable read={vietnamese} className="sm:col-span-2" />
+          )}
           <div>
             <label htmlFor="new-category-address" className={ADMIN_LABEL}>
               Web address (optional)
@@ -292,6 +345,29 @@ export default async function AdminCatalogCategoriesPage({
                 className={ADMIN_FIELD}
               />
             </div>
+            {vietnamese.ok ? (
+              <>
+                <VietnameseFieldsLoaded />
+                <VietnameseField
+                  id={`division-name-vi-${division.id}`}
+                  field="name"
+                  label="Vietnamese name (optional)"
+                  state={divisionVi(division).name}
+                  maxLength={CATEGORY_NAME_MAX}
+                  className="sm:col-start-1 sm:row-start-2"
+                />
+                <VietnameseField
+                  id={`division-description-vi-${division.id}`}
+                  field="description"
+                  label="Vietnamese tagline (optional)"
+                  state={divisionVi(division).description}
+                  maxLength={CATEGORY_DESCRIPTION_MAX}
+                  className="sm:col-start-2 sm:row-start-2"
+                />
+              </>
+            ) : (
+              <VietnameseUnavailable read={vietnamese} className="sm:col-start-1 sm:col-span-2 sm:row-start-2" />
+            )}
             <label className={CHECK_LABEL}>
               <input
                 type="checkbox"
@@ -312,6 +388,14 @@ export default async function AdminCatalogCategoriesPage({
           <ul className="divide-y divide-surface-variant">
             {division.subcategories.map((category, index) => {
               const segment = subcategorySegment(division.slug, category.slug);
+              // The English description the shop shows: the stored one, or the built-in one
+              // while none was ever set. An emptied description ("") shows none.
+              const categoryVi = vietnameseFields(
+                category,
+                category.description === null
+                  ? referenceDescription(division.slug, segment)
+                  : category.description
+              );
               const total = category.published + category.drafts;
               const blocked = total > 0 || category.requests > 0;
               const otherDivisions = divisions.filter((d) => d.id !== division.id);
@@ -385,6 +469,29 @@ export default async function AdminCatalogCategoriesPage({
                         className={ADMIN_FIELD}
                       />
                     </div>
+                    {vietnamese.ok ? (
+                      <>
+                        <VietnameseFieldsLoaded />
+                        <VietnameseField
+                          id={`name-vi-${category.id}`}
+                          field="name"
+                          label="Vietnamese name (optional)"
+                          state={categoryVi.name}
+                          maxLength={CATEGORY_NAME_MAX}
+                          className="sm:col-start-1 sm:row-start-2"
+                        />
+                        <VietnameseField
+                          id={`description-vi-${category.id}`}
+                          field="description"
+                          label="Vietnamese description (optional)"
+                          state={categoryVi.description}
+                          maxLength={CATEGORY_DESCRIPTION_MAX}
+                          className="sm:col-start-2 sm:row-start-2"
+                        />
+                      </>
+                    ) : (
+                      <VietnameseUnavailable read={vietnamese} className="sm:col-start-1 sm:col-span-2 sm:row-start-2" />
+                    )}
                     <label className={CHECK_LABEL}>
                       <input
                         type="checkbox"

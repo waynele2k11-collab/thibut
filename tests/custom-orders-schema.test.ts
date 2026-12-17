@@ -252,7 +252,12 @@ test("the form action decides everything on the server and logs nothing the cust
   // The receipt cookie cannot be read by scripts and goes only to the confirmation page
   assert.match(code, /httpOnly: true/);
   assert.match(code, /sameSite: "lax"/);
-  assert.match(code, /path: RECEIVED_PATH/);
+  // Batch B: one cookie, whose path is exactly the confirmation page of the address the
+  // form was sent from (English or /vi) and nothing wider.
+  assert.match(code, /const received = receivedAddress\(RECEIVED_PATH, siteLocale\);/);
+  assert.match(code, /cookieStore\.set\(RECEIPT_COOKIE, sealed, \{[^}]*\bpath: received,/);
+  assert.equal(code.split("cookieStore.set(").length, 2, "one cookie");
+  assert.equal(/path: "\/"/.test(code), false, "never the whole site");
   // Money, status and tier are never read from the form
   assert.equal(/formData\.get\("(status|tier|price|total|totalMinor|deposit|depositPercent)"\)/.test(code), false);
 
@@ -318,7 +323,9 @@ test("the public pages: the form replaces the email link, states the real limits
   assert.match(form, /MAX_UPLOAD_FILE_LABEL/);
   // The deposit rule is shown only when deposits are ACTIVE (switched on and payments set up)
   assert.match(page, /const active = depositsActive\(settings, paymentsConfigured\(\)\);/);
-  assert.match(page, /depositSentences=\{formPaymentSentences\(active, settings\.depositPercent\)\}/);
+  // Batch B: the same function, taken from the page's language (customer-words.ts).
+  assert.match(page, /depositSentences=\{text\.formPaymentSentences\(active, settings\.depositPercent\)\}/);
+  assert.match(page, /const text = customerText\(locale\);/);
   assert.equal(/settings\.depositsEnabled/.test(page), false, "the switch alone never decides what the customer reads");
   assert.equal(/charged|Nothing is|counts toward|refund/i.test(form), false, "payment sentences come from customer-text.ts");
   assert.match(form, /depositSentences\.map\(/);

@@ -225,6 +225,17 @@ export function designButtons(facts: {
   return { buyNow: facts.buyable, personalize: false, custom: facts.buyable };
 }
 
+/**
+ * Which note goes under a design's sample pictures. "withApproval" promises that the customer
+ * sees and approves their own design first, so it is used only where the page offers a path
+ * that has that step (Personalize, or Custom Design while the template is being updated).
+ * A design sold as it is shown, or one that only takes a quote request by e-mail, gets
+ * "madeToOrder", which promises no approval.
+ */
+export function sampleNoteKind(facts: { personalizeOffered: boolean; hasActiveTemplate: boolean }): "withApproval" | "madeToOrder" {
+  return facts.personalizeOffered || facts.hasActiveTemplate ? "withApproval" : "madeToOrder";
+}
+
 /** True when the server must refuse Buy Now and add-to-cart for a design. */
 export function buyNowRefusedForTemplate(hasActiveTemplate: boolean): boolean {
   return hasActiveTemplate === true;

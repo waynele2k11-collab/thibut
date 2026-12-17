@@ -1,0 +1,314 @@
+# Thi Bút: where the project stands (7 Dec 2026)
+
+A wrap-up of the work done with Claude from mid-November to 7 December 2026, written so the
+project can be picked up later by the founder or anyone else. Each feature has its own plan and
+review document in this folder; this page says where to look and what is still open.
+
+## Corrections from the security audit (15 Dec 2026)
+
+Read `SECURITY_AUDIT_2026-12-15.md` first. It corrects two statements in this note:
+
+- **`main` on GitHub is not the old code.** `origin/main` is at `52391dc` (pull request 2,
+  merged 30 Nov) and already contains admin sign-in, custom orders, the private link and the
+  old Studio's API routes. Only the local `main` branch on the Mac is stale. Which commit
+  Vercel serves as production must be checked in Vercel.
+- **Stripe and Resend values exist.** The Mac's `.env` holds a LIVE-mode Stripe secret key, a
+  live publishable key, a webhook secret and a Resend key (names and kinds checked, values
+  never displayed). `npm run dev` loads that file, so local checkout would create real,
+  chargeable payment sessions. Roll those keys and use test keys locally.
+
+## Fixes after the audit (15 Dec 2026): what to do, in order
+
+Details: `SECURITY_AUDIT_2026-12-15.md`, section "Fixes from the security audit", and the
+independent review `SECURITY_FIXES_REVIEW_2026-12-15.md`.
+
+**1. Close the old Studio's open services on the live site.** Branch
+`fix/close-legacy-endpoints` is two commits on top of GitHub's `main`. It needs no migration
+and no setting, and changes nothing a customer can see.
+
+```
+cd ~/thibut
+git push -u origin fix/close-legacy-endpoints
+```
+
+Open a pull request into `main` on GitHub.
+
+- Merge it with **"Create a merge commit"**. Not "Squash and merge", not "Rebase and merge":
+  `feat/design-help` already contains these two commits themselves, and only a merge commit
+  lets it merge cleanly later (squash or rebase gives conflicts in three security files).
+- Judge it on the **`verify`** check (typecheck, lint, unit tests, build). The browser check
+  ("Playwright") may already be red on `main`: its Buy Now test needs catalog data that the
+  job does not load. Look at the last run of that job on `main`; if it is red there too, it is
+  not a reason to hold this fix. It has not been fixed here, because it could not be shown
+  that the seed script makes it pass in that job.
+- Until step 2 is deployed, `main` has no payments switch: cart checkout works whenever a real
+  Stripe key is loaded on production. Keep a test key (or none) there until then.
+
+**2. Push the main work.**
+
+```
+git push -u origin feat/design-help
+```
+
+**3. Migrations: know which database before you run anything.** Every command below acts on
+the database that `DATABASE_URL` and `DATABASE_URL_UNPOOLED` in the Mac's `.env.local` point
+at. The code cannot tell whether that is the live database, and the audit could not either
+(SEC-M1). Check it yourself first; this command changes nothing and prints the database name
+and host on its first lines:
+
+```
+node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+```
+
+Compare that host with the one Neon shows for your production database. If it is not the
+database you mean to change, stop and fix `.env.local` first.
+
+Two migrations were rewritten after they were first written. `migrate deploy` never runs an
+applied migration again, so check each database once (Neon, SQL Editor, on that database):
+
+```sql
+SELECT table_name, column_name FROM information_schema.columns
+WHERE table_name IN ('DesignUpload', 'PaymentSettings')
+  AND column_name IN ('sizes', 'sizesChosen', 'environment', 'id');
+```
+
+| It lists | Meaning | Do |
+|---|---|---|
+| nothing | Neither 0017 nor 0018 has been applied there | Go on to `migrate deploy` |
+| `DesignUpload.sizes` (and `id`) | 0017 is the current version | Go on |
+| `DesignUpload.sizesChosen` | The first version of 0017 was applied | Before `migrate deploy`, run the first block below |
+| `PaymentSettings.environment` | 0018 is the current version | Nothing to do for 0018 |
+| `PaymentSettings.id` | The first version of 0018 was applied (it was never given to you to run, so this is unlikely) | Run the second block below, then `migrate deploy` |
+
+```sql
+-- Only if DesignUpload.sizesChosen was listed. These two tables hold no customer data.
+DROP TABLE IF EXISTS "DesignUploadEvent";
+DROP TABLE IF EXISTS "DesignUpload";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '0017_uploaded_designs';
+```
+
+```sql
+-- Only if PaymentSettings.id was listed. These tables hold no customer data.
+DROP TABLE IF EXISTS "PaymentWebhookSkip";
+DROP TABLE IF EXISTS "PaymentSettingsChange";
+DROP TABLE IF EXISTS "PaymentSettings";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '0018_online_payments_switch';
+```
+
+Until 0018 is in a database, online payments there are simply off (the site works). Then:
+
+```
+node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+npx prisma generate
+npm test
+```
+
+`migrate deploy` applies every migration not yet applied to that one database (0011 to 0018
+only add tables). Each database (production, and any separate one for previews or the Mac)
+needs it once. Apply it to a database before deploying `feat/design-help` to the site that
+uses it.
+
+**4. Online payments are OFF** until switched on in Admin, Finance, "Online payments".
+
+- The switch is kept **per environment**: production, preview, development (the Mac). The
+  page says which one you are editing. Switching the Mac to Test does not touch production.
+- While off, a design page shows its sizes and prices with "Request This Design" in place of
+  Buy Now, and nothing can be added to the cart.
+- To test checkout: put Stripe **test** keys in the Mac's `.env.local` (or on a Vercel
+  preview), switch that environment to Test, tick the confirmation.
+- Live works only on Vercel production with a live key.
+- Payments, refunds and disputes that Stripe reports are recorded whatever the switch says.
+
+**5. The Mac's present `.env` holds a live key.** With it the site refuses checkout and says
+so on the admin dashboard and in the server log. That is intended. Roll that key and use test
+keys on the Mac.
+
+## Bàn Thờ group under Living (15 Dec 2026)
+
+**What was added.** Nine subcategories under the existing Living collection (no fourth
+collection, no change to the menu), with the founder's own names:
+Di Ảnh / Memorial Portraits, Bàn Thờ Gia Tiên / Ancestral Altars, Bàn Thờ Phật / Buddhist
+Altars, Bàn Thờ Công Giáo / Catholic Altars, Lư Nhang / Incense Burners, Bình Hoa / Flower
+Vases, Đèn Thờ / Altar Lamps, Bộ Đồ Thờ / Altar Sets, Phụ Kiện Thờ Cúng / Altar Accessories.
+And one sample design in Memorial Portraits: "Memorial Portrait — Clear Keepsake" /
+"Di Ảnh — Kỷ vật trong suốt", picture `public/keepsakes/altar-memorial-portrait.webp`.
+
+**How it reaches a database.**
+- Migration `0019_altar_categories` (data only) adds the nine to a database that already has
+  Living, where each address is free. This follows "Faith & Blessings" in migration 0008,
+  because the seed installs a collection's categories only once and never again.
+- The seed adds the sample design and stores the Vietnamese text. It creates only what is
+  missing and changes nothing that exists.
+
+**The founder's steps**, after the migration steps above, against the database you intend:
+
+```
+node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+node --env-file=.env.local --import ./scripts/test-loader.mjs scripts/seed-keepsakes.ts
+```
+
+**What the shop shows afterwards.** Only Memorial Portraits appears on the storefront (a
+category shows once it has a published design). The sample is a Personalized design: it is
+created with its template switched on but with no project file and no sizes, so its page
+says "This design is being updated" and offers Custom Design alone; it can never be bought
+as shown. To offer "Personalize with your photo", open the design's template in Admin,
+Catalog, Designs, upload a keepsake project file with a photo block and choose sizes.
+
+**To know.**
+- The custom request form lists every active subcategory of a collection as an occasion,
+  stocked or not, so Living now offers 19 there, including altars, lamps and vases. Hide
+  the ones you do not take requests for in Admin, Catalog, Categories.
+- The title avoids naming a material ("crystal", "pha lê"), because the material is not settled.
+- Not verified: the migration has never been applied to a database, the seed has not been
+  run, and no page was seen in a browser.
+
+## One-minute summary
+
+- Everything built is on the branch `feat/design-help`. It contains all earlier branches.
+- Nothing has been merged into `main`. The public site (production) still runs the old code.
+- The newest work has been checked by type check, lint, automated tests and an independent
+  code review, but most of it has NOT been tried in a browser, and no real payment, AI image
+  or email has been sent through it.
+- No physical product has been made or sold yet.
+
+## Getting the code safe and running
+
+```
+cd ~/thibut
+git push -u origin feat/design-help            # not pushed yet: the only copy is on this Mac
+node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+npx prisma generate
+rm -rf .next
+npm test
+npm run dev
+```
+
+- Migrations 0004 to 0019 are in the repo (0019 adds category rows only). 0011 to 0018 add new tables only. Apply migrations
+  before deploying code that needs them (each feature also fails soft without its table).
+- `npm test`: on the Mac everything should pass. In Claude's Linux sandbox nine tests fail for
+  missing image libraries; those are not real failures.
+- GitHub CI runs on pull requests into `main`. Its last known state: the lock file and CI
+  settings were fixed; one run failed downloading a Google font (re-run it).
+
+## Branches
+
+| Branch | State |
+|---|---|
+| `feat/design-help` | Everything. Local only: push it. |
+| `feat/language-versions` | Pull request open; three small commits not pushed (superseded by pushing `feat/design-help`). |
+| Earlier `feat/*` branches | All contained in the two above. |
+| `backup/studio-samples-before-rewrite` | Local backup from a history rewrite. Never push; delete once `feat/design-help` is safely on GitHub. |
+| `main` | Old marketplace code. Production deploys from here. |
+
+Do not merge into `main` until the "Before going live" list below is done: production refuses
+to start without Stripe keys, and there is no "requests only" mode yet.
+
+## What was built, and where it is written down
+
+| Area | State | Read |
+|---|---|---|
+| Keepsake editor (Prepare Films) | Built; used by the founder | `KEEPSAKE_EDITOR_PLAN.md` |
+| Admin-only sign-in at `/adm/admin` (password, authenticator, recovery codes) | Built; works | `AUTH_MOVE_PLAN.md` |
+| Removal of Printful and Supabase | Done (steps 1 to 3) | `ADMIN_CLEANUP_PLAN.md` |
+| Custom orders: request form, admin queue, quotes, proofs, private link `/r/<token>` | Built (Phase 1a). Deposits and payment NOT built | `CUSTOM_ORDER_PLAN.md` |
+| Personalized tier (template plus customer photo) | Built; untested end to end | `CUSTOM_ORDER_PLAN.md`, `PERSONALIZED_TEMPLATES_REVIEW.md` |
+| Admin Studio sample builder, image sizes for web and print | Built | `CUSTOM_ORDER_PLAN.md` ("As built" sections) |
+| Category management, size dimensions | Built | `CATEGORY_MANAGEMENT_NOTES.md` |
+| Storefront clean-up after the UI audit | Partly done (footer, Support, empty categories, phone design page) | chat audit of 29 Nov; commit `8d4c05c` |
+| Request opens in Studio and editor | Built | `REQUEST_TO_STUDIO_REVIEW.md` |
+| Vietnamese version under `/vi` with the globe switch | Shop and information pages live on the branch; request path built but switched OFF | `LANGUAGE_VERSIONS_PLAN.md`, `LANGUAGE_VERSIONS_CHECKLIST.md` |
+| AI background generator, own-background upload, upscale (in the editor) | Built; never run against a real service | `ORDER_AUTOMATION_PLAN.md` |
+| "New Buy Now design from an image" (Catalog, Designs): upload one finished artwork and it becomes a Buy Now design as it is, hidden until published, sold only in the sizes switched on for it: by itself only where the artwork's shape matches the size, otherwise by the founder's choice per size (whole artwork with a margin, or filled and trimmed, which the shop says beside the size). It covers that one picture: the same upload is the shop's picture and the print file. A separate "display picture" upload (a different picture for the shop than the one printed) is NOT built | Built 12 Dec and fixed after its review the same day (`UPLOADED_DESIGN_REVIEW.md`); needs migration 0017, which was changed in place by the fixes and has not been applied anywhere; never run against a database, storage or a browser | `CUSTOM_ORDER_PLAN.md` ("As built: Buy Now design by upload", with the founder's steps in order) |
+| "Show on block" in the editor (the design on a plain clear block, drawn by our own code; sample and proof pictures) and the "Sample design" / "This is your design" wording | Built 7 Dec and fixed after its review the same day (`SHOW_ON_BLOCK_REVIEW.md`); never seen in a browser | `ORDER_AUTOMATION_PLAN.md` ("As built: Show on block", "Fixes after review") |
+
+## Switches in the code
+
+| Switch | Where | Now |
+|---|---|---|
+| Vietnamese sections | `src/i18n/release.ts` | foundation, shopping, info released; `request` held |
+| Deposits | `DEPOSIT_PAYMENT_BUILT` in `src/lib/custom-orders/settings.ts` | false (payment not built) |
+| Google 4K images | `GOOGLE_4K_ENABLED` in `src/lib/design-help/providers.ts` | false |
+| Admin address | `ADMIN_BASE_PATH` in `src/lib/admin-path.ts` | `/adm/admin` |
+| Online payments | Admin, Finance, Online payments (database, migration 0018; one position per environment) | Off (default); Test or Live need a matching Stripe key |
+| Old Studio services | `src/lib/security/legacy-api-paths.ts` | three closed, three admin only; direct purchase and old add-to-cart closed |
+
+## Settings (names only; values live in `.env` / `.env.local` on the Mac and in Vercel)
+
+Database (`DATABASE_URL`, `DATABASE_URL_UNPOOLED`), `ADMIN_SESSION_SECRET` and four other signing
+secrets, `BLOB_READ_WRITE_TOKEN`, `GEMINI_API_KEY`, `FAL_KEY`, `OPENAI_API_KEY`; not yet set:
+Stripe keys, `RESEND_API_KEY`, `NEXT_PUBLIC_APP_URL`. Never set `GOOGLE_GENAI_DEBUG` (it prints
+the Google key). Vercel does not see the Mac's `.env`: add what the preview needs there.
+
+## Security items still open (do these first)
+
+1. Replace the Gemini API key: it was shown in full in a screenshot on 4 Dec.
+2. Reset the admin authenticator (`scripts/create-admin.ts --reset-authenticator`): its setup
+   key and recovery codes were pasted into a chat in November.
+3. Revoke the old Printful API key: it is in the git history (commit `fabb491`), which is on GitHub.
+4. Confirm the GitHub repository is private.
+5. Delete the empty duplicate `FAL_KEY=` line in `.env`.
+
+## Not built
+
+- Payments: deposits, change deposits, balance checkout (needs Stripe test keys). When the order webhook is built it
+  must re-check a design made from an uploaded image (its size still on, its picture not replaced since the checkout was
+  opened) and flag the order when not: see "Payments note" in `CUSTOM_ORDER_PLAN.md`, "As built: Buy Now design by upload".
+- Deleting a design or a draft. Catalog, Designs lists uploaded drafts older than 30 days that were never published.
+- "Requests only" launch mode (Buy Now off).
+- Flattened single-image and white-ink export for a UV printer (`ORDER_AUTOMATION_PLAN.md`, part 1).
+- Remove background on customer photos (part 2; waits on a consent sentence and counsel).
+- Translation batch C: shop order emails, Pay button reasons, return from Stripe.
+- "Upload sample picture" in Catalog (still not built after 12 Dec, except as follows: "New Buy Now design from an image"
+  uploads the artwork of a new Buy Now design, and that one picture is both shown and printed; it does not add a second
+  picture, such as a photo of the finished piece, to a design). There is no upload for a design's shop pictures: they are files in the site's public
+  folder, named on the design in Catalog, Designs. "Download sample picture" (Show on block) makes the file; someone who
+  deploys the site still has to place it. Not built in the review fix (7 Dec): it needs its own store, checks and admin
+  page, which is not a contained change.
+- Checking where an attached proof came from. The request records the stored file's content hash and what was approved;
+  nothing checks that a proof was made by "Download proof picture".
+- The rest of the UI audit: one real product photo to set beside the sample pictures, size comparison picture, shorter request
+  form in steps, "Use this verse" buttons, a quote form for business partners.
+
+## Decisions waiting for the founder
+
+Claude's suggested answers are in the chat of 6 Dec. The founder has not confirmed them.
+
+- Vietnamese wording: read `LANGUAGE_VERSIONS_L1_TEXT.md`, `_L2_TEXT.md`, `_A_TEXT.md` and
+  above all the "Read these line by line" table in `_B_TEXT.md` before releasing `request`.
+- "How It Works" says "Submit and pay", which contradicts the quote-first flow.
+- AI tools: whether colour names sampled from a customer's photo may be sent; where background
+  removal runs; daily limits.
+- Catalog: simpler portrait-plus-calligraphy designs; the current sample image has a spelling
+  error ("Trãi Ra") and a large logo.
+
+## For counsel
+
+Deposit and refund wording (what "cannot deliver" means, when work starts, refund timing, when a
+request closes); whether "đặt cọc" carries a heavier meaning than "deposit"; Vietnamese consent
+linking to English-only Terms; photo retention and telling customers; Terms and Legal pages that
+still describe the old marketplace; the consent clause needed before any customer photo is sent
+to an outside image tool.
+
+## Before going live
+
+1. Security items above.
+2. One real piece made and photographed (plan: clear acrylic block, UV printed at a local shop).
+3. Hand tests of request → Studio or editor → proof → private link, in a browser.
+4. Email working (Resend) so customers receive their private link.
+5. A "requests only" mode, or Stripe set up and payments built.
+6. Production database migrated, then merge to `main`.
+
+## Business notes from the review (30 Nov)
+
+The idea is sound but unproven: no piece has been made or sold. Prove the product through a
+local UV print shop before buying a printer; sell the first five by hand to people the founder
+knows; narrow the launch to one occasion (parents and family); keep written costs and hours per
+piece. Stripe can be opened as a sole proprietor; test keys need no verification.
+
+## Working method used
+
+Claude acted as lead: a developer agent built each piece from a written directive, a separate
+reviewer agent read the commit and wrote a review document, fixes followed, and the founder
+pushed and tested. Review fix rounds were not re-reviewed. Claude could not push to GitHub, run
+a production build, reach the database, or call outside services, so anything described as
+"unverified" in the plans has never been observed working.

@@ -222,7 +222,10 @@ test("every place a customer reads a size goes through the one formatter", () =>
     assert.match(source, /from "(@\/lib\/catalog|\.)\/sizeLabel"/, path);
     assert.match(source, /loadVariantDimensions/, path);
   }
-  assert.match(read("src/components/custom/CustomRequestForm.tsx"), /SIZE_ORIENTATION_NOTE/);
+  // Batch B: the form reads the note from the dictionaries (it has a Vietnamese version);
+  // the English one there must be the formatter's own sentence, word for word.
+  assert.match(read("src/components/custom/CustomRequestForm.tsx"), /\{t\.sizeOrientationNote\}/);
+  assert.match(read("src/i18n/en.ts"), new RegExp(`sizeOrientationNote: "${SIZE_ORIENTATION_NOTE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"`));
   assert.match(read("src/components/catalog/DesignPurchasePanel.tsx"), /\.dimensions/);
   assert.match(read("src/app/custom/page.tsx"), /\.dimensions/);
 

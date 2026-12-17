@@ -24,6 +24,9 @@ import {
   referenceSeedDecision,
 } from "../src/lib/catalog/referenceSeed";
 import { STANDARD_KEEPSAKE_SIZES } from "../src/lib/catalog/sizeLabel";
+import { fillCatalogVietnamese } from "../src/lib/catalog/vietnameseFill";
+import { vietnameseFailure } from "../src/lib/catalog/vietnameseText";
+import { vietnameseFillDb } from "./vietnamese-fill-db";
 
 const prisma = new PrismaClient();
 
@@ -81,7 +84,144 @@ const DESIGNS = [
     subcategory: "parents-family",
     images: ["/keepsakes/parents-pair.webp"],
   },
+  // Added on 16 December 2026: Buy Now calligraphy blessings (the founder's concept pictures).
+  {
+    slug: "tan-gia-dai-cat-blessing",
+    title: "Tân Gia Đại Cát — New Home Blessing",
+    description:
+      "The four-word blessing Tân Gia Đại Cát, great fortune in your new home, in brush calligraphy with a small lotus beneath. A housewarming gift that needs no photo. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
+    division: "living",
+    subcategory: "poetry-calligraphy",
+    images: ["/keepsakes/tan-gia-dai-cat-gold.webp"],
+  },
+  {
+    slug: "khai-truong-tan-phat-blessing",
+    title: "Khai Trương Tấn Phát — Grand Opening Blessing",
+    description:
+      "Khai Trương Tấn Phát, a wish for a prosperous opening, in brush calligraphy with a small lotus beneath. A gift for a new shop, salon or office. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
+    division: "business",
+    subcategory: "grand-opening",
+    images: ["/keepsakes/khai-truong-tan-phat-gold.webp"],
+  },
+  {
+    slug: "khai-truong-hong-phat-horse",
+    title: "Khai Trương Hồng Phát — Galloping Horse",
+    description:
+      "Khai Trương Hồng Phát, a wish for a flourishing opening, in brush calligraphy beside a galloping horse, the traditional sign of swift success, with a small lotus beneath. A gift for a new shop, salon or office. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
+    division: "business",
+    subcategory: "grand-opening",
+    images: ["/keepsakes/khai-truong-hong-phat-horse-gold.webp"],
+  },
+  {
+    slug: "phuc-loc-tho-blessing",
+    title: "Phúc Lộc Thọ — Blessing, Prosperity, Longevity",
+    description:
+      "Phúc Lộc Thọ, the three traditional wishes of blessing, prosperity and long life, in expressive brush calligraphy with a small lotus beneath. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
+    division: "living",
+    subcategory: "feng-shui",
+    images: ["/keepsakes/phuc-loc-tho-gold.webp"],
+  },
+  {
+    // Added on 15 December 2026 (Bàn Thờ group). A Personalized sample: the customer's own
+    // photo goes in, so it must never be sold as shown. See seedPersonalizedDesign below.
+    slug: "di-anh-memorial-portrait",
+    title: "Memorial Portrait — Clear Keepsake",
+    description:
+      "A memorial portrait made from your family's own photo, with the name and dates added if you wish. The portrait in the picture is an example. The altar, flowers, candles and incense burner are shown for illustration and are not included.",
+    division: "living",
+    subcategory: "memorial-portraits",
+    images: ["/keepsakes/altar-memorial-portrait.webp"],
+    personalized: true,
+  },
+  {
+    // Added on 16 December 2026. Personalized samples, like the memorial portrait above.
+    slug: "mother-child-photo-keepsake",
+    title: "Mother & Child — Photo Keepsake",
+    description:
+      "A keepsake made from your own photo of a mother and child, with a name, date or short message added if you wish. The photo in the picture is an example; yours takes its place. The lit base and the glowing background are shown for illustration.",
+    division: "personal",
+    subcategory: "parents-family",
+    images: ["/keepsakes/mother-daughter-photo-keepsake.webp"],
+    personalized: true,
+  },
+  {
+    // Added on 16 December 2026. Personalized samples, like the memorial portrait above.
+    slug: "family-photo-keepsake",
+    title: "Family Portrait — Photo Keepsake",
+    description:
+      "A keepsake made from your own family photo, with names, a date or a short message added if you wish. The photo in the picture is an example; yours takes its place. The lit base and the glowing background are shown for illustration.",
+    division: "personal",
+    subcategory: "parents-family",
+    images: ["/keepsakes/family-photo-keepsake.webp"],
+    personalized: true,
+  },
+  {
+    // Added on 16 December 2026: a Personalized sample for salons (name and QR code are the customer's).
+    slug: "salon-qr-counter-sign",
+    title: "Salon Counter Sign with QR Code",
+    description:
+      "A counter sign made for your salon: your name, your own picture or colours, and a QR code that opens your booking page, service menu, reviews or payment link. The name, photo and QR code in the picture are examples, and that code does not open anything. We test your code before your piece is made. The lit base is shown for illustration.",
+    division: "business",
+    subcategory: "business-signage",
+    images: ["/keepsakes/salon-qr-counter-sign.webp"],
+    personalized: true,
+  },
 ] as const;
+
+/**
+ * A Personalized seeded design is created together with its template row, switched on, in
+ * one transaction, so there is no moment at which the shop would sell it as shown. The
+ * template has no project file and no sizes yet: until the founder adds them (admin,
+ * Catalog, Designs, the design's template) its page says the design is being updated and
+ * offers Custom Design alone, and the cart and checkout refuse it.
+ * Only on first create: a design that already exists is left as the administrator has it.
+ * Answers false when the template table is not there (migration 0010 not applied); the
+ * design is then not created at all.
+ */
+interface SeedTemplateTx {
+  designTemplate: {
+    create(args: { data: { designId: string; sides: string; active: boolean } }): Promise<unknown>;
+  };
+}
+
+async function seedPersonalizedDesign(data: {
+  creatorId: string;
+  slug: string;
+  title: string;
+  description: string;
+  categoryId: string | null;
+  images: readonly string[];
+}): Promise<boolean> {
+  if (await prisma.design.findUnique({ where: { slug: data.slug }, select: { id: true } })) return true;
+  try {
+    await prisma.$transaction(async (tx) => {
+      const design = await tx.design.create({
+        data: {
+          creatorId: data.creatorId,
+          slug: data.slug,
+          title: data.title,
+          description: data.description,
+          status: "PUBLISHED",
+          visibility: "PUBLIC",
+          categoryId: data.categoryId,
+          imageKind: "CONCEPT_RENDER",
+          catalogImageUrls: [...data.images],
+          publishedAt: new Date(),
+        },
+      });
+      await (tx as unknown as SeedTemplateTx).designTemplate.create({
+        data: { designId: design.id, sides: "single", active: true },
+      });
+    });
+    return true;
+  } catch (error: unknown) {
+    const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : null;
+    const missing = error instanceof TypeError || code === "P2021" || code === "P2022";
+    if (!missing) throw error;
+    console.log(`Seed: ${data.slug} was not created: the template tables are missing (apply migration 0010, then run the seed again).`);
+    return false;
+  }
+}
 
 /**
  * Categories are managed in the admin (Catalog, Categories), so this step only fills
@@ -331,6 +471,18 @@ async function seedDesigns(keepsakeProductId: string, creatorId: string) {
       console.log(`Seed: category for ${config.slug} no longer exists; seeding it uncategorised.`);
     }
 
+    if ("personalized" in config && config.personalized) {
+      const ready = await seedPersonalizedDesign({
+        creatorId,
+        slug: config.slug,
+        title: config.title,
+        description: config.description,
+        categoryId,
+        images: config.images,
+      });
+      if (!ready) continue;
+    }
+
     const design = await prisma.design.upsert({
       where: { slug: config.slug },
       update: {},
@@ -413,6 +565,20 @@ async function main() {
   const creator = await ensurePlatformCreator();
   await seedDesigns(keepsake.id, creator.id);
   await seedCustomOrderSettings();
+  // Vietnamese names and descriptions for the rows above (table CatalogTextVi, migration
+  // 0011). Fills empty fields only, never replaces a stored text, and is skipped with one
+  // line when that table is not there yet: the shop then shows the same wording built in.
+  try {
+    const filled = await fillCatalogVietnamese(vietnameseFillDb(prisma), { apply: true });
+    console.log(`Vietnamese catalog text: ${filled.length} rows filled.`);
+  } catch (error: unknown) {
+    const failure = vietnameseFailure(error);
+    console.log(
+      failure.missing
+        ? "Vietnamese catalog text was not stored: migration 0011 is not applied. Run scripts/fill-vietnamese-text.ts after it."
+        : `Vietnamese catalog text was not stored (error code ${failure.code}). Run scripts/fill-vietnamese-text.ts later.`
+    );
+  }
   console.log(
     `Keepsake catalog seeded: ${DIVISIONS.length} divisions, ${SIZE_VARIANTS.length} size variants, ${DESIGNS.length} designs (product status on first create: ${INITIAL_PRODUCT_STATUS}).`
   );

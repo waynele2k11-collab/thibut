@@ -27,6 +27,17 @@ import {
   withdrawQuote,
   type SendResult,
 } from "@/lib/custom-orders/workflow";
+import { DAILY_RUNS_MAX, DAILY_RUNS_MIN, isValidDailyRuns } from "@/lib/design-help/limits";
+import { DAILY_AI_UPSCALES_MAX, DAILY_AI_UPSCALES_MIN, isValidDailyAiUpscales } from "@/lib/design-help/upscale";
+import { GOOGLE_OFFERED_SIZES, PROVIDER_SETTINGS, PROVIDER_SETTING_LABELS, type ProviderSetting } from "@/lib/design-help/providers";
+import {
+  deleteConceptFilesOf,
+  deleteExpiredConceptFiles,
+  deleteExpiredTempImages,
+  designHelp,
+  discardConcept,
+  pruneOldUpscaleNotes,
+} from "@/lib/design-help/runtime.server";
 import { requireAdmin } from "@/utils/admin/auth";
 import { quoteLinesFromForm } from "./quote-input";
 
@@ -243,6 +254,10 @@ export async function deleteRequestFilesAction(formData: FormData) {
   if (formData.get("confirm") !== "on") finish(detailPath(id), "error", "Tick the box to confirm.");
   const result = await deleteRequestFilesNow(workflowDeps(), id);
   if (!result.ok) finish(detailPath(id), "error", result.message);
+  // The request is closed (checked above): its generated background concepts go too.
+  const concepts = await deleteConceptFilesOf(id);
+  result.result.files += concepts.deleted;
+  result.result.failed += concepts.failed;
   finish(
     detailPath(id),
     result.result.failed > 0 ? "error" : "notice",
@@ -265,11 +280,82 @@ export async function closeExpiredAction() {
 export async function deleteExpiredFilesAction() {
   await requireAdmin();
   const result = await deleteExpiredFiles(workflowDeps());
+  // Generated background concepts of requests past their retention date, by the same rule.
+  const concepts = await deleteExpiredConceptFiles();
+  result.files += concepts.deleted;
+  result.failed += concepts.failed;
+  if (concepts.remaining) result.remaining += 1;
+  // Temporary generated backgrounds (no request, no customer) older than a day.
+  const temp = await deleteExpiredTempImages();
+  result.files += temp.deleted;
+  result.failed += temp.failed;
+  if (temp.remaining) result.remaining += 1;
+  // Notes of upscales older than 90 days (ids and sizes only; no file).
+  await pruneOldUpscaleNotes();
   finish(
     QUEUE_PATH,
     result.failed > 0 ? "error" : "notice",
     `${result.files} files of ${result.requests} closed requests deleted, and ${result.orphans} images from forms that were never sent${result.failed > 0 ? `; ${result.failed} could not be deleted and will be tried again` : ""}. Remaining: ${result.remaining}${result.remaining > 0 ? ". Press again to continue" : ""}.`
   );
+}
+
+/** Custom Orders, Settings: how many background generation runs a day (0 switches it off). */
+export async function saveDesignHelpSettingsAction(formData: FormData) {
+  await requireAdmin();
+  const raw = formData.get("dailyRuns");
+  const value = typeof raw === "string" && /^\d{1,3}$/.test(raw.trim()) ? Number.parseInt(raw.trim(), 10) : Number.NaN;
+  if (!isValidDailyRuns(value)) {
+    finish(SETTINGS_PATH, "error", `The daily limit must be a whole number from ${DAILY_RUNS_MIN} to ${DAILY_RUNS_MAX}.`);
+  }
+  const saved = await designHelp.saveDailyRuns(value);
+  if (!saved) {
+    finish(SETTINGS_PATH, "error", "The daily limit could not be saved. Database migration 0013 (design help) may not be applied yet.");
+  }
+  finish(SETTINGS_PATH, "notice", `Background generation: ${value} run${value === 1 ? "" : "s"} a day.`);
+}
+
+/** Custom Orders, Settings: how many AI upscales a day (0 switches them off; free enlarging is not counted). */
+export async function saveUpscaleSettingsAction(formData: FormData) {
+  await requireAdmin();
+  const raw = formData.get("dailyAiUpscales");
+  const value = typeof raw === "string" && /^\d{1,3}$/.test(raw.trim()) ? Number.parseInt(raw.trim(), 10) : Number.NaN;
+  if (!isValidDailyAiUpscales(value)) {
+    finish(SETTINGS_PATH, "error", `The AI upscale limit must be a whole number from ${DAILY_AI_UPSCALES_MIN} to ${DAILY_AI_UPSCALES_MAX}.`);
+  }
+  const saved = await designHelp.saveDailyAiUpscales(value);
+  if (!saved) {
+    finish(SETTINGS_PATH, "error", "The AI upscale limit could not be saved. Database migration 0016 (design help upscale) may not be applied yet.");
+  }
+  finish(SETTINGS_PATH, "notice", `AI upscales: ${value} a day.`);
+}
+
+/** Custom Orders, Settings: which image service makes the backgrounds, and Google's image size. */
+export async function saveImageServiceAction(formData: FormData) {
+  await requireAdmin();
+  const provider = formData.get("imageProvider");
+  const imageSize = formData.get("imageSize");
+  if (!(PROVIDER_SETTINGS as readonly unknown[]).includes(provider) || !(GOOGLE_OFFERED_SIZES as readonly unknown[]).includes(imageSize)) {
+    finish(SETTINGS_PATH, "error", "Choose one of the listed image providers and sizes.");
+  }
+  const saved = await designHelp.saveImageSettings({ provider, imageSize });
+  if (!saved) {
+    finish(
+      SETTINGS_PATH,
+      "error",
+      "The image provider could not be saved. Database migration 0014 (design help provider) may not be applied yet. Until it is, Automatic and 2K are used."
+    );
+  }
+  finish(SETTINGS_PATH, "notice", `Image provider: ${PROVIDER_SETTING_LABELS[provider as ProviderSetting]}. Google image size: ${String(imageSize)}.`);
+}
+
+/** The request page's "Discard" on a generated background concept. */
+export async function discardConceptAction(formData: FormData) {
+  await requireAdmin();
+  const id = requestIdFrom(formData);
+  const conceptId = formData.get("conceptId");
+  if (typeof conceptId !== "string" || !UUID.test(conceptId)) finish(detailPath(id), "error", "That concept was not found.");
+  const done = await discardConcept(id, conceptId);
+  finish(detailPath(id), done ? "notice" : "error", done ? "Concept discarded." : "That concept was not found.");
 }
 
 export async function saveSettingsAction(formData: FormData) {

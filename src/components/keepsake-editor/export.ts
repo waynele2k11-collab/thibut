@@ -1,6 +1,14 @@
 // Keepsake editor: turning the scene into downloaded files. Browser only.
 // Everything is made in memory and handed to the browser's own download. No request is sent.
-import { exportFileName, jobCode, projectFileName, sceneHash } from "@/lib/keepsake-editor/filenames";
+import {
+  blockCaption,
+  blockPictureLayout,
+  blockThicknessOf,
+  type BlockPictureKind,
+  type CaptionLocale,
+  type SamplePurpose,
+} from "@/lib/keepsake-editor/block-view";
+import { blockPictureFileName, exportFileName, jobCode, projectFileName, sceneHash } from "@/lib/keepsake-editor/filenames";
 import { sheetLabel } from "@/lib/keepsake-editor/marks";
 import { withPngDpi } from "@/lib/keepsake-editor/png";
 import {
@@ -18,6 +26,7 @@ import {
   type Backdrop,
   type DrawAssets,
 } from "./draw";
+import { drawBlockPicture } from "./block-picture";
 
 export const PREVIEW_PPI = 150;
 export const PREVIEW_MAX_SIDE_PX = 2400;
@@ -159,6 +168,41 @@ export async function exportPreviewPng(
   drawConceptBand(ctx, height, width, band);
   const blob = await canvasToPng(canvas, Math.round(sheet.dpi * scale));
   return { blob, fileName: exportFileName(job.code, "preview", 0, job.layers.length, scene.mirror) };
+}
+
+/**
+ * "Show on block": the design on a plain clear block, with its fixed line. A sample picture is
+ * for the shop (always 3:2, the shape the shop shows); a proof picture is for one customer.
+ */
+export async function exportBlockPicturePng(
+  job: FilmJob,
+  sheet: SheetSpec,
+  assets: DrawAssets,
+  options: {
+    kind: BlockPictureKind;
+    backdropId: string;
+    /** Show the real size on the picture. */
+    sizeLine: boolean;
+    /** A proof: the request's customer language. A sample: the admin's own choice. */
+    captionLocale: CaptionLocale;
+    /** A sample only: how the design it shows is sold. */
+    samplePurpose: SamplePurpose;
+    requestNumber?: string | null;
+  }
+): Promise<{ blob: Blob; fileName: string }> {
+  const layout = blockPictureLayout({
+    kind: options.kind,
+    pieceWmm: sheet.pieceWmm,
+    pieceHmm: sheet.pieceHmm,
+    thicknessMm: blockThicknessOf(job.scene),
+    sizeLine: options.sizeLine,
+    caption: blockCaption(options.kind, options.captionLocale, options.samplePurpose),
+    locale: options.captionLocale,
+  });
+  const { canvas, ctx } = newCanvas(layout.canvasW, layout.canvasH);
+  drawBlockPicture(ctx, job.scene, sheet, assets, layout, { backdropId: options.backdropId });
+  const blob = await canvasToPng(canvas, Math.max(1, Math.round(layout.pxPerMm * 25.4)));
+  return { blob, fileName: blockPictureFileName(job.code, options.kind, options.requestNumber) };
 }
 
 export function projectBlob(scene: Scene): { blob: Blob; fileName: string } {

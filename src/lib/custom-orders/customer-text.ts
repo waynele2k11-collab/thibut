@@ -230,8 +230,8 @@ export const PHOTO_SWAP_HELP = "Add the photo you would like us to use instead, 
 /** A further swap while deposits are switched off: nothing is charged for it. */
 export const PHOTO_SWAP_NOT_CHARGED_NOW = `This photo change is not charged. ${NO_PAYMENT_NOW}`;
 export const PERSONALIZED_APPROVE_NOTE =
-  "Approving means the photo and the preview are right. We make the piece from the approved preview.";
-export const PERSONALIZED_ACCEPT_BUTTON = "Accept and Start My Preview";
+  "Approving means the photo and the design are right. We make the piece from the approved design.";
+export const PERSONALIZED_ACCEPT_BUTTON = "Accept and Start My Design";
 
 /** Top-of-page sentences for a Personalized request, where the custom wording would mislead. */
 export function personalizedHeadline(
@@ -249,7 +249,7 @@ export function personalizedHeadline(
       : `We have your photo. ${PAYMENT_PENDING_MESSAGE}`;
   }
   if (status === "IN_DESIGN") return "We are placing your photo in the design. We will write when your preview is ready.";
-  if (status === "DESIGN_READY") return "Your preview is ready to review.";
+  if (status === "DESIGN_READY") return "Your design is ready to review.";
   if (status === "CHANGE_AWAITING_DEPOSIT" && !depositsActive) return "We have your new photo and are making a new preview.";
   return customerHeadline(status, depositsActive);
 }
@@ -273,7 +273,7 @@ export const PERSONALIZED_RECEIVED_NO_RECEIPT =
 export const PERSONALIZED_RECEIVED_EMAILED =
   "We have sent a private link to your email address. It opens your price, your preview and the status of your order, so please do not share or forward it.";
 export const PERSONALIZED_RECEIVED_SAVE_LINK =
-  "Save this link now: it is shown here once. It opens your price, your preview and the status of your order, so please do not share or forward it.";
+  "Save this link now: it is shown here only for the next 15 minutes. It opens your price, your preview and the status of your order, so please do not share or forward it.";
 
 /** Emails for a Personalized request. */
 export const PERSONALIZED_EMAIL_TEXT = {
@@ -329,7 +329,7 @@ export const PERSONALIZE_PHOTO_REQUIRED = "Add at least one photo.";
 
 /** Headings and buttons on the private page of a Personalized request. */
 export const PERSONALIZED_PRICE_HEADING = "Fixed Price";
-export const PERSONALIZED_PREVIEW_HEADING = "Your Preview";
+export const PERSONALIZED_PREVIEW_HEADING = "Your Design";
 export const PERSONALIZED_APPROVE_BUTTON = "Approve";
 export const PHOTO_SWAP_SEND_BUTTON = "Send This Photo";
 export const PHOTO_SWAP_PHOTO_LABEL = "The photo to use instead";

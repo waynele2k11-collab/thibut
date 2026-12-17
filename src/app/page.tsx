@@ -5,8 +5,9 @@ import { ArrowRight, ImageUp, PenTool, ScanEye } from "lucide-react";
 import { CatalogPicture } from "@/components/catalog/CatalogPicture";
 import { ConceptRenderBadge } from "@/components/catalog/ConceptRenderBadge";
 import { DesignCard } from "@/components/catalog/DesignCard";
-import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
+import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { listFeaturedDesigns } from "@/lib/catalog/keepsakeCatalog";
+import { sectionLocale } from "@/i18n/release";
 import { getLocaleDictionary } from "@/i18n/server";
 
 /** Title and description in the page's language; each language names the other as its twin. */
@@ -35,11 +36,13 @@ export async function generateMetadata(): Promise<Metadata> {
 const STEP_ICONS = [ImageUp, PenTool, ScanEye] as const;
 
 export default async function Home() {
-  const [featured, tree, { locale, t }] = await Promise.all([
-    listFeaturedDesigns(6),
+  const { locale, t } = await getLocaleDictionary();
+  const [featured, englishTree] = await Promise.all([
+    listFeaturedDesigns(6, sectionLocale("shopping", locale)),
     loadCategoryTree(),
-    getLocaleDictionary(),
   ]);
+  // Names of collections belong to the shopping section (src/i18n/release.ts).
+  const tree = await inLocale(englishTree, sectionLocale("shopping", locale));
   const h = t.home;
   const steps = [
     { icon: STEP_ICONS[0], title: h.step1Title, body: h.step1Body },

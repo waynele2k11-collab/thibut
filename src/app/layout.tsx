@@ -7,8 +7,9 @@ import { Footer } from "@/components/layout/Footer";
 import { ConditionalFooter } from "@/components/layout/ConditionalFooter";
 import { AntiScrapeProtection } from "@/components/security/AntiScrapeProtection";
 import { LanguageSuggestion } from "@/components/layout/LanguageSuggestion";
+import { en } from "@/i18n/en";
 import { LocaleProvider } from "@/i18n/LocaleProvider";
-import { getLocale, suggestVietnamese } from "@/i18n/server";
+import { getLocale, getSectionDictionary, suggestVietnamese } from "@/i18n/server";
 import {
   fontInter,
   fontPlayfair,
@@ -16,27 +17,32 @@ import {
   fontNotoSerifJp,
 } from "@/fonts/index";
 
-export const metadata: Metadata = {
-  title: {
-    template: "%s | Thi Bút",
-    default: "Thi Bút | Personalized Asian Calligraphy Artwork & Apparel",
-  },
-  description:
-    "Thi Bút is an online creative studio for transforming names, words, and meaningful phrases into culturally inspired Vietnamese, Japanese, Chinese, and Korean brush-style artwork and personalized products.",
-  metadataBase: new URL("https://thibut.com"),
-  alternates: {
-    canonical: "/",
-  },
-  openGraph: {
-    title: "Thi Bút | Personalized Asian Calligraphy",
-    description:
-      "Create your name or words in beautiful, authentic Asian brush calligraphy.",
-    url: "https://thibut.com",
-    siteName: "Thi Bút",
-    locale: "en_US",
-    type: "website",
-  },
-};
+/**
+ * What a page says about itself when it sets nothing of its own: the site's title pattern,
+ * description and shared-link card, in the request's language. No default canonical: a page
+ * without one of its own must not claim to be the home page.
+ */
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getSectionDictionary("info");
+  return {
+    title: {
+      template: "%s | Thi Bút",
+      default: t.site.titleDefault,
+    },
+    description: t.site.description,
+    metadataBase: new URL("https://thibut.com"),
+    // The card of a page that sets none of its own: no address (so it never claims to be
+    // the home page) and English, because such a page's text is English in both languages.
+    // Every translated page sets its own card (pageCard in src/i18n/locale.ts).
+    openGraph: {
+      title: en.site.titleDefault,
+      description: en.site.cardDescription,
+      siteName: "Thi Bút",
+      locale: "en_US",
+      type: "website",
+    },
+  };
+}
 
 export default async function RootLayout({
   children,
@@ -48,6 +54,7 @@ export default async function RootLayout({
   // English or Vietnamese, as marked by src/proxy.ts for a /vi address.
   const locale = await getLocale();
   const suggest = await suggestVietnamese();
+  const { t: siteWords } = await getSectionDictionary("info");
 
   return (
     <html
@@ -67,9 +74,8 @@ export default async function RootLayout({
                   "@id": "https://thibut.com/#organization",
                   name: "Thi Bút",
                   url: "https://thibut.com",
-                  logo: "https://thibut.com/logo.png",
-                  description:
-                    "An online creative studio for culturally inspired Asian brush-style artwork and personalized products.",
+                  logo: "https://thibut.com/thibut-logo.png",
+                  description: siteWords.site.organization,
                 },
                 {
                   "@type": "WebSite",

@@ -6,6 +6,8 @@
  * Every function returns a sentence for the administrator. None of them throws on input.
  */
 import {
+  CATEGORY_DESCRIPTION_MAX,
+  CATEGORY_NAME_MAX,
   checkCategoryDescription,
   checkCategoryName,
   checkDirection,
@@ -19,6 +21,15 @@ import {
 } from "./categoryRules";
 import { subcategorySegment } from "./categoryTree";
 import { isDivisionSlug, type DivisionSlug } from "./divisions";
+import {
+  changeIsEmpty,
+  planVietnameseChange,
+  vietnameseFailure,
+  vietnameseNotSavedNote,
+  type VietnameseChange,
+  type VietnameseChangeResult,
+  type VietnameseFormPost,
+} from "./vietnameseText";
 
 export interface CategoryRecord {
   id: string;
@@ -102,6 +113,21 @@ export interface CategoryAdminStore {
    */
   remove(id: string, version: number, requests: { division: string; segment: string }): Promise<boolean>;
   log(entry: CategoryChangeEntry): Promise<void>;
+  /**
+   * Stores the named fields of a category's Vietnamese text (see VietnameseChange). Optional:
+   * a store without it keeps English only. Throws when it cannot store.
+   */
+  saveVietnamese?(id: string, change: VietnameseChange): Promise<void>;
+  /** Removes a deleted category's Vietnamese text. False when it could not; never throws. */
+  removeVietnamese?(id: string): Promise<boolean>;
+}
+
+/**
+ * The Vietnamese fields of a category form, as posted (readVietnameseForm). Left out, or
+ * posted by a form that was drawn without them, means "leave the stored text as it is".
+ */
+export interface VietnameseFields {
+  vietnamese?: VietnameseFormPost;
 }
 
 export interface CategoryAdminDeps {
@@ -122,6 +148,40 @@ function fail(message: string): CategoryAdminResult {
 
 function done(message: string): CategoryAdminResult {
   return { ok: true, message };
+}
+
+/** Checked before anything is written, against the English text as it will be after the save. */
+function checkVietnamese(
+  input: VietnameseFields,
+  english: { name: string; description: string | null }
+): VietnameseChangeResult {
+  return planVietnameseChange(input.vietnamese, english, {
+    nameMax: CATEGORY_NAME_MAX,
+    descriptionMax: CATEGORY_DESCRIPTION_MAX,
+  });
+}
+
+/**
+ * Stores the Vietnamese text after the category itself was saved (so the version check has
+ * already passed: a stale tab never gets here). Returns the failure when it could not be
+ * stored; the English change stays saved either way.
+ */
+async function storeVietnamese(
+  deps: CategoryAdminDeps,
+  id: string,
+  change: VietnameseChange
+): Promise<{ missing: boolean; code: string } | null> {
+  if (changeIsEmpty(change) || !deps.store.saveVietnamese) return null;
+  try {
+    await deps.store.saveVietnamese(id, change);
+    return null;
+  } catch (error: unknown) {
+    return vietnameseFailure(error);
+  }
+}
+
+function vietnameseNotSaved(name: string, failure: { missing: boolean; code: string }): CategoryAdminResult {
+  return fail(`${name} was saved, but its Vietnamese text was not. ${vietnameseNotSavedNote(failure)}`);
 }
 
 function parseVersion(raw: unknown): number | null {
@@ -189,7 +249,7 @@ export async function createSubcategory(
     address: unknown;
     active: boolean;
     position: unknown;
-  }
+  } & VietnameseFields
 ): Promise<CategoryAdminResult> {
   const division = checkDivision(input.division);
   if (!division.ok) return fail(division.message);
@@ -199,6 +259,8 @@ export async function createSubcategory(
   if (!description.ok) return fail(description.message);
   const typed = checkTypedSegment(input.address);
   if (!typed.ok) return fail(typed.message);
+  const vietnamese = checkVietnamese(input, { name: name.value, description: description.value });
+  if (!vietnamese.ok) return fail(vietnamese.message);
 
   const root = await deps.store.findBySlug(division.value);
   if (!root || root.parentId !== null) {
@@ -243,12 +305,14 @@ export async function createSubcategory(
     action: "CREATED",
     detail: `Added "${name.value}" to ${root.name}${input.active ? "" : " (hidden)"}.`,
   });
+  const notStored = await storeVietnamese(deps, created.id, vietnamese.change);
+  if (notStored) return vietnameseNotSaved(name.value, notStored);
   return done(`${name.value} added to ${root.name}.`);
 }
 
 export async function updateSubcategory(
   deps: CategoryAdminDeps,
-  input: { id: unknown; version: unknown; name: unknown; description: unknown; active: boolean }
+  input: { id: unknown; version: unknown; name: unknown; description: unknown; active: boolean } & VietnameseFields
 ): Promise<CategoryAdminResult> {
   const loaded = await loadSubcategory(deps, input.id);
   if (!loaded.ok) return fail(loaded.message);
@@ -258,6 +322,8 @@ export async function updateSubcategory(
   if (!name.ok) return fail(name.message);
   const description = checkCategoryDescription(input.description);
   if (!description.ok) return fail(description.message);
+  const vietnamese = checkVietnamese(input, { name: name.value, description: description.value });
+  if (!vietnamese.ok) return fail(vietnamese.message);
 
   const { row } = loaded;
   // Renaming never changes the address: links and stored references keep working.
@@ -277,6 +343,8 @@ export async function updateSubcategory(
         ? `Saved "${name.value}"${row.active === input.active ? "" : input.active ? ", now shown" : ", now hidden"}.`
         : `Renamed "${row.name}" to "${name.value}".`,
   });
+  const notStored = await storeVietnamese(deps, row.id, vietnamese.change);
+  if (notStored) return vietnameseNotSaved(name.value, notStored);
   return done(
     row.active && !input.active
       ? `${name.value} is now hidden from the shop's listings, the forms and the Studio. Its designs keep their own pages and can still be bought from them.`
@@ -500,6 +568,13 @@ export async function deleteSubcategory(
     action: "DELETED",
     detail: `Deleted "${row.name}" (${row.slug}). It had no designs and no custom requests.`,
   });
+  // Its Vietnamese text goes with it. The category is already gone, so a failure here is
+  // said plainly and changes nothing else: the text is tied to an id that no longer exists.
+  if (deps.store.removeVietnamese && !(await deps.store.removeVietnamese(row.id))) {
+    return fail(
+      `${row.name} was deleted, but its stored Vietnamese text could not be removed. It is not shown anywhere.`
+    );
+  }
   return done(`${row.name} deleted.`);
 }
 
@@ -507,7 +582,7 @@ export async function deleteSubcategory(
 
 export async function updateDivision(
   deps: CategoryAdminDeps,
-  input: { id: unknown; version: unknown; name: unknown; description: unknown; active: boolean }
+  input: { id: unknown; version: unknown; name: unknown; description: unknown; active: boolean } & VietnameseFields
 ): Promise<CategoryAdminResult> {
   const loaded = await loadDivision(deps, input.id);
   if (!loaded.ok) return fail(loaded.message);
@@ -517,6 +592,8 @@ export async function updateDivision(
   if (!name.ok) return fail(name.message);
   const description = checkCategoryDescription(input.description);
   if (!description.ok) return fail(description.message);
+  const vietnamese = checkVietnamese(input, { name: name.value, description: description.value });
+  if (!vietnamese.ok) return fail(vietnamese.message);
   const { row } = loaded;
 
   const changed = await deps.store.update(row.id, version, {
@@ -535,6 +612,8 @@ export async function updateDivision(
         ? `Saved division "${name.value}"${row.active === input.active ? "" : input.active ? ", now shown" : ", now hidden"}.`
         : `Renamed division "${row.name}" to "${name.value}".`,
   });
+  const notStored = await storeVietnamese(deps, row.id, vietnamese.change);
+  if (notStored) return vietnameseNotSaved(name.value, notStored);
   return done(
     row.active && !input.active
       ? `${name.value} is now hidden: its menu item, its pages and its designs in the listings are off. Its designs keep their own pages and can still be bought from them.`

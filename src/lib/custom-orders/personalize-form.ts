@@ -4,53 +4,75 @@
  * file decides. There is no editable text in version 1: the design's wording is fixed.
  */
 import { z } from "zod";
-import { EMAIL_MAX, NAME_MAX, NOTES_MAX, PHONE_MAX, manyLines, oneLine, type FieldErrors } from "./request-form";
+import { fill } from "../../i18n/dictionaries";
+import {
+  EMAIL_MAX,
+  NAME_MAX,
+  NOTES_MAX,
+  PHONE_MAX,
+  formWords,
+  manyLines,
+  oneLine,
+  parseOptions,
+  type FieldErrors,
+  type FormLocale,
+} from "./request-form";
 import { PERSONALIZED_MAX_PHOTOS } from "./template-rules";
 import { UPLOAD_SESSION_MAX_LENGTH, UPLOAD_TICKET_MAX_LENGTH } from "./upload-ticket";
-import {
-  PERSONALIZE_CONSENT_RIGHTS_NEEDED,
-  PERSONALIZE_PHOTO_REQUIRED,
-  PERSONALIZE_TERMS_NEEDED,
-} from "./customer-text";
+import { customerText } from "./customer-words";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
 const PHONE = /^\+?[0-9 ().-]{7,40}$/;
 
-const rawSchema = z.strictObject({
-  designSlug: z.string().max(120).regex(SLUG, "This design is not available."),
-  sizeChoice: z.string().regex(UUID, "Choose a size."),
-  notes: z
-    .string()
-    .max(NOTES_MAX * 4, "Your note is too long.")
-    .transform(manyLines)
-    .refine((value) => value.length <= NOTES_MAX, `A note can be at most ${NOTES_MAX} characters.`),
-  customerName: z
-    .string()
-    .max(NAME_MAX * 4, "Your name is too long.")
-    .transform(oneLine)
-    .refine((value) => value.length >= 1, "Tell us your name.")
-    .refine((value) => value.length <= NAME_MAX, `Your name can be at most ${NAME_MAX} characters.`),
-  email: z
-    .string()
-    .max(EMAIL_MAX * 2, "That email address is too long.")
-    .transform((value) => oneLine(value).toLowerCase())
-    .refine((value) => value.length <= EMAIL_MAX && EMAIL.test(value), "Enter a valid email address."),
-  phone: z
-    .string()
-    .max(PHONE_MAX * 2, "That phone number is too long.")
-    .transform(oneLine)
-    .refine((value) => value === "" || PHONE.test(value), "Enter a phone number, or leave it empty."),
-  uploadSession: z.string().max(UPLOAD_SESSION_MAX_LENGTH),
-  photoTickets: z
-    .array(z.string().min(1).max(UPLOAD_TICKET_MAX_LENGTH))
-    .min(1, PERSONALIZE_PHOTO_REQUIRED)
-    .max(PERSONALIZED_MAX_PHOTOS, `You can send at most ${PERSONALIZED_MAX_PHOTOS} photos.`),
-  consentRights: z.literal("on", PERSONALIZE_CONSENT_RIGHTS_NEEDED),
-  consentPhoto: z.literal("on", "Please agree to how your photos are used."),
-  consentTerms: z.literal("on", PERSONALIZE_TERMS_NEEDED),
-});
+/** The same checks whatever the language; only the sentence a refusal carries differs. */
+function buildSchema(locale: FormLocale) {
+  const m = formWords(locale);
+  const text = customerText(locale);
+  return z.strictObject({
+    designSlug: z.string().max(120).regex(SLUG, m.designUnavailable),
+    sizeChoice: z.string().regex(UUID, m.size),
+    notes: z
+      .string()
+      .max(NOTES_MAX * 4, m.noteTooLong)
+      .transform(manyLines)
+      .refine((value) => value.length <= NOTES_MAX, fill(m.noteAtMost, { max: NOTES_MAX })),
+    customerName: z
+      .string()
+      .max(NAME_MAX * 4, m.nameTooLong)
+      .transform(oneLine)
+      .refine((value) => value.length >= 1, m.nameMissing)
+      .refine((value) => value.length <= NAME_MAX, fill(m.nameAtMost, { max: NAME_MAX })),
+    email: z
+      .string()
+      .max(EMAIL_MAX * 2, m.emailTooLong)
+      .transform((value) => oneLine(value).toLowerCase())
+      .refine((value) => value.length <= EMAIL_MAX && EMAIL.test(value), m.emailInvalid),
+    phone: z
+      .string()
+      .max(PHONE_MAX * 2, m.phoneTooLong)
+      .transform(oneLine)
+      .refine((value) => value === "" || PHONE.test(value), m.phoneInvalid),
+    uploadSession: z.string().max(UPLOAD_SESSION_MAX_LENGTH),
+    photoTickets: z
+      .array(z.string().min(1).max(UPLOAD_TICKET_MAX_LENGTH))
+      .min(1, text.PERSONALIZE_PHOTO_REQUIRED)
+      .max(PERSONALIZED_MAX_PHOTOS, fill(m.photosAtMost, { max: PERSONALIZED_MAX_PHOTOS })),
+    consentRights: z.literal("on", text.PERSONALIZE_CONSENT_RIGHTS_NEEDED),
+    consentPhoto: z.literal("on", m.consentPhoto),
+    consentTerms: z.literal("on", text.PERSONALIZE_TERMS_NEEDED),
+  });
+}
+
+const rawSchema = buildSchema("en");
+let vietnameseSchema: typeof rawSchema | null = null;
+
+function schemaFor(locale: FormLocale): typeof rawSchema {
+  if (locale !== "vi") return rawSchema;
+  vietnameseSchema ??= buildSchema("vi");
+  return vietnameseSchema;
+}
 
 export type RawPersonalizeForm = z.input<typeof rawSchema>;
 
@@ -69,8 +91,8 @@ export type ParsedPersonalizeForm =
   | { ok: true; input: PersonalizeInput }
   | { ok: false; fieldErrors: FieldErrors };
 
-export function parsePersonalizeForm(raw: unknown): ParsedPersonalizeForm {
-  const parsed = rawSchema.safeParse(raw);
+export function parsePersonalizeForm(raw: unknown, locale: FormLocale = "en"): ParsedPersonalizeForm {
+  const parsed = schemaFor(locale).safeParse(raw, parseOptions(locale));
   if (!parsed.success) {
     const fieldErrors: FieldErrors = {};
     for (const issue of parsed.error.issues) {

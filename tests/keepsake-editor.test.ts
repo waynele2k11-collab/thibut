@@ -842,6 +842,32 @@ test("the page is admin-only and loads the editor in the browser only", () => {
 // that request's pictures and a template's project through one named helper file,
 // src/components/admin/RequestContextPanel.tsx; tests/request-to-studio.test.ts holds that
 // file to reads (GET) of the listed admin routes and to no upload of any kind.
+//
+// Since AU-3 (docs/ORDER_AUTOMATION_PLAN.md) there is one more named helper file,
+// src/components/admin/BackgroundGenerator.tsx: the Background panel. It is the only thing
+// reachable from the editor that SENDS anything, and what it may send is listed below.
+// tests/design-help.test.ts holds that file to exactly these sends (one POST, and one delete
+// helper that is only ever given one of the two addresses below) and to no file upload.
+// Since AU-3c the panel also draws src/components/admin/BackgroundUpscale.tsx, which makes the
+// one upscale POST listed below; tests/design-help-upscale.test.ts holds that file to it.
+const EDITOR_SENDS: Record<string, string> = {
+  // The mood line the admin typed, a style id, up to six colours, the piece size in mm, an
+  // optional request id and (AU-3b) an optional image-service name ("google" or "fal") for
+  // one press, as JSON. Never a file, a picture, or a customer's words.
+  "POST /api/admin/design-help/backgrounds": "fields only",
+  // Discards a kept concept. The address names it; there is no body.
+  "DELETE /api/admin/custom-orders/<request>/concepts/<concept>": "no body",
+  // Discards a temporary generated background of this admin's own (a run with no Custom
+  // request; added with the AU-3b review fixes). The address names it; there is no body.
+  "DELETE /api/admin/design-help/images/<image>": "no body",
+  // AU-3c, "Upscale": which generated background (its id, and the Custom request's id for a
+  // concept), where it is kept ("concept" or "temp"), the mode ("free" or "ai") and the film's
+  // size in mm, as JSON of at most 512 bytes. An id and a mode, never a file, a picture or an
+  // address: the server reads the image from private storage itself. Sent by the Upscale
+  // controls (src/components/admin/BackgroundUpscale.tsx), which the Background panel draws.
+  "POST /api/admin/design-help/upscale": "fields only",
+};
+
 test("the editor's own files send nothing and make no request: no fetch, upload, storage or server action", () => {
   assert.ok(EDITOR_FILES.length >= 15, String(EDITOR_FILES.length));
   const banned: [RegExp, string][] = [
@@ -877,6 +903,49 @@ test("the editor's own files send nothing and make no request: no fetch, upload,
     ["REQUEST_PANEL_BUTTON", "RequestContextPanel", "fetchPrivateImage", "fetchRequestFile", "fetchTemplateProjectText"]
   );
   assert.equal(/POST|PUT|PATCH|DELETE|method:/.test(editor), false, "the editor names no writing request");
+  // The Background panel is imported as a component only: the editor gets no function from it
+  // that could send anything, and hands it no file to send (it gets a picture's pixels to read
+  // colours from, and gives back a file to place).
+  const backgroundImport = editor.match(/import \{([^}]*)\} from "@\/components\/admin\/BackgroundGenerator";/);
+  assert.ok(backgroundImport, "the editor imports the Background panel");
+  assert.deepEqual(
+    backgroundImport![1]!.split(",").map((name) => name.trim()).filter(Boolean).sort(),
+    ["BackgroundGenerator", "type BackgroundPanelInfo"]
+  );
+  // No editor file imports any other admin component that could reach the network.
+  const adminImports = new Set<string>();
+  for (const file of EDITOR_FILES) {
+    for (const match of code(file).matchAll(/from "@\/components\/admin\/([A-Za-z]+)"/g)) adminImports.add(match[1]!);
+  }
+  assert.deepEqual([...adminImports].sort(), ["AdminNotice", "BackgroundGenerator", "RequestContextPanel"]);
+  // What that panel sends, and to where: exactly the two listed calls.
+  const panel = code("src/components/admin/BackgroundGenerator.tsx");
+  const sends = [...panel.matchAll(/fetch\((.+?), \{\s*method: "(POST|PUT|PATCH|DELETE)"/g)].map((m) => `${m[2]} ${m[1]!.trim()}`);
+  // Changed with the AU-3b review fixes: the DELETE is one helper now, given an address. The
+  // only two addresses it is ever given are pinned here, and each is one of this site's own
+  // admin routes named in EDITOR_SENDS.
+  assert.deepEqual(sends.sort(), ["DELETE address", "POST BACKGROUNDS_ROUTE"]);
+  assert.equal((panel.match(/\bfetch\(/g) ?? []).length, 2);
+  assert.match(panel, /const removeStored = async \(address: string\): Promise<boolean> => \{/);
+  const deletes = [...panel.matchAll(/removeStored\(([^;]*?)\)(?: : false)?;/g)].map((m) => m[1]);
+  assert.deepEqual(deletes, ["conceptUrl(info.requestId, conceptId)", "tempImageUrl(item.tempId)"]);
+  // AU-3c: the panel draws the Upscale controls, a file of their own with exactly one send.
+  // (Changed from `1 + deletes.length`: the list gained that one POST, pinned just below.)
+  const upscale = code("src/components/admin/BackgroundUpscale.tsx");
+  const upscaleSends = [...upscale.matchAll(/fetch\((.+?), \{\s*method: "(POST|PUT|PATCH|DELETE)"/g)].map((m) => `${m[2]} ${m[1]!.trim()}`);
+  assert.deepEqual(upscaleSends, ["POST UPSCALE_ROUTE"]);
+  assert.equal((upscale.match(/\bfetch\(/g) ?? []).length, 1);
+  assert.match(upscale, /body: upscaleRequestBody\(\{ source: source\.kind, id: source\.id, requestId: source\.kind === "concept" \? source\.requestId : null, mode, filmWmm, filmHmm \}\)/);
+  assert.equal(/FormData|\.toDataURL\(|toBlob\(|createObjectURL|\bFile\b/.test(upscale), false, "the Upscale controls never hold or build a file");
+  assert.match(code("src/lib/design-help/routes.ts"), /UPSCALE_ROUTE = "\/api\/admin\/design-help\/upscale"/);
+  // The panel imports no other admin component that could send anything.
+  const panelAdminImports = [...panel.matchAll(/from "@\/components\/admin\/([A-Za-z]+)"/g)].map((m) => m[1]).sort();
+  assert.deepEqual(panelAdminImports, ["AdminNotice", "BackgroundUpscale", "RequestContextPanel"]);
+  assert.equal(1 + deletes.length + upscaleSends.length, Object.keys(EDITOR_SENDS).length);
+  assert.match(code("src/lib/design-help/routes.ts"), /`\/api\/admin\/design-help\/images\/\$\{imageId\}`/);
+  assert.match(code("src/lib/design-help/routes.ts"), /BACKGROUNDS_ROUTE = "\/api\/admin\/design-help\/backgrounds"/);
+  assert.match(code("src/lib/design-help/routes.ts"), /`\/api\/admin\/custom-orders\/\$\{requestId\}\/concepts\/\$\{conceptId\}`/);
+  assert.equal(/FormData|\.toDataURL\(|toBlob\(/.test(panel), false, "the panel never builds an upload");
   // Images are read from the file input into memory.
   assert.match(code("src/components/keepsake-editor/KeepsakeEditor.tsx"), /createImageBitmap\(file, \{ imageOrientation: "from-image" \}\)/);
 });
@@ -895,7 +964,7 @@ test("wording: the product is never called glass or crystal, and the preview ban
     assert.equal(/\b(glass|crystal)\b/i.test(read(file)), false, file);
   }
   const draw = read("src/components/keepsake-editor/draw.ts");
-  assert.match(draw, /CONCEPT_PREVIEW_BAND = "Concept preview\. Not a photograph of the finished piece\."/);
+  assert.match(draw, /CONCEPT_PREVIEW_BAND = "Design preview\. Not a photograph of the finished piece\."/);
   const exporter = code("src/components/keepsake-editor/export.ts");
   assert.match(exporter, /drawConceptBand\(ctx, height, width, band\)/);
   assert.match(exporter, /withPngDpi/);
@@ -1129,19 +1198,19 @@ test("KE-L13: crop marks sit on whole pixels and are drawn at an even width of a
 
 test("KE-L5: the concept band keeps its words readable: one line when it fits, two when it does not", () => {
   const wide = conceptBandSpec(1200);
-  assert.deepEqual(wide.lines, ["Concept preview. Not a photograph of the finished piece."]);
+  assert.deepEqual(wide.lines, ["Design preview. Not a photograph of the finished piece."]);
   assert.ok(wide.fontPx >= 20);
   const usual = conceptBandSpec(480);
   assert.equal(usual.lines.length, 1);
   assert.ok(usual.fontPx >= 11 && usual.height >= 28);
   const narrow = conceptBandSpec(200);
-  assert.deepEqual(narrow.lines, ["Concept preview.", "Not a photograph of the finished piece."]);
+  assert.deepEqual(narrow.lines, ["Design preview.", "Not a photograph of the finished piece."]);
   assert.ok(narrow.height >= narrow.fontPx * 3, "room for two lines");
   for (const width of [60, 200, 480, 1200, 4000]) {
     const spec = conceptBandSpec(width);
     const longest = Math.max(...spec.lines.map((line) => line.length));
     if (width >= 200) assert.ok(longest * spec.fontPx * 0.5 <= width * 0.94 + 1e-9, `fits at ${width}`);
-    assert.equal(spec.lines.join(" "), "Concept preview. Not a photograph of the finished piece.");
+    assert.equal(spec.lines.join(" "), "Design preview. Not a photograph of the finished piece.");
   }
 });
 
@@ -1153,7 +1222,7 @@ test("the band is drawn on screen as well as on the download, and the safe-zone 
   drawConceptBand(narrow.ctx, 100, 200, 60);
   assert.deepEqual(
     narrow.calls.filter((c) => c.name === "fillText").map((c) => c.args[0]),
-    ["Concept preview.", "Not a photograph of the finished piece."]
+    ["Design preview.", "Not a photograph of the finished piece."]
   );
   const options = { backdrop: "light" as const, visible: { back: true, middle: true, front: true } };
   const screen = recordingContext();

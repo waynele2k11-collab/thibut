@@ -22,7 +22,12 @@ export function projectSlug(name: string): string {
  * films be told apart when they came from different states of the project.
  */
 export function sceneHash(scene: Scene, extra = ""): string {
-  const text = `${serializeProject(scene)}\u0000${extra}`;
+  // What only the "Show on block" picture uses is left out: the films are the same whatever
+  // the block's thickness or the white-ink tick say, so their job code must be too.
+  const films: Scene = { ...scene };
+  delete films.blockThicknessMm;
+  delete films.whiteInkBehind;
+  const text = `${serializeProject(films)}\u0000${extra}`;
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) {
     hash ^= text.charCodeAt(i);
@@ -58,6 +63,19 @@ export function exportFileName(
   const job = safeJobCode(code);
   if (layer === "preview") return `keepsake-${job}-concept-preview.png`;
   return `keepsake-${job}-film-${index}of${total}-${layer}${mirror ? "-mirrored" : ""}.png`;
+}
+
+/**
+ * A "Show on block" picture. A proof made from a customer request carries the request number
+ * (letters, digits and hyphens only), never a name.
+ */
+export function blockPictureFileName(code: string, kind: "sample" | "proof", requestNumber?: string | null): string {
+  const job = safeJobCode(code);
+  const request =
+    kind === "proof" && typeof requestNumber === "string"
+      ? requestNumber.replace(/[^A-Za-z0-9-]+/g, "").replace(/^-+|-+$/g, "").slice(0, 24)
+      : "";
+  return `keepsake-${job}-${kind}-on-block${request ? `-${request}` : ""}.png`;
 }
 
 /** The project file is the admin's own working file, so it keeps the project name. */

@@ -5,6 +5,8 @@
 // then answers 404. This shows a neutral placeholder in that case, never a broken image.
 import { useState } from "react";
 import Image from "next/image";
+import { fill } from "@/i18n/dictionaries";
+import { useDictionary } from "@/i18n/LocaleProvider";
 import { catalogThumbSources } from "@/lib/catalog/catalogImages";
 
 export function CatalogThumb({
@@ -20,11 +22,14 @@ export function CatalogThumb({
   className?: string;
 }) {
   const [failed, setFailed] = useState(false);
+  // Drawn on the cart and on checkout, which belong to different sections: the label follows
+  // the foundation, which is released whenever either of them is.
+  const { unavailable } = useDictionary().thumb;
   if (failed) {
     return (
       <span
         role="img"
-        aria-label={`${alt} (picture no longer available)`}
+        aria-label={fill(unavailable, { alt })}
         data-catalog-thumb="placeholder"
         className="absolute inset-0 block bg-surface-container"
       />

@@ -17,6 +17,7 @@ import {
   type CategoryAdminResult,
 } from "@/lib/catalog/categoryAdmin";
 import { prismaCategoryAdminStore } from "@/lib/catalog/categoryAdminStore";
+import { readVietnameseForm } from "@/lib/catalog/vietnameseText";
 import { requireAdmin } from "@/utils/admin/auth";
 
 /**
@@ -63,6 +64,7 @@ export async function createSubcategoryFormAction(formData: FormData) {
       division: text(formData, "division"),
       name: text(formData, "name"),
       description: text(formData, "description"),
+      vietnamese: readVietnameseForm((name) => formData.get(name)),
       address: text(formData, "address"),
       active: formData.get("active") === "on",
       position: text(formData, "position"),
@@ -78,6 +80,7 @@ export async function updateSubcategoryFormAction(formData: FormData) {
       version: text(formData, "version"),
       name: text(formData, "name"),
       description: text(formData, "description"),
+      vietnamese: readVietnameseForm((name) => formData.get(name)),
       active: formData.get("active") === "on",
     })
   );
@@ -158,6 +161,7 @@ export async function updateDivisionFormAction(formData: FormData) {
       version: text(formData, "version"),
       name: text(formData, "name"),
       description: text(formData, "description"),
+      vietnamese: readVietnameseForm((name) => formData.get(name)),
       active: formData.get("active") === "on",
     })
   );

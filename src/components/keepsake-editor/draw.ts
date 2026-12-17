@@ -40,7 +40,7 @@ export type DrawAssets = {
 
 export type Backdrop = "light" | "dark" | "checked";
 
-export const CONCEPT_PREVIEW_BAND = "Concept preview. Not a photograph of the finished piece.";
+export const CONCEPT_PREVIEW_BAND = "Design preview. Not a photograph of the finished piece.";
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -249,7 +249,8 @@ function fillBackdrop(ctx: Ctx, backdrop: Backdrop, w: number, h: number): void 
 }
 
 export type PreviewOptions = {
-  backdrop: Backdrop;
+  /** "none": nothing is painted behind the layers (the block picture paints its own surface). */
+  backdrop: Backdrop | "none";
   visible: Record<LayerId, boolean>;
   /** Screen only: the film edge and placeholders for images that are not attached. */
   guides: boolean;
@@ -276,7 +277,7 @@ export function drawPreview(
   ctx.beginPath();
   ctx.rect(0, 0, width, height);
   ctx.clip();
-  fillBackdrop(ctx, options.backdrop, width, height);
+  if (options.backdrop !== "none") fillBackdrop(ctx, options.backdrop, width, height);
   ctx.translate(margin, margin);
   for (const layer of LAYER_IDS) {
     if (!options.visible[layer]) continue;

@@ -1,3 +1,4 @@
+import { onlinePaymentsOpen } from "@/lib/payments/gate";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { ArrowLeft } from "lucide-react";
@@ -6,18 +7,32 @@ import {
   type CheckoutSearchParams,
 } from "./checkoutLoader";
 import {
+  checkoutBackLabel,
+  checkoutEmptyText,
+  checkoutSidesLabel,
+  checkoutSizeBadge,
+} from "@/i18n/checkoutText";
+import { sectionCard } from "@/i18n/release";
+import { getSectionDictionary } from "@/i18n/server";
+import { DESIGN_REFERENCE, PRODUCT_REFERENCE } from "@/lib/catalog/vietnameseReference";
+import { localizedName, type StoredVietnamese } from "@/lib/catalog/vietnameseText";
+import { loadVietnameseText } from "@/lib/catalog/vietnameseTextStore";
+import {
   CheckoutLineCard,
   EmptyCheckoutView,
   FrozenLicenseCard,
   OrderSummaryCard,
 } from "./CheckoutViews";
 
-export const metadata: Metadata = {
-  title: "Secure Checkout",
-  description:
-    "Review your items and server-verified pricing before payment.",
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { requestLocale, t } = await getSectionDictionary("info");
+  return {
+    title: t.checkout.metaTitle,
+    description: t.checkout.lead,
+    openGraph: sectionCard("info", requestLocale, "/checkout", t.checkout.metaTitle, t.checkout.lead),
+    robots: { index: false, follow: false },
+  };
+}
 
 export default async function CheckoutPage({
   searchParams,
@@ -25,20 +40,64 @@ export default async function CheckoutPage({
   searchParams: Promise<CheckoutSearchParams>;
 }) {
   const params = await searchParams;
+  // On-screen words only: the loader, the prices and what the order stores are unchanged.
+  const { locale, t } = await getSectionDictionary("info");
+  const c = t.checkout;
+
+  // While the admin has online payments switched off (or the Stripe key here does not match
+  // the switch) there is nothing to check out: say so before anything is loaded. The payment
+  // route refuses on its own as well.
+  if (!(await onlinePaymentsOpen())) {
+    return <EmptyCheckoutView title={c.paymentsClosedTitle} message={c.refusals.notOpen} t={c} />;
+  }
+
   const loaded = await loadCheckoutViewData(params);
 
   if (loaded.status === "empty") {
-    return <EmptyCheckoutView title={loaded.title} message={loaded.message} />;
+    const said = checkoutEmptyText(loaded.title, loaded.message, locale);
+    return <EmptyCheckoutView title={said.title} message={said.message} t={c} />;
   }
 
   const {
-    lines,
+    lines: loadedLines,
     shippingMinor: orderShippingMinor,
     licenseDisplay,
     checkoutPayload,
     backHref,
     backLabel,
   } = loaded;
+
+  // Vietnamese names for Buy Now rows, read on their own and only on a Vietnamese page.
+  const noText: ReadonlyMap<string, StoredVietnamese> = new Map();
+  const refs = loadedLines.flatMap((line) => (line.catalogRefs ? [line.catalogRefs] : []));
+  const [designText, productText] =
+    locale === "vi" && refs.length > 0
+      ? await Promise.all([
+          loadVietnameseText("DESIGN", refs.map((ref) => ref.designId)),
+          loadVietnameseText("PRODUCT", refs.map((ref) => ref.productId)),
+        ])
+      : [noText, noText];
+  const lines = loadedLines.map((line) => {
+    const ref = line.catalogRefs;
+    if (!ref) return line;
+    return {
+      ...line,
+      designTitle: localizedName(
+        locale,
+        line.designTitle,
+        designText.get(ref.designId),
+        DESIGN_REFERENCE.get(ref.designSlug)
+      ),
+      productTitle: localizedName(
+        locale,
+        line.productTitle,
+        productText.get(ref.productId),
+        PRODUCT_REFERENCE.get(ref.productSlug)
+      ),
+      variantBadge: checkoutSizeBadge(line.variantBadge, locale),
+      placementLabel: checkoutSidesLabel(line.placementLabel, locale),
+    };
+  });
 
   let artworkTotalMinor = 0n;
   let personalizationTotalMinor = 0n;
@@ -68,24 +127,24 @@ export default async function CheckoutPage({
             className="inline-flex items-center gap-2 font-label-caps text-label-caps uppercase text-on-surface-variant hover:text-on-background transition-colors motion-reduce:transition-none w-fit"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            <span>{backLabel}</span>
+            <span>{checkoutBackLabel(backLabel, locale)}</span>
           </Link>
           <h1 className="font-display-lg-mobile md:font-display-lg text-display-lg-mobile md:text-display-lg text-on-background">
-            Secure Checkout
+            {c.title}
           </h1>
           <p className="font-body-md text-body-md text-on-surface-variant">
-            Review your items and server-verified pricing before payment.
+            {c.lead}
           </p>
         </header>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
           <div className="lg:col-span-7 flex flex-col gap-8">
             {lines.map((line) => (
-              <CheckoutLineCard key={line.id} line={line} />
+              <CheckoutLineCard key={line.id} line={line} t={c} />
             ))}
 
             {licenseDisplay && (
-              <FrozenLicenseCard licenseDisplay={licenseDisplay} />
+              <FrozenLicenseCard licenseDisplay={licenseDisplay} t={c} />
             )}
           </div>
 
@@ -99,6 +158,7 @@ export default async function CheckoutPage({
               grandTotalMinor={grandTotalMinor}
               allDigital={allDigital}
               checkoutPayload={checkoutPayload}
+              t={c}
             />
           </div>
         </div>

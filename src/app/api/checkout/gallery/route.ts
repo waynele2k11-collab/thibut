@@ -11,6 +11,7 @@ import {
 import {
   CheckoutHttpError,
   GalleryCheckoutSchema,
+  assertOnlinePaymentsOpen,
   assertStripeConfigured,
   createGalleryCheckoutSession,
   resolveCallerIdentity,
@@ -22,6 +23,7 @@ export async function POST(req: Request) {
   if (closed) return closed;
 
   try {
+    await assertOnlinePaymentsOpen();
     assertStripeConfigured();
   } catch (err: unknown) {
     if (err instanceof CheckoutHttpError) {

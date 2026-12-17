@@ -41,6 +41,19 @@ export type ImageBlock = {
   rotationDeg: number;
   /** Crop rectangle as fractions (0..1) of the source image. */
   crop: { x: number; y: number; w: number; h: number };
+  /**
+   * Present (true) only on a background placed by "Use as background". It is kept through
+   * undo and in the project file, and it is dropped when the admin attaches a file of his own
+   * to the block. Never set for a picture added by hand.
+   */
+  generated?: true;
+  /**
+   * The id of the stored generated image this background was placed from (a concept or a
+   * temporary image), when it is known. An id only, never an address. "Use upscaled version"
+   * is offered only for the background whose id is the upscale's source. Dropped with
+   * `generated` when the admin attaches a file of his own.
+   */
+  storedId?: string;
 };
 
 export type Block = TextBlock | ImageBlock;
@@ -60,6 +73,17 @@ export type Scene = {
   innerMarks: boolean;
   /** Export each layer with a 5 mm border holding crop marks and a label. */
   cropBorder: boolean;
+  /**
+   * The block's thickness for "Show on block" (3 to 50 mm). Absent until the admin changes
+   * it; absent means the default, 25 mm. It is not drawn in any film and is left out of the
+   * job code (see `sceneHash`), so changing it never makes films look out of date.
+   */
+  blockThicknessMm?: number;
+  /**
+   * "White ink is printed behind the artwork", for "Show on block". Present (true) only when
+   * the admin ticked it. Like the thickness, it is not part of any film or of the job code.
+   */
+  whiteInkBehind?: true;
   blocks: Block[];
 };
 
@@ -75,6 +99,24 @@ export const MAX_IMAGE_WIDTH_MM = 1200;
 export const POSITION_LIMIT_MM = 2000;
 export const DEFAULT_SAFE_ZONE_MM = 3;
 export const MAX_SAFE_ZONE_MM = 50;
+
+/** The file name a generated background is given. A name only: it decides nothing. */
+export const GENERATED_BACKGROUND_PREFIX = "ai-background-";
+
+/**
+ * True for the block "Use as background" placed: it carries the `generated` flag, which only
+ * that action sets. A picture the admin added by hand never has it, whatever its file name
+ * or layer, so it can never be taken for one and replaced.
+ */
+export function isGeneratedBackground(block: Block): boolean {
+  return block.kind === "image" && block.generated === true;
+}
+
+/** True when "Use as background" has room: a generated background to replace, or a free image place. */
+export function canSetBackground(scene: Scene): boolean {
+  const others = scene.blocks.filter((block) => block.kind === "image" && !isGeneratedBackground(block)).length;
+  return others < MAX_IMAGE_BLOCKS;
+}
 
 export const PROJECT_FILE_ERROR = "This is not a valid keepsake project file.";
 
@@ -99,6 +141,19 @@ const textBlockSchema = z.strictObject({
   rotationDeg: rotationSchema,
 });
 
+/** What "Use upscaled version" hands the editor besides the file. Ids and sizes only. */
+export interface SwapDetail {
+  /** The stored image the upscaled version was made from. */
+  sourceId: string;
+  /** The upscaled version's own stored id, when its stored copy is still there. */
+  storedId: string | null;
+  sourceW: number;
+  sourceH: number;
+}
+
+/** The shape of a stored generated image's id. */
+export const STORED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 const imageBlockSchema = z.strictObject({
   id: idSchema,
   kind: z.literal("image"),
@@ -116,6 +171,8 @@ const imageBlockSchema = z.strictObject({
   crop: z
     .strictObject({ x: fractionSchema, y: fractionSchema, w: fractionSchema, h: fractionSchema })
     .refine((c) => c.w >= 0.01 && c.h >= 0.01 && c.x + c.w <= 1.000001 && c.y + c.h <= 1.000001),
+  generated: z.literal(true).optional(),
+  storedId: z.string().regex(STORED_ID).optional(),
 });
 
 export const SceneSchema = z
@@ -130,6 +187,9 @@ export const SceneSchema = z
     mirror: z.boolean(),
     innerMarks: z.boolean(),
     cropBorder: z.boolean(),
+    // Optional: only a project where the thickness was changed carries it.
+    blockThicknessMm: z.number().finite().min(3).max(50).optional(),
+    whiteInkBehind: z.literal(true).optional(),
     blocks: z
       .array(z.discriminatedUnion("kind", [textBlockSchema, imageBlockSchema]))
       .max(MAX_TEXT_BLOCKS + MAX_IMAGE_BLOCKS),

@@ -1,11 +1,15 @@
 import Link from "@/i18n/Link";
 import { fill } from "@/i18n/dictionaries";
+import { sectionLocale } from "@/i18n/release";
 import { getLocaleDictionary } from "@/i18n/server";
-import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
+import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
+import { Logo } from "@/components/layout/Logo";
 
 export async function Footer() {
   // Division links follow the Category table, like the header.
-  const [tree, { t }] = await Promise.all([loadCategoryTree(), getLocaleDictionary()]);
+  const [englishTree, { locale, t }] = await Promise.all([loadCategoryTree(), getLocaleDictionary()]);
+  // Names of collections belong to the shopping section (src/i18n/release.ts).
+  const tree = await inLocale(englishTree, sectionLocale("shopping", locale));
   const links = [
     ...tree.divisions.map((division) => ({ label: division.name, href: `/${division.slug}` })),
     { label: t.footer.customDesign, href: "/custom" },
@@ -24,9 +28,9 @@ export async function Footer() {
           <div className="space-y-3 max-w-sm">
             <Link
               href="/"
-              className="font-headline-sm text-headline-sm text-on-tertiary hover:opacity-90 transition-opacity motion-reduce:transition-none"
+              className="inline-flex text-on-tertiary hover:opacity-90 transition-opacity motion-reduce:transition-none"
             >
-              Thi Bút
+              <Logo size="small" />
             </Link>
             <p className="font-body-md text-body-md text-on-tertiary-container">
               {t.footer.tagline}

@@ -2,7 +2,11 @@
 
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { FORM_REFUSED_FOR_NOW, FORM_TOO_MANY_TRIES, PERSONALIZE_NOT_AVAILABLE } from "@/lib/custom-orders/customer-text";
+import { actionLocale } from "@/i18n/actionLocale";
+import { decideConsent, readShownWording, reloadAndSendMessage } from "@/lib/custom-orders/consent-text";
+import { sectionLocale } from "@/i18n/release";
+import { customerText } from "@/lib/custom-orders/customer-words";
+import { receivedAddress } from "@/lib/custom-orders/form-state";
 import {
   INITIAL_PERSONALIZE_FORM_STATE,
   PERSONALIZE_RECEIPT_COOKIE,
@@ -11,7 +15,7 @@ import {
   readPersonalizeFormData,
   type PersonalizeFormState,
 } from "@/lib/custom-orders/personalize-form";
-import { honeypotTripped } from "@/lib/custom-orders/request-form";
+import { formWords, honeypotTripped } from "@/lib/custom-orders/request-form";
 import { clientHashFor, receiptKey, submitPersonalizedDeps } from "@/lib/custom-orders/runtime";
 import { submitPersonalizedRequest } from "@/lib/custom-orders/submit-personalized";
 import { personalizeReceivedPath } from "@/lib/custom-orders/template-rules";
@@ -43,11 +47,18 @@ export async function submitPersonalizedAction(
     fieldErrors,
     values: echoPersonalizeValues(formData),
   });
+  // The language of the address the form was sent from, and the language it was shown in
+  // (English while the "request" section is held back). See src/app/custom/request/actions.ts.
+  const siteLocale = await actionLocale();
+  const locale = sectionLocale("request", siteLocale);
+  const text = customerText(locale);
+  const m = formWords(locale);
   // The slug is bound by the page, but a bound value is still input: it is checked like any other.
   if (typeof designSlug !== "string" || designSlug.length > 120 || !SLUG.test(designSlug)) {
-    return refuse(PERSONALIZE_NOT_AVAILABLE);
+    return refuse(text.PERSONALIZE_NOT_AVAILABLE);
   }
   const receivedPath = personalizeReceivedPath(designSlug);
+  const received = receivedAddress(receivedPath, siteLocale);
 
   const clientIp = getClientIpFromHeaders(await headers());
   try {
@@ -59,58 +70,65 @@ export async function submitPersonalizedAction(
       windowMs: HOUR_MS,
     });
   } catch (error: unknown) {
-    if (error instanceof RateLimitError) return refuse(FORM_TOO_MANY_TRIES);
+    if (error instanceof RateLimitError) return refuse(text.FORM_TOO_MANY_TRIES);
     throw error;
   }
 
   // A filled honeypot means a script: answer as if it worked and store nothing.
   if (honeypotTripped(formData)) {
-    redirect(receivedPath);
+    redirect(received);
   }
 
+  // Which wording was this customer shown? The form says (two hidden fields the server wrote
+  // when it drew the page) and the server checks it against what it would draw now. On any
+  // disagreement nothing is stored and the customer is asked to reload: the record of what
+  // was agreed to is never a guess (consent-text.ts).
+  const consent = decideConsent({ ...readShownWording(formData), serverLocale: locale });
+  if (!consent.ok) return refuse(reloadAndSendMessage(siteLocale));
+
   const raw = readPersonalizeFormData(formData, designSlug);
-  const parsed = parsePersonalizeForm(raw);
-  if (!parsed.ok) return refuse("Please check the marked fields.", parsed.fieldErrors);
+  const parsed = parsePersonalizeForm(raw, locale);
+  if (!parsed.ok) return refuse(m.checkFields, parsed.fieldErrors);
 
   // Without a server secret no address can be told apart, so in production the form is
   // closed instead of running without the per-address cap.
   const clientHash = clientHashFor(clientIp);
-  if (!clientHash && process.env.NODE_ENV === "production") return refuse(FORM_REFUSED_FOR_NOW);
+  if (!clientHash && process.env.NODE_ENV === "production") return refuse(text.FORM_REFUSED_FOR_NOW);
 
   let result: Awaited<ReturnType<typeof submitPersonalizedRequest>>;
   try {
-    result = await submitPersonalizedRequest(submitPersonalizedDeps(), raw, { clientHash });
+    result = await submitPersonalizedRequest(submitPersonalizedDeps(), raw, { clientHash, locale, siteLocale, consent });
   } catch (error: unknown) {
     console.error("[Personalize] Submission failed:", error instanceof Error ? error.name : "UnknownError");
-    return refuse("We could not save your request just now. Please try again.");
+    return refuse(m.notSaved);
   }
-  if (!result.ok) return refuse(result.formError ?? "Please check the marked fields.", result.fieldErrors);
+  if (!result.ok) return refuse(result.formError ?? m.checkFields, result.fieldErrors);
 
   // The confirmation page reads the number and the link from a sealed, short-lived cookie,
   // so neither appears in an address, a referrer or the server log.
   const key = receiptKey();
   if (key) {
     const cookieStore = await cookies();
-    cookieStore.set(
-      PERSONALIZE_RECEIPT_COOKIE,
-      sealReceipt(
-        {
-          requestNumber: result.requestNumber,
-          token: result.token,
-          emailed: result.emailedCustomer,
-          held: result.held,
-          expiresAt: Date.now() + RECEIPT_TTL_MS,
-        },
-        key
-      ),
+    const sealed = sealReceipt(
       {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "lax",
-        path: receivedPath,
-        maxAge: Math.floor(RECEIPT_TTL_MS / 1000),
-      }
+        requestNumber: result.requestNumber,
+        token: result.token,
+        emailed: result.emailedCustomer,
+        held: result.held,
+        expiresAt: Date.now() + RECEIPT_TTL_MS,
+      },
+      key
     );
+    // One cookie, for the "received" page of the address the form was sent from and no
+    // other: the link is shown there only, for the next 15 minutes, and no other page is
+    // ever sent it (review B-L5).
+    cookieStore.set(PERSONALIZE_RECEIPT_COOKIE, sealed, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: received,
+      maxAge: Math.floor(RECEIPT_TTL_MS / 1000),
+    });
   }
-  redirect(receivedPath);
+  redirect(received);
 }

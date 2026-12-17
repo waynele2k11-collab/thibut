@@ -66,6 +66,17 @@ export const DIVISIONS: readonly DivisionSeed[] = [
       { slug: "commercial-interiors", name: "Commercial Interiors", inputs: "Logo, reception panels, decorative surfaces." },
       // Added by the founder on 27 November 2026. Personal keeps "Religious & Spiritual".
       { slug: "faith-blessings", name: "Faith & Blessings", inputs: "Faith subject or symbol, verse, prayer or blessing." },
+      // Added by the founder on 15 December 2026 (Bàn Thờ group). Existing databases get them
+      // from migration 0019; their Vietnamese names are in vietnameseReference.ts.
+      { slug: "memorial-portraits", name: "Memorial Portraits", inputs: "Portrait photo, name, dates, a line of remembrance." },
+      { slug: "ancestral-altars", name: "Ancestral Altars", inputs: "Altar size and placement, family tradition, wood and finish." },
+      { slug: "buddhist-altars", name: "Buddhist Altars", inputs: "Altar size and placement, statue or image, wood and finish." },
+      { slug: "catholic-altars", name: "Catholic Altars", inputs: "Altar size and placement, crucifix, statue or image, wood and finish." },
+      { slug: "incense-burners", name: "Incense Burners", inputs: "Material, size, pattern, the altar it will sit on." },
+      { slug: "flower-vases", name: "Flower Vases", inputs: "Material, height, pattern, single or pair." },
+      { slug: "altar-lamps", name: "Altar Lamps", inputs: "Style, size, candle or electric, single or pair." },
+      { slug: "altar-sets", name: "Altar Sets", inputs: "Altar size, pieces wanted, material, pattern." },
+      { slug: "altar-accessories", name: "Altar Accessories", inputs: "Item, size, material, the altar it is for." },
     ],
   },
 ];

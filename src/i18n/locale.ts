@@ -73,6 +73,54 @@ export function localePath(locale: Locale, href: string): string {
   return `${path === "/" ? "/vi" : `/vi${path}`}${rest}`;
 }
 
+/**
+ * What a fully translated page tells search engines: its own address in its own language as
+ * the canonical one, and its twin in the other language. `path` is the English address.
+ * Used only by pages whose every sentence exists in both languages.
+ */
+export function pageAlternates(
+  locale: Locale,
+  path: string
+): { canonical: string; languages: { en: string; vi: string; "x-default": string } } {
+  const english = localePath("en", path);
+  return {
+    canonical: localePath(locale, path),
+    languages: { en: english, vi: localePath("vi", path), "x-default": english },
+  };
+}
+
+/**
+ * The shared-link card (Open Graph) of one page: its own address, title and description, in
+ * the language its text is written in. `twin` says the page exists in the other language
+ * too. A page whose text is English under /vi (Terms, Legal) passes "en" and no twin, so the
+ * card never claims Vietnamese content. A page's card replaces the site's default one whole.
+ */
+export function pageCard(
+  locale: Locale,
+  path: string,
+  title: string,
+  description?: string | null,
+  twin = true
+): {
+  title: string;
+  description?: string;
+  url: string;
+  siteName: string;
+  locale: "vi_VN" | "en_US";
+  alternateLocale?: "vi_VN" | "en_US";
+  type: "website";
+} {
+  return {
+    title,
+    ...(description ? { description } : {}),
+    url: localePath(locale, path),
+    siteName: "Thi Bút",
+    locale: locale === "vi" ? "vi_VN" : "en_US",
+    ...(twin ? { alternateLocale: locale === "vi" ? ("en_US" as const) : ("vi_VN" as const) } : {}),
+    type: "website",
+  };
+}
+
 /** Query keys that may carry a secret; they are never copied onto the other language's link. */
 const PRIVATE_QUERY_KEY = /token|session|secret|password|signature|apikey|(^|[_-])(key|code|sig|auth)([_-]|$)/i;
 const MAX_QUERY_LENGTH = 512;
@@ -169,6 +217,35 @@ export function decideProxy(pathname: string): ProxyDecision {
   // Files and the robots / sitemap / icon routes exist once, at the root.
   if (FILE_ENDING.test(lower)) return { kind: "notFound" };
   return { kind: "rewrite", locale: "vi", path };
+}
+
+/** The customer's private order page itself: "/r/<one segment>". Its files are not pages. */
+export function isPrivatePagePath(path: string): boolean {
+  return /^\/r\/[^/]+\/?$/.test(path);
+}
+
+/**
+ * The language the private order page is drawn in. It has one address and no /vi form, so
+ * the language travels in the address as `?lang=vi` (the page itself adds it for a request
+ * that was sent in Vietnamese: src/app/r/[token]/page.tsx). Only that exact value, only on
+ * the page itself, and only while its section is released; anything else is English. The
+ * value chooses wording and nothing more: it grants nothing and it is not stored.
+ */
+export function privatePageLocale(path: string, lang: string | null | undefined, released: boolean): Locale {
+  return released && lang === "vi" && isPrivatePagePath(path) ? "vi" : "en";
+}
+
+/**
+ * The language the proxy marks a request with, from what `decideProxy` answered. An English
+ * address is English, except the private order page read with "?lang=vi" once its section
+ * is released. `released` is a value so the released path can be tested while it is held.
+ */
+export function markedLocale(
+  decision: Extract<ProxyDecision, { locale: Locale }>,
+  lang: string | null | undefined,
+  released: boolean
+): Locale {
+  return decision.kind === "pass" ? privatePageLocale(decision.path, lang, released) : decision.locale;
 }
 
 /** Whether the one-time suggestion line is offered on this request. */

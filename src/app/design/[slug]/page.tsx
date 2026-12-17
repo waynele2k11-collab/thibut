@@ -8,16 +8,14 @@ import { ConceptRenderBadge } from "@/components/catalog/ConceptRenderBadge";
 import { DesignPurchasePanel } from "@/components/catalog/DesignPurchasePanel";
 import { orderMailto } from "@/lib/catalog/contact";
 import { getCatalogDesign } from "@/lib/catalog/keepsakeCatalog";
-import {
-  CUSTOM_DESIGN_BUTTON,
-  DESIGN_BEING_UPDATED,
-  PERSONALIZE_BUTTON,
-  PERSONALIZE_BUTTONS_NOTE,
-  PERSONALIZE_PRICE_NOTE,
-} from "@/lib/custom-orders/customer-text";
+import { localizedSizeName } from "@/lib/catalog/sizeNames";
+import { fill } from "@/i18n/dictionaries";
+import { sectionAlternates, sectionCard } from "@/i18n/release";
+import { getSectionDictionary } from "@/i18n/server";
 import { storefrontTemplateStanding } from "@/lib/custom-orders/template-offer";
-import { designButtons, personalizePath } from "@/lib/custom-orders/template-rules";
+import { designButtons, personalizePath, sampleNoteKind } from "@/lib/custom-orders/template-rules";
 import { formatMinor } from "@/lib/money";
+import { onlinePaymentsOpen } from "@/lib/payments/gate";
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -25,18 +23,22 @@ interface Props {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const design = await getCatalogDesign(slug);
-  if (!design) return { title: "Not Found", robots: { index: false } };
+  const { requestLocale, locale, t } = await getSectionDictionary("shopping");
+  const design = await getCatalogDesign(slug, locale);
+  if (!design) return { title: t.pageMeta.notFound, robots: { index: false } };
   return {
     title: design.title,
     description: design.description ?? undefined,
-    alternates: { canonical: `/design/${design.slug}` },
+    alternates: sectionAlternates("shopping", requestLocale, `/design/${design.slug}`),
+    openGraph: sectionCard("shopping", requestLocale, `/design/${design.slug}`, design.title, design.description),
   };
 }
 
 export default async function DesignPage({ params }: Props) {
   const { slug } = await params;
-  const design = await getCatalogDesign(slug);
+  const { locale, t } = await getSectionDictionary("shopping");
+  const d = t.design;
+  const design = await getCatalogDesign(slug, locale);
   if (!design) notFound();
 
   const buyable = design.products.find((product) => product.status === "ACTIVE");
@@ -56,6 +58,22 @@ export default async function DesignPage({ params }: Props) {
     sellable: standing.state === "offer",
   });
   const customRequestHref = `/custom/request?design=${encodeURIComponent(design.slug)}`;
+  const paymentsOpen = await onlinePaymentsOpen();
+  // The note under the sample pictures promises approval only where this page offers a path
+  // with that step; a design sold as shown is told only that it is made to order.
+  const sampleNote =
+    sampleNoteKind({
+      personalizeOffered: buttons.personalize && offer !== null,
+      hasActiveTemplate: standing.state !== "none",
+    }) === "withApproval"
+      ? d.renderNote
+      : d.renderNoteMadeToOrder;
+  // A template's sizes arrive as "Small · 4 × 4 in (10 × 10 cm)"; the size word is shown in
+  // the page's language and the measurements stay as they are.
+  const sizeRowLabel = (size: { name: string; label: string }) =>
+    size.label.startsWith(size.name)
+      ? `${localizedSizeName(size.name, locale)}${size.label.slice(size.name.length)}`
+      : size.label;
   const QUIET_LINK =
     "inline-flex w-full items-center justify-center min-h-12 border border-outline text-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary";
   const backHref = design.division
@@ -72,7 +90,7 @@ export default async function DesignPage({ params }: Props) {
           className="inline-flex items-center gap-2 min-h-11 font-label-caps text-label-caps uppercase text-on-surface-variant hover:text-primary transition-colors motion-reduce:transition-none"
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          {design.category?.name ?? design.division?.name ?? "Home"}
+          {design.category?.name ?? design.division?.name ?? d.home}
         </Link>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 lg:grid-rows-[auto_1fr] gap-x-12 gap-y-5 lg:gap-y-4 mt-4 items-start">
@@ -106,20 +124,24 @@ export default async function DesignPage({ params }: Props) {
                   alt={
                     index === 0
                       ? design.title
-                      : `${design.title}, alternate view ${index + 1}`
+                      : fill(d.alternateView, { title: design.title, number: index + 1 })
                   }
                   preload={index === 0}
                   sizes="(max-width: 1024px) 100vw, 50vw"
                   className={stored ? "object-contain" : "object-cover"}
                 />
-                <ConceptRenderBadge imageKind={design.imageKind} />
+                <ConceptRenderBadge imageKind={design.imageKind} locale={locale} />
               </div>
               );
             })}
             {design.imageKind === "CONCEPT_RENDER" && (
               <p className="font-body-md text-sm text-on-surface-variant">
-                Concept render, not a photo of a finished piece. Each piece is cast by
-                hand, so yours will vary.
+                {sampleNote}
+              </p>
+            )}
+            {design.imageKind === "ARTWORK" && (
+              <p className="font-body-md text-sm text-on-surface-variant">
+                {d.artworkNote}
               </p>
             )}
           </div>
@@ -145,31 +167,55 @@ export default async function DesignPage({ params }: Props) {
                       key={size.variantId}
                       className="flex items-baseline justify-between gap-3 font-body-md text-body-md text-on-surface"
                     >
-                      <span>{size.label}</span>
+                      <span>{sizeRowLabel(size)}</span>
                       <span>{formatMinor(size.priceMinor)}</span>
                     </li>
                   ))}
                 </ul>
-                <p className="font-body-md text-body-md text-on-surface-variant">{PERSONALIZE_PRICE_NOTE}</p>
+                <p className="font-body-md text-body-md text-on-surface-variant">{d.personalizePriceNote}</p>
                 <div className="flex flex-col gap-3">
                   <Link
                     href={personalizePath(design.slug)}
                     className="inline-flex w-full items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
                   >
-                    {PERSONALIZE_BUTTON}
+                    {d.personalizeButton}
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </Link>
                   <Link href={customRequestHref} className={QUIET_LINK}>
-                    {CUSTOM_DESIGN_BUTTON}
+                    {d.customDesignButton}
                   </Link>
                 </div>
-                <p className="font-body-md text-body-md text-on-surface-variant">{PERSONALIZE_BUTTONS_NOTE}</p>
+                <p className="font-body-md text-body-md text-on-surface-variant">{d.personalizeButtonsNote}</p>
               </div>
             ) : standing.state !== "none" ? (
               <div className="border-t border-surface-variant pt-5 flex flex-col gap-3">
-                <p className="font-body-md text-body-md text-on-surface-variant">{DESIGN_BEING_UPDATED}</p>
+                <p className="font-body-md text-body-md text-on-surface-variant">{d.beingUpdated}</p>
                 <Link href={customRequestHref} className={QUIET_LINK}>
-                  {CUSTOM_DESIGN_BUTTON}
+                  {d.customDesignButton}
+                </Link>
+              </div>
+            ) : buttons.buyNow && buyable && !paymentsOpen ? (
+              // Online payments are switched off (admin, Finance, Online payments): the design
+              // cannot be bought or put in the cart; it can be asked for. Its sizes and prices
+              // stay on the page, to read: they are known, so the customer is not left to ask.
+              <div className="border-t border-surface-variant pt-5 flex flex-col gap-5">
+                <ul className="flex flex-col gap-2">
+                  {buyable.sizes.map((size) => (
+                    <li key={size.variantId} className="flex flex-col gap-0.5 font-body-md text-body-md text-on-surface">
+                      <span>{sizeRowLabel({ name: size.size, label: size.label })}</span>
+                      <span className="text-on-surface-variant">
+                        {t.sizes.singleSided}: {size.singleLabel} · {t.sizes.doubleSided}: {size.doubleLabel}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="font-body-md text-body-md text-on-surface-variant">{d.paymentsClosedNote}</p>
+                <Link
+                  href={customRequestHref}
+                  className="inline-flex w-full items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                >
+                  {d.requestThisDesign}
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </Link>
               </div>
             ) : buttons.buyNow && buyable ? (
@@ -182,15 +228,15 @@ export default async function DesignPage({ params }: Props) {
             ) : (
               <div className="border-t border-surface-variant pt-5 flex flex-col gap-3">
                 <p className="font-body-md text-body-md text-on-surface-variant">
-                  {quoteOnly
-                    ? "This piece is made to your dimensions and priced by quotation."
-                    : "This design is not available to buy online yet."}
+                  {quoteOnly ? d.quoteOnly : d.notOnline}
                 </p>
                 <a
-                  href={orderMailto(`Quote request — ${design.title}`)}
+                  // The subject is for the studio: always English, with the stored title and the
+                  // design's address, so the design can be found whatever language the page was in.
+                  href={orderMailto(`Quote request — ${design.englishTitle} (${design.slug})`)}
                   className="inline-flex w-full items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
                 >
-                  Request a Quote
+                  {d.requestQuote}
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </a>
               </div>

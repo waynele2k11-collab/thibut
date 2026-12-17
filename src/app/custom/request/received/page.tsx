@@ -3,17 +3,21 @@ import { cookies, headers } from "next/headers";
 import Link from "@/i18n/Link";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { HELD_REQUEST_NOTE } from "@/lib/custom-orders/customer-text";
+import { getSectionDictionary } from "@/i18n/server";
+import { customerText } from "@/lib/custom-orders/customer-words";
 import { RECEIPT_COOKIE } from "@/lib/custom-orders/form-state";
 import { receiptKey } from "@/lib/custom-orders/runtime";
 import { customerLinkPath } from "@/lib/custom-orders/token";
 import { openReceipt } from "@/lib/custom-orders/upload-ticket";
 
-export const metadata: Metadata = {
-  title: "Request received",
-  robots: { index: false, follow: false },
-  referrer: "no-referrer",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getSectionDictionary("request");
+  return {
+    title: t.received.requestMetaTitle,
+    robots: { index: false, follow: false },
+    referrer: "no-referrer",
+  };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +31,10 @@ async function siteOrigin(): Promise<string> {
 }
 
 export default async function CustomRequestReceivedPage() {
+  // In the page's language while the "request" section is released (src/i18n/release.ts).
+  const { locale, t: dictionary } = await getSectionDictionary("request");
+  const t = dictionary.received;
+  const text = customerText(locale);
   const cookieStore = await cookies();
   const key = receiptKey();
   const receipt = key
@@ -41,34 +49,32 @@ export default async function CustomRequestReceivedPage() {
       <div className="max-w-2xl mx-auto px-margin-mobile md:px-margin-desktop py-16 md:py-24">
         <header className="text-center mb-10">
           <Badge variant="seal" className="mb-6">
-            Thank You
+            {t.badge}
           </Badge>
           <h1 className="font-display-lg-mobile text-display-lg-mobile md:font-display-lg md:text-display-lg text-primary mb-5">
-            Request Received
+            {t.requestTitle}
           </h1>
           <p className="font-body-lg text-body-lg text-on-surface-variant">
-            We read every request ourselves and reply with a quote. No design work starts,
-            and nothing is charged, before you agree to the quote.
+            {t.requestLead}
           </p>
         </header>
 
         {receipt && linkPath ? (
           <Card className="p-6 md:p-8">
             <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">
-              Your reference number
+              {t.referenceNumber}
             </p>
             <p className="font-headline-md text-headline-md text-primary mb-6">
               {receipt.requestNumber}
             </p>
             {receipt.emailed ? (
               <p className="font-body-md text-body-md text-on-surface-variant">
-                We have sent a private link to your email address. It opens your quote, your
-                design and the status of your order, so please do not share or forward it.
+                {t.emailed}
               </p>
             ) : (
               <>
                 <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">
-                  Your private link
+                  {t.privateLink}
                 </p>
                 <p className="font-body-md text-body-md text-on-surface break-all mb-4">
                   <Link href={linkPath} className="underline underline-offset-4 hover:text-secondary">
@@ -77,11 +83,10 @@ export default async function CustomRequestReceivedPage() {
                   </Link>
                 </p>
                 <p className="font-body-md text-body-md text-on-surface-variant mb-2">
-                  Save this link now: it is shown here once. It opens your quote, your design
-                  and the status of your order, so please do not share or forward it.
+                  {t.saveLink}
                 </p>
                 <p className="font-body-md text-body-md text-on-surface-variant">
-                  We will write to the email address you gave when your quote is ready.
+                  {t.willWrite}
                 </p>
               </>
             )}
@@ -89,18 +94,17 @@ export default async function CustomRequestReceivedPage() {
         ) : receipt?.held ? (
           <Card className="p-6 md:p-8">
             <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">
-              Your reference number
+              {t.referenceNumber}
             </p>
             <p className="font-headline-md text-headline-md text-primary mb-6">
               {receipt.requestNumber}
             </p>
-            <p className="font-body-md text-body-md text-on-surface-variant">{HELD_REQUEST_NOTE}</p>
+            <p className="font-body-md text-body-md text-on-surface-variant">{text.HELD_REQUEST_NOTE}</p>
           </Card>
         ) : (
           <Card className="p-6 md:p-8 text-center">
             <p className="font-body-md text-body-md text-on-surface">
-              Your request is with us. We will write to the email address you gave when your
-              quote is ready.
+              {t.noReceipt}
             </p>
           </Card>
         )}
@@ -110,7 +114,7 @@ export default async function CustomRequestReceivedPage() {
             href="/"
             className="inline-flex items-center justify-center min-h-12 border border-outline text-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none"
           >
-            Back to Thi Bút
+            {t.back}
           </Link>
         </p>
       </div>

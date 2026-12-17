@@ -1261,3 +1261,168 @@ Where this table and the sections above disagree, this table is the current stat
 | RS-L6 | Not changed, known: each 144 px thumbnail loads the full stored picture, uncached, and "Add" downloads it again. A thumbnail size on the admin file route would need the image library on that route |
 | RS-L7 | The panel shows the name as the customer gave it, as the admin's request page already does (`Customer` field). It is not cut to a first word, which for a Vietnamese name is the family name |
 | RS-L8 | The disabled-attach hint ends "If the status has changed since, reload this page." |
+
+
+## As built: Buy Now design by upload (12 Dec 2026)
+
+The founder asked for a way, in admin Catalog, to upload a finished artwork and have it become
+a Buy Now design as it is, with no editing in the Studio or the editor. Built on branch
+`feat/design-help` (commit `6f09e40`), reviewed (`docs/UPLOADED_DESIGN_REVIEW.md`) and fixed
+the same day; this section describes the state after the fixes. Nothing here has been run
+against a database, file storage or a browser.
+
+### What the founder does
+
+1. Catalog, Designs, "New Buy Now design from an image" (there is a link on the Catalog product
+   page). Title, optional description, collection and category, product, the image file (JPEG,
+   PNG or WebP, up to 48 MB), and the tick box "I made this artwork or have the right to sell
+   it on a product." Saving is refused without the tick.
+2. Before saving, the form shows a print check for each size of the chosen product.
+3. "Save as a hidden draft" stores the picture and the print file and creates the design
+   hidden. The sizes are then checked against the stored print file. A size is switched on by
+   itself only when the artwork's shape matches it.
+4. In the list, the design has an "Uploaded artwork: sizes" panel. For each size: a tick box,
+   the check, and, where the shape differs, the choice "Fit whole artwork (clear margin around
+   it)" or "Fill and trim (about N% cut from the sides / top and bottom)". "Save sizes" stores
+   it. Below it: the instruction for the person who prints each size (also as a text file),
+   "Replace image", and the usual "Download for print".
+5. The founder publishes with the existing "Published on the storefront" box. Publishing is
+   refused while no size is switched on.
+
+### Rules
+
+| Subject | Rule | Where |
+|---|---|---|
+| The picture is not edited | It is drawn once at a size and stored. No text, filter or background is added. A picture taken sideways by a camera is turned upright. How it sits on a size of another shape is the founder's choice per size, and the shop says so | `UploadDesignForm.tsx` |
+| The shop's picture | Made in the browser: long side at most 2000 px, JPEG for a JPEG, PNG for a PNG or WebP (which may have see-through parts), under 4 MB. On the server it is checked by its first bytes, decoded and written again by the same store as a Studio sample, kept privately, and served through `/catalog-image` in the usual widths. Camera data (place, device) is not carried over | `uploadedDesign.ts`, `uploadedDesignStore.ts`, route `api/admin/catalog/designs/upload` |
+| The print file | A lossless PNG at the picture's own pixel size, sent in parts through the existing print-original route with the save key, within one hour, same shape as the shop's picture. Never enlarged, never cropped. A picture over 5000 px on a side or 12.5 million pixels is made smaller to fit those existing limits, and the form says so | `printOriginalClient.ts` (unchanged), `printTargetSize` |
+| Different from the request | The request said a JPEG stays the same bytes. It does not: the existing print-original store accepts a PNG only, so a JPEG is decoded once and kept as a PNG from then on (no further loss; a larger file) | |
+| Print check | For each size, with the piece turned portrait or landscape, whichever keeps more of the picture: the share of the picture that filling the piece would cut away, and the pixels per inch both ways (whole artwork inside the piece; artwork filling the piece) | `printFit` |
+| On by default | Only when at most 3% would be trimmed (a rounding margin: "the shape matches") and there are at least 150 pixels per inch. Every other size starts off | `PRINT_WHOLE_TRIM_SHARE`, `PRINT_MIN_PPI` |
+| Example | A 1600 × 2400 picture: Medium (4 × 6 in) matches, on. Small (square) would lose 33%, Large (6 × 8 in) 11%, Extra Large (8 × 10 in) 17%: all three off until the founder switches one on and chooses how the artwork sits | `tests/uploaded-design.test.ts` |
+| Switching a size on | In the sizes panel, with the choice per size: "Fit whole artwork" (the default; nothing is trimmed, a margin is left) or "Fill and trim". A size under 150 pixels per inch the way it sits can be switched on and carries a warning each time. A size with no stored dimensions cannot be switched on | `judgeSizes`, designs page |
+| What can be bought | A design of kind `ARTWORK` shows, prices and sells only its switched-on sizes. With no record it has no size. The cart refuses another size; checkout refuses again before any money moves (409), by kind and by record. Designs of the other kinds are not limited | `keepsakeCatalog.ts`, `uploadedDesignReads.ts`, `actions/cart.ts`, `CheckoutService.ts` (`assertUploadedDesignSizesOffered`) |
+| Never published with nothing to buy | "Save sizes" with none ticked is refused on a published design ("Unpublish it first, or leave one size on"). If a published uploaded design has no size on for any other reason (its record is missing or cannot be read, its product lost its sizes), the shop treats it as not published: it is left out of lists and its page is "not found". It never shows the quote wording. The admin row says so | `setUploadedDesignSizes`, `uploadedDesignIsShown`, `keepsakeCatalog.ts` |
+| Kind | `Design.imageKind = "ARTWORK"` (the column is text; no change to the table). Only the upload can create it. The catalog form cannot turn a design into one, turn one back, or change its picture | `saveCatalogDesign.ts` |
+| Replace image | Same checks and the tick box again. The address, title, category and product stay. The design keeps showing and selling its earlier picture and print file until the new picture is stored, its print file is stored, and its sizes are judged; then one database step switches the cover, the record (picture, print-file size, judgement) and writes the history row. If the replacement is abandoned or any step fails, nothing changes for customers. A published design is not switched to a picture that would leave it with no size on. The new picture is judged afresh (the choices made for the earlier picture are not carried over) | `saveUploadedDesign`, `completeUploadedDesign`, `switchImage` |
+| The judgement going out of date | Saving a size in Catalog (its dimensions, or on and off) checks again every uploaded design on that product. Saving an uploaded design in the catalog form checks it again for the products chosen, and publishing needs a size on in that judgement. A size whose dimensions are as judged keeps its state; a new or changed size starts from the default. The panel also shows when the stored judgement is for other sizes than the product has now, with a "Check sizes again" button | `planUploadedRejudge`, `rejudgeUploadedDesignsOfProduct`, `judgementIsStale` |
+| One way to change the print file | "Replace print original" is not shown on an uploaded design, and neither is "Personalized template". "Replace image" is the one path: it judges again and asks for the tick again. (The print-original route itself still accepts a replacement for such a picture from a hand-made request by a signed-in admin; only the button is gone) | designs page |
+| No Personalized template | Saving or switching on a template for an uploaded design is refused: "This design was made from an uploaded image and is sold as it is…". An uploaded artwork has no place for a customer's photo, and a template's sizes are not limited by this feature | `templates.ts` |
+| Access | The route and all three actions check the admin session first; the route also checks the request came from this site and stops reading at the size cap. No rate limit: the neighbouring admin upload routes have none | |
+
+### What a customer sees
+
+| Where | English | Vietnamese |
+|---|---|---|
+| Label on the picture (lists and design page) | Artwork | Hình thiết kế |
+| Under the picture | This is the artwork on your piece. Made to order. | Đây là hình thiết kế trên sản phẩm của quý khách. Làm theo đơn đặt hàng. |
+| Beside a size the founder set to "Fill and trim" | Edges are trimmed to fit this size. | Mép hình được cắt bớt cho vừa kích thước này. |
+| Beside a size set to "Fit whole artwork" whose shape differs | The whole artwork, with a margin around it. | Toàn bộ hình, có khoảng trống xung quanh. |
+| Under Buy Now, when every size on offer shows the whole artwork (unchanged sentence) | Buy Now ships this artwork exactly as shown. Custom Design adds your own photos, names and wording, with a proof for your approval before production. | Mua ngay: quý khách nhận đúng mẫu như hình. Thiết kế riêng: thêm ảnh, tên và lời chữ của chính quý khách, kèm bản thiết kế để quý khách duyệt trước khi sản xuất. |
+| Under Buy Now, when any size on offer is trimmed | Buy Now ships this artwork. Choose a size to see how it fits. Custom Design adds your own photos, names and wording, with a proof for your approval before production. | Mua ngay: quý khách nhận mẫu này. Xin chọn kích thước để xem hình nằm trên sản phẩm như thế nào. Thiết kế riêng: thêm ảnh, tên và lời chữ của chính quý khách, kèm bản thiết kế để quý khách duyệt trước khi sản xuất. |
+| Cart, a size that is not on (only by a hand-made request) | This design is not available in the selected size | Mẫu này không có ở kích thước quý khách chọn. |
+| Checkout, a size switched off since it was added | An item in your cart is no longer available in the size you chose. Remove it and choose another size. | Một sản phẩm trong giỏ hàng không còn đặt được ở kích thước quý khách đã chọn. Xin quý khách bỏ sản phẩm đó và chọn kích thước khác. |
+| Checkout, the record cannot be read just now | We could not check an item in your cart just now. Please try again in a moment. | Chúng tôi chưa kiểm tra được một sản phẩm trong giỏ hàng. Xin quý khách thử lại sau giây lát. |
+
+The picture itself is the same on every size: the shop does not draw the artwork trimmed or
+with its margin (not built; the line beside the size says it). Only the switched-on sizes are
+shown, and "From" is the lowest price among them.
+
+### The rights tick box: what is recorded
+
+Every tick is one row of table `DesignUploadEvent` with kind `RIGHTS`: the admin user's id,
+the sentence as shown, the time, the picture it was ticked for, and the design when it exists
+already (a replacement). Rows are only ever added; nothing updates or removes one. The row is
+written before the design is created or changed, and if it cannot be written the save fails
+and the stored picture is removed. Table `DesignUpload` (one row per design) carries a copy of
+the latest tick for the picture the design shows, which the sizes panel displays. The same
+history table has a `REPLACED` row for each replacement that took effect and a `SIZES` row
+each time sizes are judged, checked again or chosen; each is written in the same database
+step as the change it records, so a failed history write fails the action.
+
+### Migration 0017 (`0017_uploaded_designs`)
+
+Two new tables, nothing altered, no foreign keys. It was changed in place by the review fixes
+(a `sizes` column holding the judgement per size in place of `forcedVariantIds`; history rows
+whose design may be empty; kind `RIGHTS` in place of `CREATED`; an index on the picture). That
+is safe only because 0017 has not been applied anywhere: it exists on this branch alone, the
+branch has not been pushed, and the founder had not been given steps for it. If 0017 was
+applied by hand between the two commits, tell Claude before migrating again.
+
+Without it: the upload form is replaced by "Uploading a design needs database migration 0017
+(uploaded designs). Apply it, then reload this page. Nothing was stored."; the route answers
+the same sentence and stores nothing; every other page, the cart and checkout work as before.
+
+### Fixes after review (`docs/UPLOADED_DESIGN_REVIEW.md`)
+
+| Id | What changed |
+|---|---|
+| UD-M1 | "Replace image" no longer touches the design until the new print file is stored and judged; then one step switches everything. "Save sizes" with none ticked is refused on a published design. An uploaded design with nothing to buy is left out of lists and its page is "not found"; the admin row shows a notice |
+| UD-M2 | Default rule tightened from "at most 15% trimmed" to "at most 3%". For any other size the founder chooses "Fit whole artwork" or "Fill and trim" per size; the choice is stored with the judgement and the shop says it beside the size. Note reworded without "printed". "Exactly as shown" is replaced on a design with a trimmed size. The admin form no longer says nothing is cropped. Print instructions per size are shown and downloadable; the print file is not cropped |
+| UD-L1 | Checkout limits by kind as well as by record: kind `ARTWORK` with no record sells in no size. Tested by running the guard |
+| UD-L2 | A read error that is not "table missing" refuses only a cart that holds an uploaded design, with status 503 and "We could not check an item in your cart just now. Please try again in a moment." Other carts proceed. If neither the kinds nor the records can be read, the cart waits too |
+| UD-L3 | Not changed, noted: the guard runs when a checkout is started. A payment session already open can complete within its window (30 minutes) after a size is switched off or the image replaced. When Stripe is built, the webhook must check again and flag such an order (see the payments note below) |
+| UD-L4 | The judgement stores the dimensions each size was judged for. Sizes are checked again when a size is saved and when the design is saved in the catalog form; publishing uses that judgement. "Check sizes again" on the panel |
+| UD-L5 | A replacement is one database step (history row, record, cover). Sizes are not judged when the record is for another picture than the design shows |
+| UD-L6 | Every rights tick is its own row, only ever added. A failed history write fails the action |
+| UD-L7 | Not changed, noted: the browser makes both files, and the server checks the print file's type, pixel limits, shape and minimum size, not that it is the same picture as the shop's. A signed-in admin with a modified client could send two different pictures of one shape. "Download for print" lets the founder look before publishing |
+| UD-L8 | The clean-up of unused files now also runs when Catalog, Designs opens (a small batch, as on the Admin Studio page): pictures no design was given after an hour, including an abandoned "Replace image"; pictures a design no longer lists after a day. Uploaded drafts older than 30 days that were never published are listed on the page. Deleting a design is not built (nothing in the site deletes one safely), and the page says so |
+| UD-L9 | The readers behind the shop, the cart and checkout take the database as an argument (`uploadedDesignReads.ts`) and are run in tests against stand-ins: sizes on and off, no record, table missing, a client without the tables, a failed read, and designs that are not uploads |
+| UD-L10 | This section and the Vietnamese text list corrected (five sentences were announced and four listed; "266" was 267; the clean-up's conditions) |
+| UD-L11 | "Replace print original" is not shown on an uploaded design |
+| Question 5 | A Personalized template on an uploaded design is refused for now |
+
+Payments note (for when Stripe is built): the order webhook should re-check, for each line of
+a design of kind `ARTWORK`, that the size is still switched on and that the design still shows
+the picture the order was placed against, and mark the order for the founder's attention when
+not. No code now.
+
+### Not built
+
+- A separate "display picture" (a different picture for the shop than the one printed, for
+  example a photo of the finished piece). The label is one per design, so a second picture
+  would be labelled "Artwork" too; it needs its own decision.
+- The shop's picture drawn per size (trimmed, or with its margin). The line beside the size
+  says it instead.
+- Cropping of the print file. The founder gets the whole artwork and the instruction per size.
+- More than one uploaded picture per design. Vietnamese title and description are typed
+  afterwards in the design's own form.
+- A rate limit on the upload route. A server-side refusal of "Replace print original" for an
+  uploaded design's picture (the button is hidden).
+- Deleting a draft.
+- Keeping a JPEG's own bytes as the print file (see "Different from the request").
+- The lists of designs offered inside the custom request form are not filtered for an uploaded
+  design with no size (the shop's own lists and the design page are).
+
+### The founder's steps, in order
+
+1. Apply the migrations up to the newest (`0017_uploaded_designs`), in order.
+2. `npx prisma generate`
+3. `rm -rf .next`
+4. `npm test` on the Mac (everything should pass there).
+5. Restart the site (`npm run dev`, or redeploy).
+
+### Hand tests for the founder
+
+1. Before migration 0017: Catalog, Designs shows the migration sentence in place of the form;
+   every existing design, the shop, the cart and checkout behave as before.
+2. After it: upload a 1600 × 2400 JPEG with the tick. The design appears hidden, with only
+   Medium ticked.
+3. Try to save without the tick: refused, nothing stored.
+4. Publish it. The shop shows "Artwork", the note, one size, and "exactly as shown".
+5. "Download for print" gives a PNG of 1600 × 2400.
+6. Tick Large with "Fit whole artwork", save: the shop offers Large with "The whole artwork,
+   with a margin around it." and still says "exactly as shown".
+7. Tick Small with "Fill and trim", save: the shop shows "Edges are trimmed to fit this size."
+   on Small, and the sentence under Buy Now becomes "Buy Now ships this artwork. Choose a size
+   to see how it fits."
+8. Untick every size on the published design, save: refused. Unpublish, untick, save: allowed;
+   publishing again is refused while no size is on.
+9. "Replace image" on the published design with a different picture: while it uploads, the
+   shop still shows and sells the earlier picture; afterwards the same address shows the new
+   one. Start a replacement and close the page before it finishes: nothing changes.
+10. In Catalog, change Medium's dimensions and save: the notice says the uploaded designs were
+    checked again, and Medium is off on the design unless the shape still matches.
+11. Upload a photo taken with a phone: the stored files carry no place or device data.
+12. Upload a file over 48 MB, and a text file renamed `.jpg`: both refused.
+13. Open "Personalized template" by its address for an uploaded design and save: refused.

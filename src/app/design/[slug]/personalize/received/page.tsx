@@ -3,23 +3,21 @@ import { cookies, headers } from "next/headers";
 import Link from "@/i18n/Link";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import {
-  HELD_REQUEST_NOTE,
-  PERSONALIZED_RECEIVED_EMAILED,
-  PERSONALIZED_RECEIVED_INTRO,
-  PERSONALIZED_RECEIVED_NO_RECEIPT,
-  PERSONALIZED_RECEIVED_SAVE_LINK,
-} from "@/lib/custom-orders/customer-text";
+import { getSectionDictionary } from "@/i18n/server";
+import { customerText } from "@/lib/custom-orders/customer-words";
 import { PERSONALIZE_RECEIPT_COOKIE } from "@/lib/custom-orders/personalize-form";
 import { receiptKey } from "@/lib/custom-orders/runtime";
 import { customerLinkPath } from "@/lib/custom-orders/token";
 import { openReceipt } from "@/lib/custom-orders/upload-ticket";
 
-export const metadata: Metadata = {
-  title: "Photo received",
-  robots: { index: false, follow: false },
-  referrer: "no-referrer",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { t } = await getSectionDictionary("request");
+  return {
+    title: t.received.photoMetaTitle,
+    robots: { index: false, follow: false },
+    referrer: "no-referrer",
+  };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +32,10 @@ async function siteOrigin(): Promise<string> {
 
 /** The confirmation page after the Personalized form. Reads a sealed, short-lived cookie. */
 export default async function PersonalizeReceivedPage() {
+  // In the page's language while the "request" section is released (src/i18n/release.ts).
+  const { locale, t: dictionary } = await getSectionDictionary("request");
+  const t = dictionary.received;
+  const text = customerText(locale);
   const cookieStore = await cookies();
   const key = receiptKey();
   const receipt = key ? openReceipt(cookieStore.get(PERSONALIZE_RECEIPT_COOKIE)?.value, key, new Date()) : null;
@@ -46,42 +48,42 @@ export default async function PersonalizeReceivedPage() {
       <div className="max-w-2xl mx-auto px-margin-mobile md:px-margin-desktop py-16 md:py-24">
         <header className="text-center mb-10">
           <Badge variant="seal" className="mb-6">
-            Thank You
+            {t.badge}
           </Badge>
           <h1 className="font-display-lg-mobile text-display-lg-mobile md:font-display-lg md:text-display-lg text-primary mb-5">
-            Photo Received
+            {t.photoTitle}
           </h1>
-          <p className="font-body-lg text-body-lg text-on-surface-variant">{PERSONALIZED_RECEIVED_INTRO}</p>
+          <p className="font-body-lg text-body-lg text-on-surface-variant">{text.PERSONALIZED_RECEIVED_INTRO}</p>
         </header>
 
         {receipt && linkPath ? (
           <Card className="p-6 md:p-8">
-            <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">Your reference number</p>
+            <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">{t.referenceNumber}</p>
             <p className="font-headline-md text-headline-md text-primary mb-6">{receipt.requestNumber}</p>
             {receipt.emailed ? (
-              <p className="font-body-md text-body-md text-on-surface-variant">{PERSONALIZED_RECEIVED_EMAILED}</p>
+              <p className="font-body-md text-body-md text-on-surface-variant">{text.PERSONALIZED_RECEIVED_EMAILED}</p>
             ) : (
               <>
-                <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">Your private link</p>
+                <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">{t.privateLink}</p>
                 <p className="font-body-md text-body-md text-on-surface break-all mb-4">
                   <Link href={linkPath} className="underline underline-offset-4 hover:text-secondary">
                     {origin}
                     {linkPath}
                   </Link>
                 </p>
-                <p className="font-body-md text-body-md text-on-surface-variant">{PERSONALIZED_RECEIVED_SAVE_LINK}</p>
+                <p className="font-body-md text-body-md text-on-surface-variant">{text.PERSONALIZED_RECEIVED_SAVE_LINK}</p>
               </>
             )}
           </Card>
         ) : receipt?.held ? (
           <Card className="p-6 md:p-8">
-            <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">Your reference number</p>
+            <p className="font-label-caps text-label-caps uppercase text-on-surface-variant mb-2">{t.referenceNumber}</p>
             <p className="font-headline-md text-headline-md text-primary mb-6">{receipt.requestNumber}</p>
-            <p className="font-body-md text-body-md text-on-surface-variant">{HELD_REQUEST_NOTE}</p>
+            <p className="font-body-md text-body-md text-on-surface-variant">{text.HELD_REQUEST_NOTE}</p>
           </Card>
         ) : (
           <Card className="p-6 md:p-8 text-center">
-            <p className="font-body-md text-body-md text-on-surface">{PERSONALIZED_RECEIVED_NO_RECEIPT}</p>
+            <p className="font-body-md text-body-md text-on-surface">{text.PERSONALIZED_RECEIVED_NO_RECEIPT}</p>
           </Card>
         )}
 
@@ -90,7 +92,7 @@ export default async function PersonalizeReceivedPage() {
             href="/"
             className="inline-flex items-center justify-center min-h-12 border border-outline text-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none"
           >
-            Back to Thi Bút
+            {t.back}
           </Link>
         </p>
       </div>

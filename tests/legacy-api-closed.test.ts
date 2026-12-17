@@ -28,6 +28,7 @@ import {
   type DistributedRateLimitStore,
 } from "../src/lib/security/rate-limit";
 import { config as proxyConfig, proxy } from "../src/proxy";
+import { paymentsSwitchStandIn } from "./helpers/payments-switch";
 
 /**
  * The database, replaced for this file by an object that counts every touch and then throws.
@@ -102,9 +103,14 @@ const ROUTES: Record<string, RouteClass> = {
   "/api/admin/calligraphy/benchmark": ADMIN,
   "/api/admin/catalog-images/[id]/original": ADMIN,
   "/api/admin/catalog-images/[id]/original/complete": ADMIN,
+  "/api/admin/catalog/designs/upload": ADMIN,
+  "/api/admin/custom-orders/[id]/concepts/[conceptId]": ADMIN,
   "/api/admin/custom-orders/[id]/files/[fileId]": ADMIN,
   "/api/admin/custom-orders/[id]/proofs": ADMIN,
   "/api/admin/custom-orders/[id]/shown-link": ADMIN,
+  "/api/admin/design-help/backgrounds": ADMIN,
+  "/api/admin/design-help/images/[imageId]": ADMIN,
+  "/api/admin/design-help/upscale": ADMIN,
   "/api/admin/design-templates/[designId]/files/[assetId]": ADMIN,
   "/api/admin/design-templates/[designId]/layers": ADMIN,
   "/api/admin/design-templates/[designId]/project": ADMIN,
@@ -487,6 +493,11 @@ test("/api/checkout accepts the cart form only: the old Studio's direct purchase
   setLegacyAdminCheckForTests(async () => true);
   const savedKey = process.env.STRIPE_SECRET_KEY;
   process.env.STRIPE_SECRET_KEY = FAKE_TEST_KEY;
+  // On this branch the online payments switch is asked too. It is put on Test with a test
+  // key, the most open state there is: the old direct purchase is refused all the same
+  // (security review PS-M2).
+  const paymentsGate = await import("../src/lib/payments/gate");
+  paymentsGate.setPaymentSettingsStoreForTests(paymentsSwitchStandIn("TEST"));
   const { POST } = (await import("../src/app/api/checkout/route")) as { POST: (request: Request) => Promise<Response> };
   const service = await import("../src/lib/services/CheckoutService");
   const seen = watch();
@@ -534,6 +545,7 @@ test("/api/checkout accepts the cart form only: the old Studio's direct purchase
     db.__legacyDbTouches = 0;
     seen.restore();
     setLegacyAdminCheckForTests(null);
+    paymentsGate.setPaymentSettingsStoreForTests(null);
     if (savedKey === undefined) delete process.env.STRIPE_SECRET_KEY;
     else process.env.STRIPE_SECRET_KEY = savedKey;
   }
@@ -623,6 +635,9 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/actions/keepsake-admin.ts#updateVariantFormAction": "ADMIN",
   "src/app/actions/keepsake-admin.ts#saveCatalogDesignFormAction": "ADMIN",
   "src/app/actions/keepsake-admin.ts#updateOrderFulfillmentFormAction": "ADMIN",
+  "src/app/actions/uploaded-design.ts#completeUploadedDesignAction": "ADMIN",
+  "src/app/actions/uploaded-design.ts#recheckUploadedDesignSizesFormAction": "ADMIN",
+  "src/app/actions/uploaded-design.ts#saveUploadedDesignSizesFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/background-presets/actions.ts#createPreset": "ADMIN",
   "src/app/adm/admin/(panel)/background-presets/actions.ts#updatePreset": "ADMIN",
   "src/app/adm/admin/(panel)/background-presets/actions.ts#togglePresetStatus": "ADMIN",
@@ -646,6 +661,11 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/adm/admin/(panel)/custom-orders/actions.ts#closeExpiredAction": "ADMIN",
   "src/app/adm/admin/(panel)/custom-orders/actions.ts#deleteExpiredFilesAction": "ADMIN",
   "src/app/adm/admin/(panel)/custom-orders/actions.ts#saveSettingsAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#discardConceptAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#saveDesignHelpSettingsAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#saveImageServiceAction": "ADMIN",
+  "src/app/adm/admin/(panel)/custom-orders/actions.ts#saveUpscaleSettingsAction": "ADMIN",
+  "src/app/adm/admin/(panel)/finance/payments/actions.ts#saveOnlinePaymentsModeAction": "ADMIN",
   "src/app/adm/admin/(sign-in)/login/actions.ts#signInWithPasswordAction": SIGN_IN,
   "src/app/adm/admin/(sign-in)/login/actions.ts#verifySignInCodeAction": SIGN_IN,
   "src/app/adm/admin/(sign-in)/login/actions.ts#signOutAction": { public: "Ends the caller's own admin session, if there is one." },

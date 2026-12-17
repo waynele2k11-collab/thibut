@@ -3,7 +3,7 @@
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { workflowDeps } from "@/lib/custom-orders/runtime";
-import { customerLinkPath, isWellFormedLinkToken } from "@/lib/custom-orders/token";
+import { isWellFormedLinkToken } from "@/lib/custom-orders/token";
 import { PHOTO_SWAP_CAP_REACHED } from "@/lib/custom-orders/customer-text";
 import {
   PAYMENT_PENDING_MESSAGE,
@@ -18,7 +18,12 @@ import {
   enforceDistributedRateLimit,
   getClientIpFromHeaders,
 } from "@/lib/security/rate-limit";
-import type { CustomerProblemCode, PersonalizedDoneCode, PersonalizedProblemCode } from "./result-codes";
+import {
+  privatePageAddress,
+  type CustomerProblemCode,
+  type PersonalizedDoneCode,
+  type PersonalizedProblemCode,
+} from "./result-codes";
 
 /**
  * Personalized: "Use a different photo" on the private link (docs/CUSTOM_ORDER_PLAN.md,
@@ -33,9 +38,11 @@ const HOUR_MS = 60 * 60_000;
 function back(
   token: string,
   kind: "done" | "problem",
-  code: PersonalizedDoneCode | PersonalizedProblemCode | CustomerProblemCode
+  code: PersonalizedDoneCode | PersonalizedProblemCode | CustomerProblemCode,
+  /** The language the page was being read in; only "en" or "vi" is ever written. */
+  lang: unknown
 ): never {
-  redirect(`${customerLinkPath(token)}?${kind}=${code}`);
+  redirect(privatePageAddress(token, { [kind]: code, lang }));
 }
 
 function problemCode(
@@ -56,6 +63,7 @@ function problemCode(
 export async function swapPhotoAction(formData: FormData) {
   const token = formData.get("token");
   if (!isWellFormedLinkToken(token)) notFound();
+  const lang = formData.get("lang");
   try {
     // The same bucket as the other actions on the link: a script cannot double its tries.
     await enforceDistributedRateLimit({
@@ -65,7 +73,7 @@ export async function swapPhotoAction(formData: FormData) {
       windowMs: HOUR_MS,
     });
   } catch (error: unknown) {
-    if (error instanceof RateLimitError) back(token, "problem", "busy");
+    if (error instanceof RateLimitError) back(token, "problem", "busy", lang);
     throw error;
   }
   const deps = workflowDeps();
@@ -80,8 +88,8 @@ export async function swapPhotoAction(formData: FormData) {
     result = await requestPhotoSwap(deps, token, formData.get("uploadSession"), tickets);
   } catch {
     // For example a photo that another request claimed in the same instant.
-    back(token, "problem", "unavailable");
+    back(token, "problem", "unavailable", lang);
   }
-  if (!result.ok) back(token, "problem", problemCode(result));
-  back(token, "done", "photo-swapped");
+  if (!result.ok) back(token, "problem", problemCode(result), lang);
+  back(token, "done", "photo-swapped", lang);
 }

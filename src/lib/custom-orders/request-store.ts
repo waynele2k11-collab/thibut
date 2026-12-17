@@ -26,6 +26,7 @@ import {
   type UploadUsageQuery,
 } from "./ports";
 import { serializeQuoteLines, type StoredQuoteLine } from "./quote";
+import { saveRequestSiteLocale } from "./request-locale-store";
 import { DEFAULT_CUSTOM_ORDER_SETTINGS, type CustomOrderSettingsValues } from "./settings";
 
 const SETTINGS_ROW_ID = 1;
@@ -315,6 +316,11 @@ export const prismaCustomRequestStore: CustomRequestStore = {
 
   async countRequestsForClientSince(clientHash, since) {
     return db().designRequest.count({ where: { clientHash, createdAt: { gte: since } } });
+  },
+
+  // Its own write, outside the transaction below, and it never throws (migration 0012).
+  async saveSiteLocale(requestId, locale) {
+    await saveRequestSiteLocale(requestId, locale);
   },
 
   async createRequest(record: NewRequestRecord): Promise<CreateRequestResult> {

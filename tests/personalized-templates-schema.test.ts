@@ -10,6 +10,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import * as customerText from "@/lib/custom-orders/customer-text";
+import { cartErrorText } from "@/i18n/cartErrors";
+import { en } from "@/i18n/en";
+import { vi } from "@/i18n/vi";
 import { CUSTOMER_EMAIL_TEXT, FOUNDER_EMAIL_TEXT } from "@/lib/custom-orders/emails";
 
 const ROOT = process.cwd();
@@ -152,11 +155,15 @@ test("migration 0010 is additive and is the newest migration", () => {
   }
   assert.equal(/ADD COLUMN|ALTER COLUMN/i.test(sql), false);
   const migrations = fs.readdirSync(path.join(ROOT, "prisma/migrations")).filter((name) => /^\d{4}_/.test(name)).sort();
-  assert.equal(migrations[migrations.length - 1], "0010_design_templates");
-  assert.equal(migrations[migrations.length - 2], "0009_variant_dimensions");
-  // Earlier migrations were not touched to make room for it
-  for (const earlier of migrations.slice(0, -1)) {
-    assert.equal(/DesignTemplate/.test(read(`prisma/migrations/${earlier}/migration.sql`).replace(/^\s*--.*$/gm, "")), false, earlier);
+  // 0010 follows 0009 directly. It was the newest migration when written; 0011 (Vietnamese
+  // catalog text, its own table) came after it, so "newest" became "no other migration
+  // touches the template tables", which is the rule this test protects.
+  const at = migrations.indexOf("0010_design_templates");
+  assert.ok(at > 0);
+  assert.equal(migrations[at - 1], "0009_variant_dimensions");
+  // Earlier migrations were not touched to make room for it, and later ones leave it alone
+  for (const other of migrations.filter((name) => name !== "0010_design_templates")) {
+    assert.equal(/DesignTemplate/.test(read(`prisma/migrations/${other}/migration.sql`).replace(/^\s*--.*$/gm, "")), false, other);
   }
 });
 
@@ -311,20 +318,28 @@ test("the server decides the buttons, and refuses Buy Now and add-to-cart for a 
   // BEFORE Buy Now, so the page never falls back to selling the design as it is (PT-M1)
   const updatingAt = page.indexOf('standing.state !== "none" ?');
   assert.ok(updatingAt > personalizeAt && updatingAt < buyAt);
-  assert.match(page.slice(updatingAt, buyAt), /\{DESIGN_BEING_UPDATED\}/);
-  assert.match(page.slice(updatingAt, buyAt), /\{CUSTOM_DESIGN_BUTTON\}/);
+  // Since the Vietnamese version (phase L2) the page takes these sentences from the
+  // dictionaries; the English dictionary is held to customer-text.ts word for word below.
+  assert.match(page.slice(updatingAt, buyAt), /\{d\.beingUpdated\}/);
+  assert.match(page.slice(updatingAt, buyAt), /\{d\.customDesignButton\}/);
+  assert.equal(en.design.beingUpdated, customerText.DESIGN_BEING_UPDATED);
   assert.match(page, /href=\{personalizePath\(design\.slug\)\}/);
   // "Custom design" opens the custom form with this design as its reference
   assert.match(page, /const customRequestHref = `\/custom\/request\?design=\$\{encodeURIComponent\(design\.slug\)\}`;/);
   assert.match(read("src/app/custom/request/page.tsx"), /params\.ref \?\? params\.design/);
-  assert.match(page, /\{PERSONALIZE_BUTTON\}/);
-  assert.match(page, /\{CUSTOM_DESIGN_BUTTON\}/);
+  assert.match(page, /\{d\.personalizeButton\}/);
+  assert.match(page, /\{d\.customDesignButton\}/);
+  assert.equal(en.design.personalizeButton, customerText.PERSONALIZE_BUTTON);
+  assert.equal(en.design.customDesignButton, customerText.CUSTOM_DESIGN_BUTTON);
 
   const cart = withoutComments(read("src/app/actions/cart.ts"));
   const buyNow = cart.slice(cart.indexOf("export async function addCatalogItemToCartAction"), cart.indexOf("export async function addToCartAction"));
   const refusalAt = buyNow.indexOf("buyNowRefusedForTemplate(await designIsOfferedPersonalized(design.id))");
   assert.ok(refusalAt > 0, "Buy Now must be refused for a template design");
-  assert.match(buyNow.slice(refusalAt, refusalAt + 200), /return \{ success: false, error: BUY_NOW_REFUSED_FOR_TEMPLATE \}/);
+  // `say` gives the same refusal in the language of the page the customer is on (L2)
+  assert.match(buyNow.slice(refusalAt, refusalAt + 200), /return \{ success: false, error: say\(BUY_NOW_REFUSED_FOR_TEMPLATE\) \}/);
+  assert.equal(cartErrorText(customerText.BUY_NOW_REFUSED_FOR_TEMPLATE, "en"), customerText.BUY_NOW_REFUSED_FOR_TEMPLATE);
+  assert.equal(cartErrorText(customerText.BUY_NOW_REFUSED_FOR_TEMPLATE, "vi"), vi.cartErrors.templateRefused);
   // Refused before the price is worked out and before anything is written
   assert.ok(refusalAt < buyNow.indexOf("calculateItemQuote("));
   assert.ok(refusalAt < buyNow.indexOf("prisma.$transaction"));
@@ -349,8 +364,9 @@ test("the Personalized form, its action and the private link do their checking o
   // The same limiter bucket, honeypot and per-address rule as the custom form
   assert.match(action, /bucket: "custom-request-try-ip"/);
   assert.match(action, /honeypotTripped\(formData\)/);
-  assert.match(action, /if \(!clientHash && process\.env\.NODE_ENV === "production"\) return refuse\(FORM_REFUSED_FOR_NOW\)/);
-  assert.match(action, /submitPersonalizedRequest\(submitPersonalizedDeps\(\), raw, \{ clientHash \}\)/);
+  assert.match(action, /if \(!clientHash && process\.env\.NODE_ENV === "production"\) return refuse\(text\.FORM_REFUSED_FOR_NOW\)/);
+  // (Batch B: the language of the form travels with the address hash; nothing else was added.)
+  assert.match(action, /submitPersonalizedRequest\(submitPersonalizedDeps\(\), raw, \{ clientHash, locale, siteLocale, consent \}\)/);
   // The number and the link travel in a sealed cookie, never in an address; nothing typed is logged
   assert.match(action, /sealReceipt\(/);
   assert.match(action, /httpOnly: true/);
@@ -360,7 +376,9 @@ test("the Personalized form, its action and the private link do their checking o
   // The use case never reads a price, a total, a deposit or a template id from the form
   const form = read("src/lib/custom-orders/personalize-form.ts");
   assert.match(form, /z\.strictObject\(/);
-  const fields = [.../const rawSchema = z\.strictObject\(\{([\s\S]*?)\n\}\);/.exec(form)![1].matchAll(/^  (\w+):/gm)].map((m) => m[1]);
+  // (Batch B: the same object, now built once per language so a refusal can be said in
+  // Vietnamese; the fields are unchanged.)
+  const fields = [.../return z\.strictObject\(\{([\s\S]*?)\n  \}\);/.exec(form)![1].matchAll(/^    (\w+):/gm)].map((m) => m[1]);
   assert.deepEqual(fields.sort(), [
     "consentPhoto",
     "consentRights",
@@ -402,8 +420,9 @@ test("the Personalized form, its action and the private link do their checking o
   assert.ok(shapeAt > 0 && shapeAt < limiterAt && limiterAt < lookupAt && lookupAt < useAt);
   assert.match(swap, /const detail = await resolveCustomerRequest\(deps, token\);\n\s*if \(!detail\) notFound\(\);/);
   // Nothing about money, status or the swap count is read from the form
-  assert.deepEqual([...swap.matchAll(/formData\s*\.get(?:All)?\("(\w+)"\)/g)].map((m) => m[1]).sort(), ["photoTicket", "token", "uploadSession"]);
-  assert.match(swap, /redirect\(`\$\{customerLinkPath\(token\)\}\?\$\{kind\}=\$\{code\}`\)/);
+  // (Batch B: "lang" is the language the page was being read in; it is "en" or "vi" or ignored.)
+  assert.deepEqual([...swap.matchAll(/formData\s*\.get(?:All)?\("(\w+)"\)/g)].map((m) => m[1]).sort(), ["lang", "photoTicket", "token", "uploadSession"]);
+  assert.match(swap, /redirect\(privatePageAddress\(token, \{ \[kind\]: code, lang \}\)\)/);
   // The use case repeats the link, the preview and the swap count inside the write
   const workflow = read("src/lib/custom-orders/workflow.ts");
   const useCase = workflow.slice(workflow.indexOf("export async function requestPhotoSwap"), workflow.indexOf("export async function customerProofSource"));
@@ -449,7 +468,6 @@ test("every new customer sentence lives in customer-text.ts", () => {
   }
   // The pages take their wording from customer-text.ts
   const sources: Record<string, string[]> = {
-    "src/app/design/[slug]/page.tsx": ["PERSONALIZE_BUTTON", "CUSTOM_DESIGN_BUTTON", "PERSONALIZE_BUTTONS_NOTE", "PERSONALIZE_PRICE_NOTE"],
     "src/app/design/[slug]/personalize/page.tsx": [
       "PERSONALIZE_INTRO",
       "PERSONALIZE_NO_TEXT_NOTE",
@@ -475,11 +493,35 @@ test("every new customer sentence lives in customer-text.ts", () => {
   const text = customerText as Record<string, unknown>;
   for (const [file, names] of Object.entries(sources)) {
     const code = read(file);
-    assert.match(code, /from "@\/lib\/custom-orders\/customer-text"/, file);
+    // Batch B: the customer's pages take the sentences through customer-words.ts, which
+    // hands back customer-text.ts for English and its Vietnamese twin under the same names.
+    // The cart action is as it was. One exact module per file, as before Batch B.
+    assert.match(
+      code,
+      file === "src/app/actions/cart.ts"
+        ? /from "@\/lib\/custom-orders\/customer-text"/
+        : /from "@\/lib\/custom-orders\/customer-words"/,
+      file
+    );
+    if (file !== "src/app/actions/cart.ts") assert.equal(/custom-orders\/customer-text"/.test(code), false, file);
     for (const name of names) {
       assert.ok(name in text, `${name} must be exported from customer-text.ts`);
       assert.ok(new RegExp(`\\b${name}\\b`).test(code), `${file} must use ${name}`);
     }
+  }
+  // The design page reads the same four sentences through the dictionaries (it has a
+  // Vietnamese version since phase L2). The English dictionary must say exactly what
+  // customer-text.ts says, so there is still one English wording of each promise.
+  const designPage = read("src/app/design/[slug]/page.tsx");
+  for (const [key, name] of [
+    ["personalizeButton", "PERSONALIZE_BUTTON"],
+    ["customDesignButton", "CUSTOM_DESIGN_BUTTON"],
+    ["personalizeButtonsNote", "PERSONALIZE_BUTTONS_NOTE"],
+    ["personalizePriceNote", "PERSONALIZE_PRICE_NOTE"],
+  ] as const) {
+    assert.equal(en.design[key], text[name], `en.design.${key} must equal ${name}`);
+    assert.ok(designPage.includes(`{d.${key}}`), `the design page must use d.${key}`);
+    assert.ok(vi.design[key].trim().length > 0 && vi.design[key] !== en.design[key], key);
   }
   // The emails take theirs from there too, and the swap result codes are fixed sentences
   assert.equal(CUSTOMER_EMAIL_TEXT.PERSONALIZED_RECEIVED, customerText.PERSONALIZED_EMAIL_TEXT.PERSONALIZED_RECEIVED);

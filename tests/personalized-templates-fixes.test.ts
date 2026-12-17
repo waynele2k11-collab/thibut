@@ -268,7 +268,7 @@ test("PT-H1: the real database store carries the same conditions as the fake", (
   const page = read("src/app/r/[token]/page.tsx");
   const heldAt = page.indexOf("if (detail.heldAt) {");
   assert.ok(heldAt > page.indexOf("if (!detail) notFound();") && heldAt < page.indexOf("customerPageModel(detail"));
-  assert.match(page.slice(heldAt, page.indexOf("const settings = await deps.store.getSettings();")), /\{HELD_LINK_MESSAGE\}/);
+  assert.match(page.slice(heldAt, page.indexOf("const settings = await deps.store.getSettings();")), /\{text\.HELD_LINK_MESSAGE\}/);
 });
 
 // ── PT-M1: a template that is on never falls back to Buy Now ─────────────────

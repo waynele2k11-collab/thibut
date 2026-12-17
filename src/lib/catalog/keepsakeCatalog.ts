@@ -1,18 +1,47 @@
+import { cache } from "react";
+import { ARTWORK_IMAGE_KIND, sizeIsOffered, uploadedDesignIsShown, type ShopSizeNote } from "@/lib/catalog/uploadedDesign";
+import { loadOfferedSizes, loadShopUploads } from "@/lib/catalog/uploadedDesignRecords";
 import prisma from "@/lib/prisma";
 import { formatMinor } from "@/lib/money";
 import { resolveSideSurchargeMinor } from "@/lib/pricing/quote";
 import { type DivisionSlug, isDivisionSlug } from "./divisions";
 import { LISTED_CATEGORY_WHERE, categoryIsListed } from "./listedDesigns";
+import type { Locale } from "@/i18n/locale";
 import { dimensionsText, sizeLabel } from "./sizeLabel";
+import { localizedSizeName } from "./sizeNames";
 import { loadVariantDimensions } from "./variantDimensions";
+import { CATEGORY_REFERENCE, DESIGN_REFERENCE, PRODUCT_REFERENCE } from "./vietnameseReference";
+import {
+  localizedName,
+  localizedText,
+  type StoredVietnamese,
+  type VietnameseTextKind,
+} from "./vietnameseText";
+import { loadVietnameseText } from "./vietnameseTextStore";
 
 /**
  * Read model for the made-to-order storefront (BRD v1.0 Milestone 1).
  * Everything returned is plain, serialisable data: BigInt prices are pre-formatted to
  * display strings on the server so pages and client components never do money arithmetic.
+ *
+ * Every reader takes the page's language (English when left out). The queries themselves are
+ * the same in both languages; on a Vietnamese page the names and descriptions are then
+ * replaced by their Vietnamese wording where there is one (vietnameseText.ts), read apart
+ * from the main query so that a database without migration 0011 still shows every page.
  */
 
-export type ImageKind = "CONCEPT_RENDER" | "PRODUCT_PHOTO";
+const NO_TEXT: ReadonlyMap<string, StoredVietnamese> = new Map();
+
+function storedVietnamese(
+  locale: Locale,
+  kind: VietnameseTextKind,
+  ids: ReadonlyArray<string | null | undefined>
+): Promise<ReadonlyMap<string, StoredVietnamese>> {
+  return locale === "vi" ? loadVietnameseText(kind, ids) : Promise.resolve(NO_TEXT);
+}
+
+/** "ARTWORK": the picture is the uploaded artwork itself (uploadedDesign.ts). */
+export type ImageKind = "CONCEPT_RENDER" | "PRODUCT_PHOTO" | "ARTWORK";
 
 export interface CatalogSizeOption {
   variantId: string;
@@ -24,6 +53,12 @@ export interface CatalogSizeOption {
   label: string;
   singleLabel: string;
   doubleLabel: string;
+  /**
+   * Only on a design made from an uploaded image, and only when the artwork's shape differs
+   * from this size: "trimmed" (it fills the piece and its edges are cut) or "margin" (the
+   * whole artwork, with a margin around it).
+   */
+  fitNote?: ShopSizeNote | null;
 }
 
 export interface CatalogProductOption {
@@ -47,6 +82,8 @@ export interface CatalogDesignSummary {
 }
 
 export interface CatalogDesignDetail extends CatalogDesignSummary {
+  /** The title as stored, in English, whatever the page's language (for the studio's own use). */
+  englishTitle: string;
   imageUrls: string[];
   division: { slug: DivisionSlug; name: string } | null;
   category: { slug: string; name: string } | null;
@@ -74,7 +111,8 @@ const PUBLIC_DESIGN_WHERE = {
 };
 
 const DESIGN_SUMMARY_INCLUDE = {
-  category: { select: { name: true } },
+  // Named columns only, all older than category management (migration 0008).
+  category: { select: { id: true, slug: true, name: true } },
   products: {
     where: { active: true },
     select: {
@@ -83,7 +121,7 @@ const DESIGN_SUMMARY_INCLUDE = {
           status: true,
           variants: {
             where: { active: true },
-            select: { baseRetailMinor: true },
+            select: { id: true, baseRetailMinor: true },
           },
         },
       },
@@ -105,6 +143,7 @@ export function formatMultiplierBps(bps: number): string {
 }
 
 function toImageKind(value: string): ImageKind {
+  if (value === ARTWORK_IMAGE_KIND) return "ARTWORK";
   return value === "PRODUCT_PHOTO" ? "PRODUCT_PHOTO" : "CONCEPT_RENDER";
 }
 
@@ -121,19 +160,55 @@ type SummaryRow = {
   description: string | null;
   imageKind: string;
   catalogImageUrls: string[];
-  category: { name: string } | null;
+  category: { id: string; slug: string; name: string } | null;
   products: {
     catalogProduct: {
       status: string;
-      variants: { baseRetailMinor: bigint }[];
+      variants: { id: string; baseRetailMinor: bigint }[];
     };
   }[];
 };
 
-function toSummary(row: SummaryRow): CatalogDesignSummary {
+interface SummaryText {
+  locale: Locale;
+  designs: ReadonlyMap<string, StoredVietnamese>;
+  categories: ReadonlyMap<string, StoredVietnamese>;
+  /** By design id, for uploaded designs only: the sizes each can be bought in. */
+  offered: ReadonlyMap<string, readonly string[]>;
+}
+
+async function summaryText(locale: Locale, rows: readonly SummaryRow[]): Promise<SummaryText> {
+  // Read only when the list holds an uploaded design; every other design is not limited.
+  const uploaded = rows.filter((row) => row.imageKind === ARTWORK_IMAGE_KIND).map((row) => row.id);
+  const [designs, categories, offered] = await Promise.all([
+    storedVietnamese(locale, "DESIGN", rows.map((row) => row.id)),
+    storedVietnamese(locale, "CATEGORY", rows.map((row) => row.category?.id)),
+    uploaded.length > 0 ? loadOfferedSizes(uploaded) : Promise.resolve(new Map<string, string[]>()),
+  ]);
+  return { locale, designs, categories, offered };
+}
+
+function toSummary(row: SummaryRow, text: SummaryText): CatalogDesignSummary {
+  const design = localizedText(
+    text.locale,
+    { name: row.title, description: row.description },
+    text.designs.get(row.id),
+    DESIGN_REFERENCE.get(row.slug)
+  );
+  const categoryName = row.category
+    ? localizedName(
+        text.locale,
+        row.category.name,
+        text.categories.get(row.category.id),
+        CATEGORY_REFERENCE.get(row.category.slug)
+      )
+    : null;
   const prices = row.products
     .filter((link) => link.catalogProduct.status === "ACTIVE")
-    .flatMap((link) => link.catalogProduct.variants.map((v) => v.baseRetailMinor));
+    .flatMap((link) => link.catalogProduct.variants)
+    // An uploaded design is priced from the sizes it can really be bought in.
+    .filter((v) => sizeIsOffered(row.imageKind, text.offered.get(row.id) ?? null, v.id))
+    .map((v) => v.baseRetailMinor);
   const lowest = prices.reduce<bigint | null>(
     (min, price) => (min === null || price < min ? price : min),
     null
@@ -141,17 +216,29 @@ function toSummary(row: SummaryRow): CatalogDesignSummary {
   return {
     id: row.id,
     slug: row.slug,
-    title: row.title,
-    description: row.description,
+    title: design.name,
+    description: design.description,
     imageUrl: row.catalogImageUrls[0],
     imageKind: toImageKind(row.imageKind),
-    categoryName: row.category?.name ?? null,
+    categoryName,
     fromLabel: lowest === null ? null : formatMinor(lowest),
   };
 }
 
 export async function getCatalogDivision(
-  divisionSlug: string
+  divisionSlug: string,
+  locale: Locale = "en"
+): Promise<CatalogDivision | null> {
+  return divisionOnce(divisionSlug, locale);
+}
+
+// One read per request and language: a page and its generateMetadata ask for the same
+// division, and the second answer comes from the first (React cache; no cross-request cache).
+const divisionOnce = cache(readCatalogDivision);
+
+async function readCatalogDivision(
+  divisionSlug: string,
+  locale: Locale
 ): Promise<CatalogDivision | null> {
   if (!isDivisionSlug(divisionSlug)) return null;
   // Named columns only, all of them older than category management (migration 0008), so
@@ -159,6 +246,7 @@ export async function getCatalogDivision(
   const root = await prisma.category.findUnique({
     where: { slug: divisionSlug },
     select: {
+      id: true,
       name: true,
       active: true,
       parentId: true,
@@ -175,13 +263,19 @@ export async function getCatalogDivision(
     },
   });
   if (!root || !root.active || root.parentId !== null) return null;
+  const stored = await storedVietnamese(locale, "CATEGORY", [
+    root.id,
+    ...root.children.map((child) => child.id),
+  ]);
+  const nameOf = (row: { id: string; slug: string; name: string }) =>
+    localizedName(locale, row.name, stored.get(row.id), CATEGORY_REFERENCE.get(row.slug));
   return {
     slug: divisionSlug,
-    name: root.name,
+    name: nameOf({ id: root.id, slug: divisionSlug, name: root.name }),
     categories: root.children.map((child) => ({
       id: child.id,
       slug: subSlug(divisionSlug, child.slug),
-      name: child.name,
+      name: nameOf(child),
       designCount: child._count.designs,
     })),
   };
@@ -189,7 +283,8 @@ export async function getCatalogDivision(
 
 export async function listDivisionDesigns(
   divisionSlug: string,
-  categorySubSlug?: string
+  categorySubSlug?: string,
+  locale: Locale = "en"
 ): Promise<CatalogDesignSummary[]> {
   if (!isDivisionSlug(divisionSlug)) return [];
   const rows = await prisma.design.findMany({
@@ -205,10 +300,25 @@ export async function listDivisionDesigns(
     orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
     include: DESIGN_SUMMARY_INCLUDE,
   });
-  return rows.map(toSummary);
+  const text = await summaryText(locale, rows);
+  return shownSummaries(rows, text);
 }
 
-export async function listFeaturedDesigns(limit = 6): Promise<CatalogDesignSummary[]> {
+/**
+ * The cards of a list. A design made from an uploaded image is left out while it has no
+ * size switched on: there is nothing to buy, so it is treated as not published.
+ */
+function shownSummaries(rows: readonly SummaryRow[], text: SummaryText): CatalogDesignSummary[] {
+  return rows
+    .map((row) => ({ row, summary: toSummary(row, text) }))
+    .filter(({ row, summary }) => uploadedDesignIsShown(row.imageKind, summary.fromLabel === null ? 0 : 1))
+    .map(({ summary }) => summary);
+}
+
+export async function listFeaturedDesigns(
+  limit = 6,
+  locale: Locale = "en"
+): Promise<CatalogDesignSummary[]> {
   const rows = await prisma.design.findMany({
     // A design in a hidden category or collection is not featured (see listedDesigns.ts).
     where: { ...PUBLIC_DESIGN_WHERE, ...LISTED_CATEGORY_WHERE },
@@ -216,11 +326,23 @@ export async function listFeaturedDesigns(limit = 6): Promise<CatalogDesignSumma
     take: limit,
     include: DESIGN_SUMMARY_INCLUDE,
   });
-  return rows.map(toSummary);
+  const text = await summaryText(locale, rows);
+  return shownSummaries(rows, text);
 }
 
 export async function getCatalogDesign(
-  slug: string
+  slug: string,
+  locale: Locale = "en"
+): Promise<CatalogDesignDetail | null> {
+  return designOnce(slug, locale);
+}
+
+// One read per request and language, shared by the page and its generateMetadata.
+const designOnce = cache(readCatalogDesign);
+
+async function readCatalogDesign(
+  slug: string,
+  locale: Locale
 ): Promise<CatalogDesignDetail | null> {
   const row = await prisma.design.findFirst({
     where: { slug, ...PUBLIC_DESIGN_WHERE },
@@ -228,10 +350,11 @@ export async function getCatalogDesign(
       // Named columns only (all older than migration 0008).
       category: {
         select: {
+          id: true,
           slug: true,
           name: true,
           active: true,
-          parent: { select: { slug: true, name: true, active: true } },
+          parent: { select: { id: true, slug: true, name: true, active: true } },
         },
       },
       products: {
@@ -252,16 +375,34 @@ export async function getCatalogDesign(
   });
   if (!row) return null;
 
-  const dimensions = await loadVariantDimensions(
-    row.products.flatMap((link) => link.catalogProduct.variants.map((variant) => variant.id))
-  );
+  // An uploaded design shows only the sizes switched on for it, and says beside a size when
+  // the artwork is trimmed or has a margin there. With no record it has no size.
+  const shopUpload = row.imageKind === ARTWORK_IMAGE_KIND ? ((await loadShopUploads([row.id])).get(row.id) ?? null) : null;
+  const offeredSizes = row.imageKind === ARTWORK_IMAGE_KIND ? (shopUpload?.offered ?? []) : null;
+  const [dimensions, designText, categoryText, productText] = await Promise.all([
+    loadVariantDimensions(
+      row.products.flatMap((link) => link.catalogProduct.variants.map((variant) => variant.id))
+    ),
+    storedVietnamese(locale, "DESIGN", [row.id]),
+    storedVietnamese(locale, "CATEGORY", [row.category?.id, row.category?.parent?.id]),
+    storedVietnamese(locale, "PRODUCT", row.products.map((link) => link.catalogProduct.id)),
+  ]);
+  const categoryName = (category: { id: string; slug: string; name: string }) =>
+    localizedName(
+      locale,
+      category.name,
+      categoryText.get(category.id),
+      CATEGORY_REFERENCE.get(category.slug)
+    );
   const products: CatalogProductOption[] = [];
   for (const link of row.products) {
     const product = link.catalogProduct;
     if (product.status !== "ACTIVE" && product.status !== "QUOTE_ONLY") continue;
     const sizes: CatalogSizeOption[] =
       product.status === "ACTIVE"
-        ? product.variants.map((variant) => {
+        ? product.variants
+            .filter((variant) => sizeIsOffered(row.imageKind, offeredSizes, variant.id))
+            .map((variant) => {
             const quoteVariant = {
               id: variant.id,
               active: variant.active,
@@ -272,7 +413,7 @@ export async function getCatalogDesign(
             const double =
               single +
               resolveSideSurchargeMinor(quoteVariant, "both", single);
-            const name = variant.size ?? "One size";
+            const name = localizedSizeName(variant.size ?? "One size", locale);
             return {
               variantId: variant.id,
               size: name,
@@ -280,18 +421,29 @@ export async function getCatalogDesign(
               label: sizeLabel(name, dimensions.get(variant.id)),
               singleLabel: formatMinor(single),
               doubleLabel: formatMinor(double),
+              fitNote: shopUpload?.notes.get(variant.id) ?? null,
             };
           })
         : [];
     if (product.status === "ACTIVE" && sizes.length === 0) continue;
     products.push({
       productId: product.id,
-      name: product.name,
-      description: product.description,
+      ...localizedText(
+        locale,
+        { name: product.name, description: product.description },
+        productText.get(product.id),
+        PRODUCT_REFERENCE.get(product.slug)
+      ),
       status: product.status,
       sizes,
     });
   }
+
+  // An uploaded design with no size to buy is treated as not published: its page is "not
+  // found", never a page that offers a quote. (A published one always has a size on; this
+  // covers a record that is missing or cannot be read, and a product that lost its sizes.)
+  const sizesToBuy = products.reduce((count, product) => count + (product.status === "ACTIVE" ? product.sizes.length : 0), 0);
+  if (!uploadedDesignIsShown(row.imageKind, sizesToBuy)) return null;
 
   // The design's own page stays open while its category or collection is hidden, and it can
   // still be bought. It then names no category and its back link goes to the home page, so
@@ -300,24 +452,32 @@ export async function getCatalogDesign(
   const parent = listed ? (row.category?.parent ?? null) : null;
   const division =
     parent && isDivisionSlug(parent.slug)
-      ? { slug: parent.slug, name: parent.name }
+      ? { slug: parent.slug, name: categoryName(parent) }
       : null;
+  const design = localizedText(
+    locale,
+    { name: row.title, description: row.description },
+    designText.get(row.id),
+    DESIGN_REFERENCE.get(row.slug)
+  );
+  const ownCategoryName = listed && row.category ? categoryName(row.category) : null;
 
   const firstActive = products.find((p) => p.status === "ACTIVE");
   return {
     id: row.id,
     slug: row.slug,
-    title: row.title,
-    description: row.description,
+    title: design.name,
+    englishTitle: row.title,
+    description: design.description,
     imageUrl: row.catalogImageUrls[0],
     imageUrls: row.catalogImageUrls,
     imageKind: toImageKind(row.imageKind),
-    categoryName: listed ? (row.category?.name ?? null) : null,
+    categoryName: ownCategoryName,
     fromLabel: firstActive?.sizes[0]?.singleLabel ?? null,
     division,
     category:
-      listed && row.category && division
-        ? { slug: subSlug(division.slug, row.category.slug), name: row.category.name }
+      listed && row.category && division && ownCategoryName
+        ? { slug: subSlug(division.slug, row.category.slug), name: ownCategoryName }
         : null,
     products,
   };
@@ -325,7 +485,8 @@ export async function getCatalogDesign(
 
 /** Price table for the default keepsake product, shown on the Custom Design page. */
 export async function getKeepsakePriceTable(
-  productSlug: string
+  productSlug: string,
+  locale: Locale = "en"
 ): Promise<{ multiplierLabel: string; sizes: CatalogSizeOption[] } | null> {
   const product = await prisma.catalogProduct.findUnique({
     where: { slug: productSlug },
@@ -353,7 +514,7 @@ export async function getKeepsakePriceTable(
           "both",
           single
         );
-      const name = variant.size ?? "One size";
+      const name = localizedSizeName(variant.size ?? "One size", locale);
       return {
         variantId: variant.id,
         size: name,

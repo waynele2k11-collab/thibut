@@ -4,8 +4,13 @@ import type { LayerType, Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { z } from "zod";
+import { actionLocale } from "@/i18n/actionLocale";
+import { cartErrorText } from "@/i18n/cartErrors";
+import { sectionLocale } from "@/i18n/release";
 import prisma from "@/lib/prisma";
 import { legacyActionAllowed } from "@/lib/security/legacy-api";
+import { onlinePaymentsOpen } from "@/lib/payments/gate";
+import { PAYMENTS_CLOSED_PUBLIC_MESSAGE } from "@/lib/payments/online-payments";
 import {
   PricingValidationError,
   calculateItemQuote,
@@ -35,8 +40,20 @@ import { isInHouseProduct } from "@/lib/catalog/fulfilmentMode";
 import { BUY_NOW_REFUSED_FOR_TEMPLATE } from "@/lib/custom-orders/customer-text";
 import { designIsOfferedPersonalized } from "@/lib/custom-orders/template-offer";
 import { buyNowRefusedForTemplate } from "@/lib/custom-orders/template-rules";
+import { cartSizeRefusal } from "@/lib/catalog/uploadedDesignRecords";
 
 const ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE = "This item is not available right now";
+
+/**
+ * Gives a refusal in the language of the page the customer is on. The language is the mark
+ * src/proxy.ts puts on every request (never a value sent by the browser). Outside a request
+ * (a script, a test) it is English.
+ */
+async function cartSayer(): Promise<(english: string) => string> {
+  // Vietnamese only while the shopping pages are released in Vietnamese (src/i18n/release.ts).
+  const locale = sectionLocale("shopping", await actionLocale());
+  return (english) => cartErrorText(english, locale);
+}
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 const CART_ID_COOKIE = "tb_cart_id";
@@ -391,9 +408,18 @@ export type AddCatalogItemInput = z.input<typeof AddCatalogItemInputSchema>;
 export async function addCatalogItemToCartAction(
   rawPayload: unknown
 ): Promise<AddToCartResult> {
+  // The refusals below are decided in English; `say` gives each in the language of the page
+  // the customer is on (the proxy marks the request, also for this action's POST).
+  const say = await cartSayer();
+  // While online payments are closed (admin, Finance, Online payments) nothing can be bought,
+  // so nothing is put in the cart either: refused before anything is read or looked up, with
+  // the same sentence the Pay button gives (security review PS-L5).
+  if (!(await onlinePaymentsOpen())) {
+    return { success: false, error: say(PAYMENTS_CLOSED_PUBLIC_MESSAGE) };
+  }
   const parsed = AddCatalogItemInputSchema.safeParse(rawPayload);
   if (!parsed.success) {
-    return { success: false, error: "Invalid cart item payload" };
+    return { success: false, error: say("Invalid cart item payload") };
   }
   const input = parsed.data;
   const placement = input.sides === "double" ? "both" : "front";
@@ -419,11 +445,11 @@ export async function addCatalogItemToCartAction(
     ]);
 
     if (!variant || !variant.active || variant.product.status !== "ACTIVE") {
-      return { success: false, error: "Selected size is unavailable" };
+      return { success: false, error: say("Selected size is unavailable") };
     }
     // Only products made in-house can be sold (BRD v1.0 §10). Checkout refuses them too.
     if (!isInHouseProduct(variant.product)) {
-      return { success: false, error: ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE };
+      return { success: false, error: say(ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE) };
     }
     if (
       !design ||
@@ -431,12 +457,12 @@ export async function addCatalogItemToCartAction(
       design.visibility !== "PUBLIC" ||
       design.catalogImageUrls.length === 0
     ) {
-      return { success: false, error: "This design is unavailable" };
+      return { success: false, error: say("This design is unavailable") };
     }
     // A design offered as Personalized is made with the customer's photo: it is never sold
     // as it is. Its page shows no Buy Now, and a request sent here anyway is refused.
     if (buyNowRefusedForTemplate(await designIsOfferedPersonalized(design.id))) {
-      return { success: false, error: BUY_NOW_REFUSED_FOR_TEMPLATE };
+      return { success: false, error: say(BUY_NOW_REFUSED_FOR_TEMPLATE) };
     }
     const designVersion = design.versions[0];
     const licenseOffer = design.licenses[0];
@@ -446,9 +472,15 @@ export async function addCatalogItemToCartAction(
     if (!designVersion || !licenseOffer || !isCompatible) {
       return {
         success: false,
-        error: "This design is not available in the selected product",
+        error: say("This design is not available in the selected product"),
       };
     }
+
+    // A design made from an uploaded image is sold only in the sizes its print file was
+    // judged fit for (or the administrator switched on). Its page shows only those sizes;
+    // a request for another size sent here anyway is refused. No record: no size.
+    const sizeRefusal = await cartSizeRefusal(design, variant.id);
+    if (sizeRefusal) return { success: false, error: say(sizeRefusal) };
 
     const unitQuote = calculateItemQuote({
       isDigital: false,
@@ -559,14 +591,14 @@ export async function addCatalogItemToCartAction(
     if (err instanceof RateLimitError) {
       return {
         success: false,
-        error: "Too many cart requests. Please wait a moment and try again.",
+        error: say("Too many cart requests. Please wait a moment and try again."),
       };
     }
     if (err instanceof PricingValidationError) {
-      return { success: false, error: err.message };
+      return { success: false, error: say(err.message) };
     }
     console.error("[addCatalogItemToCartAction] Failed to add item:", err);
-    return { success: false, error: "Unable to add item to cart" };
+    return { success: false, error: say("Unable to add item to cart") };
   }
 }
 

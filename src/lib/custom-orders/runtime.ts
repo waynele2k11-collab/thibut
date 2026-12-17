@@ -1,3 +1,4 @@
+import { deriveViewPassKey } from "./view-pass";
 import "server-only";
 /**
  * Wires the custom order use cases to the real database, private storage and (later) email.
@@ -81,6 +82,12 @@ export function uploadTicketKey(): Uint8Array | null {
 export function receiptKey(): Uint8Array | null {
   const secret = serverSecret();
   return secret ? deriveReceiptKey(secret) : null;
+}
+
+/** Signs the pass of the private page's language redirect (view-pass.ts). A key of its own. */
+export function viewPassKey(): Uint8Array | null {
+  const secret = serverSecret();
+  return secret ? deriveViewPassKey(secret) : null;
 }
 
 /** Seals the customer link the admin is shown once. A key of its own, not the receipt's. */
@@ -175,6 +182,18 @@ export function workflowDeps(): WorkflowDeps {
     // A Personalized photo swap carries upload tickets, opened with the same key as the form's.
     ticketKey: uploadTicketKey(),
   };
+}
+
+/** Deletes a privately stored file; one that will not go is written down to be tried again. */
+export async function removeStoredFile(objectKey: string): Promise<boolean> {
+  let gone = false;
+  try {
+    gone = await privateFileStore.remove(objectKey);
+  } catch {
+    gone = false;
+  }
+  if (!gone) await prismaCustomRequestStore.trackOrphan(objectKey).catch(() => undefined);
+  return gone;
 }
 
 /** Personalized templates: the admin's page and routes, and the storefront's reads. */

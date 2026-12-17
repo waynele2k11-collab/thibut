@@ -129,8 +129,12 @@ test("both add-to-cart actions refuse a product that is not made in-house, befor
     const body = source.slice(source.indexOf(start), source.indexOf(end));
     const guardAt = body.indexOf("if (!isInHouseProduct(variant.product)) {");
     assert.ok(guardAt > 0, `${start} must refuse a product that is not in-house`);
+    // Buy Now gives the fixed message through `say`, in the language of the page the
+    // customer is on (Vietnamese version, phase L2); the Studio action gives it as it is.
     assert.ok(
-      body.slice(guardAt, guardAt + 200).includes("error: ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE"),
+      /error: (?:say\(ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE\)|ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE) \}/.test(
+        body.slice(guardAt, guardAt + 200)
+      ),
       "it answers with the fixed customer message"
     );
     for (const later of ["calculateItemQuote(", "resolveOrCreateActiveCart(", "prisma.$transaction(", "cartItem.create"]) {

@@ -4,39 +4,46 @@ import { ArrowRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { LIBRARY_VERSES } from "@/lib/custom-orders/verses";
+import { sectionAlternates, sectionCard } from "@/i18n/release";
+import { getSectionDictionary } from "@/i18n/server";
 
-export const metadata: Metadata = {
-  title: "Verse Library — Blessings and Messages in Vietnamese and English",
-  description:
-    "Curated verses, blessings and messages for weddings, parents, grand openings, new homes, remembrance and recognition, in Vietnamese and English.",
-  alternates: { canonical: "/verse-library" },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { requestLocale, t } = await getSectionDictionary("shopping");
+  return {
+    title: t.pageMeta.verseTitle,
+    description: t.pageMeta.verseDescription,
+    alternates: sectionAlternates("shopping", requestLocale, "/verse-library"),
+    openGraph: sectionCard("shopping", requestLocale, "/verse-library", t.pageMeta.verseTitle, t.pageMeta.verseDescription),
+  };
+}
 
 // The verses live in one shared list so the custom order form offers the same ones.
 const VERSES = LIBRARY_VERSES;
 
-export default function VerseLibraryPage() {
+export default async function VerseLibraryPage() {
+  const { t } = await getSectionDictionary("shopping");
+  const v = t.verse;
+  const occasions: Readonly<Record<string, string>> = v.occasions;
   return (
     <main className="min-h-screen bg-background text-on-background">
       <div className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop py-16 md:py-28">
         <header className="text-center max-w-3xl mx-auto mb-14 md:mb-20">
           <Badge variant="seal" className="mb-6">
-            Vietnamese · English
+            {v.badge}
           </Badge>
           <h1 className="font-display-lg-mobile text-display-lg-mobile md:font-display-lg md:text-display-lg text-primary mb-5">
-            Verse Library
+            {v.title}
           </h1>
           <p className="font-body-lg text-body-lg text-on-surface-variant">
-            Blessings, wishes and messages for your piece. Each language has its own
-            wording, chosen for meaning rather than translated word for word.
+            {v.lead}
           </p>
         </header>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter max-w-5xl mx-auto mb-16 md:mb-20">
           {VERSES.map((verse) => (
-            <Card key={verse.occasion} className="p-6 md:p-8">
+            <Card key={verse.id} className="p-6 md:p-8">
               <h2 className="font-label-caps text-label-caps uppercase text-secondary mb-4">
-                {verse.occasion}
+                {occasions[verse.id] ?? verse.occasion}
               </h2>
               <p
                 lang="vi"
@@ -48,7 +55,11 @@ export default function VerseLibraryPage() {
                   </span>
                 ))}
               </p>
-              <p className="font-body-md text-body-md text-on-surface-variant border-t border-surface-variant pt-4">
+              {/* The Vietnamese line leads in both languages; the English wording follows. */}
+              <p
+                lang="en"
+                className="font-body-md text-body-md text-on-surface-variant border-t border-surface-variant pt-4"
+              >
                 {verse.en}
               </p>
             </Card>
@@ -57,17 +68,16 @@ export default function VerseLibraryPage() {
 
         <section className="text-center pt-10 border-t border-surface-variant max-w-xl mx-auto">
           <h2 className="font-headline-sm text-headline-sm text-primary mb-4">
-            Use a Verse, or Write Your Own
+            {v.ctaTitle}
           </h2>
           <p className="font-body-md text-body-md text-on-surface-variant mb-8">
-            With a Custom Design you can choose one of these, edit it, supply your own
-            message, or leave the piece without text.
+            {v.ctaBody}
           </p>
           <Link
             href="/custom"
             className="inline-flex items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
           >
-            Start a Custom Design
+            {t.collection.startCustom}
             <ArrowRight className="w-4 h-4" aria-hidden="true" />
           </Link>
         </section>

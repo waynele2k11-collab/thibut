@@ -53,6 +53,11 @@ export interface TemplateDesign {
   /** "personal" | "business" | "living", or null when the design sits outside the divisions. */
   division: string | null;
   imageUrl: string | null;
+  /**
+   * The design's picture kind. "ARTWORK" is a design made from an uploaded image
+   * (src/lib/catalog/uploadedDesign.ts): it has no photo slot, so it takes no template.
+   */
+  imageKind?: string;
 }
 
 export interface TemplateDraft {

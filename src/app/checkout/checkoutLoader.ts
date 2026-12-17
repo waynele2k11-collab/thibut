@@ -64,6 +64,11 @@ export interface CheckoutLineDisplay {
   mockupUrl: string | null;
   /** Set for Buy Now catalog items: unchanged artwork, no personalization, no proof step. */
   catalogImageUrl: string | null;
+  /**
+   * For a Buy Now row: the catalog rows its two names come from, so the page can show them
+   * in its own language. Display only; nothing priced or stored reads it.
+   */
+  catalogRefs?: { designId: string; designSlug: string; productId: string; productSlug: string };
   inputPhrase: string;
   renderedPhrase: string;
   interpretationType: string;
@@ -347,6 +352,12 @@ export async function loadCheckoutViewData(
             previewSvgUri: null,
             mockupUrl: null,
             catalogImageUrl,
+            catalogRefs: {
+              designId: ci.design.id,
+              designSlug: ci.design.slug,
+              productId: ci.catalogVariant.product.id,
+              productSlug: ci.catalogVariant.product.slug,
+            },
             inputPhrase: "",
             renderedPhrase: ci.design.title,
             interpretationType: "",

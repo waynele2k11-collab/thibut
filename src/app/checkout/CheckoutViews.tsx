@@ -15,17 +15,23 @@ import {
   CheckoutButton,
   type CheckoutRequestPayload,
 } from "./CheckoutButton";
+import { fill, type Dictionary } from "@/i18n/dictionaries";
 import type {
   CheckoutLineDisplay,
   FrozenLicenseDisplay,
 } from "./checkoutLoader";
 
+/** The checkout's sentences in the page's language, handed down by src/app/checkout/page.tsx. */
+type CheckoutWords = Dictionary["checkout"];
+
 export function EmptyCheckoutView({
   title,
   message,
+  t,
 }: {
   title: string;
   message: string;
+  t: CheckoutWords;
 }) {
   return (
     <div className="bg-background text-on-background min-h-screen flex flex-col font-body-md antialiased">
@@ -47,13 +53,13 @@ export function EmptyCheckoutView({
             href="/custom"
             className="bg-primary text-on-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none"
           >
-            Custom Keepsakes
+            {t.emptyCustom}
           </Link>
           <Link
             href="/cart"
             className="border border-outline-variant text-on-background px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-low transition-colors motion-reduce:transition-none"
           >
-            View Cart
+            {t.viewCart}
           </Link>
         </div>
       </main>
@@ -61,7 +67,7 @@ export function EmptyCheckoutView({
   );
 }
 
-export function CheckoutLineCard({ line }: { line: CheckoutLineDisplay }) {
+export function CheckoutLineCard({ line, t }: { line: CheckoutLineDisplay; t: CheckoutWords }) {
   const isVietnamese = line.interpretationType
     .toUpperCase()
     .includes("VIETNAMESE");
@@ -121,24 +127,24 @@ export function CheckoutLineCard({ line }: { line: CheckoutLineDisplay }) {
           <div className="flex flex-wrap gap-2 pt-1">
             <Badge variant="secondary">{line.variantBadge}</Badge>
             <Badge variant="secondary">{line.placementLabel}</Badge>
-            <Badge variant="secondary">Qty: {line.quantity}</Badge>
+            <Badge variant="secondary">{fill(t.qty, { count: line.quantity })}</Badge>
           </div>
 
           <p className="font-label-caps text-label-caps uppercase text-on-surface-variant pt-1 flex items-center gap-1.5">
             {line.catalogImageUrl ? (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-                <span>Made to order · catalog artwork as shown</span>
+                <span>{t.madeToOrder}</span>
               </>
             ) : line.isDigital ? (
               <>
                 <Download className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
-                <span>Instant 4500×5400 px @ 300 DPI Master</span>
+                <span>{t.digitalMaster}</span>
               </>
             ) : (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
-                <span>Print-Ready 4500×5400 px @ 300 DPI Master</span>
+                <span>{t.printMaster}</span>
               </>
             )}
           </p>
@@ -148,12 +154,12 @@ export function CheckoutLineCard({ line }: { line: CheckoutLineDisplay }) {
       {!line.catalogImageUrl && (
       <div className="border-t border-surface-variant pt-5 flex flex-col gap-2">
         <span className="font-label-caps text-label-caps uppercase text-on-surface-variant">
-          Cultural Meaning &amp; Romanization
+          {t.meaningTitle}
         </span>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-surface-container-low border border-surface-variant rounded p-4">
           <div>
             <p className="font-label-caps text-[10px] uppercase text-on-surface-variant">
-              Input Phrase
+              {t.inputPhrase}
             </p>
             <p className="font-body-md text-body-md text-on-background">
               &ldquo;{line.inputPhrase}&rdquo;
@@ -161,7 +167,7 @@ export function CheckoutLineCard({ line }: { line: CheckoutLineDisplay }) {
           </div>
           <div>
             <p className="font-label-caps text-[10px] uppercase text-on-surface-variant">
-              Calligraphy Script ({line.interpretationType})
+              {fill(t.script, { type: line.interpretationType })}
             </p>
             <p
               lang={isVietnamese ? "vi" : undefined}
@@ -173,7 +179,7 @@ export function CheckoutLineCard({ line }: { line: CheckoutLineDisplay }) {
           {line.romanization && (
             <div>
               <p className="font-label-caps text-[10px] uppercase text-on-surface-variant">
-                Romanization
+                {t.romanization}
               </p>
               <p className="font-body-md text-body-md text-on-background">
                 {line.romanization}
@@ -183,7 +189,7 @@ export function CheckoutLineCard({ line }: { line: CheckoutLineDisplay }) {
           {line.meaning && (
             <div className="sm:col-span-2">
               <p className="font-label-caps text-[10px] uppercase text-on-surface-variant">
-                Cultural Meaning
+                {t.meaning}
               </p>
               <p className="font-body-md text-body-md text-on-surface-variant italic">
                 &ldquo;{line.meaning}&rdquo;
@@ -199,8 +205,10 @@ export function CheckoutLineCard({ line }: { line: CheckoutLineDisplay }) {
 
 export function FrozenLicenseCard({
   licenseDisplay,
+  t,
 }: {
   licenseDisplay: FrozenLicenseDisplay;
+  t: CheckoutWords;
 }) {
   return (
     <Card className="p-6 md:p-8 flex flex-col gap-5">
@@ -216,7 +224,7 @@ export function FrozenLicenseCard({
         <div className="flex items-center gap-1.5 text-on-surface-variant shrink-0">
           <Lock className="w-4 h-4" aria-hidden="true" />
           <span className="font-label-caps text-[10px] uppercase">
-            Immutable Snapshot
+            {t.snapshot}
           </span>
         </div>
       </div>
@@ -253,6 +261,7 @@ export function OrderSummaryCard({
   grandTotalMinor,
   allDigital,
   checkoutPayload,
+  t,
 }: {
   artworkTotalMinor: bigint;
   personalizationTotalMinor: bigint;
@@ -262,6 +271,7 @@ export function OrderSummaryCard({
   grandTotalMinor: bigint;
   allDigital: boolean;
   checkoutPayload: CheckoutRequestPayload | null;
+  t: CheckoutWords;
 }) {
   // Buy Now catalog items carry no artwork royalty or personalization fee.
   const isCatalogOnly =
@@ -269,14 +279,14 @@ export function OrderSummaryCard({
   return (
     <Card className="p-6 md:p-8 flex flex-col gap-5">
       <h2 className="font-headline-sm text-headline-sm text-on-background">
-        Order Summary
+        {t.summary}
       </h2>
 
       <div className="flex flex-col gap-3 border-b border-surface-variant pb-5">
         {!isCatalogOnly && (
           <div className="flex justify-between items-center">
             <span className="font-body-md text-body-md text-on-surface-variant">
-              Artwork License Royalty
+              {t.royalty}
             </span>
             <span className="font-body-md text-body-md text-on-background">
               {formatUsdMinor(artworkTotalMinor)}
@@ -287,7 +297,7 @@ export function OrderSummaryCard({
         {personalizationTotalMinor > 0n && (
           <div className="flex justify-between items-center">
             <span className="font-body-md text-body-md text-on-surface-variant">
-              AI &amp; Brush Personalization
+              {t.personalization}
             </span>
             <span className="font-body-md text-body-md text-on-background">
               {formatUsdMinor(personalizationTotalMinor)}
@@ -298,10 +308,10 @@ export function OrderSummaryCard({
         <div className="flex justify-between items-center">
           <span className="font-body-md text-body-md text-on-surface-variant">
             {allDigital
-              ? "High-Res Digital Master (300 DPI)"
+              ? t.digitalLine
               : isCatalogOnly
-                ? "Made-to-order items"
-                : "Merchandise & Print Production"}
+                ? t.madeToOrderItems
+                : t.merchandise}
           </span>
           <span className="font-body-md text-body-md text-on-background">
             {formatUsdMinor(productTotalMinor)}
@@ -311,7 +321,7 @@ export function OrderSummaryCard({
         {shippingTotalMinor > 0n && (
           <div className="flex justify-between items-center">
             <span className="font-body-md text-body-md text-on-surface-variant">
-              Shipping
+              {t.shipping}
             </span>
             <span className="font-body-md text-body-md text-on-background">
               {formatUsdMinor(shippingTotalMinor)}
@@ -322,7 +332,7 @@ export function OrderSummaryCard({
         {taxTotalMinor > 0n && (
           <div className="flex justify-between items-center">
             <span className="font-body-md text-body-md text-on-surface-variant">
-              Estimated Tax
+              {t.tax}
             </span>
             <span className="font-body-md text-body-md text-on-background">
               {formatUsdMinor(taxTotalMinor)}
@@ -333,7 +343,7 @@ export function OrderSummaryCard({
 
       <div className="flex justify-between items-baseline">
         <span className="font-headline-sm text-headline-sm text-on-background">
-          Total (USD)
+          {t.total}
         </span>
         <span className="font-headline-md text-headline-md text-secondary">
           {formatUsdMinor(grandTotalMinor)}
@@ -345,14 +355,14 @@ export function OrderSummaryCard({
       <div className="flex items-center justify-center gap-2 text-on-surface-variant pt-1">
         <ShieldCheck className="w-4 h-4 text-primary" aria-hidden="true" />
         <span className="font-label-caps text-label-caps uppercase">
-          Stripe Encrypted · Server-Verified Quote
+          {t.secure}
         </span>
       </div>
 
       <p className="font-label-caps text-[11px] text-on-surface-variant text-center leading-relaxed">
         {isCatalogOnly
-          ? "Each piece is made to order. Production begins after payment, and you will receive tracking details when it ships."
-          : "By completing this purchase, your personalization version and license terms are permanently frozen on your order record and cannot be altered after checkout."}
+          ? t.noteCatalog
+          : t.noteFrozen}
       </p>
     </Card>
   );

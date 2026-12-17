@@ -12,6 +12,14 @@ import {
 import { saveCatalogDesign } from "@/lib/catalog/saveCatalogDesign";
 import { VARIANT_DIMENSIONS_PROBLEM_TEXT, parseVariantDimensions } from "@/lib/catalog/sizeLabel";
 import { saveVariantDimensions } from "@/lib/catalog/variantDimensions";
+import { rejudgeUploadedDesignsOfProduct } from "@/lib/catalog/uploadedDesignRecords";
+import {
+  planVietnameseChange,
+  readVietnameseForm,
+  vietnameseFailure,
+  vietnameseNotSavedNote,
+} from "@/lib/catalog/vietnameseText";
+import { saveVietnameseChange } from "@/lib/catalog/vietnameseTextStore";
 import {
   FAILED_ORDER_CONFIRM_ERROR,
   FAILED_ORDER_CONFIRM_FIELD,
@@ -60,16 +68,32 @@ export async function updateProductSettingsFormAction(formData: FormData) {
   if (status.data === "ACTIVE" && product.variants.length === 0) {
     finish(path, "error", "Add at least one active size before publishing a product.");
   }
+  // Optional Vietnamese name and description, checked before anything is written. Only a
+  // field the admin changed is stored; a form drawn without the fields changes nothing.
+  const vietnamese = planVietnameseChange(readVietnameseForm((name) => formData.get(name)), {
+    name: product.name,
+    description: product.description,
+  });
+  if (!vietnamese.ok) finish(path, "error", vietnamese.message);
 
   await prisma.catalogProduct.update({
     where: { id: product.id },
     data: { status: status.data, doubleSidedMultiplierBps: bps },
   });
+  // Stored on its own (table CatalogTextVi, migration 0011), so the product's settings are
+  // saved even on a database that does not have that table yet.
+  try {
+    await saveVietnameseChange("PRODUCT", product.id, vietnamese.change);
+  } catch (error: unknown) {
+    const failure = vietnameseFailure(error);
+    console.error(`[catalog] Vietnamese product text could not be saved (error code ${failure.code}).`);
+    finish(path, "error", `${product.name} was saved, but its Vietnamese text was not. ${vietnameseNotSavedNote(failure)}`);
+  }
   finish(path, "notice", `${product.name} updated.`);
 }
 
 export async function updateVariantFormAction(formData: FormData) {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const path = adminPath("/catalog");
   const variantId = Uuid.safeParse(formData.get("variantId"));
   if (!variantId.success) finish(path, "error", "Invalid size.");
@@ -121,7 +145,18 @@ export async function updateVariantFormAction(formData: FormData) {
       `${variant.size ?? variant.sku}: the price was saved, but the real size could not be stored. Apply the latest database update, then save again.`
     );
   }
-  finish(path, "notice", `${variant.size ?? variant.sku} updated.`);
+  // A design made from an uploaded image is sold in the sizes its print file suits: a size
+  // whose dimensions changed, or that was switched on or off, is judged again for each such
+  // design on this product. A changed size starts again from the default (off unless the
+  // artwork's shape matches it).
+  const rechecked = await rejudgeUploadedDesignsOfProduct(variant.productId, admin.id);
+  const uploadedNote =
+    rechecked.failed > 0
+      ? " The sizes of some uploaded designs on this product could not be checked again: open Catalog, Designs and use “Check sizes again” on them."
+      : rechecked.changed > 0
+        ? ` The sizes of ${rechecked.changed} uploaded design${rechecked.changed === 1 ? "" : "s"} on this product were checked again: see Catalog, Designs.`
+        : "";
+  finish(path, "notice", `${variant.size ?? variant.sku} updated.${uploadedNote}`);
 }
 
 // Categories are managed in src/app/actions/category-admin.ts.
@@ -129,8 +164,20 @@ export async function updateVariantFormAction(formData: FormData) {
 // ── Catalog designs ──────────────────────────────────────────────────────────
 
 export async function saveCatalogDesignFormAction(formData: FormData) {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const path = adminPath("/catalog/designs");
+  // Optional Vietnamese title and description, checked before anything is written, against
+  // the English title and description this save stores (trimmed as saveCatalogDesign does).
+  // Only a field the admin changed is stored; a form drawn without the fields changes nothing.
+  const vietnamese = planVietnameseChange(
+    readVietnameseForm((name) => formData.get(name)),
+    {
+      name: String(formData.get("title") ?? "").trim(),
+      description: String(formData.get("description") ?? "").trim() || null,
+    },
+    { nameLabel: "title" }
+  );
+  if (!vietnamese.ok) finish(path, "error", vietnamese.message);
   // The rules live in one place, shared with "Save as sample" in the Admin Studio.
   const result = await saveCatalogDesign({
     designId: String(formData.get("designId") ?? ""),
@@ -142,8 +189,17 @@ export async function saveCatalogDesignFormAction(formData: FormData) {
     productIds: formData.getAll("productIds").map(String),
     published: formData.get("published") === "on",
     slug: String(formData.get("slug") ?? ""),
+    adminId: admin.id,
   });
   if (!result.ok) finish(path, "error", result.message);
+  // Stored on its own (table CatalogTextVi, migration 0011), after the design itself.
+  try {
+    await saveVietnameseChange("DESIGN", result.designId, vietnamese.change);
+  } catch (error: unknown) {
+    const failure = vietnameseFailure(error);
+    console.error(`[catalog] Vietnamese design text could not be saved (error code ${failure.code}).`);
+    finish(path, "error", `${result.title} was saved, but its Vietnamese text was not. ${vietnameseNotSavedNote(failure)}`);
+  }
   finish(path, "notice", `${result.title} saved.`);
 }
 

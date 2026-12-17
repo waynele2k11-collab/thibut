@@ -1,5 +1,6 @@
 import "server-only";
 import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
+import { findRequestSiteLocale } from "./request-locale-store";
 import { templateStore, workflowDeps } from "./runtime";
 import { checkStoredTemplateScene } from "./template-rules";
 import {
@@ -39,7 +40,12 @@ export async function loadToolRequestContext(
         };
       }
     }
-    return { context: buildToolRequestContext(detail, { catalogSizeMm: dimensions, template }), notice: null };
+    // Never throws: null when no language is recorded.
+    const customerLocale = await findRequestSiteLocale(detail.id);
+    return {
+      context: buildToolRequestContext(detail, { catalogSizeMm: dimensions, template, customerLocale }),
+      notice: null,
+    };
   } catch {
     console.error("[custom-orders] a tool could not load its request context");
     return { context: null, notice: TOOL_REQUEST_NOT_FOUND };

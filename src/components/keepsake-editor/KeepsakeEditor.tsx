@@ -3,19 +3,31 @@
 // Keepsake editor (docs/KEEPSAKE_EDITOR_PLAN.md). A production tool for the admin: typed text in
 // real fonts, the customer's photo and artwork, placed on up to three film layers, exported as one
 // transparent PNG per film plus a preview. Everything happens in this browser tab. The photo is
-// read from the file input, kept in memory and never sent anywhere.
+// read from the file input, kept in memory and never sent anywhere. The one thing that leaves
+// the tab is typed by the admin: the Background panel (a separate admin component) sends a
+// mood line, a style, colours and the piece size to make a text-free background.
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+  blockPictureRefusal,
+  captionLocaleFor,
+  faintColourCount,
+  proofPictureRefusal,
+  type BlockPictureKind,
+} from "@/lib/keepsake-editor/block-view";
 import { blocksExport, describeIssues, sceneIssues, warningKey, warningsOf } from "@/lib/keepsake-editor/issues";
-import { initialEditorState, reduceEditor } from "@/lib/keepsake-editor/reducer";
+import { initialEditorState, reduceEditor, sameAspect } from "@/lib/keepsake-editor/reducer";
 import {
   LAYER_IDS,
   LAYER_LABELS,
   MAX_NAME_CHARS,
   MAX_PROJECT_FILE_CHARS,
   PROJECT_FILE_ERROR,
+  canSetBackground,
   emptyScene,
+  isGeneratedBackground,
   parseProjectFile,
   type LayerId,
+  type SwapDetail,
 } from "@/lib/keepsake-editor/scene";
 import { DEFAULT_MARGIN_MM, KEEPSAKE_SIZES } from "@/lib/keepsake-editor/sizes";
 import { MAX_PIECE_MM, MIN_PIECE_MM, resolveSheet, type SheetSpec } from "@/lib/keepsake-editor/units";
@@ -34,7 +46,9 @@ import {
   fetchRequestFile,
   fetchTemplateProjectText,
 } from "@/components/admin/RequestContextPanel";
+import { BackgroundGenerator, type BackgroundPanelInfo } from "@/components/admin/BackgroundGenerator";
 import { BlockPanel } from "./BlockPanel";
+import { BlockPicturePanel, type BlockPictureChoice } from "./BlockPicturePanel";
 import { ExportPanel } from "./ExportPanel";
 import { PreviewCanvas } from "./PreviewCanvas";
 import { SizePanel } from "./SizePanel";
@@ -50,6 +64,7 @@ import {
   ExportError,
   assertFontsReady,
   downloadBlob,
+  exportBlockPicturePng,
   exportLayerPng,
   exportPreviewPng,
   nonEmptyLayers,
@@ -119,10 +134,13 @@ function startingScene(request: ToolRequestContext | null) {
 export function KeepsakeEditor({
   fonts,
   request = null,
+  designHelp = null,
 }: {
   fonts: EditorFont[];
   /** The customer request the editor was opened from (Prepare Films), if any. */
   request?: ToolRequestContext | null;
+  /** What the Background panel is told by the server; absent, the panel is not drawn. */
+  designHelp?: BackgroundPanelInfo | null;
 }) {
   const [state, dispatch] = useReducer(reduceEditor, undefined, () => initialEditorState(startingScene(request)));
   const scene = state.scene;
@@ -177,6 +195,20 @@ export function KeepsakeEditor({
   const accepted = warnKey === "" || acceptedKey === warnKey;
   const fingerprint = useMemo(() => sceneFingerprint(scene, assets), [scene, assets]);
   const layers = useMemo(() => nonEmptyLayers(scene), [scene]);
+  // "Show on block": the proof's fixed line is in the language the request's customer reads.
+  const proofLocale = captionLocaleFor(request?.customerLanguage);
+  const proofRefusal = proofPictureRefusal({
+    whiteInkBehind: scene.whiteInkBehind === true,
+    faintColours: faintColourCount(issues),
+  });
+  const blockRefusal = blockPictureRefusal({
+    hasSheet: sheet !== null,
+    hasArtwork: layers.length > 0,
+    blocking: issues.filter((issue) => issue.level === "block").length,
+    warnings: warningsOf(issues).length,
+    warningsAccepted: accepted,
+  });
+  const fontsPending = scene.blocks.some((block) => block.kind === "text" && block.text.trim() !== "" && fontStatus[block.fontId] !== "ready");
   const attachedIds = useMemo(() => new Set(liveImages.keys()), [liveImages]);
   const redrawKey = useMemo(() => JSON.stringify(fontStatus), [fontStatus]);
 
@@ -359,6 +391,84 @@ export function KeepsakeEditor({
     }
   };
 
+  // ── Background panel ──────────────────────────────────────────────────────
+  // A generated background arrives as a file in this tab's memory, like one chosen from the
+  // computer. It goes on the Back layer edge to edge, in place of an earlier generated
+  // background only; "Undo last change" brings back what was there.
+  const paletteSource = useMemo(() => {
+    const pictures = scene.blocks.filter((block) => block.kind === "image" && !isGeneratedBackground(block));
+    const first = pictures.find((block) => block.kind === "image" && block.isCustomerPhoto) ?? pictures[0];
+    return first ? (liveImages.get(first.id)?.bitmap ?? null) : null;
+  }, [scene.blocks, liveImages]);
+
+  const setBackground = async (file: File, storedId?: string | null, own = false) => {
+    if (busy) return;
+    if (!canSetBackground(scene)) {
+      setMessage({
+        kind: "error",
+        text: own
+          ? "This design already holds three pictures you added. Remove one before adding a background."
+          : "This design already holds three pictures you added. Remove one before using a generated background.",
+      });
+      return;
+    }
+    setBusy(true);
+    try {
+      const image = await readImage(file);
+      const id = newId("i");
+      setImages((prev) => new Map(prev).set(id, image));
+      if (own) {
+        // His own file: placed the same way, never marked generated, no stored copy anywhere.
+        dispatch({ type: "setBackground", id, fileName: file.name, sourceAspect: image.h / image.w, own: true });
+      } else {
+        dispatch({ type: "setBackground", id, fileName: file.name, sourceAspect: image.h / image.w, storedId: storedId ?? null });
+      }
+      setSelectedId(id);
+      setMessage({ kind: "ok", text: "Background placed on the Back layer, edge to edge. “Undo last change” brings back what was there." });
+    } catch (error) {
+      fail(error, "That background could not be used.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // The upscaled version of the background that is already in the design: the same block in
+  // the same place, size and crop, with more pixels. "Undo last change" brings back the earlier file.
+  const placedBackground = scene.blocks.find((block) => isGeneratedBackground(block));
+  const placedBackgroundId = placedBackground?.kind === "image" ? (placedBackground.storedId ?? null) : null;
+  const swapBackground = async (file: File, detail: SwapDetail) => {
+    if (busy) return;
+    // Only for the background this version was made from; anything else goes the usual way.
+    if (!placedBackground || placedBackgroundId === null || placedBackgroundId !== detail.sourceId) {
+      await setBackground(file, detail.storedId);
+      return;
+    }
+    setBusy(true);
+    try {
+      const image = await readImage(file);
+      // The shape of the picture in the block now: its own file when it is open here, else the stored size.
+      const now = liveImages.get(placedBackground.id);
+      const fromAspect = now ? now.h / now.w : detail.sourceH / detail.sourceW;
+      const toAspect = image.h / image.w;
+      if (!sameAspect(fromAspect, toAspect)) {
+        setMessage({
+          kind: "error",
+          text: "The upscaled version does not have the same shape as the background in the design, so it was not put in its place. Nothing was changed.",
+        });
+        return;
+      }
+      const id = newId("i");
+      setImages((prev) => new Map(prev).set(id, image));
+      dispatch({ type: "swapBackground", id, fileName: file.name, sourceId: detail.sourceId, storedId: detail.storedId, fromAspect, toAspect });
+      setSelectedId(id);
+      setMessage({ kind: "ok", text: "The upscaled version is in the design, in the same place, size and crop. “Undo last change” brings back the earlier one." });
+    } catch (error) {
+      fail(error, "That background could not be used.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const fillFilm = (blockId: string) => {
     const image = liveImages.get(blockId);
     if (!image) return;
@@ -437,6 +547,28 @@ export function KeepsakeEditor({
       },
       (files, job) =>
         `Downloaded ${job.layers.length} film${job.layers.length === 1 ? "" : "s"} and the preview (${files.length} files).`
+    );
+  };
+
+  /** "Show on block": one picture, from the same snapshot and under the same checks as the films. */
+  const downloadBlockPicture = (kind: BlockPictureKind, choice: BlockPictureChoice) => {
+    // A proof picture has one more rule than the films: see `proofPictureRefusal`.
+    if (kind === "proof" && proofRefusal !== null) return;
+    void runExport(
+      async (job, sheetSpec) => {
+        const { blob, fileName } = await exportBlockPicturePng(job, sheetSpec, assets, {
+          kind,
+          backdropId: choice.backdropId,
+          sizeLine: choice.sizeLine,
+          // A proof speaks the customer's language; a sample speaks the one chosen in the panel.
+          captionLocale: kind === "proof" ? proofLocale : choice.sampleLocale,
+          samplePurpose: choice.samplePurpose,
+          requestNumber: request?.requestNumber ?? null,
+        });
+        downloadBlob(blob, fileName);
+        return [fileName];
+      },
+      (files) => `Downloaded the ${kind} picture: ${files[0]}.`
     );
   };
 
@@ -591,6 +723,22 @@ export function KeepsakeEditor({
         {/* Leaving a field ends its run of edits, so the next edit is its own undo step. */}
         <div className="space-y-4" onBlur={() => dispatch({ type: "endRun" })}>
           <SizePanel scene={scene} sheet={sheet} dispatch={dispatch} />
+          {designHelp && (
+            <BackgroundGenerator
+              info={designHelp}
+              pieceWmm={scene.pieceWmm}
+              pieceHmm={scene.pieceHmm}
+              filmWmm={scene.pieceWmm - 2 * scene.marginMm}
+              filmHmm={scene.pieceHmm - 2 * scene.marginMm}
+              paletteSource={paletteSource}
+              canUse={canSetBackground(scene)}
+              busy={busy}
+              onUse={setBackground}
+              onAddOwn={(file) => setBackground(file, null, true)}
+              placedId={placedBackgroundId}
+              onSwap={swapBackground}
+            />
+          )}
           <BlockPanel
             scene={scene}
             selectedId={selectedId}
@@ -604,6 +752,20 @@ export function KeepsakeEditor({
             onAddImage={(file, isCustomerPhoto) => void addImage(file, isCustomerPhoto)}
             onAttach={(blockId, file) => void attachImage(blockId, file)}
             onFillFilm={fillFilm}
+          />
+          <BlockPicturePanel
+            scene={scene}
+            sheet={sheet}
+            assets={assets}
+            redrawKey={redrawKey}
+            proofLocale={proofLocale}
+            fromRequest={request !== null}
+            refusal={blockRefusal}
+            proofRefusal={proofRefusal}
+            fontsPending={fontsPending}
+            busy={busy}
+            dispatch={dispatch}
+            onDownload={downloadBlockPicture}
           />
           <ExportPanel
             scene={scene}

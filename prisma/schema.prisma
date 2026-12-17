@@ -472,6 +472,31 @@ model CategoryChange {
   @@index([categoryId])
 }
 
+/// Vietnamese wording for text that lives in the catalog: a category's name and description,
+/// a design's title and description, a product's name and description. A table of its own,
+/// so no existing query reads a new column and the shop works before migration 0011 is
+/// applied. An absent row or an empty field means "show the English text".
+/// The database also holds CHECK ("kind" IN ('CATEGORY', 'DESIGN', 'PRODUCT')), written in
+/// the migration (Prisma has no syntax for it).
+model CatalogTextVi {
+  id             String   @id @default(uuid())
+  /// "CATEGORY" | "DESIGN" | "PRODUCT"
+  kind           String
+  /// The id of the Category, Design or CatalogProduct row. Not a foreign key (three tables).
+  rowId          String
+  /// A category's or product's name, or a design's title.
+  name           String?
+  /// The English name this Vietnamese name was written for. The Vietnamese is shown only
+  /// while the row's English name still reads like this.
+  nameFor        String?
+  description    String?
+  /// The English description the Vietnamese description was written for ("" for none).
+  descriptionFor String?
+  updatedAt      DateTime @default(now()) @updatedAt
+
+  @@unique([kind, rowId])
+}
+
 // Tags (§19)
 model Tag {
   id      String      @id @default(uuid())
@@ -1778,12 +1803,147 @@ model DesignRequest {
   changes    DesignRequestChange[]
   proofs     DesignProof[]
   events     DesignRequestEvent[]
+  /// The language of the address the request was sent from (migration 0012). A relation only:
+  /// it adds no column to this table.
+  siteLocale DesignRequestLocale?
+  /// Background concepts made for this request in the admin's editor (migration 0013). A
+  /// relation only: it adds no column to this table.
+  concepts   DesignRequestConcept[]
 
   @@index([status, createdAt])
   @@index([tier, status])
   @@index([email])
   @@index([createdAt])
   @@index([clientHash, createdAt])
+}
+
+/// The background generator's daily limit (migration 0013). Single row (id 1), edited on the
+/// Custom Orders settings page. A table of its own so no existing settings row gains a column.
+model DesignHelpSettings {
+  id        Int      @id @default(1)
+  dailyRuns Int      @default(10)
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+/// One counted run of the background generator. `day` is the calendar day in America/Chicago.
+model DesignHelpRun {
+  id        String   @id @default(uuid())
+  adminId   String
+  /// The request the editor was opened from, if any. Not a foreign key: the count stays.
+  requestId String?
+  day       String
+  createdAt DateTime @default(now())
+
+  @@index([day])
+}
+
+/// The image service and size of the background generator (migration 0014). One row, id 1.
+/// A table of its own, so a database without 0014 keeps working with "auto" and "2K".
+model DesignHelpImageSettings {
+  id        Int      @id @default(1)
+  /// "auto", "google" or "fal".
+  provider  String   @default("auto")
+  /// Google's image size: "1K", "2K" or "4K".
+  imageSize String   @default("2K")
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+/// What one counted run used, for reckoning cost: never a prompt or an image. `runId` is the
+/// id of its DesignHelpRun; not a foreign key, so a missing row never blocks a run.
+model DesignHelpRunDetail {
+  runId         String   @id
+  provider      String
+  model         String
+  imageSize     String?
+  callsAccepted Int
+  callsTimedOut Int      @default(0)
+  imagesMade    Int
+  createdAt     DateTime @default(now())
+}
+
+/// A generated background of a run that belongs to no Custom request (migration 0015): kept
+/// privately for the admin who made it, for a day at most. Nothing about a customer is here.
+model DesignHelpTempImage {
+  id        String    @id @default(uuid())
+  adminId   String
+  runId     String
+  objectKey String    @unique
+  mimeType  String
+  width     Int
+  height    Int
+  sizeBytes Int
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([adminId, createdAt])
+  @@index([createdAt])
+}
+
+/// The daily limit on AI upscales of generated backgrounds (migration 0016). One row, id 1.
+/// A table of its own, so nothing else changes on a database without that migration.
+model DesignHelpUpscaleSettings {
+  id              Int      @id @default(1)
+  dailyAiUpscales Int      @default(5)
+  updatedAt       DateTime @default(now()) @updatedAt
+}
+
+/// One upscale of a generated background (migration 0016): the source it was made from and
+/// the image it made. `mode` is "ai" (sent to the outside upscaler, counted per Chicago day)
+/// or "free" (resampled on this server, never counted). The ids are not foreign keys: the
+/// record stays when an image is discarded. Never a picture, never anything about a customer.
+model DesignHelpUpscale {
+  id           String   @id @default(uuid())
+  adminId      String
+  day          String
+  mode         String
+  /// "concept" (a Custom request's concept) or "temp" (a temporary image).
+  sourceKind   String
+  sourceId     String
+  requestId    String?
+  model        String?
+  sourceWidth  Int
+  sourceHeight Int
+  resultKind   String?
+  resultId     String?
+  resultWidth  Int?
+  resultHeight Int?
+  createdAt    DateTime @default(now())
+
+  @@index([day, mode])
+  @@index([sourceId])
+}
+
+/// A generated background kept with a Custom request. Admin only: no customer page or route
+/// reads this table. The file is in private storage and is deleted with the request's files.
+model DesignRequestConcept {
+  id          String        @id @default(uuid())
+  requestId   String
+  request     DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  runId       String
+  objectKey   String        @unique
+  mimeType    String
+  width       Int
+  height      Int
+  sizeBytes   Int
+  discardedAt DateTime?
+  deletedAt   DateTime?
+  createdAt   DateTime      @default(now())
+
+  @@index([requestId, createdAt])
+}
+
+/// The language of the address a request was sent from: "vi" for a form sent from /vi/...,
+/// "en" otherwise (migration 0012, docs/LANGUAGE_VERSIONS_PLAN.md Batch B). The private order
+/// page and the customer's emails follow it. No row means English.
+/// A table of its own so that nothing which reads DesignRequest breaks before the migration
+/// is applied. The database also holds CHECK ("locale" IN ('en', 'vi')), written in the
+/// migration (Prisma has no syntax for it).
+model DesignRequestLocale {
+  requestId String        @id
+  request   DesignRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  /// "en" | "vi"
+  locale    String        @default("en")
+  createdAt DateTime      @default(now())
 }
 
 /// A customer photo or an uploaded reference image, stored privately.
@@ -2084,4 +2244,82 @@ model CatalogImageVariant {
 
   @@unique([imageId, kind, bucket])
   @@index([kind, createdAt])
+}
+
+/// A design made from an uploaded artwork ("New Buy Now design from an image", migration
+/// 0017): the stored picture it shows, the latest tick of the rights sentence for that
+/// picture, the sizes that can be bought (`offeredVariantIds`) and the judgement behind them
+/// (`sizes`: for each size the dimensions it was judged for, whether it is on, and how the
+/// artwork sits: "fit" whole with a margin, or "fill" with its edges trimmed).
+/// `designId` is not a foreign key. A design of kind ARTWORK with no row here is not shown
+/// in the shop and can be bought in no size.
+model DesignUpload {
+  designId          String   @id
+  imageId           String
+  rightsBy          String
+  rightsText        String
+  rightsAt          DateTime @default(now())
+  offeredVariantIds String[] @default([])
+  sizes             Json     @default("[]")
+  sourceWidth       Int?
+  sourceHeight      Int?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @default(now())
+}
+
+/// History of uploaded designs (migration 0017). Rows are only ever added. "RIGHTS": one row
+/// for every tick of the rights sentence (who, when, the sentence, for which picture; the
+/// design is empty when the tick came before the design existed). "REPLACED": a replacement
+/// image took effect. "SIZES": the sizes were judged, checked again or chosen. Never a picture.
+model DesignUploadEvent {
+  id         String   @id @default(uuid())
+  designId   String?
+  kind       String
+  adminId    String
+  imageId    String?
+  rightsText String?
+  detail     String?
+  createdAt  DateTime @default(now())
+
+  @@index([designId, createdAt])
+  @@index([imageId])
+}
+
+/// The online payments switch (migration 0018): "OFF", "TEST" or "LIVE", one row per
+/// environment ("production", "preview", "development"), so a save made on one never changes
+/// another even on a shared database. A table of its own: without 0018, payments are off.
+model PaymentSettings {
+  environment String   @id
+  mode        String   @default("OFF")
+  /// The admin who last changed it. Not a foreign key: the record stays.
+  updatedBy   String?
+  updatedAt   DateTime @default(now()) @updatedAt
+}
+
+/// Every change of the switch: who, when, in which environment, from what to what.
+model PaymentSettingsChange {
+  id          String   @id @default(uuid())
+  environment String
+  fromMode    String
+  toMode      String
+  adminId     String
+  createdAt   DateTime @default(now())
+
+  @@index([environment, createdAt])
+}
+
+/// A payment message from Stripe that passed its signature check but was not processed
+/// (it was of the other kind than the Stripe key loaded on that server). Stripe's event id
+/// and type only: nothing about a customer or an amount.
+model PaymentWebhookSkip {
+  id          String   @id @default(uuid())
+  environment String
+  eventId     String
+  eventType   String
+  livemode    Boolean
+  reason      String
+  createdAt   DateTime @default(now())
+
+  @@unique([environment, eventId])
+  @@index([environment, createdAt])
 }

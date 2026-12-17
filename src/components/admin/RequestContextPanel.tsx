@@ -145,6 +145,7 @@ export function RequestContextPanel({
         <Row label="Order">
           {context.tier} · {context.statusLabel}
         </Row>
+        <Row label="Customer language">{context.customerLanguage}</Row>
         <Row label="Piece">
           {context.sizeText} · {context.sides === "double" ? "Double-sided" : "Single-sided"}
         </Row>

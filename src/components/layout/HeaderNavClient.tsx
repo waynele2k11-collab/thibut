@@ -7,28 +7,21 @@ import { Menu, X } from "lucide-react";
 import { useDictionary } from "@/i18n/LocaleProvider";
 import { stripLocale } from "@/i18n/locale";
 import { LanguageSwitch } from "./LanguageSwitch";
+import { Logo } from "@/components/layout/Logo";
 
 export interface NavLinkItem {
   href: string;
   label: string;
 }
 
-const DEFAULT_NAV_LINKS: readonly NavLinkItem[] = [
-  { href: "/personal", label: "Personal" },
-  { href: "/business", label: "Business" },
-  { href: "/living", label: "Living" },
-  { href: "/verse-library", label: "Verse Library" },
-  { href: "/how-it-works", label: "How It Works" },
-  { href: "/business-partners", label: "Business Partners" },
-];
-
 export interface HeaderNavClientProps {
-  links?: readonly NavLinkItem[];
+  /** The menu, already in the page's language (src/components/layout/Header.tsx). */
+  links: readonly NavLinkItem[];
   actions?: React.ReactNode;
 }
 
 export function HeaderNavClient({
-  links = DEFAULT_NAV_LINKS,
+  links,
   actions,
 }: HeaderNavClientProps) {
   // The address without its language, so "/vi/personal" lights up the "/personal" link.
@@ -103,7 +96,7 @@ export function HeaderNavClient({
     <>
       <nav
         aria-label={t.primaryNav}
-        className="hidden xl:flex space-x-7 items-center grow justify-center whitespace-nowrap"
+        className="hidden xl:flex gap-x-6 2xl:gap-x-7 items-center grow justify-center whitespace-nowrap min-w-0"
       >
         {links.map(({ href, label }) => {
           const active = isRouteActive(href);
@@ -153,8 +146,8 @@ export function HeaderNavClient({
         {...dialogClosedByAttr}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-surface-variant">
-          <span className="font-display-lg-mobile text-headline-sm text-primary">
-            Thi Bút
+          <span className="inline-flex text-primary">
+            <Logo size="small" />
           </span>
           <button
             type="button"

@@ -13,8 +13,21 @@ import { customOrderEmailConfigured } from "@/lib/custom-orders/emails";
 import { paymentsConfigured, readAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
 import { FLOOD_SETTING_RANGE, MAX_REFERENCES_LIMIT, depositStateText } from "@/lib/custom-orders/settings";
 import { formatLimits } from "@/lib/custom-orders/size";
+import { DAILY_RUNS_MAX, DAILY_RUNS_MIN } from "@/lib/design-help/limits";
+import {
+  GOOGLE_LONG_SIDE_PX,
+  GOOGLE_OFFERED_SIZES,
+  IMAGE_PROVIDERS,
+  PROVIDER_SETTINGS,
+  PROVIDER_SETTING_LABELS,
+  googleListedCostText,
+  googleListedDailyCostText,
+} from "@/lib/design-help/providers";
+import { IMAGES_PER_RUN } from "@/lib/design-help/background-request";
+import { designHelp, loadImageServiceState } from "@/lib/design-help/runtime.server";
+import { DAILY_AI_UPSCALES_MAX, DAILY_AI_UPSCALES_MIN, DEFAULT_DAILY_AI_UPSCALES, UPSCALE_MODEL, UPSCALE_RATE_TEXT } from "@/lib/design-help/upscale";
 import { requireAdmin } from "@/utils/admin/auth";
-import { saveSettingsAction } from "../actions";
+import { saveDesignHelpSettingsAction, saveImageServiceAction, saveSettingsAction, saveUpscaleSettingsAction } from "../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -33,6 +46,9 @@ export default async function AdminCustomOrderSettingsPage({
   const email = customOrderEmailConfigured();
   const settingsPath = adminPath("/custom-orders/settings");
   const range = FLOOD_SETTING_RANGE;
+  const dailyRuns = await designHelp.loadDailyRuns();
+  const images = await loadImageServiceState();
+  const dailyAiUpscales = await designHelp.loadDailyAiUpscales();
 
   const number = (name: string, label: string, value: number, min: number, max: number) => (
     <div>
@@ -135,6 +151,130 @@ export default async function AdminCustomOrderSettingsPage({
           <div className="md:col-span-2">
             <button type="submit" className={ADMIN_BUTTON}>
               Save settings
+            </button>
+          </div>
+        </form>
+      </Card>
+
+      <Card className="p-6 space-y-4">
+        <h2 className="font-headline-sm text-headline-sm text-on-background">Background generation</h2>
+        <p className={MUTED}>
+          The keepsake editor&apos;s &quot;Generate background&quot; button makes three text-free backgrounds a
+          run, through an outside image service that charges for each image. Only a text description
+          (your mood line, a style, colour names and the piece&apos;s shape) is sent; never a picture.
+        </p>
+        <ul className={`${MUTED} list-disc pl-5`}>
+          {IMAGE_PROVIDERS.map((provider) => (
+            <li key={provider.id}>
+              {provider.label} ({provider.model}): {images.keys[provider.id] ? "key set on this site" : `no key (${provider.keyName})`}.
+            </li>
+          ))}
+        </ul>
+        <p className={MUTED}>
+          {images.inUse
+            ? `In use now: ${images.inUse.label}, model ${images.inUse.model}${images.inUse.imageSize ? `, size ${images.inUse.imageSize}` : ""}.`
+            : (images.problem ?? "No image service is set up; the button is not shown.")}
+        </p>
+        <form action={saveImageServiceAction} className="grid gap-4 md:grid-cols-2">
+          <div>
+            <label htmlFor="imageProvider" className={ADMIN_LABEL}>
+              Image provider
+            </label>
+            <select id="imageProvider" name="imageProvider" defaultValue={images.setting} className={ADMIN_FIELD}>
+              {PROVIDER_SETTINGS.map((value) => (
+                <option key={value} value={value}>
+                  {PROVIDER_SETTING_LABELS[value]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="imageSize" className={ADMIN_LABEL}>
+              Image size (Google only)
+            </label>
+            <select id="imageSize" name="imageSize" defaultValue={images.imageSize} className={ADMIN_FIELD}>
+              {GOOGLE_OFFERED_SIZES.map((value) => (
+                <option key={value} value={value}>
+                  {value} (expected: about {GOOGLE_LONG_SIDE_PX[value]} px on the long side)
+                </option>
+              ))}
+            </select>
+          </div>
+          <p className={`${MUTED} md:col-span-2`}>
+            The provider saved here is the default: it is used unless you press &quot;Try with …&quot; after a
+            failed run, which the panel offers when the other service has a key. To switch a service off
+            for certain, remove its key. A provider chosen by name is never swapped for the other one by
+            the site: if its key is missing, the button says so, and a failed run is never sent to the other
+            service by itself. Google makes one image per call, so a run is {IMAGES_PER_RUN} calls:{" "}
+            {googleListedCostText(images.imageSize, IMAGES_PER_RUN)}. Every image is kept at the pixel size
+            the service made. Google&apos;s images carry its invisible SynthID watermark. fal&apos;s price
+            is on fal&apos;s pricing page.
+          </p>
+          <div className="md:col-span-2">
+            <button type="submit" className={ADMIN_BUTTON}>
+              Save the image provider
+            </button>
+          </div>
+        </form>
+        <form action={saveDesignHelpSettingsAction} className="grid gap-4 md:grid-cols-2">
+          <div>
+            <label htmlFor="dailyRuns" className={ADMIN_LABEL}>
+              Runs allowed per day (0 switches it off)
+            </label>
+            <input
+              id="dailyRuns"
+              name="dailyRuns"
+              type="number"
+              required
+              min={DAILY_RUNS_MIN}
+              max={DAILY_RUNS_MAX}
+              step={1}
+              defaultValue={dailyRuns}
+              className={ADMIN_FIELD}
+            />
+          </div>
+          <p className={`${MUTED} md:col-span-2`}>
+            With Google: {googleListedDailyCostText(images.imageSize, IMAGES_PER_RUN, dailyRuns)}.{" "}
+            Counted for the whole site, by calendar day in Central time. A run is counted once the image
+            service accepted it, even if nothing usable came back; a run it refused is not counted.
+          </p>
+          <div className="md:col-span-2">
+            <button type="submit" className={ADMIN_BUTTON}>
+              Save the daily limit
+            </button>
+          </div>
+        </form>
+        <form action={saveUpscaleSettingsAction} className="grid gap-4 md:grid-cols-2">
+          <div>
+            <label htmlFor="dailyAiUpscales" className={ADMIN_LABEL}>
+              AI upscales allowed per day (0 switches them off)
+            </label>
+            <input
+              id="dailyAiUpscales"
+              name="dailyAiUpscales"
+              type="number"
+              required
+              min={DAILY_AI_UPSCALES_MIN}
+              max={DAILY_AI_UPSCALES_MAX}
+              step={1}
+              defaultValue={dailyAiUpscales ?? ""}
+              className={ADMIN_FIELD}
+            />
+          </div>
+          <p className={`${MUTED} md:col-span-2`}>
+            “Upscale 2x with AI” in the editor sends one AI-made background (never a customer&apos;s photo) to fal,
+            model {UPSCALE_MODEL}. {UPSCALE_RATE_TEXT} An upscale is counted unless fal refused it
+            outright or was never reached, even if nothing usable came back. Before anything is sent, this site checks
+            that the result would fit in what it can store. “Enlarge 2x (free)” is done on this site and is never counted.
+            The limit starts at {DEFAULT_DAILY_AI_UPSCALES} a day, kept low until a first bill shows what one upscale
+            costs; raise it here once you know.
+            {dailyAiUpscales === null
+              ? " The saved limit could not be read just now, so AI upscales are off until it can be; saving a number here sets it."
+              : ""}
+          </p>
+          <div className="md:col-span-2">
+            <button type="submit" className={ADMIN_BUTTON}>
+              Save the AI upscale limit
             </button>
           </div>
         </form>

@@ -308,6 +308,10 @@ if (!testPostgresUrl) {
     const origInngestSend = inngest.send.bind(inngest);
     inngest.send = (async () => ({ ids: ["evt-pg-mock"] })) as typeof inngest.send;
 
+    // A message from Stripe is processed only on a server holding a Stripe key of its kind.
+    // This test sends a test message, so a (made-up) test key is loaded for it.
+    process.env.STRIPE_SECRET_KEY = ["sk", "test", "pgIntegrationNotARealKey0000"].join("_");
+
     try {
       const { POST: stripeWebhookPost } = await import(
         "@/app/api/webhooks/stripe/route"

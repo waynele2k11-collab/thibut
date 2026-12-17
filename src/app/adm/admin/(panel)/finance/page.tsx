@@ -1,5 +1,7 @@
 import type { LedgerAccountType } from "@prisma/client";
+import Link from "next/link";
 import prisma from "@/lib/prisma";
+import { adminPath } from "@/lib/admin-path";
 import { MetricCard } from "@/components/admin/MetricCard";
 import { formatUsdMinor } from "@/lib/pricing/quote";
 import { requireAdmin } from "@/utils/admin/auth";
@@ -70,6 +72,12 @@ export default async function AdminFinancePage() {
             Revenue and double-entry ledger accounts.
           </p>
         </div>
+        <Link
+          href={adminPath("/finance/payments")}
+          className="underline underline-offset-4 hover:text-secondary font-body-md text-body-md"
+        >
+          Online payments: Off, Test or Live
+        </Link>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-gutter">

@@ -19,6 +19,7 @@ export function PhotoSwapForm({
   label,
   help,
   button,
+  lang,
 }: {
   action: (formData: FormData) => Promise<void>;
   token: string;
@@ -27,6 +28,8 @@ export function PhotoSwapForm({
   label: string;
   help: string;
   button: string;
+  /** The language the page is being read in, when its address says so; kept through the form. */
+  lang?: string;
 }) {
   const uid = useId();
   const [busy, setBusy] = useState(false);
@@ -35,6 +38,7 @@ export function PhotoSwapForm({
     <form action={action} className="space-y-3">
       <input type="hidden" name="token" value={token} />
       <input type="hidden" name="uploadSession" value={uploadSession} />
+      {lang ? <input type="hidden" name="lang" value={lang} /> : null}
       <PhotoTicketField
         inputId={`${uid}-swap`}
         label={label}

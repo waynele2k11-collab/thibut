@@ -106,7 +106,7 @@ export function sheetLabel(
   return parts.join(" | ");
 }
 
-export const CONCEPT_BAND_LINES = ["Concept preview.", "Not a photograph of the finished piece."] as const;
+export const CONCEPT_BAND_LINES = ["Design preview.", "Not a photograph of the finished piece."] as const;
 
 /**
  * The band under a preview (BRD APR-009), sized for a picture `width` pixels wide. One line when

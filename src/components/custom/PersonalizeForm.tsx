@@ -11,7 +11,11 @@ import {
   type PersonalizeEchoedField,
   type PersonalizeFormState,
 } from "@/lib/custom-orders/personalize-form";
+import { CONSENT_VERSION_FIELD, SHOWN_LOCALE_FIELD } from "@/lib/custom-orders/form-state";
 import { HONEYPOT_FIELD, NAME_MAX, NOTES_MAX } from "@/lib/custom-orders/request-form";
+import { fill } from "@/i18n/dictionaries";
+import { useSectionDictionary } from "@/i18n/LocaleProvider";
+import { fillRich } from "@/i18n/rich";
 import { PhotoTicketField } from "./PhotoTicketField";
 
 type FormAction = (previous: PersonalizeFormState, formData: FormData) => Promise<PersonalizeFormState>;
@@ -59,6 +63,7 @@ export default function PersonalizeForm({
   uploadSession,
   customHref,
   text,
+  shownWording,
 }: {
   /** The server action, passed in by the page (already bound to the design). */
   action: FormAction;
@@ -68,8 +73,17 @@ export default function PersonalizeForm({
   uploadSession: string;
   customHref: string;
   text: PersonalizeFormText;
+  /**
+   * The wording this form shows: its language and its version, as the server drew it. Sent
+   * back in two hidden fields so the request records what the customer actually ticked.
+   */
+  shownWording: { locale: string; version: string };
 }) {
   const [state, formAction, pending] = useActionState(action, INITIAL_PERSONALIZE_FORM_STATE);
+  // The form's own words, in the page's language while the "request" section is released.
+  const dictionary = useSectionDictionary("request");
+  const t = dictionary.personalizeForm;
+  const shared = dictionary.requestForm;
   const uid = useId();
   const id = (name: string) => `${uid}-${name}`;
   const errors = state.fieldErrors;
@@ -88,15 +102,17 @@ export default function PersonalizeForm({
 
       {/* People never see this field. A script that fills it in is ignored. */}
       <div className="hidden" aria-hidden="true">
-        <label htmlFor={id("hp")}>Website</label>
+        <label htmlFor={id("hp")}>{shared.honeypot}</label>
         <input id={id("hp")} name={HONEYPOT_FIELD} type="text" tabIndex={-1} autoComplete="off" />
       </div>
       <input type="hidden" name="uploadSession" value={uploadSession} />
+      <input type="hidden" name={SHOWN_LOCALE_FIELD} value={shownWording.locale} />
+      <input type="hidden" name={CONSENT_VERSION_FIELD} value={shownWording.version} />
 
       <Card className="p-6 md:p-8 space-y-6">
-        <h2 className="font-headline-sm text-headline-sm text-primary">Size</h2>
+        <h2 className="font-headline-sm text-headline-sm text-primary">{t.sizeHeading}</h2>
         <fieldset className="space-y-1">
-          <legend className={LABEL}>Choose a size</legend>
+          <legend className={LABEL}>{t.chooseSize}</legend>
           {sizes.map((option) => (
             <label key={option.variantId} className={CHOICE}>
               <input
@@ -122,13 +138,13 @@ export default function PersonalizeForm({
         <p className={HINT}>
           {text.noTextNote}{" "}
           <Link href={customHref} className="underline underline-offset-4 hover:text-secondary">
-            Start a custom design
+            {t.startCustom}
           </Link>
         </p>
       </Card>
 
       <Card className="p-6 md:p-8 space-y-6">
-        <h2 className="font-headline-sm text-headline-sm text-primary">Your photo</h2>
+        <h2 className="font-headline-sm text-headline-sm text-primary">{t.photoHeading}</h2>
         {!uploadsAvailable && (
           <p role="status" className="p-3.5 rounded border border-surface-variant bg-surface-container font-body-md text-body-md text-on-surface">
             {text.uploadsUnavailable}
@@ -136,7 +152,7 @@ export default function PersonalizeForm({
         )}
         <PhotoTicketField
           inputId={id("photos")}
-          label={`Your photo (1 needed, up to ${maxPhotos})`}
+          label={fill(t.photoLabel, { max: maxPhotos })}
           help={text.photoHelp}
           maxPhotos={maxPhotos}
           uploadSession={uploadSession}
@@ -146,7 +162,7 @@ export default function PersonalizeForm({
         />
         <div className="space-y-2">
           <label htmlFor={id("notes")} className={LABEL}>
-            A note about your photo (optional)
+            {t.photoNote}
           </label>
           <textarea
             id={id("notes")}
@@ -162,10 +178,10 @@ export default function PersonalizeForm({
       </Card>
 
       <Card className="p-6 md:p-8 space-y-6">
-        <h2 className="font-headline-sm text-headline-sm text-primary">About you</h2>
+        <h2 className="font-headline-sm text-headline-sm text-primary">{shared.aboutHeading}</h2>
         <div className="space-y-2">
           <label htmlFor={id("customer-name")} className={LABEL}>
-            Your name
+            {shared.customerName}
           </label>
           <Input
             id={id("customer-name")}
@@ -181,7 +197,7 @@ export default function PersonalizeForm({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div className="space-y-2">
             <label htmlFor={id("email")} className={LABEL}>
-              Email address
+              {shared.email}
             </label>
             <Input
               id={id("email")}
@@ -198,7 +214,7 @@ export default function PersonalizeForm({
           </div>
           <div className="space-y-2">
             <label htmlFor={id("phone")} className={LABEL}>
-              Phone (optional)
+              {shared.phone}
             </label>
             <Input
               id={id("phone")}
@@ -216,7 +232,7 @@ export default function PersonalizeForm({
       </Card>
 
       <Card className="p-6 md:p-8 space-y-5">
-        <h2 className="font-headline-sm text-headline-sm text-primary">Before you send</h2>
+        <h2 className="font-headline-sm text-headline-sm text-primary">{shared.beforeHeading}</h2>
         {size && size.paymentSentences.length > 0 && (
           <ul className="list-disc pl-5 space-y-1 font-body-md text-body-md text-on-surface">
             {size.paymentSentences.map((sentence) => (
@@ -237,18 +253,25 @@ export default function PersonalizeForm({
         <label className={CHOICE}>
           <input type="checkbox" name="consentTerms" required className="mt-1" />
           <span>
-            {text.terms} I agree to the{" "}
-            <Link href="/terms" target="_blank" rel="noopener" className="underline underline-offset-4 hover:text-secondary">
-              terms (opens in a new tab)
-            </Link>
-            .
+            {fillRich(t.termsSentence, {
+              price: text.terms,
+              terms: (
+                <Link href="/terms" target="_blank" rel="noopener" className="underline underline-offset-4 hover:text-secondary">
+                  {shared.termsLink}
+                </Link>
+              ),
+            })}
           </span>
         </label>
+        {/* The Terms page is in English only: a form in another language says so here. */}
+        {shownWording.locale !== "en" ? (
+          <p className="font-body-md text-body-md text-on-surface-variant">{shared.termsLanguageNote}</p>
+        ) : null}
         <FieldError id={id("consent-terms-error")} message={errors.consentTerms} />
 
         <Button type="submit" size="lg" className="w-full" disabled={pending || uploading}>
           {pending ? <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : null}
-          {pending ? "Sending…" : "Send My Photo"}
+          {pending ? t.sending : t.submit}
         </Button>
       </Card>
     </form>

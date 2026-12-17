@@ -11,7 +11,7 @@ Marks such as `{price}` are filled in by the site and must stay as they are.
 
 | # | Question | On the site now | An alternative |
 |---|---|---|---|
-| 1 | The label on a picture that is not a photo of a finished piece (`card.conceptRender`). It must say plainly that this is not the real product (rule APR-009). | Ảnh minh họa | Ảnh dựng mẫu (không phải ảnh sản phẩm thật) |
+| 1 | The label on a picture that is not a photo of a finished piece (`card.conceptRender`). Settled by the founder's rule of 7 Dec 2026 (catalog pictures are samples): English "Sample design". The Vietnamese is Claude's wording and still needs the founder's eye. Changed again after the review of 7 Dec 2026: "Mẫu thiết kế" read too close to "bản thiết kế" (the customer's own design), so the label is now "Mẫu tham khảo". | Mẫu tham khảo | Thiết kế mẫu |
 | 2 | How we address the visitor. | "Bạn" on the home page, header and footer; "quý khách" on the error and not-found pages. Forms, order pages and emails (phase L3) will use "Quý khách". | "Quý khách" everywhere, the home page included |
 
 ## Founder to confirm
@@ -43,9 +43,9 @@ Marks such as `{price}` are filled in by the site and must stay as they are.
 
 | Key | English | Vietnamese | Correction |
 |---|---|---|---|
-| `header.verseLibrary` | Verse Library | Thư viện thơ |  |
+| `header.verseLibrary` | Verse Library | Vườn thơ |  |
 | `header.howItWorks` | How It Works | Quy trình |  |
-| `header.businessPartners` | Business Partners | Đối tác doanh nghiệp |  |
+| `header.businessPartners` | Partners | Đối tác |  |
 | `header.browseDesigns` | Browse designs | Xem các mẫu thiết kế |  |
 | `header.ordersAria` | Orders and downloads | Đơn hàng và tải về |  |
 | `header.orders` | Orders & Downloads | Đơn hàng & tải về |  |
@@ -65,9 +65,9 @@ Marks such as `{price}` are filled in by the site and must stay as they are.
 | `footer.tagline` | Crystal-look keepsakes with Vietnamese verse and your own photos, made to order. | Kỷ vật trong như pha lê, mang câu thơ Việt và chính những tấm ảnh của bạn, làm riêng theo đơn. |  |
 | `footer.navLabel` | Footer | Chân trang |  |
 | `footer.customDesign` | Custom Design | Thiết kế riêng |  |
-| `footer.verseLibrary` | Verse Library | Thư viện thơ |  |
+| `footer.verseLibrary` | Verse Library | Vườn thơ |  |
 | `footer.howItWorks` | How It Works | Quy trình |  |
-| `footer.businessPartners` | Business Partners | Đối tác doanh nghiệp |  |
+| `footer.businessPartners` | Partners | Đối tác |  |
 | `footer.legal` | Legal | Pháp lý |  |
 | `footer.terms` | Terms | Điều khoản |  |
 | `footer.support` | Support | Hỗ trợ |  |
@@ -103,7 +103,7 @@ Marks such as `{price}` are filled in by the site and must stay as they are.
 |---|---|---|---|
 | `card.from` | From {price} | Từ {price} |  |
 | `card.byQuotation` | By quotation | Giá theo báo giá |  |
-| `card.conceptRender` | Concept render | Ảnh minh họa | Founder to decide (see top) |
+| `card.conceptRender` | Sample design | Mẫu tham khảo | Founder to confirm. Changed twice on 7 Dec 2026: first "Mẫu thiết kế", then, after the review (SB-L4), "Mẫu tham khảo". Alternative: "Thiết kế mẫu" |
 
 ## Page not found
 

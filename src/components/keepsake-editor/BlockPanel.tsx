@@ -365,7 +365,21 @@ export function BlockPanel({
 
       {selected && (
         <div className="space-y-3 border-t border-surface-variant pt-4">
-          <h3 className="font-body-md text-body-md font-semibold text-on-background">{blockTitle(selected)}</h3>
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="font-body-md text-body-md font-semibold text-on-background min-w-0 break-words">{blockTitle(selected)}</h3>
+            {/* Also at the foot of this panel; here it is in reach without scrolling. Undo brings the block back. */}
+            <button
+              type="button"
+              className={`${SMALL_BUTTON} shrink-0`}
+              aria-label={`Remove ${blockTitle(selected)}`}
+              onClick={() => {
+                dispatch({ type: "remove", id: selected.id });
+                onSelect(null);
+              }}
+            >
+              Remove
+            </button>
+          </div>
           <IssueList issues={issues.filter((issue) => issue.blockId === selected.id)} />
           {selected.kind === "text" ? (
             <TextControls key={selected.id} block={selected} fonts={fonts} fontStatus={fontStatus} dispatch={dispatch} />

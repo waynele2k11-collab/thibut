@@ -22,6 +22,8 @@ import {
   workflowDeps,
 } from "@/lib/custom-orders/runtime";
 import { checkStoredTemplateScene } from "@/lib/custom-orders/template-rules";
+import { VIETNAMESE_CUSTOMER_NOTE, customerLanguageLabel } from "@/lib/custom-orders/request-locale";
+import { findRequestSiteLocale } from "@/lib/custom-orders/request-locale-store";
 import { depositStateText } from "@/lib/custom-orders/settings";
 import { formatSizeMm } from "@/lib/custom-orders/size";
 import { ADMIN_STATUS_LABEL, isClosedStatus } from "@/lib/custom-orders/status";
@@ -36,10 +38,13 @@ import {
   quoteView,
 } from "@/lib/custom-orders/workflow";
 import type { ProofRow, QuoteRow } from "@/lib/custom-orders/workflow-ports";
+import { conceptUrl } from "@/lib/design-help/routes";
+import { designHelp } from "@/lib/design-help/runtime.server";
 import { formatMinor, minorToDecimalInput } from "@/lib/money";
 import { requireAdmin } from "@/utils/admin/auth";
 import {
   deleteRequestFilesAction,
+  discardConceptAction,
   discardProofAction,
   grantPhotoSwapAction,
   moveRequestAction,
@@ -103,6 +108,9 @@ export default async function AdminCustomOrderPage({
   const detail = await deps.store.getRequest(id);
   if (!detail) notFound();
   const sizeOptions = await customRequestStore.listCustomSizeOptions();
+  // The language of the wording this customer ticked on the form, from the stored record.
+  // Never throws; null when none is recorded.
+  const customerLocale = await findRequestSiteLocale(detail.id);
 
   // A fresh customer link, shown once when no email could carry it.
   const cookieStore = await cookies();
@@ -121,6 +129,8 @@ export default async function AdminCustomOrderPage({
   const fileUrl = (fileId: string) => `/api/admin/custom-orders/${detail.id}/files/${fileId}`;
   // A Personalized request follows its template: no brief to edit, no quote to write.
   const personalized = detail.tier === "PERSONALIZED";
+  // Generated background concepts are kept for Custom requests only, and only the admin sees them.
+  const concepts = personalized ? [] : await designHelp.listConcepts(detail.id);
   // From the terms written on the request when it was sent, not from today's settings.
   const swaps = photoSwapStanding(detail, settings);
   const canGrantSwap =
@@ -252,6 +262,44 @@ export default async function AdminCustomOrderPage({
           Both open with this request: its size, wording and photos are there to use, and Design can
           attach the finished image back here. Nothing is sent to the customer from either tool.
         </p>
+        {concepts.length > 0 && (
+          <div className="space-y-3 border-t border-surface-variant pt-4">
+            <h3 className="font-label-caps text-label-caps uppercase text-on-surface-variant">
+              Background concepts ({concepts.length})
+            </h3>
+            <p className={MUTED}>
+              Made in Prepare Films with &quot;Generate background&quot;. Only you can see them: the customer
+              sees a design only when you attach it and press Send design. They are deleted with this
+              request&apos;s other files.
+            </p>
+            <ul className="grid grid-cols-2 gap-4 md:grid-cols-4">
+              {concepts.map((concept) => (
+                <li key={concept.id} className="space-y-2">
+                  <Image
+                    src={conceptUrl(detail.id, concept.id)}
+                    alt="Background concept, no text"
+                    width={concept.width}
+                    height={concept.height}
+                    unoptimized
+                    className="w-full rounded border border-surface-variant"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Link href={`${adminPath("/keepsake-editor")}?request=${detail.id}`} className={ADMIN_TAB}>
+                      Open in Prepare Films
+                    </Link>
+                    <form action={discardConceptAction}>
+                      <input type="hidden" name="requestId" value={detail.id} />
+                      <input type="hidden" name="conceptId" value={concept.id} />
+                      <button type="submit" className={ADMIN_TAB}>
+                        Discard
+                      </button>
+                    </form>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </Card>
 
       {personalized && (
@@ -316,6 +364,7 @@ export default async function AdminCustomOrderPage({
         <dl className="grid gap-4 md:grid-cols-2">
           <Field label="Customer">{detail.customerName || "No name given"}</Field>
           <Field label="Email">{detail.email}</Field>
+          <Field label="Customer language">{customerLanguageLabel(customerLocale)}</Field>
           <Field label="Phone">{detail.phone || "None"}</Field>
           <Field label="Received">{dateTime.format(detail.createdAt)}</Field>
           <Field label="Tier">{detail.tier === "CUSTOM" ? "Custom" : "Personalized"}</Field>
@@ -562,6 +611,11 @@ export default async function AdminCustomOrderPage({
         {quoteEditable && (
           <form action={saveQuoteAction} className="grid gap-4 md:grid-cols-2">
             <input type="hidden" name="requestId" value={detail.id} />
+            {customerLocale === "vi" && (
+              <p role="note" className="md:col-span-2 font-body-md text-body-md font-medium">
+                {VIETNAMESE_CUSTOMER_NOTE}
+              </p>
+            )}
             <p className={`${MUTED} md:col-span-2`}>
               Amounts in dollars. A sent quote is never changed: saving after sending makes a
               new version.{" "}
@@ -655,7 +709,7 @@ export default async function AdminCustomOrderPage({
       <Card className="p-6 space-y-4">
         <h2 className={HEADING}>Design</h2>
         <p className={MUTED}>
-          The customer sees each image labelled as a concept preview, not the finished piece.
+          The customer sees each image as “Your design”, with a note that the piece is made with the same photo, wording and layout, and that it is a picture of the design, not a photograph of the finished piece.
           {detail.approvedAt ? ` Approved ${dateTime.format(detail.approvedAt)}.` : ""}
         </p>
         {proofs.unsent.length > 0 && (

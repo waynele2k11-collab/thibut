@@ -23,6 +23,7 @@ import {
 } from "@/lib/print/types";
 import { designIsOfferedPersonalized } from "@/lib/custom-orders/template-offer";
 import { personalizedDesignRefusal } from "@/lib/custom-orders/templates";
+import { checkoutSizeRefusal } from "@/lib/catalog/uploadedDesignRecords";
 import prisma from "@/lib/prisma";
 import { getAppBaseUrl } from "@/lib/security/redirect";
 import {
@@ -30,6 +31,8 @@ import {
   verifyAnonSessionToken,
 } from "@/lib/security/tokens";
 import { STRIPE_CURRENCY, stripe } from "@/lib/stripe";
+import { paymentsState } from "@/lib/payments/gate";
+import { PAYMENTS_CLOSED_PUBLIC_MESSAGE } from "@/lib/payments/online-payments";
 import { legacyDirectCheckoutPaused } from "@/lib/security/legacy-api";
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
@@ -40,7 +43,7 @@ const PLATFORM_GALLERY_DESIGN_SLUG = "thibut-gallery-curated";
 
 export const CHECKOUT_QUOTE_WINDOW_MS = 30 * 60 * 1000;
 
-const ALLOWED_SHIPPING_COUNTRIES: Stripe.Checkout.SessionCreateParams.ShippingAddressCollection.AllowedCountry[] =
+export const ALLOWED_SHIPPING_COUNTRIES: Stripe.Checkout.SessionCreateParams.ShippingAddressCollection.AllowedCountry[] =
   ["US", "CA", "GB", "AU", "VN", "JP", "KR", "SG", "DE", "FR"];
 
 export const CartCheckoutSchema = z
@@ -212,10 +215,40 @@ export async function assertNoPersonalizedTemplateDesigns(
   if (refusal) throw new CheckoutHttpError(409, refusal);
 }
 
+/**
+ * A design made from an uploaded image (kind ARTWORK) is sold only in the sizes switched on
+ * for it; with no record, in none (src/lib/catalog/uploadedDesignReads.ts has the rule). The
+ * cart refuses any other size when the item is added; this refuses again before any money
+ * moves, for a line added before a size was switched off or sent around the cart. When the
+ * record cannot be read, only a cart that holds an uploaded design is stopped, and it is
+ * told to try again. Validation only: it changes no price, ledger line, earning or
+ * signature, and every other design is not limited.
+ */
+export async function assertUploadedDesignSizesOffered(
+  lines: Parameters<typeof checkoutSizeRefusal>[0]
+): Promise<void> {
+  const refusal = await checkoutSizeRefusal(lines);
+  if (refusal) throw new CheckoutHttpError(refusal.status, refusal.message);
+}
+
 export function assertStripeConfigured(): void {
   const stripeSecret = process.env.STRIPE_SECRET_KEY?.trim();
   if (!stripeSecret || stripeSecret === "sk_test_placeholder") {
     throw new CheckoutHttpError(503, "Payment service is not configured");
+  }
+}
+
+/**
+ * The online payments switch (src/lib/payments). Refuses unless the admin has switched
+ * payments to Test or Live and the Stripe key loaded here is of that kind; a live key is
+ * refused everywhere but the live site. Called by the payment route and again at the top of
+ * each function that creates an order or talks to Stripe, before either happens. The answer
+ * is one fixed sentence whatever the reason.
+ */
+export async function assertOnlinePaymentsOpen(): Promise<void> {
+  const state = await paymentsState();
+  if (!state.decision.open) {
+    throw new CheckoutHttpError(503, PAYMENTS_CLOSED_PUBLIC_MESSAGE);
   }
 }
 
@@ -827,6 +860,7 @@ export async function createCheckoutSession(
   if (!("cartId" in input) && legacyDirectCheckoutPaused()) {
     throw new CheckoutHttpError(404, "Not found");
   }
+  await assertOnlinePaymentsOpen();
   assertStripeConfigured();
   const appBaseUrl = getAppBaseUrl();
   const { userId, anonId, cookieCartId } = caller;
@@ -913,6 +947,10 @@ async function executeCartCheckout(
   assertPhysicalItemsMadeInHouse(cart.items.map((item) => item.catalogVariant));
   // And none of the designs may have become a Personalized (photo) design since it was added.
   await assertNoPersonalizedTemplateDesigns(cart.items.map((item) => item.designId));
+  // And an uploaded design only in a size that is switched on for it.
+  await assertUploadedDesignSizesOffered(
+    cart.items.map((item) => ({ designId: item.designId, variantId: item.catalogVariant?.id }))
+  );
 
   const reusable = await tryFindReusableCartOrder({
     cartId: cart.id,
@@ -1255,6 +1293,9 @@ async function executeDirectCheckout(
   assertPhysicalItemsMadeInHouse([variant]);
   // A session can carry a catalog design: the same refusal as the cart's (review PT-M2).
   await assertNoPersonalizedTemplateDesigns([resolvedSession.designId]);
+  await assertUploadedDesignSizesOffered([
+    { designId: resolvedSession.designId, variantId: variant?.id },
+  ]);
 
   const licenseOffer = input.licenseOfferId
     ? await prisma.licenseOffer.findUnique({
@@ -1576,6 +1617,7 @@ export async function createGalleryCheckoutSession(
   input: GalleryCheckoutInput,
   caller: Pick<CallerIdentity, "userId" | "anonId">
 ): Promise<CheckoutSessionResult> {
+  await assertOnlinePaymentsOpen();
   assertStripeConfigured();
   const appBaseUrl = getAppBaseUrl();
   const callerTag = caller.userId ?? caller.anonId ?? "guest";
