@@ -598,16 +598,18 @@ test("the request's language: stored and read when the table is there; English, 
 
 // ───────────────────────────────────────────────── the release switch
 
-test("release: the request path is held back as shipped, and one word releases it", () => {
+test("release: the request path is released (17 Dec 2026), and one word holds it back again", () => {
   assert.ok((VI_SECTIONS as readonly string[]).includes("request"));
-  assert.equal((RELEASED_VI_SECTIONS as readonly string[]).includes("request"), false, "held until the founder has read the text");
-  assert.equal(isReleased("request"), false);
-  // Held: English text under /vi, the English address as canonical, nothing else changes.
-  assert.equal(sectionLocale("request", "vi"), "en");
-  assert.deepEqual(sectionAlternates("request", "vi", "/custom/request"), { canonical: "/custom/request" });
+  assert.equal((RELEASED_VI_SECTIONS as readonly string[]).includes("request"), true, "released on the founder's instruction");
+  assert.equal(isReleased("request"), true);
+  assert.equal(sectionLocale("request", "vi"), "vi");
+  // Held (the word removed): English text under /vi, the English address as canonical.
+  const held = RELEASED_VI_SECTIONS.filter((section) => section !== "request");
+  assert.equal(sectionLocale("request", "vi", held), "en");
+  assert.deepEqual(sectionAlternates("request", "vi", "/custom/request", held), { canonical: "/custom/request" });
   assert.equal(sectionLocale("shopping", "vi"), "vi", "the released sections are untouched");
   // Released: add the word.
-  const released = [...RELEASED_VI_SECTIONS, "request"] as const;
+  const released = [...held, "request"] as const;
   assert.equal(sectionLocale("request", "vi", released), "vi");
   assert.equal(sectionLocale("request", "en", released), "en");
   assert.deepEqual(sectionAlternates("request", "vi", "/custom/request", released).canonical, "/vi/custom/request");

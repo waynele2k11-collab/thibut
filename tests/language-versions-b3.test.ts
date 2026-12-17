@@ -204,9 +204,9 @@ test("consent: both forms carry the two fields from the server, and both actions
     // The server's own view of the address, never the form's word alone.
     assert.match(action, /const locale = sectionLocale\("request", siteLocale\);/, file);
   }
-  // Held as shipped: the server draws English for every address, so a form can only ever
-  // record English until the switch is flipped.
-  assert.equal(isReleased("request"), false);
+  // Released as shipped (17 Dec 2026): the server draws the address's language, and a form
+  // records the wording it was drawn in.
+  assert.equal(isReleased("request"), true);
 });
 
 // ───────────────────────────────────────────────── the stored language (B-L2)
@@ -444,8 +444,8 @@ test("released path: the private page's language decision, the proxy's mark and 
   assert.equal(await emailLocale({ ...notice, siteLocale: "vi" }, false, lookUp("vi")), "en");
   assert.equal(await emailLocale(notice, false, lookUp("vi")), "en");
   assert.equal(lookups, 2);
-  // As shipped (no arguments) it is held.
-  assert.equal(await emailLocale({ ...notice, siteLocale: "vi" }), "en");
+  // As shipped (no arguments) it is released.
+  assert.equal(await emailLocale({ ...notice, siteLocale: "vi" }), "vi");
 });
 
 // ───────────────────────────────────────────────── one page view, one count (B-L4)

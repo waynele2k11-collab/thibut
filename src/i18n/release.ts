@@ -18,12 +18,12 @@
  *  - "request"    (Batch B): the custom request form, the Personalize form, their "received"
  *    pages, every refusal and upload message, the customer's private order page with its
  *    status, quote, deposit and consent sentences, and the emails to the customer.
- *    HELD BACK FOR NOW. These are promises (deposit, refund, approval, photo use): the founder
- *    reads docs/LANGUAGE_VERSIONS_B_TEXT.md line by line first. While it is held, all of
- *    these stay English exactly as before; a request still remembers the language of the
- *    address it was sent from, so its page and emails turn Vietnamese on release.
+ *    RELEASED 17 Dec 2026 on the founder's instruction. These are promises (deposit, refund,
+ *    approval, photo use); the Vietnamese is in docs/LANGUAGE_VERSIONS_B_TEXT.md. A request
+ *    made before the release stays in English: a request keeps the wording its customer saw.
  *
- * TO RELEASE THE REQUEST PATH: add "request" to RELEASED_VI_SECTIONS below. That is the whole
+ * TO HOLD THE REQUEST PATH BACK AGAIN: remove "request" from RELEASED_VI_SECTIONS below. (To
+ * release it: TO RELEASE THE REQUEST PATH: add "request" to RELEASED_VI_SECTIONS below.) That is the whole
  * change. (tests/language-versions-b.test.ts checks both settings.)
  * TO HOLD THE INFORMATION PAGES BACK: remove "info" from the list below.
  * TO HOLD THE SHOPPING PAGES BACK: remove "shopping" from the list below. That is the whole
@@ -34,7 +34,7 @@ import { localePath, pageAlternates, pageCard, type Locale } from "./locale";
 export const VI_SECTIONS = ["foundation", "shopping", "info", "request"] as const;
 export type ViSection = (typeof VI_SECTIONS)[number];
 
-export const RELEASED_VI_SECTIONS: readonly ViSection[] = ["foundation", "shopping", "info"];
+export const RELEASED_VI_SECTIONS: readonly ViSection[] = ["foundation", "shopping", "info", "request"];
 
 export function isReleased(
   section: ViSection,
