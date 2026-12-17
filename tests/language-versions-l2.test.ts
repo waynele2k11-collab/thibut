@@ -758,7 +758,7 @@ function fillDb() {
       assert.deepEqual([...slugs], [...DESIGN_REFERENCE.keys()]);
       return [{ id: "d-1", slug: "parents-nghia-me-cong-cha", title: "Nghĩa Mẹ · Công Cha — Parents Tribute", description: "Changed by the founder." }];
     },
-    products: async () => [{ id: "p-1", slug: "resin-tabletop", name: "Resin Tabletop", description: "Custom dimensions by quotation." }],
+    products: async () => [{ id: "p-1", slug: "resin-tabletop", name: "Tabletop", description: "Custom dimensions by quotation." }],
     stored: async (kind, ids) =>
       ids.flatMap((id) => {
         const found = text.get(key(kind, id));

@@ -8,6 +8,8 @@ import { ConceptRenderBadge } from "@/components/catalog/ConceptRenderBadge";
 import { DesignPurchasePanel } from "@/components/catalog/DesignPurchasePanel";
 import { orderMailto } from "@/lib/catalog/contact";
 import { getCatalogDesign } from "@/lib/catalog/keepsakeCatalog";
+import { materialFinishLine } from "@/lib/catalog/materialFinish";
+import { loadMaterialFinish } from "@/lib/catalog/materialFinishStore";
 import { localizedSizeName } from "@/lib/catalog/sizeNames";
 import { fill } from "@/i18n/dictionaries";
 import { sectionAlternates, sectionCard } from "@/i18n/release";
@@ -59,6 +61,10 @@ export default async function DesignPage({ params }: Props) {
   });
   const customRequestHref = `/custom/request?design=${encodeURIComponent(design.slug)}`;
   const paymentsOpen = await onlinePaymentsOpen();
+  // How this design is made: one of three ways, chosen per design in admin. Read on its own
+  // (table DesignMaterial, migration 0020); with no choice, or when it cannot be read, the
+  // line says the material and finish are confirmed before the piece is made.
+  const material = materialFinishLine(d, (await loadMaterialFinish([design.id])).get(design.id) ?? null);
   // The note under the sample pictures promises approval only where this page offers a path
   // with that step; a design sold as shown is told only that it is made to order.
   const sampleNote =
@@ -158,6 +164,10 @@ export default async function DesignPage({ params }: Props) {
                 {buyable.description ? ` — ${buyable.description}` : ""}
               </p>
             )}
+            <p className="font-body-md text-body-md text-on-surface mb-6">
+              <span className="text-on-surface-variant">{material.label}: </span>
+              {material.text}
+            </p>
 
             {buttons.personalize && offer ? (
               <div className="border-t border-surface-variant pt-5 flex flex-col gap-5">

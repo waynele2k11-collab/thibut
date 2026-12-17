@@ -9,6 +9,8 @@ import {
   PRODUCT_STATUSES,
   parseMultiplierToBps,
 } from "@/lib/catalog/adminInput";
+import { MATERIAL_FINISH_NOT_SAVED_NOTE, readMaterialFinishForm } from "@/lib/catalog/materialFinish";
+import { saveMaterialFinish } from "@/lib/catalog/materialFinishStore";
 import { saveCatalogDesign } from "@/lib/catalog/saveCatalogDesign";
 import { VARIANT_DIMENSIONS_PROBLEM_TEXT, parseVariantDimensions } from "@/lib/catalog/sizeLabel";
 import { saveVariantDimensions } from "@/lib/catalog/variantDimensions";
@@ -178,6 +180,10 @@ export async function saveCatalogDesignFormAction(formData: FormData) {
     { nameLabel: "title" }
   );
   if (!vietnamese.ok) finish(path, "error", vietnamese.message);
+  // How the design is made: one of the three ways, or "Not set". Checked before anything is
+  // written; a form drawn without the choice (it could not be loaded) changes nothing.
+  const material = readMaterialFinishForm((name) => formData.get(name));
+  if (!material.ok) finish(path, "error", material.message);
   // The rules live in one place, shared with "Save as sample" in the Admin Studio.
   const result = await saveCatalogDesign({
     designId: String(formData.get("designId") ?? ""),
@@ -192,14 +198,26 @@ export async function saveCatalogDesignFormAction(formData: FormData) {
     adminId: admin.id,
   });
   if (!result.ok) finish(path, "error", result.message);
+  // Stored on its own (table DesignMaterial, migration 0020), after the design itself, so the
+  // design is saved even on a database that does not have that table yet.
+  let materialNote = "";
+  if (material.change) {
+    try {
+      await saveMaterialFinish(result.designId, material.value);
+    } catch {
+      console.error("[catalog] Material and finish could not be saved (is migration 0020 applied?).");
+      materialNote = ` ${MATERIAL_FINISH_NOT_SAVED_NOTE}`;
+    }
+  }
   // Stored on its own (table CatalogTextVi, migration 0011), after the design itself.
   try {
     await saveVietnameseChange("DESIGN", result.designId, vietnamese.change);
   } catch (error: unknown) {
     const failure = vietnameseFailure(error);
     console.error(`[catalog] Vietnamese design text could not be saved (error code ${failure.code}).`);
-    finish(path, "error", `${result.title} was saved, but its Vietnamese text was not. ${vietnameseNotSavedNote(failure)}`);
+    finish(path, "error", `${result.title} was saved, but its Vietnamese text was not. ${vietnameseNotSavedNote(failure)}${materialNote}`);
   }
+  if (materialNote) finish(path, "error", `${result.title} was saved.${materialNote}`);
   finish(path, "notice", `${result.title} saved.`);
 }
 

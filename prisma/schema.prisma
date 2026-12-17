@@ -578,6 +578,7 @@ model Design {
   cartItems      CartItem[]
   requestReferences DesignRequestReference[]
   template          DesignTemplate?
+  material          DesignMaterial?
 
   publishedAt DateTime?
   createdAt   DateTime  @default(now())
@@ -586,6 +587,19 @@ model Design {
   @@index([creatorId, status])
   @@index([status, visibility, publishedAt])
   @@index([categoryId])
+}
+
+/// How one design is made (migration 0020): its material and finish. A table of its own, not
+/// a column on Design, because Design rows are read whole in many places and a new column
+/// would break all of them on a database where the migration has not run yet. No row means
+/// "not set": the shop then says the material and finish are confirmed before making.
+model DesignMaterial {
+  designId       String   @id
+  design         Design   @relation(fields: [designId], references: [id], onDelete: Cascade)
+  /// "RESIN" | "ACRYLIC_UV_PRINT" | "ACRYLIC_ENGRAVED" (src/lib/catalog/materialFinish.ts)
+  materialFinish String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @default(now()) @updatedAt
 }
 
 model DesignTag {

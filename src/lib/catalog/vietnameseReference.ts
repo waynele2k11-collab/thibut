@@ -96,25 +96,28 @@ function buildCategoryReference(): Map<string, ReferenceText> {
 /** By stored category slug: "living", "living-wall-art". */
 export const CATEGORY_REFERENCE: ReadonlyMap<string, ReferenceText> = buildCategoryReference();
 
-/** By product slug. The English is what scripts/seed-keepsakes.ts installs. */
+/**
+ * By product slug. The English is what scripts/seed-keepsakes.ts installs. Reworded on
+ * 17 December 2026 (productRewording.ts): the names no longer call every piece resin.
+ */
 export const PRODUCT_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
   [
     RESIN_KEEPSAKE_PRODUCT_SLUG,
     {
       name: {
-        english: "Crystal-Look Resin Keepsake — Rectangle",
-        vietnamese: "Kỷ vật resin trong như pha lê — Hình chữ nhật",
+        english: "Clear Keepsake — Rectangle",
+        vietnamese: "Kỷ vật trong suốt — Hình chữ nhật",
       },
       description: {
-        english: "Clear cast resin block with artwork printed on transparent film. Made to order.",
-        vietnamese: "Khối nhựa resin đúc trong suốt, hình in trên phim trong. Làm riêng theo đơn.",
+        english: "A clear block that carries the artwork, in resin or acrylic depending on the design. Made to order.",
+        vietnamese: "Khối trong suốt mang hình thiết kế, bằng resin hoặc acrylic tùy theo mẫu. Làm riêng theo đơn.",
       },
     },
   ],
   [
     RESIN_TABLETOP_PRODUCT_SLUG,
     {
-      name: { english: "Resin Tabletop", vietnamese: "Mặt bàn resin" },
+      name: { english: "Tabletop", vietnamese: "Mặt bàn" },
       description: {
         english: "Custom dimensions by quotation.",
         vietnamese: "Kích thước theo yêu cầu, giá theo báo giá.",

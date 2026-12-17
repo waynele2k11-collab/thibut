@@ -123,6 +123,78 @@ uses it.
 so on the admin dashboard and in the server log. That is intended. Roll that key and use test
 keys on the Mac.
 
+## Material and finish per design (17 Dec 2026)
+
+Founder's decision: a piece is made one of three ways, depending on the design: **resin**,
+**acrylic with a UV print**, or **acrylic, engraved**. The shop no longer says every piece is
+resin.
+
+What changed:
+
+- **Each design has a "Material and finish"**: Resin, Acrylic UV printed, Acrylic engraved, or
+  Not set. You choose it in admin, Catalog, Designs: in "New Buy Now design from an image", in
+  "Add a design from pictures already on the site", and in each design's own form. The rules
+  are in `src/lib/catalog/materialFinish.ts`.
+- **The design's page shows one line**, in English and Vietnamese: "Material and finish: Clear
+  acrylic, UV printed". A design with none says "Material and finish: Confirmed before your
+  piece is made".
+- **General wording is neutral**: "clear keepsake" / "kỷ vật trong suốt", made "in resin or
+  acrylic depending on the design" (home page, collection titles, Custom Design, How It
+  Works, Support, About, the site's default title and description).
+- **The seeded products are renamed for customers**: "Clear Keepsake — Rectangle" and
+  "Tabletop". Their addresses, SKUs and the constants in the code keep the word "resin"
+  (`resin-keepsake-rectangle`): only displayed text changed.
+- **The ten samples**: the four brush-calligraphy blessings are set to Acrylic engraved; the
+  memorial portrait, the two photo keepsakes and the salon QR sign to Acrylic UV printed; the
+  wedding blessing and the parents tribute are left Not set.
+
+**Migration 0020 (`0020_design_material`)** adds one new table, `DesignMaterial`. It alters no
+existing table and changes no row. It is a table of its own, not a column on `Design`, so the
+site keeps working if the code goes live before the migration: every design page then shows
+the "confirmed before your piece is made" line, and admin says the choice is available after
+the database update.
+
+**Commands, in order.** `.env.local` is the database the live site uses. Do not use plain
+`npx prisma migrate ...`: that reads `.env`, an old database nothing uses.
+
+```
+cd ~/thibut
+node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+npx prisma generate
+node --env-file=.env.local --import ./scripts/test-loader.mjs scripts/seed-keepsakes.ts
+```
+
+1. `migrate status` should list one migration not yet applied: `0020_design_material`. If it
+   lists anything else, stop and ask.
+2. `migrate deploy` applies it.
+3. `npx prisma generate` reads no database. The seed needs it to know the new table.
+4. The seed, run again, does three things here and is safe to repeat: it renames the two
+   seeded products where they still read exactly as first seeded (English, and the stored
+   Vietnamese when nobody changed it); it sets the material and finish of the eight samples
+   above where a design has none; and it leaves everything else that already exists as it is. It prints
+   "Product wording updated: ..." and "Material and finish: set on N designs that had none."
+   A choice you make in admin is never replaced. (One limit: if you set one of those eight
+   samples back to "Not set" in admin, a later run of the seed sets it again.)
+5. `scripts/fill-vietnamese-text.ts` is not needed for this change.
+6. Then push `feat/design-help` and merge it into `main` as before.
+
+Until step 4 has run, the live site still shows the old product name and description on
+design pages ("Crystal-Look Resin Keepsake — Rectangle ..."), because that text is stored in
+the database.
+
+Not changed, for you to know:
+
+- The reading lists `docs/LANGUAGE_VERSIONS_L1_TEXT.md`, `_L2_TEXT.md` and `_A_TEXT.md` still
+  show the old sentences for the lines reworded here.
+- About: "Made by Hand / Each piece is cast by hand" became "Made One at a Time / Each piece
+  is made individually, to order", and the check "Cast by hand" became "Made one piece at a
+  time", because a UV print or an engraving is not cast. Change it if you want other words.
+- The samples' own descriptions were not changed. The four blessings still say the gold
+  finish is confirmed with the customer before making, which agrees with the new line.
+- Admin Studio's "Save as sample" does not ask for the material; choose it on the design
+  afterwards.
+
 ## Bàn Thờ group under Living (15 Dec 2026)
 
 **What was added.** Nine subcategories under the existing Living collection (no fourth

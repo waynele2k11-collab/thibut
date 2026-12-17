@@ -103,8 +103,8 @@ test("Support says the same things in both languages: the facts a customer relie
   // The verse page is named as the header names it.
   assert.ok(verses!.body.includes(vi.header.verseLibrary));
   // Approval comes before making, for Personalized and Custom only: no more, no less.
-  assert.match(en.support.topics[3]!.body, /For Personalized and Custom orders .* Nothing is cast until you approve it\./);
-  assert.match(proofs!.body, /^Với đơn Cá nhân hóa và Thiết kế riêng, .* chỉ đúc sản phẩm sau khi quý khách đã duyệt\.$/);
+  assert.match(en.support.topics[3]!.body, /For Personalized and Custom orders .* Nothing is made until you approve it\./);
+  assert.match(proofs!.body, /^Với đơn Cá nhân hóa và Thiết kế riêng, .* chỉ làm sản phẩm sau khi quý khách đã duyệt\.$/);
   assert.match(status!.body, /đường dẫn riêng, gửi qua email/);
   // A-L9: Personalized orders have the private link too, and both languages say so.
   assert.match(en.support.topics[4]!.body, /^Each Personalized or Custom order has a private link/);
@@ -134,7 +134,7 @@ test("Support says the same things in both languages: the facts a customer relie
   assert.equal(/quý vị/i.test(JSON.stringify(vi)), false);
 });
 
-test("About promises only what the shop already promises, and names the product as resin", () => {
+test("About promises only what the shop already promises, and names no single material for every piece", () => {
   for (const about of [en.about, vi.about]) {
     assert.equal(about.steps.length, 4);
     assert.equal(about.checks.length, 3);
@@ -147,19 +147,22 @@ test("About promises only what the shop already promises, and names the product 
   // The three statements the rest of the site already makes.
   assert.deepEqual(en.about.checks, [
     "Made to order",
-    "Cast by hand",
+    "Made one piece at a time",
     "Personalized and custom pieces are made only after you approve the design",
   ]);
   assert.match(en.about.principleBody, /On personalized and custom pieces, you see the design and approve it before we make it\.$/);
   assert.match(vi.about.principleBody, /Với sản phẩm cá nhân hóa và thiết kế riêng, bạn xem bản thiết kế và duyệt trước khi chúng tôi làm\.$/);
-  // Wherever the product is named in a title or lead, it is called resin: not crystal, not glass.
+  // Wherever the product is named in a title or lead, it is a clear keepsake: not crystal, not
+  // glass, and not resin alone (a piece is made in resin or acrylic, depending on the design).
   for (const text of [en.site.titleDefault, en.site.description, en.site.cardDescription, en.about.lead, en.about.metaDescription]) {
-    assert.match(text, /resin/i, text);
-    assert.equal(/\bglass\b/i.test(text), false, text);
+    assert.match(text, /clear keepsakes/i, text);
+    assert.equal(/\bglass\b|crystal/i.test(text), false, text);
+    if (/resin/i.test(text)) assert.match(text, /resin or acrylic/i, text);
   }
   for (const text of [vi.site.titleDefault, vi.site.description, vi.site.cardDescription, vi.about.lead, vi.about.metaDescription]) {
-    assert.match(text, /resin/i, text);
-    assert.equal(/thủy tinh|kính/i.test(text), false, text);
+    assert.match(text, /kỷ vật trong suốt/i, text);
+    assert.equal(/thủy tinh|kính|pha lê/i.test(text), false, text);
+    if (/resin/i.test(text)) assert.match(text, /resin hoặc acrylic/i, text);
   }
   // A-L8: the brand name is drawn with its language marked, in both sentences that use it.
   const page = read("src/app/about/page.tsx");

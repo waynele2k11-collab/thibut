@@ -9,7 +9,7 @@ export const vi: Dictionary = {
   meta: {
     homeTitle: "ThiBút — Nghệ thuật vượt khỏi bề mặt",
     homeDescription:
-      "Quà tặng, kỷ niệm chương và vật trang trí bằng nhựa resin trong như pha lê, làm riêng theo đơn. Mua mẫu có sẵn hoặc đặt thiết kế riêng từ ảnh và lời của chính bạn.",
+      "Quà tặng, kỷ niệm chương và vật trang trí trong suốt, làm riêng theo đơn. Mua mẫu có sẵn hoặc đặt thiết kế riêng từ ảnh và lời của chính bạn.",
   },
   language: {
     switchLabel: "Xem trang này bằng tiếng Việt",
@@ -49,7 +49,7 @@ export const vi: Dictionary = {
   home: {
     eyebrow: "ThiBút · Nghệ thuật vượt khỏi bề mặt",
     title: "Ảnh của bạn. Thiết kế của chúng tôi. Bạn là người duyệt.",
-    lead: "Quà tặng, kỷ niệm chương và vật trang trí bằng nhựa resin trong như pha lê, làm theo đơn từ tranh, thơ và chính những tấm ảnh của bạn.",
+    lead: "Quà tặng, kỷ niệm chương và vật trang trí trong suốt, làm theo đơn từ tranh, thơ và chính những tấm ảnh của bạn.",
     shopDesigns: "Xem các mẫu",
     customDesign: "Thiết kế riêng",
     threeCollections: "Ba bộ sưu tập",
@@ -112,7 +112,7 @@ export const vi: Dictionary = {
   },
   pageMeta: {
     notFound: "Không tìm thấy",
-    divisionTitle: "ThiBút {name} — Nghệ thuật resin trong như pha lê",
+    divisionTitle: "ThiBút {name} — Kỷ vật nghệ thuật trong suốt",
     verseTitle: "Vườn thơ — Lời chúc và thông điệp bằng tiếng Việt và tiếng Anh",
     verseDescription:
       "Những câu thơ, lời chúc và thông điệp chọn lọc cho cưới hỏi, cha mẹ, khai trương, nhà mới, tưởng nhớ và vinh danh, bằng tiếng Việt và tiếng Anh.",
@@ -121,7 +121,7 @@ export const vi: Dictionary = {
       "Hai cách đặt hàng tại ThiBút: mua mẫu có sẵn đúng như hình, hoặc đặt thiết kế riêng với bản thiết kế bạn duyệt trước khi sản xuất.",
     customTitle: "Thiết kế riêng — Ảnh của bạn, thiết kế của chúng tôi, bạn là người duyệt",
     customDescription:
-      "Gửi ảnh và lời bạn muốn ghi. Nhà thiết kế của ThiBút dựng một kỷ vật resin trong như pha lê dành riêng cho bạn; bạn duyệt bản thiết kế, rồi chúng tôi sản xuất và gửi hàng.",
+      "Gửi ảnh và lời bạn muốn ghi. Nhà thiết kế của ThiBút dựng một kỷ vật trong suốt dành riêng cho bạn; bạn duyệt bản thiết kế, rồi chúng tôi sản xuất và gửi hàng.",
     cartTitle: "Giỏ hàng",
     cartDescription: "Xem lại các sản phẩm trong giỏ hàng trước khi thanh toán.",
   },
@@ -155,6 +155,13 @@ export const vi: Dictionary = {
       "Đặt hàng trực tuyến chưa mở. Xin quý khách gửi yêu cầu cho mẫu này, chúng tôi sẽ trả lời qua email.",
     requestThisDesign: "Yêu cầu mẫu này",
     requestQuote: "Yêu cầu báo giá",
+    materialLabel: "Chất liệu và hoàn thiện",
+    materialNotSet: "Được xác nhận trước khi làm sản phẩm",
+    material: {
+      RESIN: "Resin đúc trong suốt",
+      ACRYLIC_UV_PRINT: "Acrylic trong suốt, in UV",
+      ACRYLIC_ENGRAVED: "Acrylic trong suốt, khắc laser",
+    },
   },
   purchase: {
     size: "Kích thước",
@@ -219,7 +226,7 @@ export const vi: Dictionary = {
   how: {
     badge: "Làm theo đơn",
     title: "Quy trình thực hiện",
-    lead: "Mỗi sản phẩm ThiBút đều được làm theo đơn: hình được in trên phim trong rồi đúc trong nhựa resin trong suốt. Có hai cách đặt hàng.",
+    lead: "Mỗi sản phẩm ThiBút là một kỷ vật trong suốt làm theo đơn, bằng resin hoặc acrylic tùy theo mẫu. Có hai cách đặt hàng.",
     waysAria: "Các cách đặt hàng",
     buyName: "Mua ngay",
     buySummary: "Mẫu có sẵn, đúng như hình.",
@@ -251,7 +258,7 @@ export const vi: Dictionary = {
       ["Kiểm tra nội bộ", "Chúng tôi kiểm tra nét giống, chính tả, kích thước và khả năng in."],
       ["Bản thiết kế sẵn sàng", "Bạn nhận hình bản thiết kế của mình."],
       ["Đã duyệt", "Khi bạn duyệt, bản in dùng để sản xuất được chốt đúng như vậy."],
-      ["Đang sản xuất", "In phim và đúc nhựa resin trong suốt."],
+      ["Đang sản xuất", "Sản phẩm đang được làm, bằng resin hoặc acrylic tùy theo mẫu."],
       ["Kiểm tra chất lượng", "Chúng tôi kiểm tra độ cân chỉnh, bề mặt hoàn thiện, kích thước, bọt khí và hư hại."],
       ["Đã gửi hàng", "Đóng gói, gửi đi và có mã theo dõi."],
     ],
@@ -261,7 +268,7 @@ export const vi: Dictionary = {
     title: "Thiết kế riêng",
     tagline: "Ảnh của bạn. Thiết kế của chúng tôi. Bạn là người duyệt.",
     startingFrom: "Bắt đầu từ mẫu:",
-    lead: "Hãy gửi cho chúng tôi ảnh và lời của bạn. Nhà thiết kế của ThiBút dựng bố cục cho một kỷ vật resin trong như pha lê, và chúng tôi không sản xuất gì cho đến khi bạn duyệt bản thiết kế.",
+    lead: "Hãy gửi cho chúng tôi ảnh và lời của bạn. Nhà thiết kế của ThiBút dựng bố cục cho một kỷ vật trong suốt, và chúng tôi không sản xuất gì cho đến khi bạn duyệt bản thiết kế.",
     startOrder: "Bắt đầu đặt thiết kế riêng",
     seeSamples: "Xem các mẫu tham khảo",
     formatsTitle: "Chọn kiểu sản phẩm",
@@ -311,7 +318,7 @@ export const vi: Dictionary = {
       ],
       [
         "Sản xuất và giao hàng",
-        "Chỉ bản thiết kế đã duyệt mới được in phim và đúc resin. Mỗi sản phẩm đều được kiểm tra chất lượng trước khi gửi đi.",
+        "Chỉ bản thiết kế đã duyệt mới được đưa vào sản xuất. Mỗi sản phẩm đều được kiểm tra chất lượng trước khi gửi đi.",
       ],
     ],
     readyTitle: "Sẵn sàng bắt đầu?",
@@ -352,12 +359,12 @@ export const vi: Dictionary = {
   },
   // ── Batch A: các trang thông tin (docs/LANGUAGE_VERSIONS_A_TEXT.md) ───────────────────
   site: {
-    titleDefault: "Thi Bút | Kỷ vật nhựa resin trong như pha lê với thơ Việt",
+    titleDefault: "Thi Bút | Kỷ vật trong suốt với thơ Việt",
     description:
-      "Thi Bút làm kỷ vật nhựa resin trong như pha lê theo đơn, với thơ Việt, thư pháp và ảnh của chính bạn: quà tặng gia đình, cưới hỏi và tưởng nhớ, kỷ niệm chương và vật trang trí.",
-    cardDescription: "Kỷ vật resin làm theo đơn, với thơ Việt và ảnh của chính bạn.",
+      "Thi Bút làm kỷ vật trong suốt theo đơn, bằng resin hoặc acrylic, với thơ Việt, thư pháp và ảnh của chính bạn: quà tặng gia đình, cưới hỏi và tưởng nhớ, kỷ niệm chương và vật trang trí.",
+    cardDescription: "Kỷ vật trong suốt làm theo đơn, với thơ Việt và ảnh của chính bạn.",
     organization:
-      "Thi Bút làm kỷ vật nhựa resin trong như pha lê theo đơn, với thơ Việt, thư pháp và ảnh của chính khách hàng.",
+      "Thi Bút làm kỷ vật trong suốt theo đơn, bằng resin hoặc acrylic, với thơ Việt, thư pháp và ảnh của chính khách hàng.",
   },
   thumb: {
     unavailable: "{alt} (hình không còn nữa)",
@@ -395,7 +402,7 @@ export const vi: Dictionary = {
       },
       {
         title: "Bản thiết kế & duyệt mẫu",
-        body: "Với đơn Cá nhân hóa và Thiết kế riêng, quý khách xem bản thiết kế trước khi chúng tôi làm. Chúng tôi chỉ đúc sản phẩm sau khi quý khách đã duyệt.",
+        body: "Với đơn Cá nhân hóa và Thiết kế riêng, quý khách xem bản thiết kế trước khi chúng tôi làm. Chúng tôi chỉ làm sản phẩm sau khi quý khách đã duyệt.",
       },
       {
         title: "Tình trạng đơn hàng",
@@ -414,11 +421,11 @@ export const vi: Dictionary = {
   about: {
     metaTitle: "Về Thi Bút — Ý nghĩa đi trước kiểu dáng",
     metaDescription:
-      "Ý nghĩa của tên gọi Thi Bút, và cách chúng tôi biến tên, câu thơ và ảnh gia đình thành kỷ vật nhựa resin trong như pha lê, làm theo đơn.",
+      "Ý nghĩa của tên gọi Thi Bút, và cách chúng tôi biến tên, câu thơ và ảnh gia đình thành kỷ vật trong suốt, làm theo đơn.",
     eyebrow: "Về Thi Bút",
     headingLine1: "Lời chứa ý nghĩa.",
     headingLine2: "Nét bút tạo nên thần thái.",
-    lead: "Thi Bút biến tên, câu thơ và ảnh gia đình thành kỷ vật nhựa resin trong như pha lê, làm theo đơn.",
+    lead: "Thi Bút biến tên, câu thơ và ảnh gia đình thành kỷ vật trong suốt, làm theo đơn.",
     nameQuestion: "{name} nghĩa là gì?",
     thi: "Thơ",
     but: "Cây bút · Bút lông",
@@ -434,7 +441,7 @@ export const vi: Dictionary = {
         title: "Duyệt bản thiết kế",
         body: "Với sản phẩm cá nhân hóa và thiết kế riêng, bạn xem bản thiết kế trước khi chúng tôi làm.",
       },
-      { title: "Làm thủ công", body: "Mỗi sản phẩm được đúc thủ công, theo đơn." },
+      { title: "Làm từng chiếc một", body: "Mỗi sản phẩm được làm riêng từng chiếc, theo đơn." },
     ],
     principleTitle: "Ý nghĩa đi trước kiểu dáng.",
     principleLead: "Chữ đẹp đến đâu cũng chẳng còn mấy ý nghĩa nếu lời bị sai.",
@@ -443,7 +450,7 @@ export const vi: Dictionary = {
     checksTitle: "Mỗi sản phẩm được làm thế nào",
     checks: [
       "Làm theo đơn",
-      "Đúc thủ công",
+      "Làm riêng từng chiếc",
       "Sản phẩm cá nhân hóa và thiết kế riêng chỉ được làm sau khi bạn duyệt bản thiết kế",
     ],
     closing: "Lời của bạn sẽ trở thành điều gì?",
