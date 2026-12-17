@@ -12,6 +12,16 @@ import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import { completeUploadedDesignAction } from "@/app/actions/uploaded-design";
 import { ADMIN_BUTTON, ADMIN_FIELD, ADMIN_LABEL } from "@/components/admin/AdminNotice";
+import {
+  MATERIAL_FINISHES,
+  MATERIAL_FINISH_ADMIN_HINT,
+  MATERIAL_FINISH_ADMIN_LABEL,
+  MATERIAL_FINISH_ADMIN_NAMES,
+  MATERIAL_FINISH_ADMIN_NOT_SET,
+  MATERIAL_FINISH_FIELD,
+  MATERIAL_FINISH_NOT_SAVED_NOTE,
+  MATERIAL_FINISH_UNAVAILABLE_NOTE,
+} from "@/lib/catalog/materialFinish";
 import { uploadPrintOriginal } from "@/lib/catalog/printOriginalClient";
 import {
   UPLOAD_DESCRIPTION_MAX,
@@ -48,7 +58,13 @@ export interface UploadProductOption {
 }
 
 type Props =
-  | { mode: "create"; categories: UploadCategoryOption[]; products: UploadProductOption[] }
+  | {
+      mode: "create";
+      categories: UploadCategoryOption[];
+      products: UploadProductOption[];
+      /** False when the material and finish cannot be stored yet (migration 0020 not applied). */
+      materialAvailable: boolean;
+    }
   | { mode: "replace"; designId: string; sizes: SizeToJudge[] };
 
 interface Chosen {
@@ -109,6 +125,8 @@ export function UploadDesignForm(props: Props) {
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("");
   const [productId, setProductId] = useState(props.mode === "create" ? (props.products[0]?.id ?? "") : "");
+  // "" is "Not set": the design's page then says the material and finish are confirmed before making.
+  const [materialFinish, setMaterialFinish] = useState("");
   const [rights, setRights] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -171,6 +189,7 @@ export function UploadDesignForm(props: Props) {
         division: picked.division,
         subcategory: picked.slug,
         productId,
+        ...(props.materialAvailable ? { [MATERIAL_FINISH_FIELD]: materialFinish } : {}),
         rightsConfirmed: true,
         saveKey,
       };
@@ -188,7 +207,7 @@ export function UploadDesignForm(props: Props) {
       form.set("details", JSON.stringify(details));
       const response = await fetch("/api/admin/catalog/designs/upload", { method: "POST", body: form });
       const body = (await response.json().catch(() => null)) as
-        | { ok?: boolean; message?: string; designId?: string; imageId?: string; title?: string }
+        | { ok?: boolean; message?: string; designId?: string; imageId?: string; title?: string; materialSaved?: boolean }
         | null;
       if (!response.ok || !body || body.ok !== true || !body.designId || !body.imageId) {
         throw new Error(body?.message ?? "The design could not be saved. Sign in again and retry.");
@@ -206,7 +225,10 @@ export function UploadDesignForm(props: Props) {
           props.mode === "replace"
             ? `The image was replaced: the design now shows the new image, with its sizes judged afresh. Print file: ${stored.width} × ${stored.height} pixels, lossless PNG.`
             : `“${body.title ?? title}” was saved as a hidden draft. Print file: ${stored.width} × ${stored.height} pixels, lossless PNG. Open it in the list below, check the sizes and how the artwork sits on each, then tick “Published on the storefront”.`,
-        lines: judged.sentences,
+        lines:
+          body.materialSaved === false
+            ? [...judged.sentences, `${MATERIAL_FINISH_NOT_SAVED_NOTE} (Open the design in the list below to choose it.)`]
+            : judged.sentences,
         warning:
           judged.switchedOn === 0
             ? "No size is switched on: the artwork's shape matches none of them. Open the design, tick the sizes to sell under “Uploaded artwork: sizes” and choose how the artwork sits on each. Until then it cannot be published or bought."
@@ -214,6 +236,7 @@ export function UploadDesignForm(props: Props) {
       });
       setRights(false);
       setTitle("");
+      setMaterialFinish("");
       setDescription("");
       chosen.bitmap.close();
       setChosen(null);
@@ -299,6 +322,33 @@ export function UploadDesignForm(props: Props) {
                 </option>
               ))}
             </select>
+          </div>
+          <div>
+            <label htmlFor={`${id}-material`} className={ADMIN_LABEL}>
+              {MATERIAL_FINISH_ADMIN_LABEL}
+            </label>
+            {props.materialAvailable ? (
+              <>
+                <select
+                  id={`${id}-material`}
+                  value={materialFinish}
+                  onChange={(event) => setMaterialFinish(event.target.value)}
+                  className={ADMIN_FIELD}
+                >
+                  <option value="">{MATERIAL_FINISH_ADMIN_NOT_SET}</option>
+                  {MATERIAL_FINISHES.map((code) => (
+                    <option key={code} value={code}>
+                      {MATERIAL_FINISH_ADMIN_NAMES[code]}
+                    </option>
+                  ))}
+                </select>
+                <p className="font-body-md text-body-md text-on-surface-variant mt-1">{MATERIAL_FINISH_ADMIN_HINT}</p>
+              </>
+            ) : (
+              <p id={`${id}-material`} className="font-body-md text-body-md text-on-surface-variant">
+                {MATERIAL_FINISH_UNAVAILABLE_NOTE}
+              </p>
+            )}
           </div>
         </>
       )}

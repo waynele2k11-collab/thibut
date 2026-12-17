@@ -1213,7 +1213,7 @@ test("the admin page: upload form, sizes with the two choices, re-check, instruc
   const page = read("src/app/adm/admin/(panel)/catalog/designs/page.tsx");
   assert.match(page, /await requireAdmin\(\);/);
   assert.match(page, /New Buy Now design from an image/);
-  assert.match(page, /<UploadDesignForm mode="create" categories=\{uploadCategories\} products=\{uploadProducts\} \/>/);
+  assert.match(page, /<UploadDesignForm mode="create" categories=\{uploadCategories\} products=\{uploadProducts\} materialAvailable=\{materials\.ok\} \/>/);
   assert.match(page, /<UploadDesignForm mode="replace" designId=\{design\.id\} sizes=\{uploadSizes\} \/>/);
   assert.match(page, /\{uploadsState === "missing"\s+\? UPLOAD_MIGRATION_TEXT/);
   assert.match(page, /<form action=\{saveUploadedDesignSizesFormAction\}/);

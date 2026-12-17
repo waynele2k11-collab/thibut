@@ -53,6 +53,18 @@ import {
 } from "@/lib/catalog/uploadedDesignRecords";
 import { CUSTOM_KEEPSAKE_PRODUCT_SLUG } from "@/lib/catalog/divisions";
 import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
+import {
+  MATERIAL_FINISHES,
+  MATERIAL_FINISH_ADMIN_HINT,
+  MATERIAL_FINISH_ADMIN_LABEL,
+  MATERIAL_FINISH_ADMIN_NAMES,
+  MATERIAL_FINISH_ADMIN_NOT_SET,
+  MATERIAL_FINISH_FIELD,
+  MATERIAL_FINISH_LOADED_FIELD,
+  MATERIAL_FINISH_UNAVAILABLE_NOTE,
+  type MaterialFinish,
+} from "@/lib/catalog/materialFinish";
+import { loadMaterialFinishForAdmin } from "@/lib/catalog/materialFinishStore";
 import { CatalogTabs } from "../CatalogTabs";
 
 interface CategoryOption {
@@ -81,16 +93,21 @@ type DesignVietnamese =
   | { ok: true; title: VietnameseFieldState; description: VietnameseFieldState }
   | { ok: false; missing: boolean };
 
+/** A design's material and finish as its form starts: the stored choice, or why it cannot be shown. */
+type DesignMaterialState = { ok: true; value: MaterialFinish | null } | { ok: false };
+
 function DesignForm({
   design,
   categories,
   products,
   vietnamese,
+  material,
 }: {
   design: DesignFormValues | null;
   categories: CategoryOption[];
   products: ProductOption[];
   vietnamese: DesignVietnamese;
+  material: DesignMaterialState;
 }) {
   const key = design?.id ?? "new";
   // An uploaded design's picture and kind are set by the upload ("Replace image" changes the
@@ -171,6 +188,35 @@ function DesignForm({
       ) : (
         <VietnameseUnavailable read={vietnamese} className="md:col-span-2" />
       )}
+      <div className="md:col-span-2">
+        <label htmlFor={`material-${key}`} className={ADMIN_LABEL}>
+          {MATERIAL_FINISH_ADMIN_LABEL}
+        </label>
+        {material.ok ? (
+          <>
+            {/* Marks that the choice was drawn, so a form without it never clears the stored one. */}
+            <input type="hidden" name={MATERIAL_FINISH_LOADED_FIELD} value="1" />
+            <select
+              id={`material-${key}`}
+              name={MATERIAL_FINISH_FIELD}
+              defaultValue={material.value ?? ""}
+              className={ADMIN_FIELD}
+            >
+              <option value="">{MATERIAL_FINISH_ADMIN_NOT_SET}</option>
+              {MATERIAL_FINISHES.map((code) => (
+                <option key={code} value={code}>
+                  {MATERIAL_FINISH_ADMIN_NAMES[code]}
+                </option>
+              ))}
+            </select>
+            <p className="font-body-md text-body-md text-on-surface-variant mt-1">{MATERIAL_FINISH_ADMIN_HINT}</p>
+          </>
+        ) : (
+          <p id={`material-${key}`} className="font-body-md text-body-md text-on-surface-variant">
+            {MATERIAL_FINISH_UNAVAILABLE_NOTE}
+          </p>
+        )}
+      </div>
       <div>
         <label htmlFor={`images-${key}`} className={ADMIN_LABEL}>
           Image paths, one per line (first is the cover)
@@ -323,6 +369,12 @@ export default async function AdminCatalogDesignsPage({
     };
   };
 
+  // Material and finish (migration 0020), read strictly: when the read fails the choice is not
+  // drawn, so a failure can never be saved as "Not set".
+  const materials = await loadMaterialFinishForAdmin(designs.map((design) => design.id));
+  const materialFor = (designId: string | null): DesignMaterialState =>
+    materials.ok ? { ok: true, value: designId ? (materials.values.get(designId) ?? null) : null } : { ok: false };
+
   // Templates that are switched on while something about them cannot be sold. A failed read
   // (the template tables are not there yet) shows no warnings and never breaks this page.
   const templateWarnings = await activeTemplateWarnings({ store: prismaTemplateStore }).catch(
@@ -405,7 +457,7 @@ export default async function AdminCatalogDesignsPage({
                 No made-to-order product is active, so there is nothing to sell the design on.
               </p>
             ) : (
-              <UploadDesignForm mode="create" categories={uploadCategories} products={uploadProducts} />
+              <UploadDesignForm mode="create" categories={uploadCategories} products={uploadProducts} materialAvailable={materials.ok} />
             )
           ) : (
             <p role="alert" className="rounded border border-error bg-error-container text-on-error-container px-4 py-3 font-body-md text-body-md">
@@ -426,7 +478,7 @@ export default async function AdminCatalogDesignsPage({
             For pictures that are already in the site&apos;s files. To upload a picture from this computer, use
             &quot;New Buy Now design from an image&quot; above.
           </p>
-          <DesignForm design={null} categories={categories} products={products} vietnamese={vietnameseFor(null)} />
+          <DesignForm design={null} categories={categories} products={products} vietnamese={vietnameseFor(null)} material={materialFor(null)} />
         </div>
       </details>
 
@@ -701,6 +753,7 @@ export default async function AdminCatalogDesignsPage({
                 categories={categories}
                 products={products}
                 vietnamese={vietnameseFor(design)}
+                material={materialFor(design.id)}
               />
             </div>
           </details>

@@ -55,11 +55,11 @@ test("private page: one address; its language is the request's, changed for a vi
   assert.equal(privatePageLocale("/personal", "vi", true), "en", "?lang= means nothing anywhere else");
   assert.equal(privatePageLocale("/adm/admin", "vi", true), "en");
 
-  // As shipped (held): the proxy marks the page English whatever the address says, and it
+  // As shipped (released 17 Dec 2026): the proxy marks the page from ?lang= only, and it
   // still strips a forged mark.
-  for (const address of ["/r/abc", "/r/abc?lang=vi", "/r/abc?lang=en"]) {
+  for (const [address, marked] of [["/r/abc", "en"], ["/r/abc?lang=vi", "vi"], ["/r/abc?lang=en", "en"]] as const) {
     const response = await proxy(new NextRequest(`${ORIGIN}${address}`, { headers: { [LOCALE_HEADER]: "vi" } }));
-    assert.equal(seen(response, LOCALE_HEADER), "en", address);
+    assert.equal(seen(response, LOCALE_HEADER), marked, address);
     assert.equal(response.headers.get("x-middleware-rewrite"), null, address);
     assert.equal(response.headers.get("set-cookie"), null, `${address}: the language cookie is not set from a private page`);
   }
@@ -188,9 +188,9 @@ test("emails: every kind in both languages, the one private link in each, every 
 
 // ───────────────────────────────────────────────── the release switch, and nothing written in
 
-test("release: the private page, the emails and the proxy all ask the same switch, and it is held as shipped", () => {
-  assert.equal((RELEASED_VI_SECTIONS as readonly string[]).includes("request"), false);
-  assert.equal(isReleased("request"), false);
+test("release: the private page, the emails and the proxy all ask the same switch, and it is released", () => {
+  assert.equal((RELEASED_VI_SECTIONS as readonly string[]).includes("request"), true);
+  assert.equal(isReleased("request"), true);
   assert.match(read("src/app/r/[token]/page.tsx"), /getSectionDictionary\("request"\)/);
   const emails = withoutComments(read("src/lib/custom-orders/emails.ts"));
   assert.match(emails, /released: boolean = isReleased\("request"\),/);

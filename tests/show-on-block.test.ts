@@ -437,6 +437,12 @@ function sentences(value: unknown, at: string, out: [string, string][] = []): [s
 
 /** The old words, in either language: none of them may reach a customer. */
 const OLD_WORDS = /engrav|concept|simulated|exactly this|\bkhắc\b|Ảnh minh họa|xem trước ý tưởng|mô phỏng|đúng theo bản này/i;
+/**
+ * The one place "engraved" is said: the name of a real finish a design can be made in
+ * (founder's decision, 17 December 2026; src/lib/catalog/materialFinish.ts). It describes how
+ * the piece is made, never a picture of it, so the rule about pictures does not cover it.
+ */
+const MATERIAL_NAME_KEY = "design.material.ACRYLIC_ENGRAVED";
 
 test("customer text: no old word in any sentence, written or built, in either language", async () => {
   const marks = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
@@ -446,9 +452,13 @@ test("customer text: no old word in any sentence, written or built, in either la
   assert.deepEqual([...vietnamese.keys()].sort(), english.map(([key]) => key).sort());
   for (const [key, sentence] of english) {
     assert.deepEqual(marks(vietnamese.get(key) ?? ""), marks(sentence), `${key}: the {marks} differ`);
-    assert.equal(OLD_WORDS.test(sentence), false, `en ${key}: ${sentence}`);
+    if (key !== MATERIAL_NAME_KEY) assert.equal(OLD_WORDS.test(sentence), false, `en ${key}: ${sentence}`);
   }
-  for (const [key, sentence] of vietnamese) assert.equal(OLD_WORDS.test(sentence), false, `vi ${key}: ${sentence}`);
+  for (const [key, sentence] of vietnamese) {
+    if (key !== MATERIAL_NAME_KEY) assert.equal(OLD_WORDS.test(sentence), false, `vi ${key}: ${sentence}`);
+  }
+  assert.equal(en.design.material.ACRYLIC_ENGRAVED, "Clear acrylic, laser engraved");
+  assert.equal(vi.design.material.ACRYLIC_ENGRAVED, "Acrylic trong suốt, khắc laser");
 
   // The sentences kept outside the dictionaries (both languages). A sentence built by a
   // function is built here with sample values, so its words are read too.

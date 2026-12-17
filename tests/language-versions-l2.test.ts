@@ -758,7 +758,7 @@ function fillDb() {
       assert.deepEqual([...slugs], [...DESIGN_REFERENCE.keys()]);
       return [{ id: "d-1", slug: "parents-nghia-me-cong-cha", title: "Nghĩa Mẹ · Công Cha — Parents Tribute", description: "Changed by the founder." }];
     },
-    products: async () => [{ id: "p-1", slug: "resin-tabletop", name: "Resin Tabletop", description: "Custom dimensions by quotation." }],
+    products: async () => [{ id: "p-1", slug: "resin-tabletop", name: "Tabletop", description: "Custom dimensions by quotation." }],
     stored: async (kind, ids) =>
       ids.flatMap((id) => {
         const found = text.get(key(kind, id));
@@ -986,11 +986,11 @@ test("a translated page names its twin: canonical in its own language, hreflang 
 test("Q1: one line holds a section's Vietnamese back; its /vi pages then behave as untranslated ones", () => {
   // As shipped: every section is released (the founder reads the text on the preview).
   // "info" is Batch A (tests/language-versions-a.test.ts).
-  assert.deepEqual([...RELEASED_VI_SECTIONS], ["foundation", "shopping", "info"]);
-  // "request" is Batch B: it exists and is held back until the founder has read its text
-  // (tests/language-versions-b.test.ts), so the released list above is unchanged.
+  assert.deepEqual([...RELEASED_VI_SECTIONS], ["foundation", "shopping", "info", "request"]);
+  // "request" is Batch B, released 17 Dec 2026 on the founder's instruction
+  // (tests/language-versions-b.test.ts).
   assert.deepEqual([...VI_SECTIONS], ["foundation", "shopping", "info", "request"]);
-  assert.match(read("src/i18n/release.ts"), /^export const RELEASED_VI_SECTIONS: readonly ViSection\[\] = \["foundation", "shopping", "info"\];$/m, "one line to change");
+  assert.match(read("src/i18n/release.ts"), /^export const RELEASED_VI_SECTIONS: readonly ViSection\[\] = \["foundation", "shopping", "info", "request"\];$/m, "one line to change");
   assert.equal(sectionLocale("shopping", "vi"), "vi");
   assert.equal(sectionLocale("shopping", "en"), "en");
   assert.deepEqual(sectionAlternates("shopping", "vi", "/personal"), pageAlternates("vi", "/personal"));

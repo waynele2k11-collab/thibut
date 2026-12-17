@@ -7,7 +7,7 @@ export const en = {
   meta: {
     homeTitle: "ThiBút — Art Beyond the Surface",
     homeDescription:
-      "Personalized crystal-look resin gifts, recognition pieces and interior décor. Buy a ready-made design or commission a custom composition from your own photos and words.",
+      "Personalized clear keepsake gifts, recognition pieces and interior décor. Buy a ready-made design or commission a custom composition from your own photos and words.",
   },
   language: {
     switchLabel: "View this page in English",
@@ -48,7 +48,7 @@ export const en = {
   home: {
     eyebrow: "ThiBút · Art Beyond the Surface",
     title: "Your Photo. Our Design. Your Approval.",
-    lead: "Crystal-look resin gifts, recognition pieces and décor, made to order from artwork, poetry and your own photos.",
+    lead: "Clear keepsake gifts, recognition pieces and décor, made to order from artwork, poetry and your own photos.",
     shopDesigns: "Shop Designs",
     customDesign: "Custom Design",
     threeCollections: "Three Collections",
@@ -112,7 +112,7 @@ export const en = {
   },
   pageMeta: {
     notFound: "Not Found",
-    divisionTitle: "ThiBút {name} — Crystal-Look Resin Art",
+    divisionTitle: "ThiBút {name} — Clear Keepsake Art",
     verseTitle: "Verse Library — Blessings and Messages in Vietnamese and English",
     verseDescription:
       "Curated verses, blessings and messages for weddings, parents, grand openings, new homes, remembrance and recognition, in Vietnamese and English.",
@@ -121,7 +121,7 @@ export const en = {
       "Two ways to order from ThiBút: buy a ready-made design as shown, or commission a custom design with a proof you approve before production.",
     customTitle: "Custom Design — Your Photo, Our Design, Your Approval",
     customDescription:
-      "Send your photos and wording. A ThiBút designer composes a personalized crystal-look resin keepsake, you approve the proof, then we produce and ship it.",
+      "Send your photos and wording. A ThiBút designer composes a personalized clear keepsake, you approve the proof, then we produce and ship it.",
     cartTitle: "Your Cart",
     cartDescription: "Review the pieces in your cart before checkout.",
   },
@@ -155,6 +155,18 @@ export const en = {
       "Online ordering is not open yet. Send us a request for this design and we will reply by email.",
     requestThisDesign: "Request This Design",
     requestQuote: "Request a Quote",
+    /**
+     * How this design is made (src/lib/catalog/materialFinish.ts). Shown as one line:
+     * "Material and finish: Clear acrylic, UV printed". `materialNotSet` is the text for a
+     * design whose material and finish have not been chosen yet.
+     */
+    materialLabel: "Material and finish",
+    materialNotSet: "Confirmed before your piece is made",
+    material: {
+      RESIN: "Clear cast resin",
+      ACRYLIC_UV_PRINT: "Clear acrylic, UV printed",
+      ACRYLIC_ENGRAVED: "Clear acrylic, laser engraved",
+    },
   },
   purchase: {
     size: "Size",
@@ -227,7 +239,7 @@ export const en = {
   how: {
     badge: "Made to Order",
     title: "How It Works",
-    lead: "Every ThiBút piece is made to order from artwork printed on transparent film and cast in clear resin. There are two ways to order.",
+    lead: "Every ThiBút piece is a clear keepsake made to order, in resin or in acrylic depending on the design. There are two ways to order.",
     waysAria: "Ways to order",
     buyName: "Buy Now",
     buySummary: "A ready-made design, exactly as shown.",
@@ -259,7 +271,7 @@ export const en = {
       ["Internal review", "We verify likeness, spelling, dimensions and print feasibility."],
       ["Proof ready", "You receive a picture of your design."],
       ["Approved", "Your approval locks the exact production artwork."],
-      ["In production", "Film printing and clear resin casting."],
+      ["In production", "Your piece is being made, in resin or acrylic depending on the design."],
       ["Quality control", "We inspect alignment, finish, dimensions, bubbles and damage."],
       ["Shipped", "Packed, dispatched and tracked."],
     ],
@@ -269,7 +281,7 @@ export const en = {
     title: "Custom Design",
     tagline: "Your photo. Our design. Your approval.",
     startingFrom: "Starting from:",
-    lead: "Send us your photos and your words. A ThiBút designer composes the artwork for a crystal-look resin keepsake, and nothing is produced until you approve the proof.",
+    lead: "Send us your photos and your words. A ThiBút designer composes the artwork for a clear keepsake, and nothing is produced until you approve the proof.",
     startOrder: "Start a Custom Order",
     seeSamples: "See sample designs",
     formatsTitle: "Choose Your Format",
@@ -319,7 +331,7 @@ export const en = {
       ],
       [
         "Production and shipping",
-        "Only approved artwork goes to film printing and resin casting. Every piece is quality-checked before it ships.",
+        "Only approved artwork goes into production. Every piece is quality-checked before it ships.",
       ],
     ],
     readyTitle: "Ready to Begin?",
@@ -362,12 +374,12 @@ export const en = {
   // ── Batch A: information pages (docs/LANGUAGE_VERSIONS_A_TEXT.md) ─────────────────────
   /** The site's default title, description and shared-link card (src/app/layout.tsx). */
   site: {
-    titleDefault: "Thi Bút | Crystal-Look Resin Keepsakes with Vietnamese Verse",
+    titleDefault: "Thi Bút | Clear Keepsakes with Vietnamese Verse",
     description:
-      "Thi Bút makes crystal-look resin keepsakes to order, with Vietnamese verse, calligraphy and your own photos: gifts for family, weddings and remembrance, recognition pieces and décor.",
-    cardDescription: "Made-to-order resin keepsakes with Vietnamese verse and your own photos.",
+      "Thi Bút makes clear keepsakes to order, in resin or acrylic, with Vietnamese verse, calligraphy and your own photos: gifts for family, weddings and remembrance, recognition pieces and décor.",
+    cardDescription: "Made-to-order clear keepsakes with Vietnamese verse and your own photos.",
     organization:
-      "Thi Bút makes crystal-look resin keepsakes to order, with Vietnamese verse, calligraphy and customers' own photos.",
+      "Thi Bút makes clear keepsakes to order, in resin or acrylic, with Vietnamese verse, calligraphy and customers' own photos.",
   },
   /** Spoken text of a cart or checkout picture that can no longer be shown. Read with the
    *  foundation's sentences, because the cart and checkout belong to different sections. */
@@ -406,7 +418,7 @@ export const en = {
       },
       {
         title: "Proofs & Approval",
-        body: "For Personalized and Custom orders you see the design before we make it. Nothing is cast until you approve it.",
+        body: "For Personalized and Custom orders you see the design before we make it. Nothing is made until you approve it.",
       },
       {
         title: "Order Status",
@@ -425,11 +437,11 @@ export const en = {
   about: {
     metaTitle: "About Thi Bút — Meaning Before Style",
     metaDescription:
-      "What the name Thi Bút means, and how we turn names, verses and family photos into made-to-order crystal-look resin keepsakes.",
+      "What the name Thi Bút means, and how we turn names, verses and family photos into made-to-order clear keepsakes.",
     eyebrow: "About Thi Bút",
     headingLine1: "Words carry meaning.",
     headingLine2: "Strokes give them character.",
-    lead: "Thi Bút turns names, verses and family photos into crystal-look resin keepsakes, made to order.",
+    lead: "Thi Bút turns names, verses and family photos into clear keepsakes, made to order.",
     // {name} is the brand name, drawn with its language marked for screen readers.
     nameQuestion: "What does {name} mean?",
     thi: "Poetry",
@@ -446,7 +458,7 @@ export const en = {
         title: "Approve the Design",
         body: "For personalized and custom pieces, you see the design before we make it.",
       },
-      { title: "Made by Hand", body: "Each piece is cast by hand, to order." },
+      { title: "Made One at a Time", body: "Each piece is made individually, to order." },
     ],
     principleTitle: "Meaning Before Style.",
     principleLead: "Beautiful lettering means little if the words are wrong.",
@@ -455,7 +467,7 @@ export const en = {
     checksTitle: "How each piece is made",
     checks: [
       "Made to order",
-      "Cast by hand",
+      "Made one piece at a time",
       "Personalized and custom pieces are made only after you approve the design",
     ],
     closing: "What will your words become?",

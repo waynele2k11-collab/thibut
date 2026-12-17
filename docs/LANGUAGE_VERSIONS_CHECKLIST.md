@@ -100,6 +100,10 @@ review (`docs/LANGUAGE_VERSIONS_A_REVIEW.md`) are in the summary table above and
 
 ## Batch B: the request path
 
+**Released 17 Dec 2026** on the founder's instruction ("now"): `request` is in
+`RELEASED_VI_SECTIONS`. Rows 21 to 29 now read in Vietnamese on `/vi`. Requests made before
+the release stay in English. What follows describes the batch as it was built and held.
+
 Built on 1 Dec 2026 and **held back**: the section is `request` in `src/i18n/release.ts` and
 it is not in `RELEASED_VI_SECTIONS`. While it is held, rows 21 to 29 read in English exactly
 as before, on `/vi` addresses too. Releasing it is one word, after the founder has read

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { ensureCatalogImageVariants } from "@/lib/catalog/catalogImageStore";
+import { MATERIAL_FINISH_FIELD, parseMaterialFinish } from "@/lib/catalog/materialFinish";
+import { saveMaterialFinish } from "@/lib/catalog/materialFinishStore";
 import {
   UPLOAD_BODY_MAX_BYTES,
   UPLOAD_DISPLAY_MAX_BYTES,
@@ -75,6 +77,15 @@ export async function POST(request: Request) {
     return refuse(400, "The details could not be read.");
   }
 
+  // How the new design is made (one of three ways, or not set). Checked before anything is
+  // stored; a value that is not one of the three is refused, never guessed.
+  const material = parseMaterialFinish(
+    typeof details === "object" && details !== null
+      ? (details as Record<string, unknown>)[MATERIAL_FINISH_FIELD]
+      : undefined
+  );
+  if (!material.ok) return refuse(400, material.message);
+
   let result: Awaited<ReturnType<typeof saveUploadedDesign>>;
   try {
     result = await saveUploadedDesign(uploadDesignDeps, details, bytes, adminId);
@@ -83,6 +94,19 @@ export async function POST(request: Request) {
     return refuse(503, "The design could not be saved. Try again.");
   }
   if (!result.ok) return refuse(result.status, result.message);
+
+  // A new design only ("Replace image" keeps the design's own choice). Stored on its own
+  // (table DesignMaterial, migration 0020): if it cannot be stored the design is still saved,
+  // and the choice can be made in the design's form.
+  let materialSaved = true;
+  if (!result.pending && material.value !== null) {
+    try {
+      await saveMaterialFinish(result.designId, material.value);
+    } catch {
+      materialSaved = false;
+      console.error("[UploadedDesign] Material and finish could not be saved (is migration 0020 applied?).");
+    }
+  }
 
   // The small files the shop shows are made now; if one cannot be made it is made on first request.
   await ensureCatalogImageVariants(result.imageId);
@@ -96,6 +120,8 @@ export async function POST(request: Request) {
       // True for "Replace image": the design still shows and sells its earlier image until
       // the print file is in and the sizes are judged (actions/uploaded-design.ts).
       pending: result.pending,
+      // False when the choice of material and finish could not be stored with the new design.
+      materialSaved,
     },
     { headers: { "Cache-Control": "no-store" } }
   );
