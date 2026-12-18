@@ -186,6 +186,14 @@ export const en = {
      */
     sizeTrimmed: "Edges are trimmed to fit this size.",
     sizeMargin: "The whole artwork, with a margin around it.",
+    /**
+     * Only on a design made from an uploaded image (admin, Catalog, Buy Now): it is sold as it
+     * is, so the page offers Buy Now alone and says so directly under the button. Founder's
+     * wording, 17 December 2026. `asIsFitNote` follows it when the artwork is trimmed, or shown
+     * with a margin, on a size on offer.
+     */
+    asIsNote: "Sold as is. This piece is made exactly as shown, with no changes.",
+    asIsFitNote: "Choose a size to see how the artwork sits on it.",
     /** In place of `note` when any size on offer trims the artwork. */
     noteArtworkTrimmed:
       "Buy Now ships this artwork. Choose a size to see how it fits. Custom Design adds your own photos, names and wording, with a proof for your approval before production.",

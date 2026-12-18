@@ -951,7 +951,7 @@ test("only the save that made a sample may store its print original; later it ta
   const button = withoutComments(read("src/components/catalog/ReplacePrintOriginalButton.tsx"));
   assert.ok(button.indexOf("window.confirm(") > -1 && button.indexOf("window.confirm(") < button.indexOf("uploadPrintOriginal("));
   assert.match(button, /replace: true,/);
-  assert.match(read("src/app/adm/admin/(panel)/catalog/designs/page.tsx"), /<ReplacePrintOriginalButton/);
+  assert.match(read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx"), /<ReplacePrintOriginalButton/);
   for (const file of ["src/app/page.tsx", "src/app/design/[slug]/page.tsx", "src/components/catalog/DesignCard.tsx"]) {
     assert.equal(/ReplacePrintOriginal/.test(read(file)), false, file);
   }
@@ -1058,7 +1058,7 @@ test("the print original's routes are for a signed-in administrator, and never c
   assert.match(get, /originalDownloadPart\(printOriginalDeps, id, part\)/);
   assert.match(get, /return notFound\(\);\s*\}\s*$/, "with neither, not found");
   // The button is shown on admin pages only.
-  const users = ["src/app/adm/admin/(panel)/catalog/designs/page.tsx", "src/components/studio/sample/SampleStudio.tsx"];
+  const users = ["src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx", "src/components/studio/sample/SampleStudio.tsx"];
   for (const file of users) assert.match(read(file), /<DownloadForPrintButton/, file);
   for (const file of ["src/app/page.tsx", "src/app/design/[slug]/page.tsx", "src/components/catalog/DesignCard.tsx", "src/components/catalog/CatalogPicture.tsx"]) {
     assert.equal(/DownloadForPrint|printOriginal|\/original/.test(read(file)), false, file);

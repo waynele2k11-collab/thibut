@@ -9,6 +9,7 @@ import { DesignPurchasePanel } from "@/components/catalog/DesignPurchasePanel";
 import { orderMailto } from "@/lib/catalog/contact";
 import { getCatalogDesign } from "@/lib/catalog/keepsakeCatalog";
 import { materialFinishLine } from "@/lib/catalog/materialFinish";
+import { ARTWORK_IMAGE_KIND } from "@/lib/catalog/uploadedDesign";
 import { loadMaterialFinish } from "@/lib/catalog/materialFinishStore";
 import { localizedSizeName } from "@/lib/catalog/sizeNames";
 import { fill } from "@/i18n/dictionaries";
@@ -60,6 +61,9 @@ export default async function DesignPage({ params }: Props) {
     sellable: standing.state === "offer",
   });
   const customRequestHref = `/custom/request?design=${encodeURIComponent(design.slug)}`;
+  // A design made from an uploaded image (admin, Catalog, Buy Now) is sold as it is: the page
+  // offers Buy Now alone with a note saying so, and no Custom Design or Personalize entry.
+  const soldAsIs = design.imageKind === ARTWORK_IMAGE_KIND;
   const paymentsOpen = await onlinePaymentsOpen();
   // How this design is made: one of three ways, chosen per design in admin. Read on its own
   // (table DesignMaterial, migration 0020); with no choice, or when it cannot be read, the
@@ -219,6 +223,11 @@ export default async function DesignPage({ params }: Props) {
                     </li>
                   ))}
                 </ul>
+                {soldAsIs && (
+                  <p data-sold-as-is className="font-body-md text-body-md text-on-surface">
+                    {t.purchase.asIsNote}
+                  </p>
+                )}
                 <p className="font-body-md text-body-md text-on-surface-variant">{d.paymentsClosedNote}</p>
                 <Link
                   href={customRequestHref}
@@ -234,6 +243,8 @@ export default async function DesignPage({ params }: Props) {
                 designTitle={design.title}
                 product={buyable}
                 customHref={customHref}
+                // An uploaded artwork is sold as it is: Buy Now alone, with the "as is" note.
+                soldAsIs={soldAsIs}
               />
             ) : (
               <div className="border-t border-surface-variant pt-5 flex flex-col gap-3">

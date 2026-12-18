@@ -199,7 +199,7 @@ test("admin: the choice is on all three forms, checked on the server before anyt
   assert.match(route, /if \(!result\.pending && material\.value !== null\) \{\s+try \{\s+await saveMaterialFinish\(result\.designId, material\.value\);/);
 
   // The two forms of the designs page (new from existing pictures, and edit) and the upload form.
-  const page = read("src/app/adm/admin/(panel)/catalog/designs/page.tsx");
+  const page = read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx");
   assert.match(page, /const materials = await loadMaterialFinishForAdmin\(designs\.map\(\(design\) => design\.id\)\);/);
   assert.match(page, /<input type="hidden" name=\{MATERIAL_FINISH_LOADED_FIELD\} value="1" \/>/);
   assert.match(page, /name=\{MATERIAL_FINISH_FIELD\}/);

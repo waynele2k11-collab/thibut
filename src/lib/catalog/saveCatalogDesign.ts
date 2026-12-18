@@ -293,3 +293,44 @@ export async function saveCatalogDesign(input: SaveCatalogDesignInput): Promise<
   }
   return refuse("The sample could not be given a web address. Change the title a little and save again.");
 }
+
+/**
+ * Shows or hides one design, changing nothing else about it (the Buy Now tab's "Publish" and
+ * "Hide", and "Publish now" at the end of an upload). It goes through `saveCatalogDesign`
+ * with the design's own stored values, so every rule of a save holds here too: an uploaded
+ * design is published only with at least one size switched on, and a published design needs
+ * a product.
+ */
+export async function setCatalogDesignPublished(input: {
+  designId: string;
+  published: boolean;
+  adminId: string;
+}): Promise<SaveCatalogDesignResult> {
+  const id = Uuid.safeParse(input.designId);
+  if (!id.success) return refuse("Design not found.");
+  const design = await prisma.design.findUnique({
+    where: { id: id.data },
+    select: {
+      id: true,
+      title: true,
+      description: true,
+      categoryId: true,
+      imageKind: true,
+      catalogImageUrls: true,
+      products: { where: { active: true }, select: { catalogProductId: true } },
+    },
+  });
+  if (!design) return refuse("Design not found.");
+  return saveCatalogDesign({
+    designId: design.id,
+    title: design.title,
+    description: design.description ?? "",
+    categoryId: design.categoryId,
+    imageKind: design.imageKind,
+    images: design.catalogImageUrls.join("\n"),
+    productIds: design.products.map((link) => link.catalogProductId),
+    published: input.published,
+    slug: "",
+    adminId: input.adminId,
+  });
+}

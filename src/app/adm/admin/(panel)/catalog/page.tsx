@@ -79,7 +79,7 @@ export default async function AdminCatalogPage({
         </p>
         <p className="font-body-md text-body-md text-on-surface-variant mt-2">
           To sell a finished artwork as it is, with no editing:{" "}
-          <Link href={`${adminPath("/catalog/designs")}#upload`} className="text-secondary underline">
+          <Link href={`${adminPath("/catalog/buy-now")}#upload`} className="text-secondary underline">
             New Buy Now design from an image
           </Link>
           .

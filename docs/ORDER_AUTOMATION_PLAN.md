@@ -1105,3 +1105,24 @@ The independent review is `docs/SHOW_ON_BLOCK_REVIEW.md`: approve with fixes, tw
    with Personalize shows the sentence that promises approval. The badge reads "Sample design"
    ("Mẫu tham khảo" in Vietnamese).
 9. A Personalized request at review: the heading reads "Your Design".
+
+## The one exception to "AI makes no text": Translate to Vietnamese (17 Dec 2026)
+
+Until now every rule in this plan said the AI service makes no text: backgrounds are asked for
+with no text and no people, and no customer photo or customer wording is sent. The founder
+changed that for one case on 17 December 2026. Everything else above stands.
+
+| The exception | Exactly |
+|---|---|
+| Where | Admin only: the "Translate to Vietnamese" button in the catalog forms (Catalog, Buy Now and Catalog, Designs). The action asks for the admin session first |
+| What is sent | The English title and description typed in that form, as two short fields (title 3 to 140 characters, description up to 1,000), with a fixed instruction. No picture, no link, nothing of a customer, nothing from a request or an order |
+| When | One press, one request. Never on save, on upload or in the background. A failed press is not tried again by itself |
+| What comes back | A draft, put into the form's two Vietnamese fields and marked "Draft translation: read it before saving." The founder edits it |
+| What is stored | Nothing, until he presses the form's own Save. Then it is stored like Vietnamese he typed himself. Nothing reaches a customer before that |
+| Service | Google, the key already set up for design help (`GEMINI_API_KEY`), the same client (no retry, no redirect, `store: false`) and the same `GOOGLE_GENAI_DEBUG` guard. Text model `gemini-flash-latest`, written once in `src/lib/design-help/translate.ts` |
+| Limits | 6 presses a minute and 40 in any 24 hours, counted from the usage log. If the log cannot be read, nothing is sent |
+| Log | Each press that may have been charged is one row in `DesignHelpRunDetail` (provider, model, counts; never the text). It does not use up one of the day's background runs |
+
+Rules: `src/lib/design-help/translate.ts`. Action: `src/app/adm/admin/(panel)/catalog/translate-actions.ts`.
+Button: `src/components/admin/TranslateToVietnamese.tsx`. Tests: `tests/buy-now-tab.test.ts`.
+

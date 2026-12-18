@@ -196,6 +196,23 @@ export function designHelpAccess(getDb: () => DesignHelpDb, log: (line: string) 
       }
     },
 
+    /**
+     * How many entries of the usage log name this model since `since` (the "Translate to
+     * Vietnamese" button counts its presses of the last 24 hours with it). Null when the log
+     * cannot be read (migration 0014 is not applied, or the read failed): the caller then
+     * sends nothing, so a failed read never becomes "no presses yet".
+     */
+    async countRunDetailsSince(model: string, since: Date): Promise<number | null> {
+      try {
+        const table = getDb().designHelpRunDetail;
+        if (!table?.count) return null;
+        return await table.count({ where: { model, createdAt: { gte: since } } });
+      } catch (error) {
+        if (!tableMissing(error)) note("counting the usage log", error);
+        return null;
+      }
+    },
+
     /** True when images that belong to no request can be kept (migration 0015 is applied). */
     async tempImagesAvailable(): Promise<boolean> {
       try {

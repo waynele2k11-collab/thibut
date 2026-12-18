@@ -123,6 +123,63 @@ uses it.
 so on the admin dashboard and in the server log. That is intended. Roll that key and use test
 keys on the Mac.
 
+## Buy Now tab, and "Translate to Vietnamese" (17 Dec 2026, evening)
+
+Commit on `feat/design-help`, not pushed. **No migration is needed**: the sizes an uploaded
+design is sold in were already stored (table `DesignUpload`, migration 0017), Vietnamese text
+uses the table of migration 0011, and the translate log uses the table of migration 0014. All
+three are already applied to the live database.
+
+**The tab.** Admin, Catalog now reads: Products & Prices, **Buy Now**, Designs, Categories.
+
+- Buy Now holds the upload form ("New Buy Now design from an image") and, below it, only the
+  uploaded designs: picture, title, category, the sizes it is sold in with their prices,
+  material and finish, and Published or Hidden. Open one to publish or hide it, change its
+  title, description, Vietnamese text, category, material and sizes, or replace its image.
+  Nothing can be deleted; "Hide from the shop" removes nothing.
+- New in the upload form: tick boxes for the product's sizes, each with its real dimensions
+  and its price from Products & Prices, and the print check beside each. At least one must be
+  ticked, and the server checks that every ticked size belongs to that product. A design has
+  no price of its own.
+- A design is saved **hidden** unless you tick "Publish now".
+- The Designs tab no longer has the upload form (it links to Buy Now) and lists every design
+  that is not an uploaded one. "Add a design from pictures already on the site (advanced)"
+  stayed there.
+
+**Translate to Vietnamese.** This is the one case in which an AI service writes text; you
+changed the rule for it on 17 December. Beside the Vietnamese title and description there is
+a button. One press sends only the English title and description in that form to Google and
+fills the two Vietnamese fields as a draft marked "Draft translation: read it before saving."
+Nothing is stored and nothing reaches a customer until you press Save. It never runs by
+itself. No customer text and no picture is ever sent. Limits: 6 presses a minute, 40 in 24
+hours. The full statement is at the end of `docs/ORDER_AUTOMATION_PLAN.md`.
+
+- **Setting needed (name only):** `GEMINI_API_KEY`, in Vercel for **Production** (and in
+  `.env.local` on the Mac). It is the same key "Generate background" uses; there is no new
+  setting. Without it the button says translation is not set up and nothing is sent; typing
+  the Vietnamese by hand works as before. It is not one of the settings the site needs to
+  start.
+- Do not set `GOOGLE_GENAI_DEBUG` anywhere: with it the button refuses, as the background
+  generator does.
+- The model's name is written once (`GOOGLE_TEXT_MODEL` in
+  `src/lib/design-help/translate.ts`). It has not been tried against Google from here (no
+  outside call was made): the first press on the live site is the test. If Google refuses the
+  model name, the button says so and nothing else is affected.
+
+**The shop, uploaded designs only.** Under Buy Now the page says "Sold as is. This piece is
+made exactly as shown, with no changes." ("Bán đúng như mẫu. Sản phẩm được làm đúng như hình,
+không chỉnh sửa."), and the "Custom Design With Your Photos" link is not shown there. Only
+the ticked sizes are offered. Other designs are unchanged.
+
+**While online payments are off** nothing about buying changed: an uploaded design's page
+shows its sizes and prices, the "sold as is" note, and the existing "Request This Design"
+link in place of Buy Now, as every Buy Now design does today. The Buy Now button appears when
+you switch online payments on.
+
+After pushing: merge to `main` as before. Then, on the live site, upload one design on the
+Buy Now tab, press "Translate to Vietnamese" once, read the draft, save, and look at the
+design's page in English and in Vietnamese.
+
 ## Material and finish per design (17 Dec 2026)
 
 Founder's decision: a piece is made one of three ways, depending on the design: **resin**,

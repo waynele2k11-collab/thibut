@@ -638,6 +638,10 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/actions/uploaded-design.ts#completeUploadedDesignAction": "ADMIN",
   "src/app/actions/uploaded-design.ts#recheckUploadedDesignSizesFormAction": "ADMIN",
   "src/app/actions/uploaded-design.ts#saveUploadedDesignSizesFormAction": "ADMIN",
+  "src/app/actions/uploaded-design.ts#setUploadedDesignPublishedFormAction": "ADMIN",
+  // The one case in which an AI service writes text: a draft of the founder's own catalog
+  // title and description, for the admin alone (src/lib/design-help/translate.ts).
+  "src/app/adm/admin/(panel)/catalog/translate-actions.ts#translateCatalogTextAction": "ADMIN",
   "src/app/adm/admin/(panel)/background-presets/actions.ts#createPreset": "ADMIN",
   "src/app/adm/admin/(panel)/background-presets/actions.ts#updatePreset": "ADMIN",
   "src/app/adm/admin/(panel)/background-presets/actions.ts#togglePresetStatus": "ADMIN",

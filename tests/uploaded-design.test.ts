@@ -1080,13 +1080,13 @@ test("the upload route: admin first, same site, a capped body, the first bytes c
 test("the actions check the administrator before anything else", () => {
   const actions = withoutComments(read("src/app/actions/uploaded-design.ts"));
   assert.match(actions, /^"use server";/);
-  const names = ["completeUploadedDesignAction", "saveUploadedDesignSizesFormAction", "recheckUploadedDesignSizesFormAction"];
+  const names = ["completeUploadedDesignAction", "saveUploadedDesignSizesFormAction", "recheckUploadedDesignSizesFormAction", "setUploadedDesignPublishedFormAction"];
   for (const [index, name] of names.entries()) {
     const start = actions.indexOf(`export async function ${name}`);
     const end = index + 1 < names.length ? actions.indexOf(`export async function ${names[index + 1]}`) : actions.length;
     const body = actions.slice(start, end);
     const guard = body.indexOf("await requireAdmin()");
-    const work = Math.min(...["completeUploadedDesign(", "setUploadedDesignSizes(", "formData"].map((needle) => body.indexOf(needle, body.indexOf("{"))).filter((at) => at > 0));
+    const work = Math.min(...["completeUploadedDesign(", "setUploadedDesignSizes(", "setCatalogDesignPublished(", "formData"].map((needle) => body.indexOf(needle, body.indexOf("{"))).filter((at) => at > 0));
     assert.ok(start >= 0 && guard > 0 && guard < work, name);
   }
   assert.equal([...actions.matchAll(/export async function /g)].length, names.length);
@@ -1210,10 +1210,10 @@ test("the shop: label and note, the line beside a size, and an uploaded design w
 });
 
 test("the admin page: upload form, sizes with the two choices, re-check, instructions, clean-up, and no generic print-file button (UD-L8, UD-L11)", () => {
-  const page = read("src/app/adm/admin/(panel)/catalog/designs/page.tsx");
+  const page = read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx");
   assert.match(page, /await requireAdmin\(\);/);
   assert.match(page, /New Buy Now design from an image/);
-  assert.match(page, /<UploadDesignForm mode="create" categories=\{uploadCategories\} products=\{uploadProducts\} materialAvailable=\{materials\.ok\} \/>/);
+  assert.match(page, /<UploadDesignForm\s+mode="create"\s+categories=\{uploadCategories\}\s+products=\{uploadProducts\}\s+materialAvailable=\{materials\.ok\}\s+vietnameseAvailable=\{stored\.ok\}\s+\/>/);
   assert.match(page, /<UploadDesignForm mode="replace" designId=\{design\.id\} sizes=\{uploadSizes\} \/>/);
   assert.match(page, /\{uploadsState === "missing"\s+\? UPLOAD_MIGRATION_TEXT/);
   assert.match(page, /<form action=\{saveUploadedDesignSizesFormAction\}/);
