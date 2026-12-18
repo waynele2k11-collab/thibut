@@ -1,5 +1,5 @@
 /**
- * "New Buy Now design from an image" (admin, Catalog, Designs): the administrator uploads a
+ * "New Buy Now design from an image" (admin, Catalog, Buy Now): the administrator uploads a
  * finished artwork and it becomes a Buy Now design as it is. Nothing is edited. The file goes
  * through the same catalog picture store as a Studio sample: a stored picture the shop's sized
  * files are made from, and a private lossless print original.
@@ -815,6 +815,13 @@ export const PUBLISHED_NEEDS_SIZE_MESSAGE =
   "This design is published, so it must keep at least one size switched on. Unpublish it first, or leave one size on.";
 export const REPLACE_NEEDS_SIZE_MESSAGE =
   "The new image matches the shape of no size, and this design is published. Nothing was changed: customers still see and buy the earlier image. Unpublish the design first, then replace the image and choose its sizes.";
+/** The Buy Now tab's upload form and its "Save sizes": the choice must be the administrator's own, of this product's sizes. */
+export const CHOOSE_ONE_SIZE_MESSAGE =
+  "Tick at least one size to sell this design in. Nothing was changed.";
+export const SIZE_NOT_OF_PRODUCT_MESSAGE =
+  "One of the chosen sizes does not belong to this design's product (its sizes may have changed). Nothing was changed. Reload the page and choose again.";
+export const SIZE_HAS_NO_DIMENSIONS_MESSAGE =
+  "One of the chosen sizes has no stored dimensions, so it cannot be sold. Nothing was changed. Add its width and height in Catalog, Products & Prices, or untick it.";
 export const REPLACE_NOT_STARTED_MESSAGE =
   "That image was not uploaded as a replacement for this design. Use “Replace image” again.";
 const NOT_FOUND = "The design could not be found.";
@@ -892,17 +899,45 @@ export async function completeUploadedDesign(
 }
 
 /**
+ * What is wrong with a choice of sizes, as one sentence; null when nothing is. Each chosen
+ * size must be one of the product's sizes (`current`) and have stored dimensions; none may be
+ * named twice; with `requireOne`, at least one must be chosen.
+ */
+export function wantedSizesProblem(
+  wanted: ReadonlyArray<{ variantId: unknown; mode?: unknown }>,
+  current: readonly SizeToJudge[],
+  requireOne: boolean
+): string | null {
+  const known = new Map(current.map((size) => [size.variantId, size]));
+  const seen = new Set<string>();
+  for (const entry of wanted) {
+    if (typeof entry.variantId !== "string") return SIZE_NOT_OF_PRODUCT_MESSAGE;
+    const size = known.get(entry.variantId);
+    if (!size || seen.has(entry.variantId)) return SIZE_NOT_OF_PRODUCT_MESSAGE;
+    if (!positive(size.widthMm) || !positive(size.heightMm)) return SIZE_HAS_NO_DIMENSIONS_MESSAGE;
+    seen.add(entry.variantId);
+  }
+  if (requireOne && seen.size === 0) return CHOOSE_ONE_SIZE_MESSAGE;
+  return null;
+}
+
+/**
  * Judges every size against the stored print original and records which are switched on.
  * With `wanted` the administrator's own choice is recorded (which sizes, and for each how the
  * artwork sits); without it the sizes are checked again, keeping his choices for every size
  * whose dimensions have not changed. His choice may not leave a published design with no
  * size; a re-check may (the shop then stops showing the design until a size is on again).
+ *
+ * `options.strict` (the Buy Now tab): the choice is checked before anything is stored. Every
+ * chosen size must be one of the design's product's sizes and have stored dimensions; with
+ * `options.requireOne`, at least one must be chosen. A choice that fails changes nothing.
  */
 export async function setUploadedDesignSizes(
   deps: SizesDeps,
   designId: unknown,
   adminId: string,
-  wanted?: ReadonlyArray<{ variantId: unknown; mode?: unknown }>
+  wanted?: ReadonlyArray<{ variantId: unknown; mode?: unknown }>,
+  options: { strict?: boolean; requireOne?: boolean } = {}
 ): Promise<SizesResult> {
   const loaded = await loadUploadedDesign(deps, designId);
   if (!loaded.ok) return loaded;
@@ -917,6 +952,10 @@ export async function setUploadedDesignSizes(
   if (!source) return { ok: false, status: 409, message: NO_PRINT_FILE_MESSAGE };
   const current = await deps.sizesOfDesign(design.id);
   const chosen = wanted !== undefined;
+  if (chosen && options.strict) {
+    const problem = wantedSizesProblem(wanted, current, options.requireOne === true);
+    if (problem) return { ok: false, status: 409, message: problem };
+  }
   const sizes = chosen ? judgeSizes(source, current, { previous: record.choices, wanted }) : judgeSizes(source, current, { previous: record.choices });
   const offered = offeredVariantIds(sizes);
   if (chosen && design.published && offered.length === 0) {

@@ -1,17 +1,27 @@
 "use client";
 
-// Admin only: "New Buy Now design from an image" and "Replace image" (Catalog, Designs).
+// Admin only: "New Buy Now design from an image" and "Replace image" (Catalog, Buy Now).
 // The administrator chooses a finished artwork; it becomes a Buy Now design as it is. The
 // picture itself is not edited. The browser reads it once and makes two files from it: the
 // picture the shop's sized files are made from (long side at most 2000 pixels) and the
 // private print original (a lossless PNG at the picture's own pixel size). Drawing the
 // picture again leaves camera data (place, device) behind. On a size of another shape the
-// artwork is shown whole with a margin or trimmed at the edges; the administrator chooses
-// that per size on the design afterwards. The rules are in src/lib/catalog/uploadedDesign.ts.
+// artwork is shown whole with a margin or trimmed at the edges. For a new design the
+// administrator ticks the sizes it is sold in here (each with its real dimensions and its
+// price from Catalog, Products & Prices) and chooses how the artwork sits on a size of another
+// shape; the server checks that choice. It is saved hidden unless "Publish now" is ticked.
+// The rules are in src/lib/catalog/uploadedDesign.ts and src/lib/catalog/buyNow.ts.
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import { completeUploadedDesignAction } from "@/app/actions/uploaded-design";
 import { ADMIN_BUTTON, ADMIN_FIELD, ADMIN_LABEL } from "@/components/admin/AdminNotice";
+import { TranslateToVietnamese } from "@/components/admin/TranslateToVietnamese";
+import {
+  UPLOAD_VI_DESCRIPTION_FIELD,
+  UPLOAD_VI_TITLE_FIELD,
+  chosenSizes,
+  type BuyNowSizeOption,
+} from "@/lib/catalog/buyNow";
 import {
   MATERIAL_FINISHES,
   MATERIAL_FINISH_ADMIN_HINT,
@@ -32,13 +42,17 @@ import {
   UPLOAD_SOURCE_TYPES,
   UPLOAD_TITLE_MAX,
   UPLOAD_TITLE_MIN,
+  FIT_CHOICE_LABEL,
+  PRINT_MIN_PPI,
   displayTargetSize,
+  fillChoiceLabel,
   fitSentence,
   printFits,
   printTargetSize,
   type PixelSize,
   type SizeToJudge,
 } from "@/lib/catalog/uploadedDesign";
+import { VIETNAMESE_DESCRIPTION_MAX, VIETNAMESE_NAME_MAX } from "@/lib/catalog/vietnameseText";
 
 const PRINT_FILE_MAX_BYTES = UPLOAD_SOURCE_MAX_BYTES;
 const DEFAULT_DPI = 300;
@@ -55,6 +69,8 @@ export interface UploadProductOption {
   id: string;
   name: string;
   sizes: SizeToJudge[];
+  /** The same sizes as the form offers them: real dimensions and price, by size. */
+  options: BuyNowSizeOption[];
 }
 
 type Props =
@@ -64,6 +80,8 @@ type Props =
       products: UploadProductOption[];
       /** False when the material and finish cannot be stored yet (migration 0020 not applied). */
       materialAvailable: boolean;
+      /** False when Vietnamese text cannot be stored right now (migration 0011, or a failed read). */
+      vietnameseAvailable: boolean;
     }
   | { mode: "replace"; designId: string; sizes: SizeToJudge[] };
 
@@ -127,6 +145,14 @@ export function UploadDesignForm(props: Props) {
   const [productId, setProductId] = useState(props.mode === "create" ? (props.products[0]?.id ?? "") : "");
   // "" is "Not set": the design's page then says the material and finish are confirmed before making.
   const [materialFinish, setMaterialFinish] = useState("");
+  // Optional. Typed, or drafted by "Translate to Vietnamese" and read before saving.
+  const [titleVi, setTitleVi] = useState("");
+  const [descriptionVi, setDescriptionVi] = useState("");
+  // The sizes ticked by hand (a size not touched keeps its default) and how the artwork sits on each.
+  const [ticked, setTicked] = useState<Record<string, boolean>>({});
+  const [modes, setModes] = useState<Record<string, "fit" | "fill">>({});
+  // Hidden unless ticked: the design is shown in the shop only by the administrator's own choice.
+  const [publish, setPublish] = useState(false);
   const [rights, setRights] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -135,12 +161,18 @@ export function UploadDesignForm(props: Props) {
   const sizes: SizeToJudge[] =
     props.mode === "replace" ? props.sizes : (props.products.find((product) => product.id === productId)?.sizes ?? []);
   const fits = chosen ? printFits(chosen.print, sizes) : [];
+  const options: BuyNowSizeOption[] =
+    props.mode === "create" ? (props.products.find((product) => product.id === productId)?.options ?? []) : [];
+  const wanted = chosenSizes(ticked, modes, fits);
 
   const pick = async (file: File | undefined) => {
     setError(null);
     setDone(null);
     chosen?.bitmap.close();
     setChosen(null);
+    // A new picture: the sizes start again from what its shape suits.
+    setTicked({});
+    setModes({});
     if (!file) return;
     if (!(UPLOAD_SOURCE_TYPES as readonly string[]).includes(file.type)) {
       setError("Choose a JPEG, PNG or WebP file.");
@@ -183,9 +215,11 @@ export function UploadDesignForm(props: Props) {
       if (title.trim().length < UPLOAD_TITLE_MIN) return setError("Enter a title.");
       if (!picked) return setError("Choose a category.");
       if (!productId) return setError("Choose the product this design is sold on.");
+      if (wanted.length === 0) return setError("Tick at least one size to sell this design in.");
       details = {
         title,
         description,
+        ...(props.vietnameseAvailable ? { [UPLOAD_VI_TITLE_FIELD]: titleVi, [UPLOAD_VI_DESCRIPTION_FIELD]: descriptionVi } : {}),
         division: picked.division,
         subcategory: picked.slug,
         productId,
@@ -207,7 +241,7 @@ export function UploadDesignForm(props: Props) {
       form.set("details", JSON.stringify(details));
       const response = await fetch("/api/admin/catalog/designs/upload", { method: "POST", body: form });
       const body = (await response.json().catch(() => null)) as
-        | { ok?: boolean; message?: string; designId?: string; imageId?: string; title?: string; materialSaved?: boolean }
+        | { ok?: boolean; message?: string; designId?: string; imageId?: string; title?: string; materialSaved?: boolean; vietnameseNote?: string | null }
         | null;
       if (!response.ok || !body || body.ok !== true || !body.designId || !body.imageId) {
         throw new Error(body?.message ?? "The design could not be saved. Sign in again and retry.");
@@ -218,26 +252,43 @@ export function UploadDesignForm(props: Props) {
       const stored = await uploadPrintOriginal(body.imageId, png, DEFAULT_DPI, { saveKey });
 
       setBusy("Checking the sizes…");
-      const judged = await completeUploadedDesignAction(designId, body.imageId);
+      // A new design: the sizes ticked above and "Publish now" go with it, and the server checks them.
+      const judged =
+        props.mode === "replace"
+          ? await completeUploadedDesignAction(designId, body.imageId)
+          : await completeUploadedDesignAction(designId, body.imageId, { sizes: wanted, publish });
       if (!judged.ok) throw new Error(judged.message);
+      const notes = [
+        ...(body.materialSaved === false ? [`${MATERIAL_FINISH_NOT_SAVED_NOTE} (Open the design in the list below to choose it.)`] : []),
+        ...(body.vietnameseNote ? [`${body.vietnameseNote} (Open the design in the list below to type it.)`] : []),
+      ];
+      const problems: string[] = [];
+      if (judged.sizesProblem) problems.push(judged.sizesProblem);
+      if (judged.publishProblem) problems.push(judged.publishProblem);
       setDone({
         heading:
           props.mode === "replace"
             ? `The image was replaced: the design now shows the new image, with its sizes judged afresh. Print file: ${stored.width} × ${stored.height} pixels, lossless PNG.`
-            : `“${body.title ?? title}” was saved as a hidden draft. Print file: ${stored.width} × ${stored.height} pixels, lossless PNG. Open it in the list below, check the sizes and how the artwork sits on each, then tick “Published on the storefront”.`,
-        lines:
-          body.materialSaved === false
-            ? [...judged.sentences, `${MATERIAL_FINISH_NOT_SAVED_NOTE} (Open the design in the list below to choose it.)`]
-            : judged.sentences,
+            : judged.published
+              ? `“${body.title ?? title}” was saved and is now shown in the shop, sold as it is in ${judged.switchedOn} of ${judged.total} sizes. Print file: ${stored.width} × ${stored.height} pixels, lossless PNG.`
+              : `“${body.title ?? title}” was saved hidden, with ${judged.switchedOn} of ${judged.total} sizes switched on. Print file: ${stored.width} × ${stored.height} pixels, lossless PNG. It is in the list below: press “Publish” there when you are ready to show it in the shop.`,
+        lines: [...judged.sentences, ...notes],
         warning:
-          judged.switchedOn === 0
-            ? "No size is switched on: the artwork's shape matches none of them. Open the design, tick the sizes to sell under “Uploaded artwork: sizes” and choose how the artwork sits on each. Until then it cannot be published or bought."
-            : null,
+          problems.length > 0
+            ? problems.join(" ")
+            : judged.switchedOn === 0
+              ? "No size is switched on. Open the design in the list below, tick the sizes to sell under “Uploaded artwork: sizes” and choose how the artwork sits on each. Until then it cannot be published or bought."
+              : null,
       });
       setRights(false);
       setTitle("");
       setMaterialFinish("");
       setDescription("");
+      setTitleVi("");
+      setDescriptionVi("");
+      setTicked({});
+      setModes({});
+      setPublish(false);
       chosen.bitmap.close();
       setChosen(null);
       if (fileInput.current) fileInput.current.value = "";
@@ -306,6 +357,54 @@ export function UploadDesignForm(props: Props) {
               className={`${ADMIN_FIELD} h-auto py-2`}
             />
           </div>
+          {props.vietnameseAvailable ? (
+            <>
+              <div className="md:col-span-2">
+                <label htmlFor={`${id}-title-vi`} className={ADMIN_LABEL}>
+                  Vietnamese title (optional)
+                </label>
+                <input
+                  id={`${id}-title-vi`}
+                  lang="vi"
+                  value={titleVi}
+                  onChange={(event) => setTitleVi(event.target.value)}
+                  maxLength={VIETNAMESE_NAME_MAX}
+                  className={ADMIN_FIELD}
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label htmlFor={`${id}-description-vi`} className={ADMIN_LABEL}>
+                  Vietnamese description (optional)
+                </label>
+                <textarea
+                  id={`${id}-description-vi`}
+                  lang="vi"
+                  value={descriptionVi}
+                  onChange={(event) => setDescriptionVi(event.target.value)}
+                  maxLength={VIETNAMESE_DESCRIPTION_MAX}
+                  rows={3}
+                  className={`${ADMIN_FIELD} h-auto py-2`}
+                />
+                <p className="font-body-md text-body-md text-on-surface-variant mt-1">
+                  Shown on the Vietnamese pages (/vi). Left empty, those pages show the English text.
+                </p>
+              </div>
+              <TranslateToVietnamese
+                className="md:col-span-2"
+                english={() => ({ title, description })}
+                vietnamese={() => ({ title: titleVi, description: descriptionVi })}
+                onDraft={(draft) => {
+                  setTitleVi(draft.title);
+                  setDescriptionVi(draft.description);
+                }}
+              />
+            </>
+          ) : (
+            <p className="md:col-span-2 font-body-md text-body-md text-on-surface-variant">
+              The Vietnamese title and description cannot be stored right now, so they are not asked for here. You
+              can type them on the design after saving, once they can be read again.
+            </p>
+          )}
           <div>
             <label htmlFor={`${id}-product`} className={ADMIN_LABEL}>
               Product
@@ -313,7 +412,12 @@ export function UploadDesignForm(props: Props) {
             <select
               id={`${id}-product`}
               value={productId}
-              onChange={(event) => setProductId(event.target.value)}
+              onChange={(event) => {
+                setProductId(event.target.value);
+                // Another product has other sizes: the ticks start again.
+                setTicked({});
+                setModes({});
+              }}
               className={ADMIN_FIELD}
             >
               {props.products.map((product) => (
@@ -368,7 +472,7 @@ export function UploadDesignForm(props: Props) {
         <p className="font-body-md text-body-md text-on-surface-variant mt-1">
           Up to {UPLOAD_SOURCE_MAX_LABEL}. The image itself is not edited and nothing is added to it. On a size of
           a different shape the artwork is either shown whole with a margin around it, or fills the piece with its
-          edges trimmed: you choose which, per size, after saving.
+          edges trimmed: you choose which, per size{props.mode === "create" ? ", below" : ", after saving"}.
         </p>
       </div>
 
@@ -382,7 +486,7 @@ export function UploadDesignForm(props: Props) {
           </p>
           {fits.length === 0 ? (
             <p className="font-body-md text-body-md text-error">This product has no size switched on, so nothing can be checked.</p>
-          ) : (
+          ) : props.mode === "replace" ? (
             <ul className="list-disc pl-5 font-body-md text-body-md">
               {fits.map((fit) => (
                 <li key={fit.variantId} className={fit.defaultOn ? "text-on-surface" : "text-on-surface-variant"}>
@@ -395,11 +499,75 @@ export function UploadDesignForm(props: Props) {
                 </li>
               ))}
             </ul>
+          ) : (
+            <fieldset className="space-y-1">
+              <legend className={ADMIN_LABEL}>Sizes to sell (tick at least one)</legend>
+              {fits.map((fit) => {
+                const option = options.find((entry) => entry.variantId === fit.variantId);
+                const on = fit.known && (ticked[fit.variantId] ?? fit.defaultOn);
+                const mode = modes[fit.variantId] === "fill" ? "fill" : "fit";
+                const ppi = mode === "fill" ? fit.ppiFill : fit.ppiFit;
+                return (
+                  <div key={fit.variantId} className="border-t border-surface-variant pt-2">
+                    <label className="flex items-start gap-2 min-h-11 font-body-md text-body-md text-on-surface">
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        disabled={!fit.known || busy !== null}
+                        onChange={(event) => setTicked((before) => ({ ...before, [fit.variantId]: event.target.checked }))}
+                        className="w-5 h-5 mt-0.5 accent-black"
+                      />
+                      <span>
+                        <span className="font-semibold">
+                          {option?.label ?? fit.name}
+                          {option ? ` · ${option.price}` : ""}
+                        </span>
+                        <br />
+                        <span className={fit.defaultOn ? "text-on-surface" : "text-on-surface-variant"}>{fitSentence(fit)}</span>
+                      </span>
+                    </label>
+                    {on && fit.known && !fit.shapeMatches && (
+                      <div className="pl-7 flex flex-col">
+                        <label className="inline-flex items-center gap-2 min-h-11 font-body-md text-body-md text-on-surface">
+                          <input
+                            type="radio"
+                            name={`${id}-mode-${fit.variantId}`}
+                            checked={mode === "fit"}
+                            onChange={() => setModes((before) => ({ ...before, [fit.variantId]: "fit" }))}
+                            className="w-5 h-5 accent-black"
+                          />
+                          {FIT_CHOICE_LABEL}
+                        </label>
+                        <label className="inline-flex items-center gap-2 min-h-11 font-body-md text-body-md text-on-surface">
+                          <input
+                            type="radio"
+                            name={`${id}-mode-${fit.variantId}`}
+                            checked={mode === "fill"}
+                            onChange={() => setModes((before) => ({ ...before, [fit.variantId]: "fill" }))}
+                            className="w-5 h-5 accent-black"
+                          />
+                          {fillChoiceLabel(fit)}
+                        </label>
+                      </div>
+                    )}
+                    {on && ppi !== null && ppi < PRINT_MIN_PPI && (
+                      <p className="pl-7 font-body-md text-body-md text-error">
+                        Warning: this size would be sold with fewer than {PRINT_MIN_PPI} pixels per inch. It may look soft.
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+              <p className="font-body-md text-body-md text-on-surface-variant pt-1">
+                {wanted.length} of {fits.length} ticked. Prices are the single-sided prices from Catalog, Products &amp;
+                Prices; a design has no price of its own.
+              </p>
+            </fieldset>
           )}
           <p className="font-body-md text-body-md text-on-surface-variant">
-            A size is switched on by itself only when the artwork&rsquo;s shape matches it (at most 3% would be
-            trimmed) and it has at least 150 pixels per inch. The sizes are checked again against the stored print
-            file after saving.
+            A size is {props.mode === "create" ? "ticked" : "switched on"} by itself only when the artwork&rsquo;s shape
+            matches it (at most 3% would be trimmed) and it has at least 150 pixels per inch. The sizes are checked
+            again against the stored print file after saving.
           </p>
           {props.mode === "replace" && (
             <p className="font-body-md text-body-md text-on-surface-variant">
@@ -423,13 +591,30 @@ export function UploadDesignForm(props: Props) {
         </span>
       </label>
 
+      {props.mode === "create" && (
+        <label className="md:col-span-2 inline-flex items-start gap-2 min-h-11 font-body-md text-body-md text-on-surface">
+          <input
+            type="checkbox"
+            checked={publish}
+            onChange={(event) => setPublish(event.target.checked)}
+            className="w-5 h-5 mt-0.5 accent-black"
+          />
+          <span>
+            Publish now (show it in the shop as soon as it is saved).{" "}
+            <span className="text-on-surface-variant">Left unticked, the design is saved hidden and you publish it from the list below.</span>
+          </span>
+        </label>
+      )}
+
       <div className="md:col-span-2 flex flex-wrap items-center gap-4">
         <button type="button" onClick={() => void submit()} disabled={busy !== null || !chosen} className={`${ADMIN_BUTTON} disabled:opacity-60`}>
-          {busy ?? (props.mode === "replace" ? "Replace image" : "Save as a hidden draft")}
+          {busy ?? (props.mode === "replace" ? "Replace image" : publish ? "Save and publish" : "Save hidden")}
         </button>
         {props.mode === "create" && (
           <span className="font-body-md text-body-md text-on-surface-variant">
-            The design is not shown in the shop until you publish it.
+            {publish
+              ? "The design is shown in the shop once it is saved, sold as it is in the ticked sizes."
+              : "The design is not shown in the shop until you publish it."}
           </span>
         )}
       </div>

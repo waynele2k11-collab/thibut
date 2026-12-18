@@ -37,6 +37,7 @@ import {
   type UpscaleDeps,
 } from "./upscale";
 import { chicagoDay, runsLeft } from "./limits";
+import { GOOGLE_TEXT_MODEL, TRANSLATE_PER_MINUTE, type TranslateDeps } from "./translate";
 import {
   providerInfo,
   resolveProvider,
@@ -79,6 +80,44 @@ const googleCreate = makeGoogleCreate(async () => {
 /** One sentence when Google must not be called right now (the SDK would print the key); else null. */
 export function googleBlockedText(): string | null {
   return googleDebugOn(process.env.GOOGLE_GENAI_DEBUG) ? GOOGLE_DEBUG_REFUSAL_TEXT : null;
+}
+
+/** One translation at a time for one admin on this server; the rate limit covers other servers. */
+const translating = new Set<string>();
+
+/**
+ * "Translate to Vietnamese" (src/lib/design-help/translate.ts) wired to this site: the same
+ * Google key, client and debug guard as the background generator, the site's rate limiter,
+ * and the design-help usage log. Only the action in src/app/adm/admin/(panel)/catalog/translate-actions.ts
+ * calls it, after asking for the administrator's session.
+ */
+export function translateDeps(): TranslateDeps {
+  return {
+    configured: imageProviderKeys().google,
+    blocked: googleBlockedText(),
+    begin(adminId) {
+      if (translating.has(adminId)) return false;
+      translating.add(adminId);
+      return true;
+    },
+    end(adminId) {
+      translating.delete(adminId);
+    },
+    async allowNow(adminId) {
+      const result = await checkDistributedRateLimit({
+        bucket: "catalog-translate",
+        key: adminId,
+        limit: TRANSLATE_PER_MINUTE,
+        windowMs: 60_000,
+      });
+      return result.allowed;
+    },
+    usedLastDay: () => access.countRunDetailsSince(GOOGLE_TEXT_MODEL, new Date(Date.now() - 24 * 60 * 60_000)),
+    // The same client and the same one-call rules (no retry, no redirect, nothing cached).
+    create: (params, options) => (googleCreate as unknown as TranslateDeps["create"])(params, options),
+    // A row of its own in the usage log: it is not one of the day's background runs.
+    record: (entry) => access.recordRun(crypto.randomUUID(), entry),
+  };
 }
 
 /** A request's id, tier and status only. The brief, the wording and the contact details are not read. */

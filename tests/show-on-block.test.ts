@@ -542,10 +542,10 @@ test("customer text: no old word in any sentence, written or built, in either la
 test("admin text: what the admin is told the customer sees is what the customer sees", () => {
   const request = read("src/app/adm/admin/(panel)/custom-orders/[id]/page.tsx");
   assert.match(request, /The customer sees each image as “Your design”/);
-  assert.match(read("src/app/adm/admin/(panel)/catalog/designs/page.tsx"), /Sample design \(shown on the site as “Sample design”\)/);
+  assert.match(read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx"), /Sample design \(shown on the site as “Sample design”\)/);
   const admin = [
     request,
-    read("src/app/adm/admin/(panel)/catalog/designs/page.tsx"),
+    read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx"),
     read("src/components/studio/sample/SampleStudio.tsx"),
     read("src/components/keepsake-editor/PreviewCanvas.tsx"),
     read("src/components/keepsake-editor/KeepsakeEditor.tsx"),

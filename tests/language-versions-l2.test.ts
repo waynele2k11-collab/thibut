@@ -361,7 +361,7 @@ test("L2-M1: admin's read says when it failed, and is never skipped", async () =
   const store = withoutComments(read("src/lib/catalog/vietnameseTextStore.ts"));
   assert.match(store, /export async function loadVietnameseTextForAdmin\(/);
   assert.match(store, /const read = await strictVietnameseRead\(kind, ids, reader\);/);
-  for (const page of ["catalog/page.tsx", "catalog/designs/page.tsx", "catalog/categories/page.tsx"]) {
+  for (const page of ["catalog/page.tsx", "catalog/DesignsScreen.tsx", "catalog/categories/page.tsx"]) {
     const source = withoutComments(read(`src/app/adm/admin/(panel)/${page}`));
     assert.match(source, /await loadVietnameseTextForAdmin\(/, page);
     assert.equal(/\bloadVietnameseText\(/.test(source), false, `${page} must not use the shop's tolerant read`);
@@ -693,7 +693,7 @@ test("admin screens: Vietnamese fields beside the English ones, saved through th
   assert.equal((action.match(/vietnamese: readVietnameseForm\(\(name\) => formData\.get\(name\)\),/g) ?? []).length, 3);
   assert.equal((action.match(/await requireAdmin\(\);/g) ?? []).length >= 9, true);
 
-  const designs = read("src/app/adm/admin/(panel)/catalog/designs/page.tsx");
+  const designs = read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx");
   assert.match(designs, /label="Vietnamese title \(optional\)"/);
   assert.match(designs, /label="Vietnamese description \(optional\)"/);
   const products = read("src/app/adm/admin/(panel)/catalog/page.tsx");

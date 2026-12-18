@@ -9,6 +9,7 @@ import {
   PRODUCT_STATUSES,
   parseMultiplierToBps,
 } from "@/lib/catalog/adminInput";
+import { RETURN_TO_FIELD, catalogReturnPath } from "@/lib/catalog/buyNow";
 import { MATERIAL_FINISH_NOT_SAVED_NOTE, readMaterialFinishForm } from "@/lib/catalog/materialFinish";
 import { saveMaterialFinish } from "@/lib/catalog/materialFinishStore";
 import { saveCatalogDesign } from "@/lib/catalog/saveCatalogDesign";
@@ -154,9 +155,9 @@ export async function updateVariantFormAction(formData: FormData) {
   const rechecked = await rejudgeUploadedDesignsOfProduct(variant.productId, admin.id);
   const uploadedNote =
     rechecked.failed > 0
-      ? " The sizes of some uploaded designs on this product could not be checked again: open Catalog, Designs and use “Check sizes again” on them."
+      ? " The sizes of some uploaded designs on this product could not be checked again: open Catalog, Buy Now and use “Check sizes again” on them."
       : rechecked.changed > 0
-        ? ` The sizes of ${rechecked.changed} uploaded design${rechecked.changed === 1 ? "" : "s"} on this product were checked again: see Catalog, Designs.`
+        ? ` The sizes of ${rechecked.changed} uploaded design${rechecked.changed === 1 ? "" : "s"} on this product were checked again: see Catalog, Buy Now.`
         : "";
   finish(path, "notice", `${variant.size ?? variant.sku} updated.${uploadedNote}`);
 }
@@ -167,7 +168,8 @@ export async function updateVariantFormAction(formData: FormData) {
 
 export async function saveCatalogDesignFormAction(formData: FormData) {
   const admin = await requireAdmin();
-  const path = adminPath("/catalog/designs");
+  // Back to the tab the form was on: Designs, or Buy Now (only those two; never a posted address).
+  const path = adminPath(catalogReturnPath(formData.get(RETURN_TO_FIELD)));
   // Optional Vietnamese title and description, checked before anything is written, against
   // the English title and description this save stores (trimmed as saveCatalogDesign does).
   // Only a field the admin changed is stored; a form drawn without the fields changes nothing.

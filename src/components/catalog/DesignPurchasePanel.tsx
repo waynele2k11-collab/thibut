@@ -22,11 +22,18 @@ export function DesignPurchasePanel({
   designTitle,
   product,
   customHref,
+  soldAsIs = false,
 }: {
   designId: string;
   designTitle: string;
   product: CatalogProductOption;
   customHref: string;
+  /**
+   * A design made from an uploaded image (admin, Catalog, Buy Now): sold as it is. The page
+   * then offers Buy Now alone, says so directly under the button, and shows no link to
+   * Custom Design. Every other design is drawn as before.
+   */
+  soldAsIs?: boolean;
 }) {
   const groupId = useId();
   const router = useRouter();
@@ -195,17 +202,27 @@ export function DesignPurchasePanel({
             {isPending ? p.adding : p.buyNow}
             {!isPending && <ArrowRight className="w-4 h-4" aria-hidden="true" />}
           </button>
-          <Link
-            href={customHref}
-            className="inline-flex w-full items-center justify-center min-h-12 border border-outline text-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
-          >
-            {p.customWithPhotos}
-          </Link>
+          {soldAsIs ? (
+            <p data-sold-as-is className="font-body-md text-body-md text-on-surface">
+              {p.asIsNote}
+              {/* On a size of another shape the artwork is trimmed or has a margin: said per size above. */}
+              {product.sizes.some((option) => option.fitNote) ? ` ${p.asIsFitNote}` : ""}
+            </p>
+          ) : (
+            <Link
+              href={customHref}
+              className="inline-flex w-full items-center justify-center min-h-12 border border-outline text-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+            >
+              {p.customWithPhotos}
+            </Link>
+          )}
         </div>
-        <p className="font-body-md text-body-md text-on-surface-variant mt-4">
-          {/* "Exactly as shown" only while every size on offer shows the whole artwork. */}
-          {product.sizes.some((option) => option.fitNote === "trimmed") ? p.noteArtworkTrimmed : p.note}
-        </p>
+        {!soldAsIs && (
+          <p className="font-body-md text-body-md text-on-surface-variant mt-4">
+            {/* "Exactly as shown" only while every size on offer shows the whole artwork. */}
+            {product.sizes.some((option) => option.fitNote === "trimmed") ? p.noteArtworkTrimmed : p.note}
+          </p>
+        )}
       </div>
 
       {buttonBelowScreen && (

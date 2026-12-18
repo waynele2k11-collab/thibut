@@ -177,6 +177,9 @@ export const vi: Dictionary = {
     addFailed: "Chưa thể thêm sản phẩm này vào giỏ hàng của quý khách.",
     sizeTrimmed: "Mép hình được cắt bớt cho vừa kích thước này.",
     sizeMargin: "Toàn bộ hình, có khoảng trống xung quanh.",
+    // Founder's own wording (17 December 2026).
+    asIsNote: "Bán đúng như mẫu. Sản phẩm được làm đúng như hình, không chỉnh sửa.",
+    asIsFitNote: "Xin chọn kích thước để xem hình nằm trên sản phẩm như thế nào.",
     noteArtworkTrimmed:
       "Mua ngay: quý khách nhận mẫu này. Xin chọn kích thước để xem hình nằm trên sản phẩm như thế nào. Thiết kế riêng: thêm ảnh, tên và lời chữ của chính quý khách, kèm bản thiết kế để quý khách duyệt trước khi sản xuất.",
   },
