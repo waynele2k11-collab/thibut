@@ -14,12 +14,14 @@ import {
   Palette,
   Store,
   Type,
+  Users,
 } from "lucide-react";
 import { signOutAction, signOutEverywhereAction } from "@/app/adm/admin/(sign-in)/login/actions";
 
 export function AdminSidebar() {
   const pathname = usePathname();
-  // The nine sections the keepsake business uses (docs/ADMIN_CLEANUP_PLAN.md, AC-02).
+  // The nine sections the keepsake business uses (docs/ADMIN_CLEANUP_PLAN.md, AC-02), and
+  // Artists (step 2a-2 of docs/PHASE2_PLAN.md).
   // Sellers, Art, Gallery, Presets, Knowledge and Users are not listed: their pages still
   // exist behind the admin sign-in and open when their address is typed.
   const navItems = [
@@ -27,6 +29,7 @@ export function AdminSidebar() {
     { name: "Orders", href: adminPath("/orders"), icon: CreditCard },
     { name: "Custom Orders", href: adminPath("/custom-orders"), icon: ClipboardList },
     { name: "Catalog", href: adminPath("/catalog"), icon: Store },
+    { name: "Artists", href: adminPath("/artists"), icon: Users },
     { name: "Keepsake Editor", href: adminPath("/keepsake-editor"), icon: Layers },
     { name: "Fonts", href: adminPath("/fonts"), icon: Type },
     { name: "Calligraphy", href: adminPath("/ai/calligraphy"), icon: Brush },
@@ -51,6 +54,7 @@ export function AdminSidebar() {
           const isActive =
             pathname === item.href ||
             (item.href === adminPath("/catalog") && pathname.startsWith(adminPath("/catalog/"))) ||
+            (item.href === adminPath("/artists") && pathname.startsWith(adminPath("/artists/"))) ||
             (item.href === adminPath("/custom-orders") &&
               pathname.startsWith(adminPath("/custom-orders/")));
 

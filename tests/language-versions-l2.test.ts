@@ -1059,6 +1059,9 @@ test("the sitemap lists both addresses of each translated page, and English-only
     ["shopping", "categoryPath(division.slug, sub.slug)"],
     // Every design a shopper can open from a list (tests/shop-addresses.test.ts).
     ["shopping", "design.path"],
+    // The artists' pages, only for artists the shop shows (tests/artists.test.ts).
+    ["shopping", "ARTISTS_PATH"],
+    ["shopping", "artistProfilePath(artist.slug)"],
     ["shopping", "/how-it-works"],
     ["shopping", "VERSES_PATH"],
     // Batch A: translated since, so listed at both addresses.

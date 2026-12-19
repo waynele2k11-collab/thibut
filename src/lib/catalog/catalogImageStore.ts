@@ -622,6 +622,8 @@ export const serveCatalogImageDeps: ServeCatalogImageDeps = {
       where: { status: "PUBLISHED", visibility: "PUBLIC", catalogImageUrls: { has: path } },
       select: { id: true },
     });
+    // Nothing else is public here. An artist's profile picture is not a catalog picture: it
+    // has its own folder and its own route (src/lib/artists/artistPicture.ts).
     return design !== null;
   },
   async isAdmin() {
@@ -790,6 +792,9 @@ export async function sweepOrphanCatalogImages(
 ): Promise<number> {
   let removed = 0;
   try {
+    // Every row of this table is a picture saved for a design. An artist's profile picture
+    // is deliberately not in this table (src/lib/artists/artistPicture.ts), so this clean-up,
+    // in this code or any older code sharing the database, can never select one.
     const rows = await db().catalogImage.findMany({
       where: { designId: null, deletedAt: null, createdAt: { lt: new Date(now.getTime() - ORPHAN_IMAGE_AGE_MS) } },
       select: { id: true, objectKey: true },

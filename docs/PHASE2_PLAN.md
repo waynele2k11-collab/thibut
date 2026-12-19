@@ -158,7 +158,7 @@ paused, not deleted.
 | Step | What | State |
 |---|---|---|
 | **2a-1** | Addresses under `/shop`, `/verses`, the menu, the sitemap | **Built**, 19 Dec 2026 (section 11) |
-| 2a-2 | Artist profiles, "By <artist>" on designs, the hand-made mark, structured data, the admin Artists tab | Planned |
+| **2a-2** | Artist profiles, "By <artist>" on designs, the hand-made mark, structured data, the admin Artists section | **Built**, 19 Dec 2026 (section 12) |
 | 2a-3 | Artwork filters (art style, artist, shape, artwork colour) and the verse picker on the Personalize form | Planned |
 | Partners | Landing pages per trade and the application form | Planned, right after 2a |
 | 2b | Pricing page, print products, media and size filters, order handling in admin | Planned; needs the choice of printer and sample costs |
@@ -182,9 +182,9 @@ paused, not deleted.
 - `/shop/<word>` is a page only for `personal`, `business` and `living`. `design`, `cart`,
   `checkout` and `style` are reserved; any other word is "not found", so product-type pages
   can be added later without a clash.
-- Header: Shop and How It Works. **Artists is hidden until step 2a-2**: it is one value,
-  `SHOW_ARTISTS_LINK` in `src/lib/shop-paths.ts`. `/artists` still sends a visitor to the
-  home page (an old temporary redirect in `next.config.ts`); step 2a-2 removes that line.
+- Header: Shop and How It Works. Artists was hidden in this step; since step 2a-2
+  (section 12) it shows by itself while at least one artist is shown, and `/artists` is the
+  list of artists.
 - Footer: Shop, the collections, Custom Design, Verses, How It Works, Partners (which still
   opens `/business-partners` until the Partners area is built), Legal, Terms, Support.
 - Sitemap: `/shop`, the collections and categories, every design a shopper can open from a
@@ -192,3 +192,67 @@ paused, not deleted.
   Vietnamese text. Hidden designs, admin, services, private links, the cart and checkout
   are never listed.
 - No database change.
+
+## 12. Step 2a-2 as built
+
+- **Data (migration `0021_artist_profiles`, two new tables, nothing existing altered).**
+  `ArtistDetail`, one row per artist beside `CreatorProfile`: Vietnamese name and bio, art
+  styles, city and country, website and up to five links, picture, shown or hidden, the
+  hand-made confirmation (date and wording version), and the shop's own notes (tax form on
+  file, payout note). `DesignProvenance`, one row per artist's design: art style, the kind
+  of hand-made (reproduced artwork today; "hand-made object" is kept for later) and the
+  private proof file.
+- **An artist's user record.** `CreatorProfile` needs a `User` row. An artist's has no
+  email, no phone, the status CLOSED, no role and no admin credential, so nobody can sign in
+  with it: the admin sign-in finds a person by email and needs an ACTIVE user with the ADMIN
+  role, and there are no customer accounts.
+- **A design is always created as the shop's own**, then given to an artist in a step of its
+  own (the upload form does both). The design's owner is `Design.creatorId`, as before.
+- **Public pages:** `/artists` and `/artists/<slug>`, in both languages. The address word is
+  made from the name without Vietnamese marks ("Nguyễn Văn Đức" becomes `nguyen-van-duc`).
+  Only shown artists are on any public page, in the sitemap or in structured data.
+- **On designs:** "By <artist>" (a link on the design page; plain text on a card, because
+  the whole card is already one link), the hand-made mark, an "About the artist" card and
+  "More from <artist>". Who made a design is read apart from the shop's own queries, so a
+  database without the migration shows the shop exactly as before.
+- **Admin:** an Artists section; a "Made by" list, art style and proof on the Buy Now upload
+  form; an "Artist and proof" block on every design.
+- **Publishing rule:** an artist's design needs the artist's hand-made confirmation, an art
+  style and a proof picture. An artist is shown only with the confirmation (the database
+  refuses it otherwise too).
+- **AI:** "Translate to Vietnamese" refuses an artist's design and is not offered for it or
+  for the artist's name and bio. The image services take no catalog design and no picture,
+  so there was nothing to refuse there; a test pins that.
+
+**Learned in this step**
+
+- The shop's "unused picture" clean-up removes stored pictures that no design lists. The
+  first build kept an artist's picture among those and taught the clean-up to leave it
+  out, which older code sharing the database would not have done. After the review an
+  artist's picture is one file of its own (private folder `artist-pictures`, address
+  `/artist-picture/<id>`, migration `0022_artist_picture_file` for where it is kept), with
+  no row in the catalog's picture table, so no clean-up can select it.
+- The catalog managed "the platform creator's designs" in three places (the list, a save,
+  an uploaded design's reads). It now manages those and the designs of the artists added in
+  admin; any other creator's design is still "not found" there.
+- A hidden artist's published designs stay in the shop without a name. If a design should
+  disappear with its artist, hide the design too.
+- Still open for later steps: filters by artist and art style (2a-3), the artist's share of
+  a sale (2c), and limited editions.
+
+**Fixed after the independent review (19 Dec 2026)**
+
+- Unticking the hand-made confirmation hides the artist and, in the same transaction, every
+  design of theirs that is on sale.
+- Only artwork uploaded in Catalog, Buy Now can be given to an artist; a Studio sample or a
+  seeded design cannot.
+- "Translate to Vietnamese" sends nothing unless the form says what it is about and that
+  is one of the shop's own designs; "Made by" is the first field of the upload form.
+- The address word of a shown artist cannot be changed.
+- The artists list is not offered to search engines while it is empty; a profile page that
+  cannot be read is an error, not "not found".
+- The confirmation the admin ticks now also records that the artist holds the rights and
+  licenses the work non-exclusively (wording version 2026-12-19.2), and the public
+  statement promises only that ("the artist keeps the rights to it").
+- Step 2c, before online payments are turned on: review the old code that writes a
+  `CreatorEarning` row per paid item (`StripeWebhookService.ts`, around line 731).

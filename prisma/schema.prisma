@@ -384,6 +384,8 @@ model CreatorProfile {
   earnings     CreatorEarning[]
   subscription CreatorSubscription?
   transfers    CreatorTransfer[]
+  /// Present for an artist added in admin, Artists (migration 0021). The platform creator has none.
+  artistDetail ArtistDetail?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -579,6 +581,7 @@ model Design {
   requestReferences DesignRequestReference[]
   template          DesignTemplate?
   material          DesignMaterial?
+  provenance        DesignProvenance?
 
   publishedAt DateTime?
   createdAt   DateTime  @default(now())
@@ -600,6 +603,54 @@ model DesignMaterial {
   materialFinish String
   createdAt      DateTime @default(now())
   updatedAt      DateTime @default(now()) @updatedAt
+}
+
+/// An artist's public profile and the shop's own notes about them (migration 0021, step 2a-2
+/// of docs/PHASE2_PLAN.md). One row per artist, beside CreatorProfile, which is not altered.
+/// The rules are in src/lib/artists/artist.ts. `taxFormOnFile` and `payoutNote` are for the
+/// admin only and are never read by a public page.
+model ArtistDetail {
+  creatorId                String         @id
+  creator                  CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  displayNameVi            String?
+  bioVi                    String?
+  /// Any of "CALLIGRAPHY" | "ART" | "ILLUSTRATION"
+  artStyles                String[]       @default([])
+  country                  String?
+  city                     String?
+  websiteUrl               String?
+  /// [{ "label": string, "url": string }], at most five, https only
+  links                    Json           @default("[]")
+  /// The picture's public address, "/artist-picture/<id>"; sent only while `visible`
+  picturePath              String?
+  /// Where the picture file is kept (its own private folder, never a CatalogImage row).
+  /// Server only: no public read selects it. Migration 0022.
+  pictureObjectKey         String?
+  visible                  Boolean        @default(false)
+  handMadeAgreedAt         DateTime?
+  handMadeAgreementVersion String?
+  taxFormOnFile            Boolean        @default(false)
+  payoutNote               String?
+  createdAt                DateTime       @default(now())
+  updatedAt                DateTime       @default(now()) @updatedAt
+}
+
+/// Where a design comes from when an artist made it (migration 0021): its art style, what
+/// "hand-made" means for it, and a PRIVATE photo of the original or of the work in progress.
+/// The proof file is never given a public address; only an admin route sends it.
+model DesignProvenance {
+  designId        String    @id
+  design          Design    @relation(fields: [designId], references: [id], onDelete: Cascade)
+  /// "CALLIGRAPHY" | "ART" | "ILLUSTRATION"
+  artStyle        String?
+  /// "HAND_ARTWORK_REPRODUCED" | "HAND_OBJECT"
+  handMadeKind    String    @default("HAND_ARTWORK_REPRODUCED")
+  proofObjectKey  String?
+  proofMimeType   String?
+  proofSha256     String?
+  proofUploadedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @default(now()) @updatedAt
 }
 
 model DesignTag {

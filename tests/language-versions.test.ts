@@ -467,8 +467,9 @@ test("search engines: the home page names its twin; the sitemap lists a /vi twin
 test("paused pages redirect under /vi as well, and stay in /vi", async () => {
   const rules = await nextConfig.redirects!();
   const find = (source: string) => rules.find((rule) => rule.source === source);
-  assert.equal(find("/artists")?.destination, "/");
-  assert.equal(find("/vi/artists")?.destination, "/vi");
+  // /artists is a page again since step 2a-2 (the artist profiles): no rule sends it away.
+  assert.equal(find("/artists"), undefined);
+  assert.equal(find("/vi/artists"), undefined);
   assert.equal(find("/vi/licensing")?.destination, "/vi/terms");
   assert.equal(find("/vi/cultural-guide")?.destination, "/vi/verses");
   assert.equal(find("/vi/studio/:path*")?.destination, "/vi/custom");

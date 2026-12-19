@@ -7,6 +7,7 @@ import "server-only";
 import prisma from "@/lib/prisma";
 import { liveCatalogImagePath, printOriginalDeps, saveSampleDeps } from "@/lib/catalog/catalogImageStore";
 import { PLATFORM_CREATOR_SLUG } from "@/lib/catalog/divisions";
+import { isManagedArtist } from "@/lib/artists/artistStore";
 import { saveCatalogDesign } from "@/lib/catalog/saveCatalogDesign";
 import { SaveKeyTakenError } from "@/lib/studio/sample/save-sample";
 import {
@@ -36,10 +37,13 @@ async function findUploadedDesign(designId: string): Promise<UploadedDesignFacts
       status: true,
       visibility: true,
       catalogImageUrls: true,
+      creatorId: true,
       creator: { select: { slug: true } },
     },
   });
-  if (!row || row.creator.slug !== PLATFORM_CREATOR_SLUG) return null;
+  if (!row) return null;
+  // The shop's own designs, and those of the artists added in admin, Artists (migration 0021).
+  if (row.creator.slug !== PLATFORM_CREATOR_SLUG && !(await isManagedArtist(row.creatorId))) return null;
   return {
     id: row.id,
     slug: row.slug,

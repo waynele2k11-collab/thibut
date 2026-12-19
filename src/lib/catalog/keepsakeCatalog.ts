@@ -19,6 +19,8 @@ import {
   type VietnameseTextKind,
 } from "./vietnameseText";
 import { loadVietnameseText } from "./vietnameseTextStore";
+import { artistName, type ArtStyle, type DesignByline } from "@/lib/artists/artist";
+import { loadDesignBylines } from "@/lib/artists/artistStore";
 
 /**
  * Read model for the made-to-order storefront (BRD v1.0 Milestone 1).
@@ -85,6 +87,32 @@ export interface CatalogDesignSummary {
   imageKind: ImageKind;
   categoryName: string | null;
   fromLabel: string | null;
+  /**
+   * Who made the design, when it belongs to an artist the shop shows (step 2a-2 of
+   * docs/PHASE2_PLAN.md). Null for the shop's own designs and for a hidden artist's.
+   */
+  artist: CatalogDesignArtist | null;
+}
+
+/** The artist line of a card or a design page: the name is in the page's language. */
+export interface CatalogDesignArtist {
+  id: string;
+  slug: string;
+  name: string;
+  /** True when the design is recorded as hand-made artwork: the mark is shown. */
+  handMade: boolean;
+  artStyle: ArtStyle | null;
+}
+
+function toDesignArtist(locale: Locale, byline: DesignByline | undefined): CatalogDesignArtist | null {
+  if (!byline) return null;
+  return {
+    id: byline.artist.id,
+    slug: byline.artist.slug,
+    name: artistName(locale, byline.artist),
+    handMade: byline.handMadeKind !== null,
+    artStyle: byline.artStyle,
+  };
 }
 
 export interface CatalogDesignDetail extends CatalogDesignSummary {
@@ -161,6 +189,7 @@ function subSlug(division: string, categorySlug: string): string {
 
 type SummaryRow = {
   id: string;
+  creatorId: string;
   slug: string;
   title: string;
   description: string | null;
@@ -181,17 +210,20 @@ interface SummaryText {
   categories: ReadonlyMap<string, StoredVietnamese>;
   /** By design id, for uploaded designs only: the sizes each can be bought in. */
   offered: ReadonlyMap<string, readonly string[]>;
+  /** By design id, for designs of a shown artist only. Read apart, tolerantly (migration 0021). */
+  bylines: ReadonlyMap<string, DesignByline>;
 }
 
 async function summaryText(locale: Locale, rows: readonly SummaryRow[]): Promise<SummaryText> {
   // Read only when the list holds an uploaded design; every other design is not limited.
   const uploaded = rows.filter((row) => row.imageKind === ARTWORK_IMAGE_KIND).map((row) => row.id);
-  const [designs, categories, offered] = await Promise.all([
+  const [designs, categories, offered, bylines] = await Promise.all([
     storedVietnamese(locale, "DESIGN", rows.map((row) => row.id)),
     storedVietnamese(locale, "CATEGORY", rows.map((row) => row.category?.id)),
     uploaded.length > 0 ? loadOfferedSizes(uploaded) : Promise.resolve(new Map<string, string[]>()),
+    loadDesignBylines(rows.map((row) => ({ id: row.id, creatorId: row.creatorId }))),
   ]);
-  return { locale, designs, categories, offered };
+  return { locale, designs, categories, offered, bylines };
 }
 
 function toSummary(row: SummaryRow, text: SummaryText): CatalogDesignSummary {
@@ -228,6 +260,7 @@ function toSummary(row: SummaryRow, text: SummaryText): CatalogDesignSummary {
     imageKind: toImageKind(row.imageKind),
     categoryName,
     fromLabel: lowest === null ? null : formatMinor(lowest),
+    artist: toDesignArtist(text.locale, text.bylines.get(row.id)),
   };
 }
 
@@ -328,6 +361,25 @@ export async function listFeaturedDesigns(
   const rows = await prisma.design.findMany({
     // A design in a hidden category or collection is not featured (see listedDesigns.ts).
     where: { ...PUBLIC_DESIGN_WHERE, ...LISTED_CATEGORY_WHERE },
+    orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
+    take: limit,
+    include: DESIGN_SUMMARY_INCLUDE,
+  });
+  const text = await summaryText(locale, rows);
+  return shownSummaries(rows, text);
+}
+
+/**
+ * The designs of one artist a shopper can open, newest first: the same rule as the shop's
+ * own list, for one owner. Used by the artist's profile and by "More from this artist".
+ */
+export async function listArtistDesigns(
+  artistId: string,
+  locale: Locale = "en",
+  limit = SHOP_LIST_LIMIT
+): Promise<CatalogDesignSummary[]> {
+  const rows = await prisma.design.findMany({
+    where: { ...PUBLIC_DESIGN_WHERE, ...LISTED_CATEGORY_WHERE, creatorId: artistId },
     orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
     take: limit,
     include: DESIGN_SUMMARY_INCLUDE,
@@ -490,11 +542,14 @@ async function readCatalogDesign(
   const ownCategoryName = listed && row.category ? categoryName(row.category) : null;
 
   const firstActive = products.find((p) => p.status === "ACTIVE");
+  // Who made it, when the owner is an artist the shop shows (read apart, tolerantly).
+  const byline = (await loadDesignBylines([{ id: row.id, creatorId: row.creatorId }])).get(row.id);
   return {
     id: row.id,
     slug: row.slug,
     title: design.name,
     englishTitle: row.title,
+    artist: toDesignArtist(locale, byline),
     description: design.description,
     imageUrl: row.catalogImageUrls[0],
     imageUrls: row.catalogImageUrls,

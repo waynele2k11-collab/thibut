@@ -8,6 +8,8 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import { isValidSlug, parseCatalogImagePaths, slugify } from "@/lib/catalog/adminInput";
 import { CUSTOM_KEEPSAKE_PRODUCT_SLUG, PLATFORM_CREATOR_SLUG, isDivisionSlug } from "@/lib/catalog/divisions";
+import { PUBLISH_FACTS_UNREADABLE, artistPublishRefusal } from "@/lib/artists/artist";
+import { isManagedArtist, loadPublishFacts } from "@/lib/artists/artistStore";
 import { SAMPLE_SLUG_ATTEMPTS, sampleSlugBase, sampleSlugCandidate } from "@/lib/catalog/sampleSlug";
 import prisma from "@/lib/prisma";
 import { HIDDEN_DESIGN_DATA } from "@/lib/catalog/buyNow";
@@ -146,8 +148,19 @@ export async function saveCatalogDesign(input: SaveCatalogDesignInput): Promise<
   const existing = designId
     ? await prisma.design.findUnique({ where: { id: designId.data } })
     : null;
-  if (designId && (!existing || existing.creatorId !== creator.id)) {
+  // The catalog manages the shop's own designs and the designs of the artists added in
+  // admin, Artists (migration 0021); any other creator's design is "not found" here.
+  if (designId && (!existing || (existing.creatorId !== creator.id && !(await isManagedArtist(existing.creatorId))))) {
     return refuse("Design not found.");
+  }
+  // An artist's design is published only with the artist's hand-made confirmation, an art
+  // style and a private proof picture (src/lib/artists/artist.ts). The shop's own designs
+  // need none of this and read nothing. When the artist records cannot be read, the design
+  // is not published.
+  if (published && existing && existing.creatorId !== creator.id) {
+    const read = await loadPublishFacts(existing.id, existing.creatorId, creator.id);
+    const refusal = read.ok ? artistPublishRefusal(read.facts) : PUBLISH_FACTS_UNREADABLE;
+    if (refusal) return refuse(refusal);
   }
 
   // An uploaded design (kind ARTWORK) is sold only in the sizes judged for its own picture.

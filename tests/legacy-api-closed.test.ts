@@ -100,9 +100,11 @@ const ADMIN: RouteClass = { kind: "ADMIN" };
 const ROUTES: Record<string, RouteClass> = {
   "/adm/admin/keepsake-editor/fonts/[id]": ADMIN,
   "/adm/admin/studio/glyphs": ADMIN,
+  "/api/admin/artists/[id]/picture": ADMIN,
   "/api/admin/calligraphy/benchmark": ADMIN,
   "/api/admin/catalog-images/[id]/original": ADMIN,
   "/api/admin/catalog-images/[id]/original/complete": ADMIN,
+  "/api/admin/catalog/designs/[id]/proof": ADMIN,
   "/api/admin/catalog/designs/upload": ADMIN,
   "/api/admin/custom-orders/[id]/concepts/[conceptId]": ADMIN,
   "/api/admin/custom-orders/[id]/files/[fileId]": ADMIN,
@@ -158,6 +160,11 @@ const ROUTES: Record<string, RouteClass> = {
     accepts: "GET by font id; read only.",
   },
   "/api/fonts/active": { kind: "PUBLIC", reason: "The list of those fonts, for the same pages.", accepts: "GET, no input; read only." },
+  "/artist-picture/[id]": {
+    kind: "PUBLIC",
+    reason: "The profile picture or seal of an artist the shop shows (a hidden artist's only to an administrator).",
+    accepts: "GET <picture id>; read only.",
+  },
   "/catalog-image/[file]": {
     kind: "PUBLIC",
     reason: "Published catalog pictures at fixed widths.",
@@ -641,6 +648,11 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/actions/uploaded-design.ts#setUploadedDesignPublishedFormAction": "ADMIN",
   // The one case in which an AI service writes text: a draft of the founder's own catalog
   // title and description, for the admin alone (src/lib/design-help/translate.ts).
+  "src/app/adm/admin/(panel)/artists/actions.ts#createArtistFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/actions.ts#updateArtistFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/actions.ts#setArtistVisibleFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/actions.ts#assignDesignArtistAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/actions.ts#assignDesignArtistFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/catalog/translate-actions.ts#translateCatalogTextAction": "ADMIN",
   "src/app/adm/admin/(panel)/background-presets/actions.ts#createPreset": "ADMIN",
   "src/app/adm/admin/(panel)/background-presets/actions.ts#updatePreset": "ADMIN",

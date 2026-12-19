@@ -53,6 +53,15 @@ import {
   type SizeToJudge,
 } from "@/lib/catalog/uploadedDesign";
 import { VIETNAMESE_DESCRIPTION_MAX, VIETNAMESE_NAME_MAX } from "@/lib/catalog/vietnameseText";
+import { assignDesignArtistAction } from "@/app/adm/admin/(panel)/artists/actions";
+import {
+  ARTIST_PROOF_MAX_BYTES,
+  ART_STYLES,
+  ART_STYLE_ADMIN_NAMES,
+  REPLACED_IMAGE_PROOF_REMINDER,
+  SHOP_OWN_DESIGN_LABEL,
+  type ArtistChoice,
+} from "@/lib/artists/artist";
 
 const PRINT_FILE_MAX_BYTES = UPLOAD_SOURCE_MAX_BYTES;
 const DEFAULT_DPI = 300;
@@ -82,8 +91,19 @@ type Props =
       materialAvailable: boolean;
       /** False when Vietnamese text cannot be stored right now (migration 0011, or a failed read). */
       vietnameseAvailable: boolean;
+      /**
+       * The artists added in admin, Artists (migration 0021). Empty when there is none or
+       * they cannot be read: the form then makes one of the shop's own designs, as before.
+       */
+      artists: readonly ArtistChoice[];
     }
-  | { mode: "replace"; designId: string; sizes: SizeToJudge[] };
+  | {
+      mode: "replace";
+      designId: string;
+      sizes: SizeToJudge[];
+      /** True when the design belongs to an artist: a reminder about its proof follows a replacement. */
+      artistOwned?: boolean;
+    };
 
 interface Chosen {
   file: File;
@@ -148,6 +168,11 @@ export function UploadDesignForm(props: Props) {
   // Optional. Typed, or drafted by "Translate to Vietnamese" and read before saving.
   const [titleVi, setTitleVi] = useState("");
   const [descriptionVi, setDescriptionVi] = useState("");
+  // Who made it: "" is one of the shop's own designs. For an artist's work the art style and
+  // a private proof picture go with it (step 2a-2 of docs/PHASE2_PLAN.md).
+  const [artistId, setArtistId] = useState("");
+  const [artStyle, setArtStyle] = useState("");
+  const proofInput = useRef<HTMLInputElement>(null);
   // The sizes ticked by hand (a size not touched keeps its default) and how the artwork sits on each.
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
   const [modes, setModes] = useState<Record<string, "fit" | "fill">>({});
@@ -216,6 +241,16 @@ export function UploadDesignForm(props: Props) {
       if (!picked) return setError("Choose a category.");
       if (!productId) return setError("Choose the product this design is sold on.");
       if (wanted.length === 0) return setError("Tick at least one size to sell this design in.");
+      if (artistId !== "") {
+        if (artStyle === "") return setError("Choose the art style of this artist’s work.");
+        const proof = proofInput.current?.files?.[0];
+        if (publish && !proof) {
+          return setError("An artist’s work is published only with its proof picture. Choose the proof picture, or untick “Publish now”.");
+        }
+        if (proof && !(UPLOAD_SOURCE_TYPES as readonly string[]).includes(proof.type)) {
+          return setError("The proof picture must be a JPEG, PNG or WebP file.");
+        }
+      }
       details = {
         title,
         description,
@@ -251,18 +286,51 @@ export function UploadDesignForm(props: Props) {
       setBusy("Storing the print file…");
       const stored = await uploadPrintOriginal(body.imageId, png, DEFAULT_DPI, { saveKey });
 
+      // An artist's work: the artist and art style are recorded, then the private proof
+      // picture, before anything is published. If either step fails the design stays hidden
+      // as one of the shop's own, and the note says how to finish it from the list below.
+      let artistProblem: string | null = null;
+      let artistNote: string | null = null;
+      if (props.mode === "create" && artistId !== "") {
+        setBusy("Recording the artist…");
+        const assigned = await assignDesignArtistAction(designId, artistId, artStyle);
+        if (!assigned.ok) {
+          artistProblem = `The artist was not recorded: ${assigned.message}`;
+        } else {
+          artistNote = assigned.note;
+          const proof = proofInput.current?.files?.[0];
+          if (proof) {
+            setBusy("Storing the proof picture…");
+            try {
+              await sendProof(designId, proof);
+            } catch (problem: unknown) {
+              artistProblem = `The proof picture was not stored: ${problem instanceof Error ? problem.message : "try again."}`;
+            }
+          }
+        }
+      }
+
       setBusy("Checking the sizes…");
       // A new design: the sizes ticked above and "Publish now" go with it, and the server checks them.
       const judged =
         props.mode === "replace"
           ? await completeUploadedDesignAction(designId, body.imageId)
-          : await completeUploadedDesignAction(designId, body.imageId, { sizes: wanted, publish });
+          : await completeUploadedDesignAction(designId, body.imageId, { sizes: wanted, publish: publish && artistProblem === null });
       if (!judged.ok) throw new Error(judged.message);
       const notes = [
         ...(body.materialSaved === false ? [`${MATERIAL_FINISH_NOT_SAVED_NOTE} (Open the design in the list below to choose it.)`] : []),
         ...(body.vietnameseNote ? [`${body.vietnameseNote} (Open the design in the list below to type it.)`] : []),
+        // The Vietnamese may be a draft made before the artist was chosen: the admin is told.
+        ...(artistNote ? [artistNote] : []),
+        // "Replace image" on an artist's design: the proof on record may no longer match.
+        ...(props.mode === "replace" && props.artistOwned ? [REPLACED_IMAGE_PROOF_REMINDER] : []),
       ];
       const problems: string[] = [];
+      if (artistProblem) {
+        problems.push(
+          `${artistProblem} The design was saved hidden. Open it in the list below and finish “Artist and proof” there, then publish it.`
+        );
+      }
       if (judged.sizesProblem) problems.push(judged.sizesProblem);
       if (judged.publishProblem) problems.push(judged.publishProblem);
       setDone({
@@ -286,6 +354,9 @@ export function UploadDesignForm(props: Props) {
       setDescription("");
       setTitleVi("");
       setDescriptionVi("");
+      setArtistId("");
+      setArtStyle("");
+      if (proofInput.current) proofInput.current.value = "";
       setTicked({});
       setModes({});
       setPublish(false);
@@ -312,6 +383,70 @@ export function UploadDesignForm(props: Props) {
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       {props.mode === "create" && (
         <>
+          {/* "Made by" comes first: the server decides from it whether the words typed below may
+              be sent for a draft translation, so it is chosen before anything is typed (review L1). */}
+          {props.artists.length > 0 && (
+            <div className="md:col-span-2 rounded border border-outline-variant px-4 py-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor={`${id}-artist`} className={ADMIN_LABEL}>
+                  Made by
+                </label>
+                <select
+                  id={`${id}-artist`}
+                  value={artistId}
+                  onChange={(event) => setArtistId(event.target.value)}
+                  className={ADMIN_FIELD}
+                >
+                  <option value="">{SHOP_OWN_DESIGN_LABEL}</option>
+                  {props.artists.map((artist) => (
+                    <option key={artist.id} value={artist.id}>
+                      {artist.name}
+                      {artist.handMadeAgreed ? "" : " (hand-made confirmation not recorded)"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {artistId !== "" && (
+                <>
+                  <div>
+                    <label htmlFor={`${id}-art-style`} className={ADMIN_LABEL}>
+                      Art style
+                    </label>
+                    <select
+                      id={`${id}-art-style`}
+                      value={artStyle}
+                      onChange={(event) => setArtStyle(event.target.value)}
+                      className={ADMIN_FIELD}
+                    >
+                      <option value="">Choose…</option>
+                      {ART_STYLES.map((style) => (
+                        <option key={style} value={style}>
+                          {ART_STYLE_ADMIN_NAMES[style]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="md:col-span-2">
+                    <label htmlFor={`${id}-proof`} className={ADMIN_LABEL}>
+                      Proof picture (private)
+                    </label>
+                    <input
+                      ref={proofInput}
+                      id={`${id}-proof`}
+                      type="file"
+                      accept={UPLOAD_SOURCE_TYPES.join(",")}
+                      className="block w-full font-body-md text-body-md text-on-surface file:mr-4 file:min-h-11 file:rounded file:border file:border-outline-variant file:bg-surface-container-lowest file:px-4 file:font-label-caps file:text-label-caps file:uppercase"
+                    />
+                    <p className="font-body-md text-body-md text-on-surface-variant mt-1">
+                      A photo of the original, or of the work in progress, sent by the artist. Kept privately as your
+                      record that the work was made by hand; never shown on the site. Needed before the design can be
+                      published. The artwork, the proof and the artist’s words are never sent to an AI service.
+                    </p>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           <div>
             <label htmlFor={`${id}-title`} className={ADMIN_LABEL}>
               Title
@@ -389,15 +524,23 @@ export function UploadDesignForm(props: Props) {
                   Shown on the Vietnamese pages (/vi). Left empty, those pages show the English text.
                 </p>
               </div>
-              <TranslateToVietnamese
-                className="md:col-span-2"
-                english={() => ({ title, description })}
-                vietnamese={() => ({ title: titleVi, description: descriptionVi })}
-                onDraft={(draft) => {
-                  setTitleVi(draft.title);
-                  setDescriptionVi(draft.description);
-                }}
-              />
+              {artistId === "" ? (
+                <TranslateToVietnamese
+                  className="md:col-span-2"
+                  owner={{ form: "new-design", artistId }}
+                  english={() => ({ title, description })}
+                  vietnamese={() => ({ title: titleVi, description: descriptionVi })}
+                  onDraft={(draft) => {
+                    setTitleVi(draft.title);
+                    setDescriptionVi(draft.description);
+                  }}
+                />
+              ) : (
+                // An artist's work: its words are never sent to an AI service.
+                <p className="md:col-span-2 font-body-md text-body-md text-on-surface-variant">
+                  This is an artist’s work, so “Translate to Vietnamese” is not offered: type the Vietnamese yourself.
+                </p>
+              )}
             </>
           ) : (
             <p className="md:col-span-2 font-body-md text-body-md text-on-surface-variant">
@@ -637,4 +780,30 @@ export function UploadDesignForm(props: Props) {
       )}
     </div>
   );
+}
+
+/** The proof picture, drawn again at a size the server accepts (camera data is left behind) and sent. */
+async function sendProof(designId: string, file: File): Promise<void> {
+  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  try {
+    let scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+    let blob: Blob | null = null;
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const size = { width: Math.max(1, Math.round(bitmap.width * scale)), height: Math.max(1, Math.round(bitmap.height * scale)) };
+      const drawn = await draw(bitmap, size, "image/jpeg");
+      if (drawn.size <= ARTIST_PROOF_MAX_BYTES - 64 * 1024) {
+        blob = drawn;
+        break;
+      }
+      scale *= 0.8;
+    }
+    if (!blob) throw new Error("The proof picture could not be made small enough to store.");
+    const form = new FormData();
+    form.set("image", blob, "proof");
+    const response = await fetch(`/api/admin/catalog/designs/${designId}/proof`, { method: "POST", body: form });
+    const body = (await response.json().catch(() => null)) as { ok?: boolean; message?: string } | null;
+    if (!response.ok || !body || body.ok !== true) throw new Error(body?.message ?? "The proof picture could not be saved.");
+  } finally {
+    bitmap.close();
+  }
 }

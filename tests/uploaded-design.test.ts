@@ -1074,7 +1074,7 @@ test("the upload route: admin first, same site, a capped body, the first bytes c
   assert.match(store, /imageKind: ARTWORK_IMAGE_KIND,\s+images: input\.images,\s+productIds: \[input\.productId\],\s+published: false,/);
   assert.match(store, /allowArtwork: true,/);
   assert.match(store, /await saveSampleDeps\.storeImage\(bytes\)/);
-  assert.match(store, /if \(!row \|\| row\.creator\.slug !== PLATFORM_CREATOR_SLUG\) return null;/);
+  assert.match(store, /if \(!row\) return null;\s+if \(row\.creator\.slug !== PLATFORM_CREATOR_SLUG && !\(await isManagedArtist\(row\.creatorId\)\)\) return null;/);
 });
 
 test("the actions check the administrator before anything else", () => {
@@ -1203,7 +1203,8 @@ test("the shop: label and note, the line beside a size, and an uploaded design w
   assert.match(catalog, /\.filter\(\(v\) => sizeIsOffered\(row\.imageKind, text\.offered\.get\(row\.id\) \?\? null, v\.id\)\)/);
   assert.match(catalog, /fitNote: shopUpload\?\.notes\.get\(variant\.id\) \?\? null,/);
   // Lists leave it out; its own page is "not found" (never the quote wording).
-  assert.equal([...catalog.matchAll(/return shownSummaries\(rows, text\);/g)].length, 2);
+  // Every list of the shop goes through it: a collection, the shop's own list, an artist's works.
+  assert.equal([...catalog.matchAll(/return shownSummaries\(rows, text\);/g)].length, 3);
   assert.equal(/return rows\.map\(\(row\) => toSummary\(row, text\)\);/.test(catalog), false);
   assert.match(catalog, /\.filter\(\(\{ row, summary \}\) => uploadedDesignIsShown\(row\.imageKind, summary\.fromLabel === null \? 0 : 1\)\)/);
   assert.match(catalog, /if \(!uploadedDesignIsShown\(row\.imageKind, sizesToBuy\)\) return null;/);
@@ -1213,8 +1214,8 @@ test("the admin page: upload form, sizes with the two choices, re-check, instruc
   const page = read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx");
   assert.match(page, /await requireAdmin\(\);/);
   assert.match(page, /New Buy Now design from an image/);
-  assert.match(page, /<UploadDesignForm\s+mode="create"\s+categories=\{uploadCategories\}\s+products=\{uploadProducts\}\s+materialAvailable=\{materials\.ok\}\s+vietnameseAvailable=\{stored\.ok\}\s+\/>/);
-  assert.match(page, /<UploadDesignForm mode="replace" designId=\{design\.id\} sizes=\{uploadSizes\} \/>/);
+  assert.match(page, /<UploadDesignForm\s+mode="create"\s+categories=\{uploadCategories\}\s+products=\{uploadProducts\}\s+materialAvailable=\{materials\.ok\}\s+vietnameseAvailable=\{stored\.ok\}\s+artists=\{provenanceRead\.ok \? artists : \[\]\}\s+\/>/);
+  assert.match(page, /<UploadDesignForm\s+mode="replace"\s+designId=\{design\.id\}\s+sizes=\{uploadSizes\}\s+artistOwned=\{artistOf\(design\.creatorId\) !== null\}\s+\/>/);
   assert.match(page, /\{uploadsState === "missing"\s+\? UPLOAD_MIGRATION_TEXT/);
   assert.match(page, /<form action=\{saveUploadedDesignSizesFormAction\}/);
   assert.match(page, /<form action=\{recheckUploadedDesignSizesFormAction\}/);
