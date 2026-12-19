@@ -166,14 +166,24 @@ sign-in. Nothing changes on the site until you add an artist and switch them to 
 - An artist's picture is public only while the artist is shown. It is kept as one file of
   its own (address `/artist-picture/<id>`), not among the catalog's pictures: see "Fixes
   after the review" below.
-- An artist's work and words are never sent to an AI service. "Translate to Vietnamese" is
-  not offered for an artist's design or bio: type the Vietnamese yourself. (The image
-  services of the keepsake editor take no catalog design and no picture at all.)
+- **An artist's artwork is never sent to an AI service** (the image files and the proof
+  pictures; the image services of the keepsake editor take no catalog design and no picture
+  at all). **An artist's text can be drafted** (your decision of 19 Dec, evening: Thi Bút
+  provides the translation for its artists): "Translate to Vietnamese" is offered for an
+  artist's design title and description, and for the artist's bio on the artist form. One
+  press sends only those words, never the name, the artwork or the proof, and fills a draft
+  you read before saving. Nothing is translated by itself. It needs `GEMINI_API_KEY` in
+  Vercel Production, like the Translate button on your own designs.
+- **Tell artists.** The invitation or the written agreement should say that Thi Bút may use
+  an automated translation tool on their titles, descriptions and bio, and that a person
+  reads the result before it is published.
+- **Wording.** The Vietnamese hand-made wording is "vẽ tay" (your choice, 19 Dec): the mark
+  reads "Tác phẩm vẽ tay, in lại theo đơn".
 - **In the upload form, choose "Made by" first.** It is now the first field. The server
   decides from it whether the title and description may be sent for a draft translation,
   so choose the artist before typing anything. If a design already had Vietnamese text
-  when you gave it to an artist, the notice reminds you to read that text again: it may
-  have been a draft made by "Translate to Vietnamese" before the design was an artist's.
+  when you gave it to an artist, the notice reminds you to read that text again and check
+  that it still suits the artist's work.
 - After **"Replace image"** on an artist's design, the form reminds you to store a new
   proof picture if the artwork itself changed.
 - "For your records only" on the artist's form (tax form on file, payout note) never
@@ -232,14 +242,16 @@ read and brought in line with the share rule before Stripe is switched on.
 **How to add your first artist**
 
 1. Admin, **Artists**, "Add an artist": name, Vietnamese spelling of the name, bio in both
-   languages (type both: no AI is used here), art styles, city and country, website and
+   languages (type both, or type the English and press "Translate to Vietnamese" for a
+   draft of the Vietnamese, then read it), art styles, city and country, website and
    other pages (full `https://` addresses), and tick the hand-made confirmation once you
    have it in writing. Press "Add artist (hidden)".
 2. On the artist's page, add their picture or seal ("Store picture").
 3. Admin, **Catalog, Buy Now**, "New Buy Now design from an image": **first** choose the
    artist under "Made by" (the first field), then the art style and the proof picture (a
    photo of the original or of the work in progress); then the title, category, artwork
-   and sizes. Type the Vietnamese title and description yourself. Leave "Publish now"
+   and sizes. Type the Vietnamese title and description, or press "Translate to Vietnamese"
+   for a draft and read it. Leave "Publish now"
    unticked the first time.
 4. Open the design in the list below, check it, and press "Publish".
 5. Back on the artist's page, press **"Show on the site"**. Open `thibut.com/artists` and

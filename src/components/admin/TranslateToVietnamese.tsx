@@ -32,8 +32,8 @@ type Props = {
   /**
    * What this form is: the upload form with the artist chosen in it ("" for one of the
    * shop's own designs), or the edit form of one design. Required: the server sends nothing
-   * for a press that does not say so, and refuses the draft for an artist's work (an
-   * artist's words are never sent to an AI service).
+   * for a press that does not say so, or whose design cannot be found. An artist's design
+   * gets a draft of its title and description too; the artwork is never sent.
    */
   owner: TranslateOwner;
 } & (

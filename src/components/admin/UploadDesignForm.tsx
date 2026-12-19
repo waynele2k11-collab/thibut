@@ -56,6 +56,7 @@ import { VIETNAMESE_DESCRIPTION_MAX, VIETNAMESE_NAME_MAX } from "@/lib/catalog/v
 import { assignDesignArtistAction } from "@/app/adm/admin/(panel)/artists/actions";
 import {
   ARTIST_PROOF_MAX_BYTES,
+  ARTIST_TEXT_TRANSLATE_NOTE,
   ART_STYLES,
   ART_STYLE_ADMIN_NAMES,
   REPLACED_IMAGE_PROOF_REMINDER,
@@ -440,7 +441,7 @@ export function UploadDesignForm(props: Props) {
                     <p className="font-body-md text-body-md text-on-surface-variant mt-1">
                       A photo of the original, or of the work in progress, sent by the artist. Kept privately as your
                       record that the work was made by hand; never shown on the site. Needed before the design can be
-                      published. The artwork, the proof and the artist’s words are never sent to an AI service.
+                      published. The artwork and the proof are never sent to an AI service.
                     </p>
                   </div>
                 </>
@@ -524,22 +525,19 @@ export function UploadDesignForm(props: Props) {
                   Shown on the Vietnamese pages (/vi). Left empty, those pages show the English text.
                 </p>
               </div>
-              {artistId === "" ? (
-                <TranslateToVietnamese
-                  className="md:col-span-2"
-                  owner={{ form: "new-design", artistId }}
-                  english={() => ({ title, description })}
-                  vietnamese={() => ({ title: titleVi, description: descriptionVi })}
-                  onDraft={(draft) => {
-                    setTitleVi(draft.title);
-                    setDescriptionVi(draft.description);
-                  }}
-                />
-              ) : (
-                // An artist's work: its words are never sent to an AI service.
-                <p className="md:col-span-2 font-body-md text-body-md text-on-surface-variant">
-                  This is an artist’s work, so “Translate to Vietnamese” is not offered: type the Vietnamese yourself.
-                </p>
+              <TranslateToVietnamese
+                className="md:col-span-2"
+                owner={{ form: "new-design", artistId }}
+                english={() => ({ title, description })}
+                vietnamese={() => ({ title: titleVi, description: descriptionVi })}
+                onDraft={(draft) => {
+                  setTitleVi(draft.title);
+                  setDescriptionVi(draft.description);
+                }}
+              />
+              {artistId !== "" && (
+                // An artist's work: the words may be drafted, the artwork and proof are never sent.
+                <p className="md:col-span-2 font-body-md text-body-md text-on-surface-variant">{ARTIST_TEXT_TRANSLATE_NOTE}</p>
               )}
             </>
           ) : (

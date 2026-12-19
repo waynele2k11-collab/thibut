@@ -654,6 +654,8 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/adm/admin/(panel)/artists/actions.ts#assignDesignArtistAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/actions.ts#assignDesignArtistFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/catalog/translate-actions.ts#translateCatalogTextAction": "ADMIN",
+  // The same draft for an artist's bio, on the admin's artist form (19 Dec 2026).
+  "src/app/adm/admin/(panel)/artists/translate-bio-actions.ts#translateArtistBioAction": "ADMIN",
   "src/app/adm/admin/(panel)/background-presets/actions.ts#createPreset": "ADMIN",
   "src/app/adm/admin/(panel)/background-presets/actions.ts#updatePreset": "ADMIN",
   "src/app/adm/admin/(panel)/background-presets/actions.ts#togglePresetStatus": "ADMIN",

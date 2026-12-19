@@ -334,15 +334,25 @@ export async function loadArtistPictureRecord(path: string): Promise<ArtistPictu
 }
 
 /**
- * For the one AI action that takes text from a catalog form ("Translate to Vietnamese"):
- * whose work the form is about. "artist" when an artist is chosen in the upload form or the
- * design being edited is not one of the shop's own: nothing may be sent. "unknown" when the
- * design cannot be found or read: nothing is sent on a guess. Only "shop" lets a draft be
- * asked for. The form must say which it is (TranslateOwner); the action refuses a press
- * that does not.
+ * For "Translate to Vietnamese": what the form is about. "shop" for one of the shop's own
+ * designs, "artist" for an artist's design, a new design being uploaded for an artist, or an
+ * artist's bio. Both may be sent as a draft (an artist's text may be translated by the
+ * administrator's button press; the artwork never is). "unknown" when the design or the
+ * artist cannot be found or read: nothing is sent on a guess. The form must say which it is
+ * (TranslateOwner); the action refuses a press that does not.
  */
 export async function translateOwnerKind(owner: TranslateOwner): Promise<"shop" | "artist" | "unknown"> {
   if (owner.form === "new-design") return owner.artistId === "" ? "shop" : "artist";
+  if (owner.form === "artist-bio") {
+    // An artist being added has no row yet. One that is named must be an artist the admin manages.
+    if (owner.artistId === "") return "artist";
+    try {
+      const row = await details().findUnique({ where: { creatorId: owner.artistId }, select: { creatorId: true } });
+      return row === null ? "unknown" : "artist";
+    } catch {
+      return "unknown";
+    }
+  }
   try {
     const design = await prisma.design.findUnique({
       where: { id: owner.designId },

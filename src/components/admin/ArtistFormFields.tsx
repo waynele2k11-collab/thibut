@@ -1,8 +1,10 @@
 // The fields of the admin's artist form (Admin, Artists): the same for "Add artist" and for
 // an artist's own page. Drawn on the server; the names are the ones parseArtistInput reads
-// (src/lib/artists/artist.ts). English only, like all of admin. No "Translate" button: the
-// bio and the name are the artist's own words and are never sent to an AI service, so the
-// Vietnamese is typed here.
+// (src/lib/artists/artist.ts). English only, like all of admin. The Vietnamese bio can be
+// drafted with "Translate to Vietnamese" (Thi Bút provides the translation for its artists,
+// founder's decision of 19 December 2026, evening): one press sends the English bio only and
+// fills a draft the administrator reads before saving. The name has no such button and is
+// never sent; no picture is ever sent to an AI service.
 import { ADMIN_FIELD, ADMIN_LABEL } from "@/components/admin/AdminNotice";
 import {
   ARTIST_BIO_MAX,
@@ -19,6 +21,7 @@ import {
   HAND_MADE_AGREEMENT_SENTENCE,
 } from "@/lib/artists/artist";
 import type { AdminArtist } from "@/lib/artists/artistStore";
+import { TranslateBioToVietnamese } from "@/components/admin/TranslateBioToVietnamese";
 
 const AREA =
   "w-full rounded border border-outline-variant bg-surface-container-lowest px-3 py-2 font-body-md text-body-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary";
@@ -87,9 +90,14 @@ export function ArtistFormFields({ artist, idPrefix }: { artist: AdminArtist | n
         <textarea id={id("bioVi")} name="bioVi" rows={6} maxLength={ARTIST_BIO_MAX} defaultValue={artist?.bioVi ?? ""} className={AREA} />
       </div>
       <p className="md:col-span-2 font-body-md text-body-md text-on-surface-variant">
-        Plain text, shown as typed. Type both yourself or paste the artist’s own words: an artist’s text is never sent
-        to an AI service, so there is no “Translate” button here. A page shows the other language when one is empty.
+        Plain text, shown as typed. Type both, paste the artist’s own words, or draft the Vietnamese from the English
+        with the button below and read it before saving. A page shows the other language when one is empty.
       </p>
+      <TranslateBioToVietnamese
+        className="md:col-span-2"
+        artistId={artist?.id ?? ""}
+        ids={{ bio: id("bio"), bioVi: id("bioVi") }}
+      />
       <fieldset className="md:col-span-2">
         <legend className={ADMIN_LABEL}>Art styles (at least one)</legend>
         <div className="flex flex-wrap gap-x-6">

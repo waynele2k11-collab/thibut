@@ -13,8 +13,17 @@ Thi Bút carries work by Vietnamese artists: **calligraphy, art and illustration
 - **One work, many sales.** The artist sends a digital file of the work. Thi Bút sells it as
   reproductions, as many times as it sells. The artist keeps the original and the copyright.
 - **Non-exclusive.** The artist can sell the same work elsewhere and can leave at any time.
-- **Artist work is never sent to an AI service.** The admin's AI buttons (design help,
-  translate) are switched off for artist designs.
+- **An artist's artwork is never sent to an AI service.** That means the image files and the
+  proof pictures; the image AI of design help cannot be used on artist work at all.
+- **Thi Bút provides the translation for its artists** (founder's decision, 19 Dec 2026,
+  evening). An artist's text (a design's title and description, and the artist's bio) may be
+  sent to "Translate to Vietnamese" by the admin, one button press at a time, as a draft the
+  founder reads before saving. Nothing is translated automatically, and the artist's name is
+  never sent. The agreement with the artist should say that an automated translation tool
+  may be used on their titles, descriptions and bio, checked by a person before publishing.
+- **Intended later flow (not built):** artists submit their own work; it waits in an approval
+  queue; Thi Bút provides the translation; the founder approves before anything is
+  published.
 - **Proof.** The claim "hand-made" has to be believable: each artist confirms it in the
   agreement, and sends a photo of the original or of the work in progress.
 
@@ -220,9 +229,11 @@ paused, not deleted.
 - **Publishing rule:** an artist's design needs the artist's hand-made confirmation, an art
   style and a proof picture. An artist is shown only with the confirmation (the database
   refuses it otherwise too).
-- **AI:** "Translate to Vietnamese" refuses an artist's design and is not offered for it or
-  for the artist's name and bio. The image services take no catalog design and no picture,
-  so there was nothing to refuse there; a test pins that.
+- **AI:** as first built, "Translate to Vietnamese" refused an artist's design and was not
+  offered for the bio. Changed the same evening by the founder's decision (section 1): the
+  draft is now offered for an artist's design title and description and for the artist's
+  bio, by button press, read before saving; never for the name. The image services take no
+  catalog design and no picture, so the artwork cannot be sent; a test pins that.
 
 **Learned in this step**
 
@@ -247,7 +258,8 @@ paused, not deleted.
 - Only artwork uploaded in Catalog, Buy Now can be given to an artist; a Studio sample or a
   seeded design cannot.
 - "Translate to Vietnamese" sends nothing unless the form says what it is about and that
-  is one of the shop's own designs; "Made by" is the first field of the upload form.
+  can be found (one of the shop's own designs, an artist's design, or an artist's bio);
+  "Made by" is the first field of the upload form.
 - The address word of a shown artist cannot be changed.
 - The artists list is not offered to search engines while it is empty; a profile page that
   cannot be read is an error, not "not found".

@@ -13,7 +13,7 @@ import Link from "next/link";
 import { saveCatalogDesignFormAction } from "@/app/actions/keepsake-admin";
 import { TranslateToVietnamese } from "@/components/admin/TranslateToVietnamese";
 import { DesignArtistBlock } from "@/components/admin/DesignArtistBlock";
-import type { ArtistChoice } from "@/lib/artists/artist";
+import { ARTIST_TEXT_TRANSLATE_NOTE, type ArtistChoice } from "@/lib/artists/artist";
 import { loadArtistsForAdmin, loadProvenanceForAdmin } from "@/lib/artists/artistStore";
 import { BUY_NOW_TAB_PATH, DESIGNS_TAB_PATH, RETURN_TO_BUY_NOW, RETURN_TO_FIELD, type BuyNowSizeOption } from "@/lib/catalog/buyNow";
 import { catalogThumbSources } from "@/lib/catalog/catalogImages";
@@ -213,24 +213,20 @@ function DesignForm({
             className="md:col-span-2"
           />
           {/* A draft only: it fills the two fields above, and this form's Save stores them.
-              Not offered for an artist's design: an artist's words are never sent to an AI
-              service (the action refuses it too). */}
-          {artistOwned ? (
-            <p className="md:col-span-2 font-body-md text-body-md text-on-surface-variant">
-              This design belongs to an artist, so “Translate to Vietnamese” is not offered: type the Vietnamese
-              yourself.
-            </p>
-          ) : (
-            <TranslateToVietnamese
-              className="md:col-span-2"
-              owner={design ? { form: "design", designId: design.id } : { form: "new-design", artistId: "" }}
-              ids={{
-                title: `title-${key}`,
-                description: `description-${key}`,
-                titleVi: `title-vi-${key}`,
-                descriptionVi: `description-vi-${key}`,
-              }}
-            />
+              Offered for an artist's design too: Thi Bút provides the translation for its
+              artists. Only the title and description are sent, never the artwork or proof. */}
+          <TranslateToVietnamese
+            className="md:col-span-2"
+            owner={design ? { form: "design", designId: design.id } : { form: "new-design", artistId: "" }}
+            ids={{
+              title: `title-${key}`,
+              description: `description-${key}`,
+              titleVi: `title-vi-${key}`,
+              descriptionVi: `description-vi-${key}`,
+            }}
+          />
+          {artistOwned && (
+            <p className="md:col-span-2 font-body-md text-body-md text-on-surface-variant">{ARTIST_TEXT_TRANSLATE_NOTE}</p>
           )}
         </>
       ) : (

@@ -105,8 +105,8 @@ export function DesignArtistBlock({
         <>
           <p className="font-body-md text-body-md text-on-surface-variant">
             An artist’s work: its page says who made it and shows the hand-made mark while the artist is shown. An
-            artist’s picture and words are never sent to an AI service, so “Translate to Vietnamese” is not offered for
-            this design.
+            artist’s artwork and proof are never sent to an AI service. The title and description can be drafted with
+            “Translate to Vietnamese”; read the draft before saving.
           </p>
           <div className="space-y-2">
             <p className="font-body-md text-body-md text-on-surface">

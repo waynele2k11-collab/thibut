@@ -32,6 +32,7 @@ import {
   ARTIST_SHOW_NEEDS_AGREEMENT,
   ARTIST_USER_STATUS,
   ARTIST_WORK_AI_REFUSAL,
+  ARTIST_TEXT_TRANSLATE_NOTE,
   ART_STYLES,
   HAND_MADE_AGREEMENT_SENTENCE,
   HAND_MADE_KINDS,
@@ -785,14 +786,16 @@ test("the address word, run: it cannot be changed while the artist is shown (rev
 
 // ── AI ───────────────────────────────────────────────────────────────────────────────────────
 
-test("AI: an artist's work and words are never sent; the one text action refuses, and no image service takes a design or a picture", async () => {
+test("AI: an artist's artwork is never sent and no image service takes a design or a picture; the artist's text may be drafted by the admin's button press, and nothing is sent on a guess", async () => {
   assert.equal(artistWorkAiRefusal({ artistOwned: true }), ARTIST_WORK_AI_REFUSAL);
   assert.equal(artistWorkAiRefusal({ artistOwned: false }), null);
   // What a form must say about itself. Anything else is no statement at all (review L1).
   assert.deepEqual(parseTranslateOwner({ form: "new-design", artistId: "" }), { form: "new-design", artistId: "" });
   assert.deepEqual(parseTranslateOwner({ form: "new-design", artistId: " artist-1 " }), { form: "new-design", artistId: "artist-1" });
   assert.deepEqual(parseTranslateOwner({ form: "design", designId: " d-own " }), { form: "design", designId: "d-own" });
-  for (const none of [undefined, null, {}, "new-design", { designId: "d-own" }, { artistId: "" }, { form: "design" }, { form: "design", designId: "" }, { form: "design", designId: "  " }, { form: "new-design" }, { form: "new-design", artistId: 5 }, { form: "other", designId: "d" }, { form: "design", designId: "x".repeat(101) }]) {
+  assert.deepEqual(parseTranslateOwner({ form: "artist-bio", artistId: " artist-1 " }), { form: "artist-bio", artistId: "artist-1" });
+  assert.deepEqual(parseTranslateOwner({ form: "artist-bio", artistId: "" }), { form: "artist-bio", artistId: "" }, "an artist being added");
+  for (const none of [undefined, null, {}, "new-design", { designId: "d-own" }, { artistId: "" }, { form: "design" }, { form: "design", designId: "" }, { form: "design", designId: "  " }, { form: "new-design" }, { form: "new-design", artistId: 5 }, { form: "other", designId: "d" }, { form: "design", designId: "x".repeat(101) }, { form: "artist-bio" }, { form: "artist-bio", artistId: 5 }, { form: "artist-bio", artistId: "x".repeat(101) }]) {
     assert.equal(parseTranslateOwner(none), null, JSON.stringify(none));
   }
   // Run: whose work a form is about.
@@ -803,22 +806,30 @@ test("AI: an artist's work and words are never sent; the one text action refuses
   assert.equal(await s.translateOwnerKind({ form: "design", designId: "d-own" }), "shop");
   assert.equal(await s.translateOwnerKind({ form: "design", designId: "d-art" }), "artist");
   assert.equal(await s.translateOwnerKind({ form: "design", designId: "nobody" }), "unknown", "a design that cannot be found is not taken for the shop's own");
+  // An artist's bio: an artist being added, or one the admin manages; never a guess.
+  world.artists = [artist()];
+  assert.equal(await s.translateOwnerKind({ form: "artist-bio", artistId: "" }), "artist");
+  assert.equal(await s.translateOwnerKind({ form: "artist-bio", artistId: world.artists[0]!.creatorId }), "artist");
+  assert.equal(await s.translateOwnerKind({ form: "artist-bio", artistId: "nobody" }), "unknown", "an artist that cannot be found: nothing is sent");
   world.mode = "down";
   assert.equal(await s.translateOwnerKind({ form: "design", designId: "d-own" }), "unknown", "when it cannot tell, nothing is sent");
+  assert.equal(await s.translateOwnerKind({ form: "artist-bio", artistId: world.artists[0]!.creatorId }), "unknown");
 
   // "Translate to Vietnamese": after the admin check, and before anything is sent, the form's
-  // statement is required, and only "the shop's own" lets the press through.
+  // statement is required and what it names must be found. The shop's own design and an
+  // artist's design both get a draft (founder's decision, 19 December 2026, evening: Thi Bút
+  // provides the translation for its artists); "unknown" sends nothing.
   const action = withoutComments(read("src/app/adm/admin/(panel)/catalog/translate-actions.ts"));
   const order = [
     "await requireAdmin()",
     "const stated = parseTranslateOwner(owner);",
-    "if (!stated) return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_MISSING };",
+    "if (!stated || stated.form === \"artist-bio\") return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_MISSING };",
     "const kind = await translateOwnerKind(stated);",
-    "if (kind === \"artist\") return { ok: false, code: \"refused\", message: ARTIST_WORK_AI_REFUSAL };",
-    "if (kind !== \"shop\") return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_UNREADABLE };",
+    "if (kind === \"unknown\") return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_UNREADABLE };",
     "translateCatalogText(translateDeps()",
   ].map((needle) => action.indexOf(needle));
   assert.ok(order.every((at, index) => at > 0 && (index === 0 || order[index - 1]! < at)), JSON.stringify(order));
+  assert.equal(/ARTIST_WORK_AI_REFUSAL/.test(action), false, "an artist's title and description are no longer refused");
   assert.match(action, /input: \{ title: string; description: string \},\s+owner: unknown\s+\): Promise<TranslateResult>/, "the statement is not optional");
   assert.equal(/owner|stated|kind/.test(action.slice(action.indexOf("const fields ="))), false, "the owner is never passed on");
   assert.match(TRANSLATE_OWNER_MISSING, /nothing was sent\. Reload the page/);
@@ -842,15 +853,38 @@ test("AI: an artist's work and words are never sent; the one text action refuses
   assert.match(artistActions, /result\.hadVietnamese \? ` \$\{ASSIGNED_WITH_EARLIER_VIETNAMESE\}` : ""/);
   assert.match(upload, /\.\.\.\(artistNote \? \[artistNote\] : \[\]\),/);
   assert.match(ASSIGNED_WITH_EARLIER_VIETNAMESE, /drafted before the design was an artist’s/);
-  // The button is not drawn for an artist's design, in either catalog form.
+  // The button is drawn for an artist's design too, in both catalog forms, with a note that
+  // only the words are sent; "Made by" still comes first (above).
   const screen = read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx");
-  assert.match(screen, /\{artistOwned \? \(\s+<p[^>]*>\s+This design belongs to an artist, so “Translate to Vietnamese” is not offered/);
+  assert.equal(/is not offered/.test(screen) || /is not offered/.test(upload), false);
+  assert.match(screen, /\{artistOwned && \(\s+<p[^>]*>\{ARTIST_TEXT_TRANSLATE_NOTE\}<\/p>\s+\)\}/);
   assert.match(screen, /artistOwned=\{artistOf\(design\.creatorId\) !== null\}/);
   assert.match(screen, /owner=\{design \? \{ form: "design", designId: design\.id \} : \{ form: "new-design", artistId: "" \}\}/);
-  assert.match(upload, /\{artistId === "" \? \(\s+<TranslateToVietnamese/);
-  // The artist's own name and bio: typed by hand; the form has no such button and names no AI module.
-  for (const file of ["src/components/admin/ArtistFormFields.tsx", "src/app/adm/admin/(panel)/artists/page.tsx", "src/app/adm/admin/(panel)/artists/[id]/page.tsx", "src/app/adm/admin/(panel)/artists/actions.ts", "src/components/admin/DesignArtistBlock.tsx", "src/components/admin/AdminPictureUpload.tsx"]) {
-    assert.equal(/TranslateToVietnamese|translateCatalogText|design-help|genai|openai|fal\b/i.test(withoutComments(read(file))), false, file);
+  assert.match(upload, /\{artistId !== "" && \(\s+\/\/[^\n]*\n\s+<p[^>]*>\{ARTIST_TEXT_TRANSLATE_NOTE\}<\/p>\s+\)\}/);
+  assert.match(ARTIST_TEXT_TRANSLATE_NOTE, /only the words typed here are sent for the draft, never the artwork, the proof or the artist’s name/);
+  assert.match(ARTIST_WORK_AI_REFUSAL, /artwork and proof pictures are never sent to an AI service/);
+  // The artist's bio: its own action, which requires the artist form's statement and an
+  // artist that can be found, and sends the bio alone (tests/buy-now-tab.test.ts runs it).
+  const bioAction = withoutComments(read("src/app/adm/admin/(panel)/artists/translate-bio-actions.ts"));
+  const bioOrder = [
+    "await requireAdmin()",
+    "const stated = parseTranslateOwner(owner);",
+    "if (!stated || stated.form !== \"artist-bio\") return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_MISSING };",
+    "const kind = await translateOwnerKind(stated);",
+    "if (kind !== \"artist\") return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_UNREADABLE };",
+    "translateBioText(translateDeps()",
+  ].map((needle) => bioAction.indexOf(needle));
+  assert.ok(bioOrder.every((at, index) => at > 0 && (index === 0 || bioOrder[index - 1]! < at)), JSON.stringify(bioOrder));
+  assert.equal(/owner|stated|kind/.test(bioAction.slice(bioAction.indexOf("const fields ="))), false, "the owner is never passed on");
+  // The artist form: the bio button and nothing else of AI. The name has no button, and the
+  // button reads only the two bio fields.
+  const fields = read("src/components/admin/ArtistFormFields.tsx");
+  assert.match(fields, /<TranslateBioToVietnamese\s+className="md:col-span-2"\s+artistId=\{artist\?\.id \?\? ""\}\s+ids=\{\{ bio: id\("bio"\), bioVi: id\("bioVi"\) \}\}\s+\/>/);
+  assert.equal((fields.match(/<TranslateBioToVietnamese/g) ?? []).length, 1);
+  assert.equal(/TranslateToVietnamese\b|translateCatalogText|design-help|genai|openai|fal\b/i.test(withoutComments(fields).replace(/TranslateBioToVietnamese/g, "")), false);
+  // The other artist screens, and the picture and proof uploads, name no AI module at all.
+  for (const file of ["src/app/adm/admin/(panel)/artists/page.tsx", "src/app/adm/admin/(panel)/artists/[id]/page.tsx", "src/app/adm/admin/(panel)/artists/actions.ts", "src/components/admin/DesignArtistBlock.tsx", "src/components/admin/AdminPictureUpload.tsx", "src/app/api/admin/artists/[id]/picture/route.ts", "src/app/api/admin/catalog/designs/[id]/proof/route.ts", "src/lib/artists/artistPicture.ts"]) {
+    assert.equal(/Translate(Bio)?ToVietnamese|translateCatalogText|translateBioText|design-help|genai|openai|fal\b/i.test(withoutComments(read(file))), false, file);
   }
   // Nothing in the artist code reaches an AI module, and no AI module reaches the artist's files.
   for (const file of listFiles("src/lib/artists")) {
@@ -1228,11 +1262,11 @@ test("words: every artist sentence exists in both languages with the same blanks
     assert.ok(vi.artists.styles[style]);
   }
   assert.equal(en.artists.handMadeMark, "Hand-made artwork, reproduced");
-  assert.equal(vi.artists.handMadeMark, "Tác phẩm làm bằng tay, in lại theo đơn");
+  assert.equal(vi.artists.handMadeMark, "Tác phẩm vẽ tay, in lại theo đơn");
   // The hand-made statement promises what the founder decided, in both languages: made by
   // hand by the artist, not generated by AI, reproduced to order.
   assert.match(en.artists.handMadeStatement, /made by hand by \{name\}\. Nothing here was generated by AI\./);
-  assert.match(vi.artists.handMadeStatement, /do chính \{name\} làm bằng tay\. Không có tác phẩm nào do AI tạo ra\./);
+  assert.match(vi.artists.handMadeStatement, /do chính \{name\} vẽ tay\. Không có tác phẩm nào do AI tạo ra\./);
 });
 
 // ── Schema and admin wiring ──────────────────────────────────────────────────────────────────

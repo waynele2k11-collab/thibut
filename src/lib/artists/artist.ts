@@ -13,7 +13,12 @@
  *    published only with the confirmation, an art style and a private proof picture.
  *  - What a public page may know about an artist is PublicArtist, nothing more: the shop's
  *    own notes (tax form, payout) and a design's proof picture never leave admin.
- *  - An artist's files and words are never sent to an AI service (ARTIST_WORK_AI_REFUSAL).
+ *  - An artist's ARTWORK (image files, proof pictures) is never sent to an AI service
+ *    (ARTIST_WORK_AI_REFUSAL). An artist's TEXT (a design's title and description, and the
+ *    bio) may be sent to the "Translate to Vietnamese" draft by the administrator, one
+ *    button press at a time, as a draft he reads before saving: Thi Bút provides the
+ *    translation for its artists (founder's decision, 19 December 2026, evening). Nothing
+ *    is translated automatically, and the artist's name is never sent.
  */
 
 export const ART_STYLES = ["CALLIGRAPHY", "ART", "ILLUSTRATION"] as const;
@@ -383,7 +388,7 @@ export const ASSIGN_NEEDS_UPLOADED_ARTWORK =
  * was chosen. Nothing is blocked; the admin is told (review L1).
  */
 export const ASSIGNED_WITH_EARLIER_VIETNAMESE =
-  "This design already had a Vietnamese title or description when the artist was chosen. If that text was drafted with “Translate to Vietnamese”, it was drafted before the design was an artist’s: read it again, and replace it with words you typed yourself or that the artist gave you.";
+  "This design already had a Vietnamese title or description when the artist was chosen. If that text was drafted with “Translate to Vietnamese”, it was drafted before the design was an artist’s: read it again and check that it still suits the artist’s work.";
 
 /** After "Replace image" on an artist's design: the stored proof may no longer match (review L7). */
 export const REPLACED_IMAGE_PROOF_REMINDER =
@@ -392,32 +397,44 @@ export const REPLACED_IMAGE_PROOF_REMINDER =
 // ---------------------------------------------------------------- AI
 
 /**
- * Founder's rule (19 December 2026): an artist's files and words are never sent to an AI
- * service. The image services of this site take no catalog design and no picture at all;
- * the one AI action that takes text from a catalog form ("Translate to Vietnamese") refuses
- * a design that belongs to an artist.
+ * Founder's rule (19 December 2026, as changed that evening): an artist's ARTWORK is never
+ * sent to an AI service. The image services of this site take no catalog design and no
+ * picture at all. An artist's TEXT may be sent to "Translate to Vietnamese" by the
+ * administrator, one press at a time, as a draft read before saving.
  */
 export const ARTIST_WORK_AI_REFUSAL =
-  "This design belongs to an artist. An artist’s work and words are never sent to an AI service: type the Vietnamese yourself.";
+  "This design belongs to an artist. An artist’s artwork and proof pictures are never sent to an AI service.";
+
+/** Said beside the Translate button on an artist's design or bio. */
+export const ARTIST_TEXT_TRANSLATE_NOTE =
+  "An artist’s work: only the words typed here are sent for the draft, never the artwork, the proof or the artist’s name. Read the draft before saving.";
 
 /**
- * What a catalog form must say about itself before "Translate to Vietnamese" sends anything
- * (review L1): the upload form says which artist is chosen ("" for the shop's own design),
- * a design's edit form says which design it edits. A press that does not say so (a page
- * drawn before this rule, a hand-made request) is refused and nothing is sent.
+ * What a form must say about itself before "Translate to Vietnamese" sends anything (review
+ * L1): the upload form says which artist is chosen ("" for the shop's own design), a
+ * design's edit form says which design it edits, and the artist form says which artist's
+ * bio it holds ("" for an artist being added). A press that does not say so (a page drawn
+ * before this rule, a hand-made request) is refused and nothing is sent, and so is one
+ * whose design or artist cannot be found or read.
  */
-export type TranslateOwner = { form: "new-design"; artistId: string } | { form: "design"; designId: string };
+export type TranslateOwner =
+  | { form: "new-design"; artistId: string }
+  | { form: "design"; designId: string }
+  | { form: "artist-bio"; artistId: string };
 
 export const TRANSLATE_OWNER_MISSING =
   "This page is out of date, so nothing was sent. Reload the page and press “Translate to Vietnamese” again.";
 export const TRANSLATE_OWNER_UNREADABLE =
-  "It could not be checked just now whether this design belongs to an artist, so nothing was sent. Reload the page and try again.";
+  "It could not be checked just now what this form is about, so nothing was sent. Reload the page and try again.";
 
 export function parseTranslateOwner(value: unknown): TranslateOwner | null {
   if (typeof value !== "object" || value === null) return null;
   const owner = value as { form?: unknown; artistId?: unknown; designId?: unknown };
   if (owner.form === "new-design" && typeof owner.artistId === "string" && owner.artistId.length <= 100) {
     return { form: "new-design", artistId: owner.artistId.trim() };
+  }
+  if (owner.form === "artist-bio" && typeof owner.artistId === "string" && owner.artistId.length <= 100) {
+    return { form: "artist-bio", artistId: owner.artistId.trim() };
   }
   if (owner.form === "design" && typeof owner.designId === "string") {
     const designId = owner.designId.trim();
@@ -426,7 +443,7 @@ export function parseTranslateOwner(value: unknown): TranslateOwner | null {
   return null;
 }
 
-/** The refusal for an AI action about a design, or null when it is one of the shop's own. */
+/** The refusal for an AI action that would take a design's picture, or null when it is one of the shop's own. */
 export function artistWorkAiRefusal(owner: { artistOwned: boolean }): string | null {
   return owner.artistOwned ? ARTIST_WORK_AI_REFUSAL : null;
 }
