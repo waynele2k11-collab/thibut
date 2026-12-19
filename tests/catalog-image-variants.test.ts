@@ -209,7 +209,7 @@ test("stored pictures are asked for by fixed width; the shop's own pictures are 
   const sources = [
     "src/components/catalog/CatalogPicture.tsx", "src/components/catalog/DesignCard.tsx",
     "src/components/catalog/CatalogThumb.tsx", "src/components/home/HeroArtwork.tsx", "src/app/page.tsx",
-    "src/app/design/[slug]/page.tsx", "src/app/[division]/page.tsx", "src/app/[division]/[category]/page.tsx",
+    "src/app/shop/design/[slug]/page.tsx", "src/app/shop/[division]/page.tsx", "src/app/shop/[division]/[category]/page.tsx",
     "src/app/gallery/[slug]/page.tsx",
   ];
   for (const file of sources) assert.equal(/\bpriority\b/.test(withoutComments(read(file))), false, file);
@@ -218,9 +218,9 @@ test("stored pictures are asked for by fixed width; the shop's own pictures are 
   assert.match(card, /sizes="\(max-width: 640px\) 100vw, \(max-width: 1280px\) 50vw, 33vw"/);
   assert.match(card, /preload = false,/);
   assert.match(card, /preload=\{preload\}/);
-  assert.match(withoutComments(read("src/app/design/[slug]/page.tsx")), /preload=\{index === 0\}/);
+  assert.match(withoutComments(read("src/app/shop/design/[slug]/page.tsx")), /preload=\{index === 0\}/);
   assert.match(withoutComments(read("src/app/page.tsx")), /sizes="\(max-width: 768px\) 100vw, 50vw"/);
-  assert.match(withoutComments(read("src/app/design/[slug]/page.tsx")), /sizes="\(max-width: 1024px\) 100vw, 50vw"/);
+  assert.match(withoutComments(read("src/app/shop/design/[slug]/page.tsx")), /sizes="\(max-width: 1024px\) 100vw, 50vw"/);
   const thumb = withoutComments(read("src/components/catalog/CatalogThumb.tsx"));
   assert.match(thumb, /catalogThumbSources\(src\)/);
   assert.match(thumb, /srcSet=\{stored\.srcSet\}/);
@@ -952,7 +952,7 @@ test("only the save that made a sample may store its print original; later it ta
   assert.ok(button.indexOf("window.confirm(") > -1 && button.indexOf("window.confirm(") < button.indexOf("uploadPrintOriginal("));
   assert.match(button, /replace: true,/);
   assert.match(read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx"), /<ReplacePrintOriginalButton/);
-  for (const file of ["src/app/page.tsx", "src/app/design/[slug]/page.tsx", "src/components/catalog/DesignCard.tsx"]) {
+  for (const file of ["src/app/page.tsx", "src/app/shop/design/[slug]/page.tsx", "src/components/catalog/DesignCard.tsx"]) {
     assert.equal(/ReplacePrintOriginal/.test(read(file)), false, file);
   }
   // A small piece: 300 dpi would give fewer pixels than the shop picture, so the original
@@ -1060,7 +1060,7 @@ test("the print original's routes are for a signed-in administrator, and never c
   // The button is shown on admin pages only.
   const users = ["src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx", "src/components/studio/sample/SampleStudio.tsx"];
   for (const file of users) assert.match(read(file), /<DownloadForPrintButton/, file);
-  for (const file of ["src/app/page.tsx", "src/app/design/[slug]/page.tsx", "src/components/catalog/DesignCard.tsx", "src/components/catalog/CatalogPicture.tsx"]) {
+  for (const file of ["src/app/page.tsx", "src/app/shop/design/[slug]/page.tsx", "src/components/catalog/DesignCard.tsx", "src/components/catalog/CatalogPicture.tsx"]) {
     assert.equal(/DownloadForPrint|printOriginal|\/original/.test(read(file)), false, file);
   }
 });

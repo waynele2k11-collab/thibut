@@ -1,3 +1,4 @@
+import { CART_PATH } from "@/lib/shop-paths";
 import Image from "next/image";
 import { CatalogThumb } from "@/components/catalog/CatalogThumb";
 import Link from "@/i18n/Link";
@@ -21,7 +22,7 @@ import type {
   FrozenLicenseDisplay,
 } from "./checkoutLoader";
 
-/** The checkout's sentences in the page's language, handed down by src/app/checkout/page.tsx. */
+/** The checkout's sentences in the page's language, handed down by src/app/shop/checkout/page.tsx. */
 type CheckoutWords = Dictionary["checkout"];
 
 export function EmptyCheckoutView({
@@ -56,7 +57,7 @@ export function EmptyCheckoutView({
             {t.emptyCustom}
           </Link>
           <Link
-            href="/cart"
+            href={CART_PATH}
             className="border border-outline-variant text-on-background px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-low transition-colors motion-reduce:transition-none"
           >
             {t.viewCart}

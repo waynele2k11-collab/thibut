@@ -278,9 +278,9 @@ test("template layers and customer photos are private: no public address, no pub
   const leaky = /objectKey/;
   for (const file of [
     `${TEMPLATE_PANEL}/[designId]/page.tsx`,
-    "src/app/design/[slug]/page.tsx",
-    "src/app/design/[slug]/personalize/page.tsx",
-    "src/app/design/[slug]/personalize/received/page.tsx",
+    "src/app/shop/design/[slug]/page.tsx",
+    "src/app/shop/design/[slug]/personalize/page.tsx",
+    "src/app/shop/design/[slug]/personalize/received/page.tsx",
     "src/app/r/[token]/page.tsx",
     "src/components/custom/PersonalizeForm.tsx",
     "src/components/custom/PhotoTicketField.tsx",
@@ -291,7 +291,7 @@ test("template layers and customer photos are private: no public address, no pub
   }
   // There is no route under the public tree that serves a template file or a customer photo
   assert.equal(exists("src/app/api/design-templates"), false);
-  assert.equal(exists("src/app/design/[slug]/personalize/files"), false);
+  assert.equal(exists("src/app/shop/design/[slug]/personalize/files"), false);
   assert.deepEqual(fs.readdirSync(path.join(ROOT, "src/app/r/[token]/files")), ["[proofId]"]);
   // The customer's own route still serves sent previews only (never a photo, never a layer)
   const proofRoute = read("src/app/r/[token]/files/[proofId]/route.ts");
@@ -305,7 +305,7 @@ test("template layers and customer photos are private: no public address, no pub
 });
 
 test("the server decides the buttons, and refuses Buy Now and add-to-cart for a template design", () => {
-  const page = withoutComments(read("src/app/design/[slug]/page.tsx"));
+  const page = withoutComments(read("src/app/shop/design/[slug]/page.tsx"));
   assert.equal(/^"use client"/.test(page), false);
   assert.match(page, /const standing = await storefrontTemplateStanding\(design\.slug\);/);
   assert.match(page, /hasActiveTemplate: standing\.state !== "none",\n\s*sellable: standing\.state === "offer",/);
@@ -362,7 +362,7 @@ test("the server decides the buttons, and refuses Buy Now and add-to-cart for a 
 });
 
 test("the Personalized form, its action and the private link do their checking on the server", () => {
-  const action = withoutComments(read("src/app/design/[slug]/personalize/actions.ts"));
+  const action = withoutComments(read("src/app/shop/design/[slug]/personalize/actions.ts"));
   assert.match(action, /^"use server";/);
   // The same limiter bucket, honeypot and per-address rule as the custom form
   assert.match(action, /bucket: "custom-request-try-ip"/);
@@ -401,11 +401,11 @@ test("the Personalized form, its action and the private link do their checking o
   assert.equal(/input\.(price|total|deposit)/i.test(submit), false);
 
   // The page: not found unless the offer exists; a session only for this showing
-  const page = withoutComments(read("src/app/design/[slug]/personalize/page.tsx"));
+  const page = withoutComments(read("src/app/shop/design/[slug]/personalize/page.tsx"));
   assert.match(page, /if \(!offer\) notFound\(\);/);
   assert.match(page, /export const dynamic = "force-dynamic"/);
   assert.match(page, /uploadSession=\{issueUploadSession\(\)\}/);
-  const received = read("src/app/design/[slug]/personalize/received/page.tsx");
+  const received = read("src/app/shop/design/[slug]/personalize/received/page.tsx");
   assert.match(received, /robots: \{ index: false, follow: false \}/);
   assert.match(received, /referrer: "no-referrer"/);
 
@@ -449,9 +449,9 @@ test("every new customer sentence lives in customer-text.ts", () => {
   // The words a customer reads about price, deposit, photos and swaps are never written in a
   // page or a component: they are imported from the one module the founder can read.
   const NEW_FILES = [
-    "src/app/design/[slug]/personalize/page.tsx",
-    "src/app/design/[slug]/personalize/received/page.tsx",
-    "src/app/design/[slug]/personalize/actions.ts",
+    "src/app/shop/design/[slug]/personalize/page.tsx",
+    "src/app/shop/design/[slug]/personalize/received/page.tsx",
+    "src/app/shop/design/[slug]/personalize/actions.ts",
     "src/components/custom/PersonalizeForm.tsx",
     "src/components/custom/PhotoSwapForm.tsx",
     "src/components/custom/PhotoTicketField.tsx",
@@ -471,7 +471,7 @@ test("every new customer sentence lives in customer-text.ts", () => {
   }
   // The pages take their wording from customer-text.ts
   const sources: Record<string, string[]> = {
-    "src/app/design/[slug]/personalize/page.tsx": [
+    "src/app/shop/design/[slug]/personalize/page.tsx": [
       "PERSONALIZE_INTRO",
       "PERSONALIZE_NO_TEXT_NOTE",
       "PERSONALIZE_PHOTO_HELP",
@@ -480,7 +480,7 @@ test("every new customer sentence lives in customer-text.ts", () => {
       "personalizedFormPaymentSentences",
       "personalizedTermsText",
     ],
-    "src/app/design/[slug]/personalize/received/page.tsx": ["PERSONALIZED_RECEIVED_INTRO", "PERSONALIZED_RECEIVED_EMAILED", "PERSONALIZED_RECEIVED_SAVE_LINK", "HELD_REQUEST_NOTE"],
+    "src/app/shop/design/[slug]/personalize/received/page.tsx": ["PERSONALIZED_RECEIVED_INTRO", "PERSONALIZED_RECEIVED_EMAILED", "PERSONALIZED_RECEIVED_SAVE_LINK", "HELD_REQUEST_NOTE"],
     "src/app/r/[token]/page.tsx": [
       "PERSONALIZED_PRICE_HEADING",
       "PERSONALIZED_ACCEPT_BUTTON",
@@ -515,7 +515,7 @@ test("every new customer sentence lives in customer-text.ts", () => {
   // The design page reads the same four sentences through the dictionaries (it has a
   // Vietnamese version since phase L2). The English dictionary must say exactly what
   // customer-text.ts says, so there is still one English wording of each promise.
-  const designPage = read("src/app/design/[slug]/page.tsx");
+  const designPage = read("src/app/shop/design/[slug]/page.tsx");
   for (const [key, name] of [
     ["personalizeButton", "PERSONALIZE_BUTTON"],
     ["customDesignButton", "CUSTOM_DESIGN_BUTTON"],

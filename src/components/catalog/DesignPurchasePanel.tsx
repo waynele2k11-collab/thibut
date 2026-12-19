@@ -1,5 +1,6 @@
 "use client";
 
+import { CART_PATH } from "@/lib/shop-paths";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 import Link from "@/i18n/Link";
 import { useRouter } from "next/navigation";
@@ -83,7 +84,7 @@ export function DesignPurchasePanel({
       window.dispatchEvent(
         new CustomEvent("thibut-cart-refresh", { detail: { count: result.count } })
       );
-      router.push(toLocalePath("/cart"));
+      router.push(toLocalePath(CART_PATH));
     });
   };
 

@@ -1,10 +1,17 @@
 import { MetadataRoute } from 'next';
 import { inLocale, loadCategoryTree } from '@/lib/catalog/categoryTreeLoader';
+import { listShopDesigns } from '@/lib/catalog/keepsakeCatalog';
+import { designEntries } from '@/lib/catalog/sitemapDesigns';
+import { SHOP_PATH, VERSES_PATH, categoryPath, divisionPath } from '@/lib/shop-paths';
 import { localePath } from '@/i18n/locale';
 import { isReleased, type ViSection } from '@/i18n/release';
 
 type Entry = MetadataRoute.Sitemap[number];
 type Frequency = NonNullable<Entry['changeFrequency']>;
+
+// Rebuilt at most once an hour, so a design published or hidden in the admin reaches the
+// sitemap without a new deploy (the list is read from the database, not from the request).
+export const revalidate = 3600;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = 'https://thibut.com';
@@ -14,6 +21,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // Vietnamese wording (none stored that is still current, none built in).
   const vietnameseTree = await inLocale(tree, 'vi');
   const lastModified = new Date();
+  // Every design a shopper can open from a list, in both languages. A hidden design, a
+  // design in a hidden category, and an uploaded design with nothing to buy are in neither
+  // list, so they are never in the sitemap. If the catalog cannot be read, the sitemap still
+  // answers with its other pages.
+  const [englishDesigns, vietnameseDesigns] = await Promise.all([
+    listShopDesigns('en'),
+    listShopDesigns('vi'),
+  ]).catch(() => [[], []] as [Awaited<ReturnType<typeof listShopDesigns>>, Awaited<ReturnType<typeof listShopDesigns>>]);
   const at = (path: string) => `${baseUrl}${path === '/' ? '' : path}`;
 
   // A page that is still English only, or whose section is held back: listed once.
@@ -50,10 +65,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   return [
     ...inBothLanguages('foundation', '/', 'weekly', 1.0),
     ...inBothLanguages('shopping', '/custom', 'monthly', 0.8),
+    ...inBothLanguages('shopping', SHOP_PATH, 'weekly', 0.9),
     ...tree.divisions.flatMap((division, d) =>
       inBothLanguages(
         'shopping',
-        `/${division.slug}`,
+        divisionPath(division.slug),
         'weekly',
         0.9,
         vietnameseTree.divisions[d]?.name !== division.name
@@ -65,18 +81,22 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         // an English heading.
         inBothLanguages(
           'shopping',
-          `/${division.slug}/${sub.slug}`,
+          categoryPath(division.slug, sub.slug),
           'weekly',
           0.7,
           vietnameseTree.divisions[d]?.subcategories[s]?.name !== sub.name
         )
       )
     ),
+    // A design without a Vietnamese title has no /vi entry: its page there would carry an
+    // English heading (the same rule as a category above).
+    ...designEntries(englishDesigns, vietnameseDesigns).flatMap((design) =>
+      inBothLanguages('shopping', design.path, 'weekly', 0.6, design.hasVietnamese)
+    ),
     ...inBothLanguages('shopping', '/how-it-works', 'monthly', 0.6),
-    ...inBothLanguages('shopping', '/verse-library', 'monthly', 0.6),
+    ...inBothLanguages('shopping', VERSES_PATH, 'monthly', 0.6),
     // Batch A of docs/LANGUAGE_VERSIONS_CHECKLIST.md. About is not listed: nothing links to it.
     ...inBothLanguages('info', '/business-partners', 'monthly', 0.6),
     ...inBothLanguages('info', '/support', 'monthly', 0.5),
-    // Add dynamically generated product URLs or blog posts here in the future
   ];
 }

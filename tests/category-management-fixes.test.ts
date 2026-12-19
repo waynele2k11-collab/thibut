@@ -198,7 +198,7 @@ test("CM-H2: a missing redirect table means no redirect, not an error page", asy
     "old-name",
     (l) => logs.push(l)
   );
-  assert.equal(found, "/personal/le-vu-quy");
+  assert.equal(found, "/shop/personal/le-vu-quy");
   // Bad input never reaches the database.
   let asked = 0;
   const counting = { findTarget: async () => ((asked += 1), null), loadTree };

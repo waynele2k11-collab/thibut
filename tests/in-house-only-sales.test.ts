@@ -256,7 +256,7 @@ test("the schema says which legacy tables are still read (AC-M2)", () => {
   for (const reader of [
     "src/lib/pricing/quote.ts",
     "src/lib/services/CheckoutService.ts",
-    "src/app/checkout/checkoutLoader.ts",
+    "src/app/shop/checkout/checkoutLoader.ts",
     "src/app/actions/cart.ts",
   ]) {
     assert.ok(providerVariant.includes(reader), `the comment names ${reader}`);

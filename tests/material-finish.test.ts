@@ -108,7 +108,7 @@ test("the design page's line: each value and 'not set', in English and Vietnames
   assert.deepEqual(Object.keys(en.design.material).sort(), [...MATERIAL_FINISHES].sort());
   assert.deepEqual(Object.keys(vi.design.material).sort(), [...MATERIAL_FINISHES].sort());
   // The page draws that line for every design, from a read of its own.
-  const page = read("src/app/design/[slug]/page.tsx");
+  const page = read("src/app/shop/design/[slug]/page.tsx");
   assert.match(page, /materialFinishLine\(d, \(await loadMaterialFinish\(\[design\.id\]\)\)\.get\(design\.id\) \?\? null\)/);
   assert.match(page, /\{material\.label\}: <\/span>\s+\{material\.text\}/);
 });

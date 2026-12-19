@@ -77,6 +77,7 @@ import {
 } from "@/lib/catalog/vietnameseText";
 import * as customerText from "@/lib/custom-orders/customer-text";
 import { LIBRARY_VERSES } from "@/lib/custom-orders/verses";
+import { SHOP_PATH, VERSES_PATH, categoryPath, designPath, divisionPath } from "@/lib/shop-paths";
 
 const ROOT = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -382,7 +383,7 @@ test("the storefront's own queries never name the new table; English pages never
   }
   const loader = withoutComments(read("src/lib/catalog/categoryTreeLoader.ts"));
   assert.match(loader, /if \(locale !== "vi"\) return tree;/);
-  const cart = withoutComments(read("src/app/cart/page.tsx"));
+  const cart = withoutComments(read("src/app/shop/cart/page.tsx"));
   assert.match(cart, /locale === "vi"\s*\? await Promise\.all\(\[\s*loadVietnameseText\("DESIGN"/);
   // The cart, the checkout and the design page read Design and CatalogProduct rows whole. A
   // new column on those tables would break them before the migration; a table of its own cannot.
@@ -954,7 +955,7 @@ test("cart refusals: every sentence Buy Now can answer has a Vietnamese wording"
   assert.equal(/locale/i.test(read("src/app/actions/cart.ts").match(/AddCatalogItemInputSchema = z[\s\S]*?\}\);/)?.[0] ?? ""), false);
   const panel = read("src/components/catalog/DesignPurchasePanel.tsx");
   assert.match(panel, /setError\(result\.error \?\? p\.addFailed\);/);
-  assert.match(panel, /router\.push\(toLocalePath\("\/cart"\)\);/);
+  assert.match(panel, /router\.push\(toLocalePath\(CART_PATH\)\);/);
 });
 
 // ---------------------------------------------------------------- pages and search engines
@@ -969,10 +970,12 @@ test("a translated page names its twin: canonical in its own language, hreflang 
     languages: { en: "/design/a-b", vi: "/vi/design/a-b", "x-default": "/design/a-b" },
   });
   const pages: Record<string, RegExp> = {
-    "src/app/[division]/page.tsx": /alternates: sectionAlternates\("shopping", requestLocale, `\/\$\{found\.slug\}`\)/,
-    "src/app/[division]/[category]/page.tsx": /alternates: sectionAlternates\("shopping", requestLocale, `\/\$\{division\}\/\$\{category\}`\)/,
-    "src/app/design/[slug]/page.tsx": /alternates: sectionAlternates\("shopping", requestLocale, `\/design\/\$\{design\.slug\}`\)/,
-    "src/app/verse-library/page.tsx": /alternates: sectionAlternates\("shopping", requestLocale, "\/verse-library"\)/,
+    // The shop's addresses are named in src/lib/shop-paths.ts (moved under /shop, 19 Dec 2026).
+    "src/app/shop/page.tsx": /alternates: sectionAlternates\("shopping", requestLocale, SHOP_PATH\)/,
+    "src/app/shop/[division]/page.tsx": /alternates: sectionAlternates\("shopping", requestLocale, divisionPath\(found\.slug\)\)/,
+    "src/app/shop/[division]/[category]/page.tsx": /alternates: sectionAlternates\("shopping", requestLocale, categoryPath\(division, category\)\)/,
+    "src/app/shop/design/[slug]/page.tsx": /alternates: sectionAlternates\("shopping", requestLocale, designPath\(design\.slug\)\)/,
+    "src/app/verses/page.tsx": /alternates: sectionAlternates\("shopping", requestLocale, VERSES_PATH\)/,
     "src/app/how-it-works/page.tsx": /alternates: sectionAlternates\("shopping", requestLocale, "\/how-it-works"\)/,
     "src/app/custom/page.tsx": /alternates: sectionAlternates\("shopping", requestLocale, "\/custom"\)/,
   };
@@ -982,8 +985,12 @@ test("a translated page names its twin: canonical in its own language, hreflang 
     assert.match(source, /export async function generateMetadata\(/, file);
     assert.equal(/export const metadata\b/.test(source), false, `${file}: the title follows the language`);
   }
+  assert.deepEqual(pageAlternates("vi", designPath("a-b")), {
+    canonical: "/vi/shop/design/a-b",
+    languages: { en: "/shop/design/a-b", vi: "/vi/shop/design/a-b", "x-default": "/shop/design/a-b" },
+  });
   // The cart is never indexed, in either language.
-  assert.match(read("src/app/cart/page.tsx"), /robots: \{ index: false, follow: false \}/);
+  assert.match(read("src/app/shop/cart/page.tsx"), /robots: \{ index: false, follow: false \}/);
 });
 
 test("Q1: one line holds a section's Vietnamese back; its /vi pages then behave as untranslated ones", () => {
@@ -1014,21 +1021,26 @@ test("Q1: one line holds a section's Vietnamese back; its /vi pages then behave 
   const server = read("src/i18n/server.ts");
   assert.match(server, /const locale = sectionLocale\(section, requestLocale\);\n\s+return \{ requestLocale, locale, t: getDictionary\(locale\) \};/);
   assert.match(server, /const locale = sectionLocale\("foundation", await getLocale\(\)\);/);
-  for (const file of ["src/app/[division]/page.tsx", "src/app/[division]/[category]/page.tsx", "src/app/design/[slug]/page.tsx", "src/app/verse-library/page.tsx", "src/app/how-it-works/page.tsx", "src/app/custom/page.tsx", "src/app/cart/page.tsx"]) {
+  for (const file of ["src/app/shop/page.tsx", "src/app/shop/[division]/page.tsx", "src/app/shop/[division]/[category]/page.tsx", "src/app/shop/design/[slug]/page.tsx", "src/app/verses/page.tsx", "src/app/how-it-works/page.tsx", "src/app/custom/page.tsx", "src/app/shop/cart/page.tsx"]) {
     const source = withoutComments(read(file));
     assert.match(source, /await getSectionDictionary\("shopping"\)/, file);
     assert.equal(/getLocaleDictionary|getLocale\(\)|pageAlternates\(/.test(source), false, `${file} must not read the language past the switch`);
   }
   assert.match(read("src/components/catalog/DesignPurchasePanel.tsx"), /const t = useSectionDictionary\("shopping"\);/);
   assert.match(read("src/i18n/LocaleProvider.tsx"), /return getDictionary\(sectionLocale\(section, useLocale\(\)\)\);/);
-  for (const file of ["src/components/layout/Header.tsx", "src/components/layout/Footer.tsx", "src/app/page.tsx"]) {
+  // The header names no collection since 19 Dec 2026 (Shop, Artists, How It Works); the
+  // footer and the home page still do, and the Shop page lists them in its own section's
+  // language.
+  for (const file of ["src/components/layout/Footer.tsx", "src/app/page.tsx"]) {
     assert.match(read(file), /const tree = await inLocale\(englishTree, sectionLocale\("shopping", locale\)\);/, file);
   }
+  assert.equal(/loadCategoryTree|division/.test(withoutComments(read("src/components/layout/Header.tsx"))), false);
+  assert.match(read("src/app/shop/page.tsx"), /const divisions = \(await inLocale\(englishTree, locale\)\)\.divisions;/);
   assert.match(read("src/app/page.tsx"), /listFeaturedDesigns\(6, sectionLocale\("shopping", locale\)\)/);
   // Links are not part of the switch: they keep the visitor under /vi either way.
   assert.equal(/release/.test(read("src/i18n/Link.tsx")), false);
-  assert.match(read("src/components/catalog/DesignPurchasePanel.tsx"), /router\.push\(toLocalePath\("\/cart"\)\);/);
-  assert.match(read("src/app/[division]/[category]/page.tsx"), /permanentRedirect\(localePath\(requestLocale, movedTo\)\);/);
+  assert.match(read("src/components/catalog/DesignPurchasePanel.tsx"), /router\.push\(toLocalePath\(CART_PATH\)\);/);
+  assert.match(read("src/app/shop/[division]/[category]/page.tsx"), /permanentRedirect\(localePath\(requestLocale, movedTo\)\);/);
   // The sitemap lists a /vi twin only for a released section.
   const sitemap = read("src/app/sitemap.ts");
   assert.match(sitemap, /if \(!isReleased\(section\) \|\| !hasVietnamese\) return \[englishOnly\(path, changeFrequency, priority\)\];/);
@@ -1036,27 +1048,37 @@ test("Q1: one line holds a section's Vietnamese back; its /vi pages then behave 
 
 test("the sitemap lists both addresses of each translated page, and English-only pages once", () => {
   const sitemap = read("src/app/sitemap.ts");
-  const both = [...sitemap.matchAll(/inBothLanguages\(\s*'(\w+)',\s*(?:'([^']+)'|`([^`]+)`)/g)].map((m) => [m[1], m[2] ?? m[3]]);
+  // The second argument as written: a quoted address, or the name from src/lib/shop-paths.ts
+  // for an address that moved under /shop on 19 Dec 2026.
+  const both = [...sitemap.matchAll(/inBothLanguages\(\s*'(\w+)',\s*((?:[^,()]|\([^()]*\))+),/g)].map((m) => [m[1], m[2].trim().replace(/^'|'$/g, "")]);
   assert.deepEqual(both, [
     ["foundation", "/"],
     ["shopping", "/custom"],
-    ["shopping", "/${division.slug}"],
-    ["shopping", "/${division.slug}/${sub.slug}"],
+    ["shopping", "SHOP_PATH"],
+    ["shopping", "divisionPath(division.slug)"],
+    ["shopping", "categoryPath(division.slug, sub.slug)"],
+    // Every design a shopper can open from a list (tests/shop-addresses.test.ts).
+    ["shopping", "design.path"],
     ["shopping", "/how-it-works"],
-    ["shopping", "/verse-library"],
+    ["shopping", "VERSES_PATH"],
     // Batch A: translated since, so listed at both addresses.
     ["info", "/business-partners"],
     ["info", "/support"],
   ]);
+  assert.equal(SHOP_PATH, "/shop");
+  assert.equal(VERSES_PATH, "/verses");
+  assert.equal(divisionPath("living"), "/shop/living");
+  assert.equal(categoryPath("living", "wall-art"), "/shop/living/wall-art");
   // No page is listed in English only by name any more; the helper still lists a held-back
   // section's pages once.
   const once = [...sitemap.matchAll(/^\s+englishOnly\('([^']+)'/gm)].map((m) => m[1]);
   assert.deepEqual(once, []);
   // Pages with no /vi entry: the request form (not translated yet), About (nothing links to
   // it), Terms and Legal (they stay English), and the cart (never indexed).
-  for (const path of ["/custom/request", "/about", "/terms", "/legal", "/cart"]) {
+  for (const path of ["/custom/request", "/about", "/terms", "/legal", "/cart", "/shop/cart", "/shop/checkout"]) {
     assert.equal(sitemap.includes(`'${path}'`), false, path);
   }
+  assert.equal(/CART_PATH|CHECKOUT_PATH/.test(sitemap), false, "the cart and checkout are never listed");
   // L2-L8: each pair names the English address as the default; a collection or category with
   // no Vietnamese name (its /vi page would carry an English heading) is listed in English only.
   assert.match(sitemap, /const languages = \{ en: at\(path\), vi: at\(localePath\('vi', path\)\), 'x-default': at\(path\) \};/);
@@ -1078,13 +1100,13 @@ test("the sitemap lists both addresses of each translated page, and English-only
 
 test("the shopping pages take every sentence from the dictionaries and keep the visitor's language", () => {
   const pages = [
-    "src/app/[division]/page.tsx",
-    "src/app/[division]/[category]/page.tsx",
-    "src/app/design/[slug]/page.tsx",
-    "src/app/verse-library/page.tsx",
+    "src/app/shop/[division]/page.tsx",
+    "src/app/shop/[division]/[category]/page.tsx",
+    "src/app/shop/design/[slug]/page.tsx",
+    "src/app/verses/page.tsx",
     "src/app/how-it-works/page.tsx",
     "src/app/custom/page.tsx",
-    "src/app/cart/page.tsx",
+    "src/app/shop/cart/page.tsx",
   ];
   // Sentences these pages used to carry in English. None may be written in a page again.
   const before = [
@@ -1115,14 +1137,14 @@ test("the shopping pages take every sentence from the dictionaries and keep the 
     assert.equal(panel.includes(sentence), false, `the purchase panel still says "${sentence}"`);
   }
   // The pages ask the catalog in the page's language.
-  assert.match(read("src/app/[division]/page.tsx"), /getCatalogDivision\(divisionSlug, locale\),\s+listDivisionDesigns\(divisionSlug, undefined, locale\),/);
-  assert.match(read("src/app/[division]/[category]/page.tsx"), /listDivisionDesigns\(divisionSlug, categorySlug, locale\)/);
-  assert.match(read("src/app/design/[slug]/page.tsx"), /const design = await getCatalogDesign\(slug, locale\);\n\s+if \(!design\) notFound\(\);/);
+  assert.match(read("src/app/shop/[division]/page.tsx"), /getCatalogDivision\(divisionSlug, locale\),\s+listDivisionDesigns\(divisionSlug, undefined, locale\),/);
+  assert.match(read("src/app/shop/[division]/[category]/page.tsx"), /listDivisionDesigns\(divisionSlug, categorySlug, locale\)/);
+  assert.match(read("src/app/shop/design/[slug]/page.tsx"), /const design = await getCatalogDesign\(slug, locale\);\n\s+if \(!design\) notFound\(\);/);
   // A category whose address was changed: the redirect keeps the visitor's language.
-  assert.match(read("src/app/[division]/[category]/page.tsx"), /permanentRedirect\(localePath\(requestLocale, movedTo\)\);/);
+  assert.match(read("src/app/shop/[division]/[category]/page.tsx"), /permanentRedirect\(localePath\(requestLocale, movedTo\)\);/);
   // L2-L7: the quote e-mail's subject is for the studio, so it is English in both languages
   // and names the design by its stored title and its address.
-  assert.match(read("src/app/design/[slug]/page.tsx"), /href=\{orderMailto\(`Quote request — \$\{design\.englishTitle\} \(\$\{design\.slug\}\)`\)\}/);
+  assert.match(read("src/app/shop/design/[slug]/page.tsx"), /href=\{orderMailto\(`Quote request — \$\{design\.englishTitle\} \(\$\{design\.slug\}\)`\)\}/);
   assert.equal("quoteSubject" in en.design || "quoteSubject" in vi.design, false);
   const catalogSource = read("src/lib/catalog/keepsakeCatalog.ts");
   assert.match(catalogSource, /englishTitle: row\.title,/);
@@ -1133,6 +1155,6 @@ test("the shopping pages take every sentence from the dictionaries and keep the 
   // Q2 (founder to confirm): "base price" is the starting price, not a price before discount.
   assert.equal(vi.custom.singlePriceNote, "Giá khởi điểm theo kích thước bạn chọn");
   // The Vietnamese line of a verse leads in both languages; each line names its language.
-  const verses = read("src/app/verse-library/page.tsx");
+  const verses = read("src/app/verses/page.tsx");
   assert.ok(verses.indexOf('lang="vi"') > 0 && verses.indexOf('lang="vi"') < verses.indexOf('lang="en"'));
 });

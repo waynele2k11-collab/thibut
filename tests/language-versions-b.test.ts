@@ -343,7 +343,7 @@ test("validation: no refusal is written into the form code any more; it is read 
     "src/lib/custom-orders/submit-request.ts",
     "src/lib/custom-orders/submit-personalized.ts",
     "src/app/custom/request/actions.ts",
-    "src/app/design/[slug]/personalize/actions.ts",
+    "src/app/shop/design/[slug]/personalize/actions.ts",
   ]) {
     assert.deepEqual(englishWrittenIn(read(file), file), [], file);
   }
@@ -619,12 +619,12 @@ test("release: the request path is released (17 Dec 2026), and one word holds it
   for (const file of [
     "src/app/custom/request/page.tsx",
     "src/app/custom/request/received/page.tsx",
-    "src/app/design/[slug]/personalize/page.tsx",
-    "src/app/design/[slug]/personalize/received/page.tsx",
+    "src/app/shop/design/[slug]/personalize/page.tsx",
+    "src/app/shop/design/[slug]/personalize/received/page.tsx",
   ]) {
     assert.match(read(file), /getSectionDictionary\("request"\)/, file);
   }
-  for (const file of ["src/app/custom/request/actions.ts", "src/app/design/[slug]/personalize/actions.ts"]) {
+  for (const file of ["src/app/custom/request/actions.ts", "src/app/shop/design/[slug]/personalize/actions.ts"]) {
     const action = withoutComments(read(file));
     assert.match(action, /const siteLocale = await actionLocale\(\);\s*const locale = sectionLocale\("request", siteLocale\);/, file);
   }
@@ -643,7 +643,7 @@ test("received: a form sent from /vi lands on /vi, and the receipt is readable a
 
   for (const [file, cookie, received] of [
     ["src/app/custom/request/actions.ts", "RECEIPT_COOKIE", "RECEIVED_PATH"],
-    ["src/app/design/[slug]/personalize/actions.ts", "PERSONALIZE_RECEIPT_COOKIE", "receivedPath"],
+    ["src/app/shop/design/[slug]/personalize/actions.ts", "PERSONALIZE_RECEIPT_COOKIE", "receivedPath"],
   ] as const) {
     const action = withoutComments(read(file));
     // One cookie, whose path is exactly the address the visitor is sent to (review B-L5): a
@@ -719,8 +719,8 @@ test("uploads: every refusal the route can answer has a code, and the browser sa
 const FINISHED_FILES = [
   "src/app/custom/request/page.tsx",
   "src/app/custom/request/received/page.tsx",
-  "src/app/design/[slug]/personalize/page.tsx",
-  "src/app/design/[slug]/personalize/received/page.tsx",
+  "src/app/shop/design/[slug]/personalize/page.tsx",
+  "src/app/shop/design/[slug]/personalize/received/page.tsx",
   "src/components/custom/CustomRequestForm.tsx",
   "src/components/custom/PersonalizeForm.tsx",
   "src/components/custom/PhotoTicketField.tsx",

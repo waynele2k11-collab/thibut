@@ -1,5 +1,6 @@
 "use client";
 
+import { CHECKOUT_PATH } from "@/lib/shop-paths";
 import { useCallback, type RefObject } from "react";
 import { useRouter } from "next/navigation";
 import { addToCartAction } from "@/app/actions/cart";
@@ -233,7 +234,7 @@ export function useStudioActions({
       const composition = buildCurrentComposition();
       await saveCompositionToSession(targetSessionId, composition);
       router.push(
-        `/checkout?sessionId=${encodeURIComponent(targetSessionId)}&digital=true`
+        `${CHECKOUT_PATH}?sessionId=${encodeURIComponent(targetSessionId)}&digital=true`
       );
     } catch (err: unknown) {
       setState({

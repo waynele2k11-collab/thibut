@@ -1560,12 +1560,12 @@ test("T-201, T-104, INV-003..006: /api/checkout & /api/checkout/gallery reject c
   assert.equal(stripeCall1.shipping_address_collection, undefined);
   assert.ok(
     stripeCall1.success_url?.startsWith(
-      "https://thibut.com/checkout/success?session_id={CHECKOUT_SESSION_ID}&order=TB-"
+      "https://thibut.com/shop/checkout/success?session_id={CHECKOUT_SESSION_ID}&order=TB-"
     )
   );
   assert.equal(
     stripeCall1.cancel_url,
-    `https://thibut.com/checkout?sessionId=${encodeURIComponent(sessionId)}&digital=true`
+    `https://thibut.com/shop/checkout?sessionId=${encodeURIComponent(sessionId)}&digital=true`
   );
   assert.equal(stripeCall1.metadata?.orderId, digitalOrder.id);
 

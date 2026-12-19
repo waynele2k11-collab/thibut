@@ -1,3 +1,4 @@
+import { designPath } from "@/lib/shop-paths";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { adminPath } from "@/lib/admin-path";
@@ -96,7 +97,7 @@ export async function POST(request: Request) {
       // The Studio sends the print original for this picture next (see catalog-images/[id]/original).
       imageId,
       adminUrl: adminPath("/catalog/designs"),
-      storefrontUrl: result.published ? `/design/${result.slug}` : null,
+      storefrontUrl: result.published ? designPath(result.slug) : null,
     },
     { headers: { "Cache-Control": "no-store" } }
   );

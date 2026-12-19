@@ -17,8 +17,8 @@ const SEGMENT_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
  * Words a category address may not be. A category only ever lives at
- * `/<division>/<segment>`, so none of these could shadow a real page; they are kept out so an
- * address never reads like one ("/living/living", "/personal/cart", "/business/api").
+ * `/shop/<division>/<segment>`, so none of these could shadow a real page; they are kept out
+ * so an address never reads like one ("/shop/living/living", "/shop/personal/cart").
  */
 export const RESERVED_SEGMENTS: readonly string[] = [
   ...DIVISION_SLUGS,
@@ -41,13 +41,17 @@ export const RESERVED_SEGMENTS: readonly string[] = [
   "legal",
   "licensing",
   "orders",
+  "partners",
   "r",
   "robots",
+  "shop",
   "sitemap",
   "studio",
+  "style",
   "support",
   "terms",
   "verse-library",
+  "verses",
   // The Vietnamese pages live under /vi (src/i18n/locale.ts).
   "vi",
 ];

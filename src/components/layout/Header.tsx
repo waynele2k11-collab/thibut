@@ -3,26 +3,22 @@ import { ScrollText, Search } from "lucide-react";
 import { CartBadge } from "./CartBadge";
 import { HeaderNavClient, type NavLinkItem } from "./HeaderNavClient";
 import { LanguageSwitch } from "./LanguageSwitch";
-import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
-import { sectionLocale } from "@/i18n/release";
+import { ARTISTS_PATH, SHOP_PATH, SHOW_ARTISTS_LINK } from "@/lib/shop-paths";
 import { getLocaleDictionary } from "@/i18n/server";
 import { Logo } from "@/components/layout/Logo";
 
 export async function Header() {
-  // The division links follow the Category table: names, order and hidden divisions are
-  // managed in admin (Catalog, Categories).
-  const [englishTree, { locale, t }] = await Promise.all([loadCategoryTree(), getLocaleDictionary()]);
-  // Division names come from the Category table; on a Vietnamese page each shows its
-  // Vietnamese name when it has one (src/lib/catalog/vietnameseText.ts).
-  // Names of collections belong to the shopping section (src/i18n/release.ts).
-  const tree = await inLocale(englishTree, sectionLocale("shopping", locale));
+  const { t } = await getLocaleDictionary();
+  // Founder's decision, 19 December 2026 (docs/PHASE2_PLAN.md): the menu has three links (the
+  // shop, the artists, how an order works). The collections are reached from the shop page
+  // and the home page; the partners page and the verses are in the footer. Artists appears once profiles exist: SHOW_ARTISTS_LINK in
+  // src/lib/shop-paths.ts is the one value to change.
   const navLinks: readonly NavLinkItem[] = [
-    ...tree.divisions.map((division) => ({ href: `/${division.slug}`, label: division.name })),
-    { href: "/verse-library", label: t.header.verseLibrary },
+    { href: SHOP_PATH, label: t.header.shop },
+    ...(SHOW_ARTISTS_LINK ? [{ href: ARTISTS_PATH, label: t.header.artists }] : []),
     { href: "/how-it-works", label: t.header.howItWorks },
-    { href: "/business-partners", label: t.header.businessPartners },
   ];
-  const browseHref = tree.divisions[0] ? `/${tree.divisions[0].slug}` : "/";
+  const browseHref = SHOP_PATH;
   return (
     <header className="bg-background top-0 border-b border-surface-variant sticky z-50">
       <div className="flex justify-between items-center gap-6 w-full px-margin-mobile md:px-margin-desktop py-3 md:py-4 max-w-container-max mx-auto">

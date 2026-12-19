@@ -1,3 +1,4 @@
+import { designPath } from "@/lib/shop-paths";
 import Image from "next/image";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -103,7 +104,7 @@ export default async function AdminDesignTemplatePage({
           </div>
         )}
         {design.published && (
-          <Link href={`/design/${design.slug}`} className={ADMIN_TAB}>
+          <Link href={designPath(design.slug)} className={ADMIN_TAB}>
             View on storefront
           </Link>
         )}

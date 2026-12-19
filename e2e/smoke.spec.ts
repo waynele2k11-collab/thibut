@@ -40,11 +40,12 @@ test.describe("Thi Bút E2E Hydration, CSP & Accessibility Smoke Suite (R-601)",
     "/",
     "/adm/admin/login",
     "/custom",
-    "/personal",
-    "/business",
-    "/living",
+    "/shop",
+    "/shop/personal",
+    "/shop/business",
+    "/shop/living",
     "/how-it-works",
-    "/verse-library",
+    "/verses",
     "/business-partners",
   ]) {
     test(`hydrates ${route} cleanly with zero CSP violations`, async ({
@@ -70,7 +71,27 @@ test.describe("Thi Bút E2E Hydration, CSP & Accessibility Smoke Suite (R-601)",
     ).toBeVisible();
 
     await page.goto("/gallery");
-    await expect(page).toHaveURL(/\/personal$/);
+    await expect(page).toHaveURL(/\/shop\/personal$/);
+  });
+
+  // 19 Dec 2026: the shop moved under /shop and the Verse Library to /verses. Old links,
+  // English and Vietnamese, land on the new address with their query kept.
+  test("old shop addresses redirect for good to their new ones", async ({ page, request }) => {
+    for (const [from, to] of [
+      ["/personal", "/shop/personal"],
+      ["/vi/living", "/vi/shop/living"],
+      ["/cart", "/shop/cart"],
+      ["/verse-library", "/verses"],
+      ["/vi/verse-library", "/vi/verses"],
+      ["/design/wedding-tram-nam-hanh-phuc?size=large", "/shop/design/wedding-tram-nam-hanh-phuc?size=large"],
+    ] as const) {
+      const response = await request.get(from, { maxRedirects: 0 });
+      expect(response.status(), from).toBe(308);
+      expect(response.headers()["location"], from).toBe(to);
+    }
+    await page.goto("/shop/no-such-collection");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    expect((await request.get("/shop/no-such-collection")).status()).toBe(404);
   });
 
   // Requires the keepsake seed (npm run db:seed:keepsakes) with an ACTIVE resin product.
@@ -78,7 +99,7 @@ test.describe("Thi Bút E2E Hydration, CSP & Accessibility Smoke Suite (R-601)",
     page,
   }) => {
     const runtimeErrors = await attachCspViolationCollector(page);
-    await page.goto("/design/wedding-tram-nam-hanh-phuc");
+    await page.goto("/shop/design/wedding-tram-nam-hanh-phuc");
 
     await expect(page.getByText("Sample design").first()).toBeVisible();
 
@@ -89,7 +110,7 @@ test.describe("Thi Bút E2E Hydration, CSP & Accessibility Smoke Suite (R-601)",
     await expect(price).toContainText("$238.40");
 
     await page.getByRole("button", { name: /buy .* now/i }).click();
-    await page.waitForURL(/\/cart$/);
+    await page.waitForURL(/\/shop\/cart$/);
     const item = page.getByRole("article").first();
     await expect(item).toContainText("Trăm Năm Hạnh Phúc");
     await expect(item).toContainText("Double-sided");
@@ -207,7 +228,7 @@ test.describe("Thi Bút E2E Hydration, CSP & Accessibility Smoke Suite (R-601)",
     expect(webhookRes.status()).toBe(200);
 
     await page.goto(
-      `/checkout/success?order=${encodeURIComponent(checkoutBody.orderNumber)}`
+      `/shop/checkout/success?order=${encodeURIComponent(checkoutBody.orderNumber)}`
     );
     await expect(
       page.getByRole("heading", { name: /payment confirmed/i })

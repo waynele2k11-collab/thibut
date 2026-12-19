@@ -853,7 +853,7 @@ test("a public image is kept five minutes, then asked for again, and unpublishin
   assert.equal(/<Image\b/.test(card), false);
   assert.match(card, /whole \? "object-contain" : "object-cover"/);
   assert.match(card, /aspect-\[3\/2\]/, "the card keeps one shape");
-  const designPage = withoutComments(read("src/app/design/[slug]/page.tsx"));
+  const designPage = withoutComments(read("src/app/shop/design/[slug]/page.tsx"));
   assert.match(designPage, /<CatalogPicture\s+src=\{url\}/);
   assert.equal(/<Image\b/.test(designPage), false);
   assert.match(designPage, /aspectRatio: `\$\{stored\.width\} \/ \$\{stored\.height\}`/);
@@ -865,8 +865,8 @@ test("a public image is kept five minutes, then asked for again, and unpublishin
   assert.match(thumb, /onError=\{\(\) => setFailed\(true\)\}/);
   assert.match(thumb, /data-catalog-thumb="placeholder"/);
   // The cart and checkout show a neutral placeholder when a kept address stops answering.
-  assert.match(read("src/app/cart/page.tsx"), /<CatalogThumb src=\{catalogImageUrl\}/);
-  assert.match(read("src/app/checkout/CheckoutViews.tsx"), /<CatalogThumb\s+src=\{line\.catalogImageUrl\}/);
+  assert.match(read("src/app/shop/cart/page.tsx"), /<CatalogThumb src=\{catalogImageUrl\}/);
+  assert.match(read("src/app/shop/checkout/CheckoutViews.tsx"), /<CatalogThumb\s+src=\{line\.catalogImageUrl\}/);
 });
 
 test("the image route takes one file segment, one fixed width and the If-None-Match header, nothing else", () => {

@@ -1,3 +1,4 @@
+import { SHOP_PATH } from "@/lib/shop-paths";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { ArrowRight } from "lucide-react";
@@ -26,7 +27,7 @@ export default async function HowItWorksPage() {
       summary: h.buySummary,
       steps: h.buySteps,
       note: h.buyNote,
-      href: "/personal",
+      href: SHOP_PATH,
       cta: h.buyCta,
     },
     {

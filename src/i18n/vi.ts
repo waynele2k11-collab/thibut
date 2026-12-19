@@ -21,6 +21,8 @@ export const vi: Dictionary = {
     regionLabel: "Ngôn ngữ",
   },
   header: {
+    shop: "Cửa hàng",
+    artists: "Nghệ sĩ",
     verseLibrary: "Vườn thơ",
     howItWorks: "Quy trình",
     businessPartners: "Đối tác",
@@ -40,6 +42,7 @@ export const vi: Dictionary = {
     tagline:
       "Kỷ vật trong như pha lê, mang câu thơ Việt và chính những tấm ảnh của bạn, làm riêng theo đơn.",
     navLabel: "Chân trang",
+    shop: "Cửa hàng",
     customDesign: "Thiết kế riêng",
     verseLibrary: "Vườn thơ",
     howItWorks: "Quy trình",
@@ -128,6 +131,17 @@ export const vi: Dictionary = {
       "Gửi ảnh và lời bạn muốn ghi. Nhà thiết kế của ThiBút dựng một kỷ vật trong suốt dành riêng cho bạn; bạn duyệt bản thiết kế, rồi chúng tôi sản xuất và gửi hàng.",
     cartTitle: "Giỏ hàng",
     cartDescription: "Xem lại các sản phẩm trong giỏ hàng trước khi thanh toán.",
+  },
+  shop: {
+    metaTitle: "Tất cả các mẫu — ThiBút",
+    metaDescription:
+      "Tất cả các mẫu của ThiBút ở một nơi: kỷ vật trong suốt mang thơ và thư pháp Việt, làm theo đơn. Xem theo bộ sưu tập hoặc xem tất cả.",
+    eyebrow: "Cửa hàng ThiBút",
+    title: "Cửa hàng",
+    lead: "Tất cả các mẫu ở một nơi. Chọn một bộ sưu tập, hoặc xem tất cả.",
+    collectionsHeading: "Bộ sưu tập",
+    allDesignsHeading: "Tất cả các mẫu",
+    empty: "Những mẫu đầu tiên đang được chuẩn bị. Bạn có thể đặt thiết kế riêng ngay hôm nay.",
   },
   collection: {
     categoriesHeading: "Danh mục",

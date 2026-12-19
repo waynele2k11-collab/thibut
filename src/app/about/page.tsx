@@ -1,3 +1,4 @@
+import { SHOP_PATH } from "@/lib/shop-paths";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { ArrowRight, Check } from "lucide-react";
@@ -130,7 +131,7 @@ export default async function AboutPage() {
             {a.startCustom} <ArrowRight className="w-4 h-4 ml-2" aria-hidden="true" />
           </Link>
           <Link
-            href="/personal"
+            href={SHOP_PATH}
             className="inline-flex items-center justify-center text-on-surface font-label-caps text-label-caps uppercase hover:text-secondary transition-colors motion-reduce:transition-none"
           >
             {a.browse} <ArrowRight className="w-4 h-4 ml-2" aria-hidden="true" />

@@ -1,5 +1,6 @@
 "use client";
 
+import { CART_PATH } from "@/lib/shop-paths";
 import { useEffect, useState } from "react";
 import { ShoppingCart } from "lucide-react";
 import Link from "@/i18n/Link";
@@ -54,7 +55,7 @@ export function CartBadge({ className }: { className?: string }) {
 
   return (
     <Link
-      href="/cart"
+      href={CART_PATH}
       aria-label={fill(t.cartAria, { count })}
       className={`relative ${className ?? ""}`}
     >

@@ -1039,7 +1039,7 @@ model FulfillmentProviderRecord {
 
 // Maps Thi Bút catalog → provider external IDs (§33)
 // LEGACY, STILL READ. No code writes it any more, but pricing (src/lib/pricing/quote.ts),
-// checkout (src/lib/services/CheckoutService.ts, src/app/checkout/checkoutLoader.ts) and the
+// checkout (src/lib/services/CheckoutService.ts, src/app/shop/checkout/checkoutLoader.ts) and the
 // cart (src/app/actions/cart.ts) READ it for the provider cost of a variant. DO NOT DROP this
 // table, and do not remove the relation, until those reads are gone: every cart and checkout
 // query would fail. An active row with a zero cost or a non-USD currency makes a quote throw.
@@ -1098,7 +1098,7 @@ model PrintArea {
 // Customer-facing preview mockups (§36) — NOT production assets
 // LEGACY, STILL READ. No code writes it any more. The Studio product list
 // (src/lib/studio/getActiveProducts.ts) and the checkout page loader
-// (src/app/checkout/checkoutLoader.ts) READ it for preview images. Do not drop it while they do.
+// (src/app/shop/checkout/checkoutLoader.ts) READ it for preview images. Do not drop it while they do.
 model ProductMockup {
   id                       String              @id @default(uuid())
   personalizationVersionId String?

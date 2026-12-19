@@ -1,3 +1,4 @@
+import { designPath } from "@/lib/shop-paths";
 import Link from "@/i18n/Link";
 import { fill, getDictionary } from "@/i18n/dictionaries";
 import type { Locale } from "@/i18n/locale";
@@ -24,7 +25,7 @@ export function DesignCard({
   const whole = stored !== null && !fillsLandscapeBox(stored);
   return (
     <Link
-      href={`/design/${design.slug}`}
+      href={designPath(design.slug)}
       className="group flex flex-col rounded-lg border border-surface-variant bg-surface-container-lowest overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
     >
       <div className="relative aspect-[3/2] bg-surface-container overflow-hidden">

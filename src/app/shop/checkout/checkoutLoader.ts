@@ -1,3 +1,4 @@
+import { CART_PATH } from "@/lib/shop-paths";
 import "server-only";
 import { cookies } from "next/headers";
 import { z } from "zod";
@@ -446,7 +447,7 @@ export async function loadCheckoutViewData(
             policy: primaryItem.design.policyVersions[0] ?? null,
           }),
       checkoutPayload: { cartId: cart.id },
-      backHref: "/cart",
+      backHref: CART_PATH,
       backLabel: "Back to Cart",
     };
   }

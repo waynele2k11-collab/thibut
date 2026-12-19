@@ -1191,7 +1191,7 @@ test("the shop: label and note, the line beside a size, and an uploaded design w
   const badge = withoutComments(read("src/components/catalog/ConceptRenderBadge.tsx"));
   assert.match(badge, /if \(imageKind === "PRODUCT_PHOTO"\) return null;/);
   assert.match(badge, /\{imageKind === "ARTWORK" \? card\.artwork : card\.conceptRender\}/);
-  const page = withoutComments(read("src/app/design/[slug]/page.tsx"));
+  const page = withoutComments(read("src/app/shop/design/[slug]/page.tsx"));
   assert.match(page, /\{design\.imageKind === "ARTWORK" && \(\s+<p[^>]*>\s+\{d\.artworkNote\}/);
   assert.match(page, /\{design\.imageKind === "CONCEPT_RENDER" && \(/);
   const panel = withoutComments(read("src/components/catalog/DesignPurchasePanel.tsx"));

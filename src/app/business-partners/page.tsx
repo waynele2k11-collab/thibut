@@ -1,3 +1,4 @@
+import { divisionPath } from "@/lib/shop-paths";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { ArrowRight, Check } from "lucide-react";
@@ -92,7 +93,7 @@ export default async function BusinessPartnersPage() {
         </p>
         <div className="flex justify-center">
           <Link
-            href="/business"
+            href={divisionPath("business")}
             className="inline-flex items-center justify-center gap-2 min-h-12 border border-outline text-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
           >
             {p.browse}
