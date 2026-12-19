@@ -1,3 +1,4 @@
+import { CART_PATH, CHECKOUT_PATH, SHOP_PATH } from "@/lib/shop-paths";
 import { onlinePaymentsOpen } from "@/lib/payments/gate";
 import Image from "next/image";
 import { CatalogThumb } from "@/components/catalog/CatalogThumb";
@@ -47,7 +48,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: t.pageMeta.cartTitle,
     description: t.pageMeta.cartDescription,
-    openGraph: sectionCard("shopping", requestLocale, "/cart", t.pageMeta.cartTitle, t.pageMeta.cartDescription),
+    openGraph: sectionCard("shopping", requestLocale, CART_PATH, t.pageMeta.cartTitle, t.pageMeta.cartDescription),
     robots: { index: false, follow: false },
   };
 }
@@ -218,7 +219,7 @@ export default async function CartPage() {
           {c.emptyBody}
         </p>
         <Link
-          href="/personal"
+          href={SHOP_PATH}
           className="inline-flex items-center gap-2 bg-primary text-on-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors duration-300 motion-reduce:transition-none"
         >
           {c.browse} <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -295,7 +296,7 @@ export default async function CartPage() {
             </p>
           </div>
           <Link
-            href="/personal"
+            href={SHOP_PATH}
             className="font-label-caps text-label-caps uppercase text-secondary hover:underline"
           >
             {c.addAnother}
@@ -525,7 +526,7 @@ export default async function CartPage() {
         {paymentsOpen ? (
           <>
             <Link
-              href={`/checkout?cartId=${encodeURIComponent(activeCart.id)}`}
+              href={`${CHECKOUT_PATH}?cartId=${encodeURIComponent(activeCart.id)}`}
               className="w-full bg-secondary text-on-secondary py-4 rounded-lg font-label-caps text-label-caps uppercase hover:opacity-95 transition-opacity motion-reduce:transition-none flex items-center justify-center gap-2"
             >
               {c.checkout}{" "}

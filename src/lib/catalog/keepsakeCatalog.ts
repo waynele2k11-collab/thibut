@@ -336,6 +336,22 @@ export async function listFeaturedDesigns(
   return shownSummaries(rows, text);
 }
 
+/** The most designs the shop's "all designs" page lists; filters and paging come later. */
+export const SHOP_LIST_LIMIT = 200;
+
+/**
+ * Every design a shopper can open from a list, newest first: published, public, in a shown
+ * category of a shown collection, and (for an uploaded design) with a size to buy. The same
+ * rule as the home page's featured designs, without the short limit. Used by /shop and by
+ * the sitemap, so a hidden design is in neither.
+ */
+export async function listShopDesigns(
+  locale: Locale = "en",
+  limit = SHOP_LIST_LIMIT
+): Promise<CatalogDesignSummary[]> {
+  return listFeaturedDesigns(limit, locale);
+}
+
 export async function getCatalogDesign(
   slug: string,
   locale: Locale = "en"

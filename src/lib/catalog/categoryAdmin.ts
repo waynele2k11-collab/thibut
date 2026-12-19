@@ -21,6 +21,7 @@ import {
 } from "./categoryRules";
 import { subcategorySegment } from "./categoryTree";
 import { isDivisionSlug, type DivisionSlug } from "./divisions";
+import { categoryPath } from "../shop-paths";
 import {
   changeIsEmpty,
   planVietnameseChange,
@@ -436,12 +437,12 @@ export async function changeSubcategoryAddress(
     categoryId: row.id,
     categorySlug: toSlug,
     action: moving ? "MOVED_DIVISION" : "ADDRESS_CHANGED",
-    detail: `"${row.name}": /${fromDivision}/${fromSegment} now redirects to /${toDivision}/${toSegment}.`,
+    detail: `"${row.name}": ${categoryPath(fromDivision, fromSegment)} now redirects to ${categoryPath(toDivision, toSegment)}.`,
   });
   return done(
     moving
-      ? `${row.name} moved to ${targetName}. The old address redirects to /${toDivision}/${toSegment}.`
-      : `${row.name} is now at /${toDivision}/${toSegment}. The old address redirects there.`
+      ? `${row.name} moved to ${targetName}. The old address redirects to ${categoryPath(toDivision, toSegment)}.`
+      : `${row.name} is now at ${categoryPath(toDivision, toSegment)}. The old address redirects there.`
   );
 }
 

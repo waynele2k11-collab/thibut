@@ -175,7 +175,7 @@ test("consent decision: the language recorded is the wording shown and ticked; a
 });
 
 test("consent: both forms carry the two fields from the server, and both actions decide before anything is read or stored", () => {
-  for (const file of ["src/app/custom/request/page.tsx", "src/app/design/[slug]/personalize/page.tsx"]) {
+  for (const file of ["src/app/custom/request/page.tsx", "src/app/shop/design/[slug]/personalize/page.tsx"]) {
     const page = withoutComments(read(file));
     assert.match(page, /const \{ locale, t \} = await getSectionDictionary\("request"\);/, file);
     assert.match(page, /shownWording=\{\{ locale, version: consentTextVersion\(locale\) \}\}/, file);
@@ -189,7 +189,7 @@ test("consent: both forms carry the two fields from the server, and both actions
   }
   for (const [file, submit, readRaw] of [
     ["src/app/custom/request/actions.ts", "submitCustomRequest(", "readCustomRequestFormData(formData)"],
-    ["src/app/design/[slug]/personalize/actions.ts", "submitPersonalizedRequest(", "readPersonalizeFormData(formData, designSlug)"],
+    ["src/app/shop/design/[slug]/personalize/actions.ts", "submitPersonalizedRequest(", "readPersonalizeFormData(formData, designSlug)"],
   ] as const) {
     const action = withoutComments(read(file));
     assert.match(

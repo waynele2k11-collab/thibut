@@ -1,3 +1,4 @@
+import { designPath } from "@/lib/shop-paths";
 import { cookies, headers } from "next/headers";
 import Image from "next/image";
 import Link from "next/link";
@@ -308,7 +309,7 @@ export default async function AdminCustomOrderPage({
           <dl className="grid gap-4 md:grid-cols-2">
             <Field label="Design">
               {detail.template ? (
-                <Link href={`/design/${detail.template.designSlug}`} className="underline underline-offset-4 hover:text-secondary">
+                <Link href={designPath(detail.template.designSlug)} className="underline underline-offset-4 hover:text-secondary">
                   {detail.template.designTitle}
                 </Link>
               ) : (
@@ -432,7 +433,7 @@ export default async function AdminCustomOrderPage({
                       <p className={BODY}>
                         Our design:{" "}
                         <Link
-                          href={`/design/${reference.design.slug}`}
+                          href={designPath(reference.design.slug)}
                           className="underline underline-offset-4 hover:text-secondary"
                         >
                           {reference.design.title}

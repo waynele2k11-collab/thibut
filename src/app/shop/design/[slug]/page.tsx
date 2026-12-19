@@ -1,3 +1,4 @@
+import { SHOP_PATH, categoryPath, designPath, divisionPath } from "@/lib/shop-paths";
 import type { Metadata } from "next";
 import { storedCatalogImage } from "@/lib/catalog/catalogImages";
 import Link from "@/i18n/Link";
@@ -33,8 +34,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title: design.title,
     description: design.description ?? undefined,
-    alternates: sectionAlternates("shopping", requestLocale, `/design/${design.slug}`),
-    openGraph: sectionCard("shopping", requestLocale, `/design/${design.slug}`, design.title, design.description),
+    alternates: sectionAlternates("shopping", requestLocale, designPath(design.slug)),
+    openGraph: sectionCard("shopping", requestLocale, designPath(design.slug), design.title, design.description),
   };
 }
 
@@ -96,9 +97,9 @@ export default async function DesignPage({ params }: Props) {
     "inline-flex w-full items-center justify-center min-h-12 border border-outline text-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary";
   const backHref = design.division
     ? design.category
-      ? `/${design.division.slug}/${design.category.slug}`
-      : `/${design.division.slug}`
-    : "/";
+      ? categoryPath(design.division.slug, design.category.slug)
+      : divisionPath(design.division.slug)
+    : SHOP_PATH;
 
   return (
     <main className="min-h-screen bg-background text-on-background">

@@ -1,3 +1,4 @@
+import { designPath } from "@/lib/shop-paths";
 import { consentTextVersion } from "@/lib/custom-orders/consent-text";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
@@ -71,7 +72,7 @@ export default async function PersonalizePage({ params }: Props) {
     <main className="min-h-screen bg-background text-on-background">
       <div className="max-w-3xl mx-auto px-margin-mobile md:px-margin-desktop py-10 md:py-16">
         <Link
-          href={`/design/${design.slug}`}
+          href={designPath(design.slug)}
           className="inline-flex items-center gap-2 min-h-11 font-label-caps text-label-caps uppercase text-on-surface-variant hover:text-primary transition-colors motion-reduce:transition-none"
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />

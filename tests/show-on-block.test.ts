@@ -368,7 +368,7 @@ test("sample wording: the catalog note promises approval only where the page off
   assert.equal(vi.design.renderNoteMadeToOrder, "Mẫu tham khảo. Sản phẩm này được làm theo đơn đặt hàng.");
   assert.equal(/approv/i.test(en.design.renderNoteMadeToOrder), false);
   assert.equal(/duyệt/.test(vi.design.renderNoteMadeToOrder), false);
-  const page = read("src/app/design/[slug]/page.tsx");
+  const page = read("src/app/shop/design/[slug]/page.tsx");
   assert.match(page, /personalizeOffered: buttons\.personalize && offer !== null,\s+hasActiveTemplate: standing\.state !== "none",/);
   assert.match(page, /\? d\.renderNote\s+: d\.renderNoteMadeToOrder;/);
   assert.equal(page.includes("{d.renderNote}"), false, "the page never shows the approval note unconditionally");

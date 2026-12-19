@@ -1,3 +1,4 @@
+import { categoryPath, divisionPath } from "@/lib/shop-paths";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { notFound, permanentRedirect } from "next/navigation";
@@ -35,8 +36,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!found) return { title: t.pageMeta.notFound, robots: { index: false } };
   return {
     title: `${found.name} — ThiBút`,
-    alternates: sectionAlternates("shopping", requestLocale, `/${division}/${category}`),
-    openGraph: sectionCard("shopping", requestLocale, `/${division}/${category}`, `${found.name} — ThiBút`),
+    alternates: sectionAlternates("shopping", requestLocale, categoryPath(division, category)),
+    openGraph: sectionCard("shopping", requestLocale, categoryPath(division, category), `${found.name} — ThiBút`),
   };
 }
 
@@ -52,7 +53,7 @@ export default async function CategoryPage({ params }: Props) {
     // An address a category used to have (changed or moved in admin) redirects for good.
     const movedTo = await findCategoryRedirectPath(divisionSlug, categorySlug);
     // The visitor stays in their language: a Vietnamese address moves to a Vietnamese address.
-    if (movedTo && movedTo !== `/${divisionSlug}/${categorySlug}`) {
+    if (movedTo && movedTo !== categoryPath(divisionSlug, categorySlug)) {
       permanentRedirect(localePath(requestLocale, movedTo));
     }
     // Hidden, deleted or never existed.
@@ -70,7 +71,7 @@ export default async function CategoryPage({ params }: Props) {
     <main className="min-h-screen bg-background text-on-background pb-16 md:pb-24">
       <section className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop pt-6 md:pt-12 pb-8">
         <Link
-          href={`/${division.slug}`}
+          href={divisionPath(division.slug)}
           className="inline-flex items-center gap-2 min-h-11 font-label-caps text-label-caps uppercase text-on-surface-variant hover:text-primary transition-colors motion-reduce:transition-none"
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />

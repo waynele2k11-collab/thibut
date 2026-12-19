@@ -307,7 +307,7 @@ test("button decision: an active template means Personalize and Custom design, a
   assert.deepEqual(designButtons({ buyable: false, hasActiveTemplate: false }), { buyNow: false, personalize: false, custom: false });
   assert.equal(buyNowRefusedForTemplate(true), true);
   assert.equal(buyNowRefusedForTemplate(false), false);
-  assert.equal(personalizePath("wedding-blessing"), "/design/wedding-blessing/personalize");
+  assert.equal(personalizePath("wedding-blessing"), "/shop/design/wedding-blessing/personalize");
   assert.match(BUY_NOW_REFUSED_FOR_TEMPLATE, /Personalize With Your Photo/);
 });
 

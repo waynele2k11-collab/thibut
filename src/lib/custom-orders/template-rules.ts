@@ -8,6 +8,7 @@
  * fixed layer whose picture the admin uploads once.
  */
 import { PROJECT_FILE_ERROR, parseProjectFile, type Scene } from "../keepsake-editor/scene";
+import { designPersonalizePath, designPersonalizeReceivedPath } from "../shop-paths";
 
 export const TEMPLATE_SIDES = ["single", "double"] as const;
 export type TemplateSides = (typeof TEMPLATE_SIDES)[number];
@@ -243,8 +244,8 @@ export function buyNowRefusedForTemplate(hasActiveTemplate: boolean): boolean {
 
 /** Where a design's Personalized form lives. */
 export function personalizePath(slug: string): string {
-  return `/design/${slug}/personalize`;
+  return designPersonalizePath(slug);
 }
 export function personalizeReceivedPath(slug: string): string {
-  return `/design/${slug}/personalize/received`;
+  return designPersonalizeReceivedPath(slug);
 }

@@ -677,7 +677,7 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/custom/request/actions.ts#submitCustomRequestAction": {
     public: "The Custom request form: stores a request, with flood limits and an upload ticket.",
   },
-  "src/app/design/[slug]/personalize/actions.ts#submitPersonalizedAction": {
+  "src/app/shop/design/[slug]/personalize/actions.ts#submitPersonalizedAction": {
     public: "The Personalized form: stores a request for a design's active template, with the same limits.",
   },
   "src/app/r/[token]/actions.ts#acceptQuoteAction": PRIVATE_LINK,
@@ -868,8 +868,8 @@ test("nothing in the site opens the gate, and no page a visitor can reach calls 
   }
   // The pages that would call the gallery checkout are redirected away (next.config.ts).
   const config = read("next.config.ts");
-  assert.match(config, /source: "\/gallery", destination: "\/personal"/);
-  assert.match(config, /source: "\/gallery\/:slug", destination: "\/personal"/);
+  assert.match(config, /source: "\/gallery", destination: "\/shop\/personal"/);
+  assert.match(config, /source: "\/gallery\/:slug", destination: "\/shop\/personal"/);
   assert.match(config, /source: "\/studio", destination: "\/custom"/);
   assert.match(config, /source: "\/studio\/:path\*", destination: "\/custom"/);
 

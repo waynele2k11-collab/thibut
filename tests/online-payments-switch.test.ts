@@ -763,7 +763,7 @@ test("customers are told in both languages, and never why", () => {
       assert.equal(/stripe|test mode|live key|switch|admin/i.test(sentence), false, sentence);
     }
   }
-  const design = read("src/app/design/[slug]/page.tsx");
+  const design = read("src/app/shop/design/[slug]/page.tsx");
   assert.match(design, /const paymentsOpen = await onlinePaymentsOpen\(\);/);
   assert.ok(
     design.indexOf("buttons.buyNow && buyable && !paymentsOpen ?") < design.indexOf("<DesignPurchasePanel"),
@@ -775,10 +775,10 @@ test("customers are told in both languages, and never why", () => {
   assert.match(closedBlock, /\{size\.singleLabel\}[\s\S]{0,80}\{size\.doubleLabel\}/);
   assert.equal(/<button|onClick|addCatalogItemToCartAction/.test(closedBlock), false, "nothing to press but the request link");
   assert.match(closedBlock, /href=\{customRequestHref\}[\s\S]{0,400}\{d\.requestThisDesign\}/);
-  const cart = read("src/app/cart/page.tsx");
-  assert.match(cart, /\{paymentsOpen \? \(\s*<>\s*<Link\s*href=\{`\/checkout\?cartId=/);
+  const cart = read("src/app/shop/cart/page.tsx");
+  assert.match(cart, /\{paymentsOpen \? \(\s*<>\s*<Link\s*href=\{`\$\{CHECKOUT_PATH\}\?cartId=/);
   assert.match(cart, /\{c\.paymentsClosed\}/);
-  const checkout = read("src/app/checkout/page.tsx");
+  const checkout = read("src/app/shop/checkout/page.tsx");
   assert.ok(checkout.indexOf("await onlinePaymentsOpen()") < checkout.indexOf("await loadCheckoutViewData("), "before anything is loaded");
   assert.match(checkout, /title=\{c\.paymentsClosedTitle\} message=\{c\.refusals\.notOpen\}/);
 });

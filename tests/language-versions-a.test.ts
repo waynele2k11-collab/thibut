@@ -176,7 +176,7 @@ test("About promises only what the shop already promises, and names no single ma
 });
 
 test("checkout words: a refusal is said in the page's language, and never as an English sentence on a Vietnamese page", () => {
-  const loader = read("src/app/checkout/checkoutLoader.ts").replace(/\s+/g, " ");
+  const loader = read("src/app/shop/checkout/checkoutLoader.ts").replace(/\s+/g, " ");
   // The English wording is exactly what the loader returns, so the lookup cannot drift.
   for (const [key, pair] of Object.entries(en.checkout.empty)) {
     assert.ok(loader.includes(`title: "${pair.title}"`), `${key}: the loader's title`);
@@ -376,19 +376,19 @@ test("A-M2: every translated page has its own shared-link card; the default card
 
   // Every page the checklist marks Done sets a card of its own (the home page writes its own).
   const withSectionCard: Array<[string, string]> = [
-    ["src/app/[division]/page.tsx", "shopping"],
-    ["src/app/[division]/[category]/page.tsx", "shopping"],
-    ["src/app/design/[slug]/page.tsx", "shopping"],
-    ["src/app/verse-library/page.tsx", "shopping"],
+    ["src/app/shop/[division]/page.tsx", "shopping"],
+    ["src/app/shop/[division]/[category]/page.tsx", "shopping"],
+    ["src/app/shop/design/[slug]/page.tsx", "shopping"],
+    ["src/app/verses/page.tsx", "shopping"],
     ["src/app/how-it-works/page.tsx", "shopping"],
     ["src/app/custom/page.tsx", "shopping"],
-    ["src/app/cart/page.tsx", "shopping"],
+    ["src/app/shop/cart/page.tsx", "shopping"],
     ["src/app/support/page.tsx", "info"],
     ["src/app/about/page.tsx", "info"],
     ["src/app/business-partners/page.tsx", "info"],
     ["src/app/orders/page.tsx", "info"],
-    ["src/app/checkout/page.tsx", "info"],
-    ["src/app/checkout/success/page.tsx", "info"],
+    ["src/app/shop/checkout/page.tsx", "info"],
+    ["src/app/shop/checkout/success/page.tsx", "info"],
   ];
   for (const [file, section] of withSectionCard) {
     assert.ok(read(file).includes(`openGraph: sectionCard("${section}", requestLocale, `), file);
@@ -450,24 +450,24 @@ const TRANSLATED_FILES = [
   "src/components/catalog/DesignPurchasePanel.tsx",
   "src/components/catalog/CatalogPicture.tsx",
   "src/components/catalog/CatalogThumb.tsx",
-  "src/app/[division]/page.tsx",
-  "src/app/[division]/[category]/page.tsx",
-  "src/app/design/[slug]/page.tsx",
-  "src/app/verse-library/page.tsx",
+  "src/app/shop/[division]/page.tsx",
+  "src/app/shop/[division]/[category]/page.tsx",
+  "src/app/shop/design/[slug]/page.tsx",
+  "src/app/verses/page.tsx",
   "src/app/how-it-works/page.tsx",
   "src/app/custom/page.tsx",
-  "src/app/cart/page.tsx",
+  "src/app/shop/cart/page.tsx",
   // Batch A: the information pages.
   "src/app/support/page.tsx",
   "src/app/about/page.tsx",
   "src/app/business-partners/page.tsx",
   "src/app/orders/page.tsx",
   "src/app/orders/loading.tsx",
-  "src/app/checkout/page.tsx",
-  "src/app/checkout/loading.tsx",
-  "src/app/checkout/CheckoutViews.tsx",
-  "src/app/checkout/CheckoutButton.tsx",
-  "src/app/checkout/success/page.tsx",
+  "src/app/shop/checkout/page.tsx",
+  "src/app/shop/checkout/loading.tsx",
+  "src/app/shop/checkout/CheckoutViews.tsx",
+  "src/app/shop/checkout/CheckoutButton.tsx",
+  "src/app/shop/checkout/success/page.tsx",
 ] as const;
 
 /**
@@ -533,7 +533,7 @@ test("wiring: titles, search-engine addresses and the sitemap follow the languag
     assert.ok(read(file).includes(`alternates: sectionAlternates("info", requestLocale, "${address}"),`), file);
   }
   // Orders, checkout and its result are never indexed, in either language.
-  for (const file of ["src/app/orders/page.tsx", "src/app/checkout/page.tsx", "src/app/checkout/success/page.tsx"]) {
+  for (const file of ["src/app/orders/page.tsx", "src/app/shop/checkout/page.tsx", "src/app/shop/checkout/success/page.tsx"]) {
     assert.match(read(file), /robots: \{ index: false, follow: false \}/, file);
   }
   const sitemap = read("src/app/sitemap.ts");
@@ -571,24 +571,24 @@ test("Terms and Legal stay English (decision D5): English canonical, a Vietnames
 });
 
 test("checkout: only words changed; the request, the totals and who may see an order are as they were", () => {
-  const button = read("src/app/checkout/CheckoutButton.tsx");
+  const button = read("src/app/shop/checkout/CheckoutButton.tsx");
   assert.match(button, /const pageLocale = sectionLocale\("info", useLocale\(\)\);/);
   assert.match(button, /setErrorMessage\(payRefusalText\(res\.status, serverSentence, pageLocale\)\);/);
   // The request it sends is what it was: the same address, method and body.
   assert.match(button, /fetch\("\/api\/checkout", \{\s+method: "POST",\s+headers: \{ "Content-Type": "application\/json" \},\s+body: JSON\.stringify\(payload\),/);
-  const page = read("src/app/checkout/page.tsx");
+  const page = read("src/app/shop/checkout/page.tsx");
   // Names and badges are changed on a copy for display; the totals are summed from the same quotes.
   assert.match(page, /const lines = loadedLines\.map\(\(line\) => \{/);
   assert.match(page, /for \(const line of lines\) \{\s+artworkTotalMinor \+= line\.quote\.artworkMinor;/);
   assert.match(page, /checkoutPayload=\{checkoutPayload\}/);
   // The loader gained one display-only field and nothing else reads it.
-  const loader = read("src/app/checkout/checkoutLoader.ts");
+  const loader = read("src/app/shop/checkout/checkoutLoader.ts");
   assert.match(loader, /catalogRefs\?: \{ designId: string; designSlug: string; productId: string; productSlug: string \};/);
   for (const file of ["src/app/api/checkout/route.ts", "src/lib/services/CheckoutService.ts", "src/app/actions/cart.ts"]) {
     assert.equal(read(file).includes("catalogRefs"), false, file);
   }
   // The result page still decides who may see an order before it shows anything.
-  const result = read("src/app/checkout/success/page.tsx");
+  const result = read("src/app/shop/checkout/success/page.tsx");
   assert.ok(result.indexOf("const ownsOrder = Boolean(") < result.indexOf("if (dbOrder && !ownsOrder) {"));
   // The e2e smoke test looks for this heading in English.
   assert.equal(en.checkoutResult.confirmedTitle, "Payment Confirmed");

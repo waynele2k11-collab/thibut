@@ -1,5 +1,6 @@
 "use server";
 
+import { CART_PATH } from "@/lib/shop-paths";
 import type { LayerType, Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
@@ -579,7 +580,7 @@ export async function addCatalogItemToCartAction(
       maxAge: 60 * 60 * 24 * 30,
     });
 
-    revalidatePath("/cart");
+    revalidatePath(CART_PATH);
 
     return {
       success: true,
@@ -919,7 +920,7 @@ export async function addToCartAction(
       maxAge: 60 * 60 * 24 * 30,
     });
 
-    revalidatePath("/cart");
+    revalidatePath(CART_PATH);
 
     return {
       success: true,
@@ -1045,7 +1046,7 @@ export async function removeFromCartAction(
     });
     const count = remaining.reduce((sum, item) => sum + item.quantity, 0);
 
-    revalidatePath("/cart");
+    revalidatePath(CART_PATH);
 
     return { success: true, count };
   } catch (err: unknown) {
@@ -1122,7 +1123,7 @@ export async function updateCartItemQuantityAction(
     });
     const count = items.reduce((sum, row) => sum + row.quantity, 0);
 
-    revalidatePath("/cart");
+    revalidatePath(CART_PATH);
 
     return { success: true, count };
   } catch (err: unknown) {

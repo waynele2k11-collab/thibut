@@ -1,3 +1,4 @@
+import { CHECKOUT_PATH } from "@/lib/shop-paths";
 import { onlinePaymentsOpen } from "@/lib/payments/gate";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
@@ -29,7 +30,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: t.checkout.metaTitle,
     description: t.checkout.lead,
-    openGraph: sectionCard("info", requestLocale, "/checkout", t.checkout.metaTitle, t.checkout.lead),
+    openGraph: sectionCard("info", requestLocale, CHECKOUT_PATH, t.checkout.metaTitle, t.checkout.lead),
     robots: { index: false, follow: false },
   };
 }

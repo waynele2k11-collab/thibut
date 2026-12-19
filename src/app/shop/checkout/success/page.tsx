@@ -1,3 +1,4 @@
+import { CART_PATH, CHECKOUT_SUCCESS_PATH } from "@/lib/shop-paths";
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Link from "@/i18n/Link";
@@ -30,7 +31,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: t.checkoutResult.metaTitle,
     description: t.checkoutResult.metaDescription,
-    openGraph: sectionCard("info", requestLocale, "/checkout/success", t.checkoutResult.metaTitle, t.checkoutResult.metaDescription),
+    openGraph: sectionCard("info", requestLocale, CHECKOUT_SUCCESS_PATH, t.checkoutResult.metaTitle, t.checkoutResult.metaDescription),
     robots: { index: false, follow: false },
   };
 }
@@ -226,7 +227,7 @@ export default async function CheckoutSuccessPage({
           </p>
           <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
             <Link
-              href="/cart"
+              href={CART_PATH}
               className="bg-primary text-on-primary px-6 py-3.5 rounded font-label-caps text-label-caps uppercase hover:bg-surface-tint transition-colors"
             >
               {r.returnToCart}
@@ -401,7 +402,7 @@ export default async function CheckoutSuccessPage({
 
         <div className="flex flex-wrap items-center justify-center gap-4 pt-2">
           <Link
-            href={`/checkout/success?${new URLSearchParams({
+            href={`${CHECKOUT_SUCCESS_PATH}?${new URLSearchParams({
               ...(cleanSessionId ? { session_id: cleanSessionId } : {}),
               order: dbOrder.orderNumber,
             }).toString()}`}

@@ -567,7 +567,7 @@ test("the shop, uploaded designs only: Buy Now with the founder's note directly 
   assert.equal(vi.purchase.asIsNote, "Bán đúng như mẫu. Sản phẩm được làm đúng như hình, không chỉnh sửa.");
   assert.ok(en.purchase.asIsFitNote.length > 0 && vi.purchase.asIsFitNote.length > 0);
 
-  const page = read("src/app/design/[slug]/page.tsx");
+  const page = read("src/app/shop/design/[slug]/page.tsx");
   assert.match(page, /const soldAsIs = design\.imageKind === ARTWORK_IMAGE_KIND;/);
   assert.match(page, /<DesignPurchasePanel[\s\S]{0,300}?soldAsIs=\{soldAsIs\}\s+\/>/);
   // While online payments are off the page is as it was (sizes to read, "Request This Design"), plus the note.
@@ -599,7 +599,7 @@ test("the shop, uploaded designs only: Buy Now with the founder's note directly 
 });
 
 test("online payments off: the Buy Now tab changes nothing about what can be bought, and builds no order-request path", () => {
-  const page = read("src/app/design/[slug]/page.tsx");
+  const page = read("src/app/shop/design/[slug]/page.tsx");
   assert.match(page, /const paymentsOpen = await onlinePaymentsOpen\(\);/);
   // The cart stays closed while the switch is off: the new code never touches the cart or checkout.
   for (const file of ["src/lib/catalog/buyNow.ts", "src/lib/design-help/translate.ts", "src/components/admin/TranslateToVietnamese.tsx", TRANSLATE_ACTION]) {

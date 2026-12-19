@@ -1,7 +1,7 @@
 /**
  * Checkout and order words in the page's language. Pure.
  *
- * src/app/checkout/checkoutLoader.ts decides in English, in one place, why checkout cannot
+ * src/app/shop/checkout/checkoutLoader.ts decides in English, in one place, why checkout cannot
  * start and how a line is labelled; nothing there changes for a language. This module turns
  * those words into the ones the customer reads, the way src/i18n/cartErrors.ts does for the
  * cart. A refusal it has no wording for is shown as it is in English and as the general

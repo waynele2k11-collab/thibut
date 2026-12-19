@@ -17,6 +17,8 @@ export const en = {
     regionLabel: "Language",
   },
   header: {
+    shop: "Shop",
+    artists: "Artists",
     verseLibrary: "Verse Library",
     howItWorks: "How It Works",
     businessPartners: "Partners",
@@ -35,6 +37,7 @@ export const en = {
   footer: {
     tagline: "Crystal-look keepsakes with Vietnamese verse and your own photos, made to order.",
     navLabel: "Footer",
+    shop: "Shop",
     customDesign: "Custom Design",
     verseLibrary: "Verse Library",
     howItWorks: "How It Works",
@@ -124,6 +127,17 @@ export const en = {
       "Send your photos and wording. A ThiBút designer composes a personalized clear keepsake, you approve the proof, then we produce and ship it.",
     cartTitle: "Your Cart",
     cartDescription: "Review the pieces in your cart before checkout.",
+  },
+  shop: {
+    metaTitle: "Shop All Designs — ThiBút",
+    metaDescription:
+      "Every ThiBút design in one place: clear keepsakes with Vietnamese verse and calligraphy, made to order. Browse by collection or see them all.",
+    eyebrow: "ThiBút Shop",
+    title: "Shop",
+    lead: "Every design in one place. Choose a collection, or browse them all.",
+    collectionsHeading: "Collections",
+    allDesignsHeading: "All Designs",
+    empty: "The first designs are being prepared. You can commission a custom piece today.",
   },
   collection: {
     categoriesHeading: "Categories",
@@ -628,7 +642,7 @@ export const en = {
     },
     /**
      * Why checkout cannot start. The English title and message are exactly the ones
-     * src/app/checkout/checkoutLoader.ts returns (tests/language-versions-a.test.ts checks).
+     * src/app/shop/checkout/checkoutLoader.ts returns (tests/language-versions-a.test.ts checks).
      */
     empty: {
       cartEmpty: {

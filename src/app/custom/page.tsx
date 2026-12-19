@@ -1,3 +1,4 @@
+import { SHOP_PATH, designPath } from "@/lib/shop-paths";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import {
@@ -98,7 +99,7 @@ export default async function CustomKeepsakePage({
             <p className="font-body-md text-body-md text-on-surface mb-6">
               {c.startingFrom}{" "}
               <Link
-                href={`/design/${inspiration.slug}`}
+                href={designPath(inspiration.slug)}
                 className="underline underline-offset-4 hover:text-secondary"
               >
                 {inspiration.title}
@@ -117,7 +118,7 @@ export default async function CustomKeepsakePage({
           </Link>
           <p className="mt-4">
             <Link
-              href="/personal"
+              href={SHOP_PATH}
               className="inline-flex items-center justify-center min-h-11 px-4 font-label-caps text-label-caps uppercase text-secondary hover:text-primary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary rounded"
             >
               {c.seeSamples}

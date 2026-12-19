@@ -1,4 +1,5 @@
 import "server-only";
+import { CART_PATH, CHECKOUT_PATH, CHECKOUT_SUCCESS_PATH } from "@/lib/shop-paths";
 import crypto from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import type Stripe from "stripe";
@@ -1186,10 +1187,10 @@ async function executeCartCheckout(
     return { order, stripeLines, primarySessionId };
   });
 
-  const successUrl = `${appBaseUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}&order=${encodeURIComponent(
+  const successUrl = `${appBaseUrl}${CHECKOUT_SUCCESS_PATH}?session_id={CHECKOUT_SESSION_ID}&order=${encodeURIComponent(
     created.order.orderNumber
   )}`;
-  const cancelUrl = `${appBaseUrl}/cart`;
+  const cancelUrl = `${appBaseUrl}${CART_PATH}`;
 
   const stripeSession = await createStripeCheckoutSessionWithIdempotency({
     orderId: created.order.id,
@@ -1551,7 +1552,7 @@ async function executeDirectCheckout(
     };
   });
 
-  const successUrl = `${appBaseUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}&order=${encodeURIComponent(
+  const successUrl = `${appBaseUrl}${CHECKOUT_SUCCESS_PATH}?session_id={CHECKOUT_SESSION_ID}&order=${encodeURIComponent(
     created.order.orderNumber
   )}`;
   const cancelParams = new URLSearchParams({
@@ -1562,7 +1563,7 @@ async function executeDirectCheckout(
         ? { variantId: variant.id, placement: quote.placement }
         : {}),
   });
-  const cancelUrl = `${appBaseUrl}/checkout?${cancelParams.toString()}`;
+  const cancelUrl = `${appBaseUrl}${CHECKOUT_PATH}?${cancelParams.toString()}`;
 
   const unitAmountMinor = minorToStripeAmount(
     quote.subtotalMinor / BigInt(quote.quantity)
@@ -1843,7 +1844,7 @@ async function executeGalleryCheckout(
   const unitAmountMinor = minorToStripeAmount(
     quote.subtotalMinor / BigInt(quote.quantity)
   );
-  const successUrl = `${appBaseUrl}/checkout/success?session_id={CHECKOUT_SESSION_ID}&order=${encodeURIComponent(
+  const successUrl = `${appBaseUrl}${CHECKOUT_SUCCESS_PATH}?session_id={CHECKOUT_SESSION_ID}&order=${encodeURIComponent(
     createdOrder.order.orderNumber
   )}`;
   const cancelUrl = `${appBaseUrl}/gallery/${encodeURIComponent(

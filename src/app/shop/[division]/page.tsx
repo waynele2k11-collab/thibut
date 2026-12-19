@@ -1,3 +1,4 @@
+import { categoryPath, divisionPath } from "@/lib/shop-paths";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { notFound } from "next/navigation";
@@ -27,8 +28,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return {
     title: fill(t.pageMeta.divisionTitle, { name: found.name }),
     ...(found.description ? { description: found.description } : {}),
-    alternates: sectionAlternates("shopping", requestLocale, `/${found.slug}`),
-    openGraph: sectionCard("shopping", requestLocale, `/${found.slug}`, fill(t.pageMeta.divisionTitle, { name: found.name }), found.description),
+    alternates: sectionAlternates("shopping", requestLocale, divisionPath(found.slug)),
+    openGraph: sectionCard("shopping", requestLocale, divisionPath(found.slug), fill(t.pageMeta.divisionTitle, { name: found.name }), found.description),
   };
 }
 
@@ -78,7 +79,7 @@ export default async function DivisionPage({ params }: Props) {
             {stockedCategories.map((category) => (
               <li key={category.id}>
                 <Link
-                  href={`/${division.slug}/${category.slug}`}
+                  href={categoryPath(division.slug, category.slug)}
                   className="flex h-full min-h-16 items-center justify-between gap-2 rounded-lg border border-surface-variant bg-surface-container-lowest px-4 py-3 hover:border-outline transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
                 >
                   <span className="font-body-md text-body-md text-on-surface">

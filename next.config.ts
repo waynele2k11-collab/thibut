@@ -16,18 +16,38 @@ const nextConfig: NextConfig = {
     "/adm/admin/studio/glyphs": ["./assets/fonts/**/*"],
   },
   outputFileTracingExcludes: {
-    "/checkout": ["./assets/fonts/**/*"],
+    "/shop/checkout": ["./assets/fonts/**/*"],
     "/api/!(print-master|download|inngest)": ["./assets/fonts/**/*"],
     "/api/*/**": ["./assets/fonts/**/*"],
   },
-  // MVP: the calligraphy Studio and its gallery product pages are paused.
-  // Temporary redirects keep every existing link working; remove to restore.
+  // Two groups of redirects. Next keeps the query string on each.
+  //
+  // 1. Addresses that moved for good on 19 December 2026 (docs/PHASE2_PLAN.md): the shop
+  //    lives under /shop and the Verse Library at /verses. Permanent (308), so links already
+  //    shared and pages search engines know keep working. Written out here because this
+  //    file cannot rely on importing from src/; a test checks the list against
+  //    LEGACY_SHOP_REDIRECTS in src/lib/shop-paths.ts. The three collections are named one
+  //    by one: "/:division" would swallow every other one-word page.
+  // 2. MVP: the calligraphy Studio and its gallery product pages are paused. Temporary
+  //    redirects keep every existing link working; remove to restore.
   async redirects() {
+    const moved = [
+      ...["personal", "business", "living"].flatMap((slug) => [
+        { source: `/${slug}`, destination: `/shop/${slug}`, permanent: true },
+        { source: `/${slug}/:category`, destination: `/shop/${slug}/:category`, permanent: true },
+      ]),
+      { source: "/design/:path*", destination: "/shop/design/:path*", permanent: true },
+      { source: "/cart", destination: "/shop/cart", permanent: true },
+      { source: "/checkout", destination: "/shop/checkout", permanent: true },
+      { source: "/checkout/:path*", destination: "/shop/checkout/:path*", permanent: true },
+      { source: "/verse-library", destination: "/verses", permanent: true },
+    ];
     const redirects = [
+      ...moved,
       { source: "/create", destination: "/custom", permanent: false },
       { source: "/create/:path*", destination: "/custom", permanent: false },
-      { source: "/gallery", destination: "/personal", permanent: false },
-      { source: "/gallery/:slug", destination: "/personal", permanent: false },
+      { source: "/gallery", destination: "/shop/personal", permanent: false },
+      { source: "/gallery/:slug", destination: "/shop/personal", permanent: false },
       // The Creator Studio is paused and there are no creator accounts.
       { source: "/studio", destination: "/custom", permanent: false },
       { source: "/studio/:path*", destination: "/custom", permanent: false },
@@ -39,9 +59,11 @@ const nextConfig: NextConfig = {
         "/chinese-shufa",
       ].map((source) => ({ source, destination: "/custom", permanent: false })),
       // Pages written for the old creator marketplace (artists, royalties, licence tiers).
+      // "/artists" comes back as the artist profiles in step 2a-2 of docs/PHASE2_PLAN.md:
+      // remove this line then, and set SHOW_ARTISTS_LINK in src/lib/shop-paths.ts.
       { source: "/artists", destination: "/", permanent: false },
       { source: "/licensing", destination: "/terms", permanent: false },
-      { source: "/cultural-guide", destination: "/verse-library", permanent: false },
+      { source: "/cultural-guide", destination: "/verses", permanent: false },
     ];
     // The same pages under the Vietnamese address (/vi/...), keeping the visitor in /vi.
     // next.config redirects run before src/proxy.ts, so they are listed here, not derived.

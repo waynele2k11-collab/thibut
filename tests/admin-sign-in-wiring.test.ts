@@ -708,7 +708,7 @@ test("the sign-in report reads failed code tries and recovery-code use between t
 
 test("checkout success shows an order only with proof of ownership, never for an order number alone", () => {
   const source = fs.readFileSync(
-    path.join(REPO_ROOT, "src/app/checkout/success/page.tsx"),
+    path.join(REPO_ROOT, "src/app/shop/checkout/success/page.tsx"),
     "utf8"
   );
   const ownership = source.indexOf("const ownsOrder = Boolean(");

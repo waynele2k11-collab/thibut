@@ -35,7 +35,7 @@ function sentences(node: unknown, where = ""): Array<[string, string]> {
   return [];
 }
 
-const PAGE = "src/app/design/[slug]/page.tsx";
+const PAGE = "src/app/shop/design/[slug]/page.tsx";
 
 test("the starting price is the lowest price in the price list, never a typed number", () => {
   // Today's list: $49, $79, $129, $249. Order does not matter, and it is exact (BigInt).

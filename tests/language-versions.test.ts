@@ -414,10 +414,10 @@ test("wiring: header, footer and home page take their words from the dictionarie
   const link = read("src/i18n/Link.tsx");
   assert.match(link, /typeof href === "string" \? localePath\(locale, href\) : href/);
   // Untranslated customer pages keep the visitor in /vi too.
-  for (const rel of ["src/app/[division]/page.tsx", "src/app/design/[slug]/page.tsx", "src/app/cart/page.tsx", "src/app/custom/page.tsx", "src/app/verse-library/page.tsx"]) {
+  for (const rel of ["src/app/shop/[division]/page.tsx", "src/app/shop/design/[slug]/page.tsx", "src/app/shop/cart/page.tsx", "src/app/custom/page.tsx", "src/app/verses/page.tsx"]) {
     assert.match(read(rel), /import Link from "@\/i18n\/Link";/, rel);
   }
-  assert.match(read("src/components/catalog/DesignPurchasePanel.tsx"), /router\.push\(toLocalePath\("\/cart"\)\)/);
+  assert.match(read("src/components/catalog/DesignPurchasePanel.tsx"), /router\.push\(toLocalePath\(CART_PATH\)\)/);
   // Admin never uses it.
   assert.equal(/@\/i18n\/Link/.test(read("src/components/auth/AdminCodeForm.tsx")), false);
 });
@@ -470,10 +470,15 @@ test("paused pages redirect under /vi as well, and stay in /vi", async () => {
   assert.equal(find("/artists")?.destination, "/");
   assert.equal(find("/vi/artists")?.destination, "/vi");
   assert.equal(find("/vi/licensing")?.destination, "/vi/terms");
-  assert.equal(find("/vi/cultural-guide")?.destination, "/vi/verse-library");
+  assert.equal(find("/vi/cultural-guide")?.destination, "/vi/verses");
   assert.equal(find("/vi/studio/:path*")?.destination, "/vi/custom");
   assert.equal(rules.length % 2, 0);
-  assert.equal(rules.every((rule) => rule.permanent === false), true);
+  // Paused pages are sent away for now (temporary). The shop's own addresses moved for good
+  // on 19 Dec 2026 (permanent): tests/shop-addresses.test.ts checks those one by one.
+  const movedForGood = /^\/(vi\/)?(personal|business|living|design|cart|checkout|verse-library)(\/|$)/;
+  for (const rule of rules) {
+    assert.equal(rule.permanent, movedForGood.test(rule.source), rule.source);
+  }
 });
 
 test("LV-L6: no category can take the address of the Vietnamese pages", async () => {

@@ -136,7 +136,7 @@ test("the design tool buttons open the tools with the request id only", () => {
   // CO-16: the tools now read the request themselves; the address still carries the id only.
   assert.match(page, /Nothing is sent to the customer from either tool\./);
   assert.match(page, /Inspiration only/);
-  assert.match(page, /\/design\/\$\{reference\.design\.slug\}/);
+  assert.match(page, /href=\{designPath\(reference\.design\.slug\)\}/);
 });
 
 test("the customer's page: token re-checked, same not-found for every failure, private headers", () => {

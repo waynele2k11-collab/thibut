@@ -600,7 +600,7 @@ test("PT-M4: a swap counts only with a session issued for this request under its
   assert.ok(openFormUploadSession(sealedForm, kit.key, now));
   assert.equal(openSwapUploadSession(sealedForm, kit.key, now, "req-1", "a".repeat(64)), null);
   // Only the private page issues one
-  const users = ["src/app/r/[token]/page.tsx", "src/app/design/[slug]/personalize/page.tsx", "src/app/custom/request/page.tsx"].filter((file) =>
+  const users = ["src/app/r/[token]/page.tsx", "src/app/shop/design/[slug]/personalize/page.tsx", "src/app/custom/request/page.tsx"].filter((file) =>
     /issueSwapUploadSession\(/.test(read(file))
   );
   assert.deepEqual(users, ["src/app/r/[token]/page.tsx"]);

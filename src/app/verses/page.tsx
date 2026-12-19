@@ -1,3 +1,4 @@
+import { VERSES_PATH } from "@/lib/shop-paths";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { ArrowRight } from "lucide-react";
@@ -12,8 +13,8 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: t.pageMeta.verseTitle,
     description: t.pageMeta.verseDescription,
-    alternates: sectionAlternates("shopping", requestLocale, "/verse-library"),
-    openGraph: sectionCard("shopping", requestLocale, "/verse-library", t.pageMeta.verseTitle, t.pageMeta.verseDescription),
+    alternates: sectionAlternates("shopping", requestLocale, VERSES_PATH),
+    openGraph: sectionCard("shopping", requestLocale, VERSES_PATH, t.pageMeta.verseTitle, t.pageMeta.verseDescription),
   };
 }
 

@@ -135,11 +135,13 @@ test("tree: no division rows at all means the seed list; the loader never crashe
 test("tree: every live surface reads the tree, none reads the hard-coded subcategory lists", () => {
   const surfaces = [
     "src/app/page.tsx",
-    "src/app/[division]/page.tsx",
-    "src/app/[division]/[category]/page.tsx",
+    "src/app/shop/[division]/page.tsx",
+    "src/app/shop/[division]/[category]/page.tsx",
     "src/app/sitemap.ts",
     "src/app/custom/request/page.tsx",
-    "src/components/layout/Header.tsx",
+    // The header lists Shop, Artists and How It Works since 19 Dec 2026; the collections
+    // are listed by the Shop page, which reads the tree in its place.
+    "src/app/shop/page.tsx",
     "src/components/layout/Footer.tsx",
   ];
   for (const rel of surfaces) {
@@ -147,7 +149,7 @@ test("tree: every live surface reads the tree, none reads the hard-coded subcate
     assert.match(source, /loadCategoryTree\(\)/, `${rel} reads the tree`);
     assert.equal(/\bDIVISIONS\b/.test(source), false, `${rel} must not read the hard-coded list`);
   }
-  const subcategoryPage = read("src/app/[division]/[category]/page.tsx");
+  const subcategoryPage = read("src/app/shop/[division]/[category]/page.tsx");
   assert.match(subcategoryPage, /findCategoryRedirectPath/);
   assert.match(subcategoryPage, /permanentRedirect\(/);
   assert.match(subcategoryPage, /notFound\(\)/);

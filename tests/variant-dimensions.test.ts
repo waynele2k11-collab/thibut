@@ -214,8 +214,8 @@ test("every place a customer reads a size goes through the one formatter", () =>
     "src/lib/custom-orders/request-store.ts",
     "src/lib/custom-orders/workflow-store.ts",
     "src/lib/catalog/keepsakeCatalog.ts",
-    "src/app/cart/page.tsx",
-    "src/app/checkout/checkoutLoader.ts",
+    "src/app/shop/cart/page.tsx",
+    "src/app/shop/checkout/checkoutLoader.ts",
   ];
   for (const path of usesFormatter) {
     const source = read(path);

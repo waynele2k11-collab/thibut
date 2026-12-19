@@ -1,3 +1,4 @@
+import { SHOP_PATH } from "@/lib/shop-paths";
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Image from "next/image";
@@ -208,7 +209,7 @@ export default async function BuyerOrdersPage() {
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
               <Link
-                href="/personal"
+                href={SHOP_PATH}
                 className="inline-flex items-center gap-2 bg-primary text-on-primary px-6 py-3.5 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none"
               >
                 {o.browse}

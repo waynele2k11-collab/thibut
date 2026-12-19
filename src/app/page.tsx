@@ -1,3 +1,4 @@
+import { SHOP_PATH, designPath, divisionPath } from "@/lib/shop-paths";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { fillsLandscapeBox, storedCatalogImage } from "@/lib/catalog/catalogImages";
@@ -64,7 +65,7 @@ export default async function Home() {
           <div className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop pt-6 md:pt-20 pb-12 md:pb-section-gap grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-12 items-center">
             {hero && (
               <Link
-                href={`/design/${hero.slug}`}
+                href={designPath(hero.slug)}
                 className="relative block aspect-[3/2] rounded-lg overflow-hidden border border-surface-variant bg-surface-container md:order-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
               >
                 <CatalogPicture
@@ -90,7 +91,7 @@ export default async function Home() {
               </p>
               <div className="flex flex-col sm:flex-row gap-3 justify-center md:justify-start">
                 <Link
-                  href="/personal"
+                  href={SHOP_PATH}
                   className="inline-flex items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-8 py-4 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
                 >
                   {h.shopDesigns}
@@ -124,7 +125,7 @@ export default async function Home() {
             {divisions.map((division) => (
               <Link
                 key={division.slug}
-                href={`/${division.slug}`}
+                href={divisionPath(division.slug)}
                 className="group flex flex-col justify-between gap-6 rounded-lg border border-surface-variant bg-surface-container-lowest p-6 md:p-8 hover:border-outline transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
               >
                 <div>

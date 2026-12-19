@@ -1146,7 +1146,7 @@ test("QA Static Sweep: zero backdoors, banned literals, client secrets, or legac
   const cartAndCheckoutFiles = [
     path.join(REPO_ROOT, "src", "app", "actions", "cart.ts"),
     ...collectSourceFiles(path.join(REPO_ROOT, "src", "app", "api", "checkout")),
-    ...collectSourceFiles(path.join(REPO_ROOT, "src", "app", "checkout")),
+    ...collectSourceFiles(path.join(REPO_ROOT, "src", "app", "shop", "checkout")),
   ];
   for (const filePath of cartAndCheckoutFiles) {
     const content = fs.readFileSync(filePath, "utf8");

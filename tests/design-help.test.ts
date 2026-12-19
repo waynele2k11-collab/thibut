@@ -1045,7 +1045,7 @@ test("concepts have a table of their own, which no customer page, route or store
     "src/proxy.ts",
   ];
   assert.ok(customerSide.length > 80, String(customerSide.length));
-  for (const folder of ["src/app/r/", "src/app/api/custom-requests/", "src/app/api/download/", "src/app/catalog-image/", "src/app/checkout/"]) {
+  for (const folder of ["src/app/r/", "src/app/api/custom-requests/", "src/app/api/download/", "src/app/catalog-image/", "src/app/shop/checkout/"]) {
     assert.ok(customerSide.some((file) => file.startsWith(folder)), folder);
   }
   for (const file of customerSide) {

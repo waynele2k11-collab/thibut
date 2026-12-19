@@ -7,6 +7,7 @@
  *    advanced form for pictures already on the site, and Personalized templates.
  * Both pages ask for the administrator's session themselves, and so does this screen.
  */
+import { designPath } from "@/lib/shop-paths";
 import { adminPath } from "@/lib/admin-path";
 import Link from "next/link";
 import { saveCatalogDesignFormAction } from "@/app/actions/keepsake-admin";
@@ -690,7 +691,7 @@ export async function DesignsScreen({
               )}
               {published && (
                 <Link
-                  href={`/design/${design.slug}`}
+                  href={designPath(design.slug)}
                   className="inline-flex items-center min-h-11 font-label-caps text-label-caps uppercase text-secondary hover:underline"
                 >
                   View on storefront

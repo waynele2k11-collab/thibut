@@ -17,6 +17,7 @@ import {
   type CategoryTreeRow,
 } from "./categoryTree";
 import { isDivisionSlug } from "./divisions";
+import { categoryPath } from "../shop-paths";
 
 export const CATEGORY_TREE_LEGACY_LOG =
   "[catalog] Category columns from migration 0008 are missing; reading categories without descriptions. Apply the migration.";
@@ -97,7 +98,7 @@ export async function resolveCategoryRedirectPath(
     const tree = await readers.loadTree();
     // Only redirect to something a visitor can open.
     if (!tree.divisions.some((d) => d.slug === target.division)) return null;
-    return `/${target.division}/${subcategorySegment(target.division, target.storedSlug)}`;
+    return categoryPath(target.division, subcategorySegment(target.division, target.storedSlug));
   } catch {
     log(CATEGORY_REDIRECT_SKIPPED_LOG);
     return null;

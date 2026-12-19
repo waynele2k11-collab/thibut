@@ -123,6 +123,51 @@ uses it.
 so on the admin dashboard and in the server log. That is intended. Roll that key and use test
 keys on the Mac.
 
+## Phase 2 plan, and the shop moved under /shop (19 Dec 2026)
+
+The plan for phase 2 (Vietnamese artists, the shop, partners, filters, the pricing page) is
+in `docs/PHASE2_PLAN.md`. Its first step is built:
+
+**What moved**
+
+| Page | New address | Old address |
+|---|---|---|
+| All designs | `/shop` | new |
+| Collections and categories | `/shop/personal`, `/shop/business`, `/shop/living`, `/shop/<collection>/<category>` | `/personal`, `/business`, `/living` |
+| One design, and its Personalize form | `/shop/design/<slug>` | `/design/<slug>` |
+| Cart, checkout, checkout result | `/shop/cart`, `/shop/checkout`, `/shop/checkout/success` | `/cart`, `/checkout` |
+| Verses | `/verses` | `/verse-library` |
+
+- **Old links keep working.** Every old address redirects permanently to its new one, in
+  English and under `/vi`, with its query string (`next.config.ts`). That covers the Facebook
+  post, anything Google has seen, links inside emails already sent, and Stripe sessions
+  opened before the deploy.
+- **Not moved:** `/`, `/custom` and the request forms, `/orders`, the information pages,
+  and the customer's private order link `/r/<token>`.
+- **Menu:** the header is Shop and How It Works. The collections are on the Shop page, the
+  home page and in the footer; Verses and Partners are in the footer.
+- **Artists link:** hidden until artist profiles exist. To show it, set
+  `SHOW_ARTISTS_LINK` to `true` in `src/lib/shop-paths.ts` (and remove the `/artists`
+  redirect in `next.config.ts`). That is step 2a-2 of the plan.
+- **Sitemap:** now lists `/shop` and every design a shopper can open from a list.
+- **Where addresses are written:** `src/lib/shop-paths.ts`. A test fails if a page writes a
+  shop address by hand.
+
+**Nothing to run.** No migration, no seed. Push `feat/design-help` and merge to `main`.
+
+**On the Mac:** the development server keeps a list of the site's pages in `.next`. If
+`npx tsc` or `npm run dev` complains about `src/app/design` or `src/app/cart` after pulling
+this, stop the server, delete the `.next` folder and start it again.
+
+**Check by hand after deploying**
+
+1. `thibut.com/design/salon-qr-counter-sign` lands on `/shop/design/salon-qr-counter-sign`.
+2. `thibut.com/vi/personal` lands on `/vi/shop/personal`.
+3. `thibut.com/shop` shows the three collections and all designs, in both languages.
+4. `thibut.com/shop/anything` says the page is not found.
+5. `thibut.com/sitemap.xml` lists the design pages.
+6. A private order link (`/r/…`) from an earlier request still opens.
+
 ## Vietnamese voice: "bạn" everywhere (18 Dec 2026, evening)
 
 **Decision (founder).** The Vietnamese shop addresses the customer as "bạn" on every page,

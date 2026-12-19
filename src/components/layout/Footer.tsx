@@ -4,6 +4,7 @@ import { sectionLocale } from "@/i18n/release";
 import { getLocaleDictionary } from "@/i18n/server";
 import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { Logo } from "@/components/layout/Logo";
+import { PARTNERS_PATH, SHOP_PATH, VERSES_PATH, divisionPath } from "@/lib/shop-paths";
 
 export async function Footer() {
   // Division links follow the Category table, like the header.
@@ -11,11 +12,13 @@ export async function Footer() {
   // Names of collections belong to the shopping section (src/i18n/release.ts).
   const tree = await inLocale(englishTree, sectionLocale("shopping", locale));
   const links = [
-    ...tree.divisions.map((division) => ({ label: division.name, href: `/${division.slug}` })),
+    { label: t.footer.shop, href: SHOP_PATH },
+    ...tree.divisions.map((division) => ({ label: division.name, href: divisionPath(division.slug) })),
     { label: t.footer.customDesign, href: "/custom" },
-    { label: t.footer.verseLibrary, href: "/verse-library" },
+    // Verses and Partners left the header on 19 December 2026 and are reached from here.
+    { label: t.footer.verseLibrary, href: VERSES_PATH },
     { label: t.footer.howItWorks, href: "/how-it-works" },
-    { label: t.footer.businessPartners, href: "/business-partners" },
+    { label: t.footer.businessPartners, href: PARTNERS_PATH },
     { label: t.footer.legal, href: "/legal" },
     { label: t.footer.terms, href: "/terms" },
     { label: t.footer.support, href: "/support" },

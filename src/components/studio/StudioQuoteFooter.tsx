@@ -1,5 +1,6 @@
 "use client";
 
+import { CART_PATH, CHECKOUT_PATH } from "@/lib/shop-paths";
 import { useState } from "react";
 import Link from "next/link";
 import {
@@ -106,7 +107,7 @@ export function StudioQuoteFooter({
 
           <div className="grid grid-cols-2 gap-2">
             <Link
-              href="/cart"
+              href={CART_PATH}
               className="min-h-10 px-3 py-2 rounded border border-outline-variant bg-surface-container-lowest text-on-background hover:border-primary font-label-caps text-[11px] uppercase flex items-center justify-center transition-colors motion-reduce:transition-none"
             >
               View Cart
@@ -114,8 +115,8 @@ export function StudioQuoteFooter({
             <Link
               href={
                 cartConfirmation.cartId
-                  ? `/checkout?cartId=${encodeURIComponent(cartConfirmation.cartId)}`
-                  : "/cart"
+                  ? `${CHECKOUT_PATH}?cartId=${encodeURIComponent(cartConfirmation.cartId)}`
+                  : CART_PATH
               }
               className="min-h-10 px-3 py-2 rounded bg-secondary text-on-secondary hover:opacity-95 font-label-caps text-[11px] uppercase flex items-center justify-center gap-1.5 transition-opacity motion-reduce:transition-none"
             >

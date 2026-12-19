@@ -1,3 +1,4 @@
+import { categoryPath } from "@/lib/shop-paths";
 import { adminPath } from "@/lib/admin-path";
 import {
   changeSubcategoryAddressFormAction,
@@ -403,7 +404,7 @@ export default async function AdminCatalogCategoriesPage({
                 <li key={category.id} className="py-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <p className={HINT}>
-                      <span className="text-on-surface">/{division.slug}/{segment}</span>
+                      <span className="text-on-surface">{categoryPath(division.slug, segment)}</span>
                       {" · "}
                       {category.published} published, {category.drafts} draft
                       {category.requests > 0 ? `, ${category.requests} custom request${category.requests === 1 ? "" : "s"}` : ""}
