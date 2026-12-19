@@ -80,7 +80,7 @@ export function materialFinishLine(
 export const MATERIAL_FINISH_SKIPPED_LOG =
   "[catalog] Material and finish could not be read (is migration 0020 applied?); design pages say it is confirmed before making.";
 
-/** How long the shop's read is skipped after it failed, so a missing table is not retried on every page. */
+/** How long the shop's read is skipped after it found the table missing, so that is not retried on every page. */
 export const MATERIAL_FINISH_READ_HOLD_MS = 60_000;
 
 export interface MaterialFinishRow {
@@ -112,10 +112,27 @@ function byDesign(rows: readonly MaterialFinishRow[]): Map<string, MaterialFinis
   return found;
 }
 
+/** Logged when the read failed for a reason other than a missing table; the next page tries again. */
+export const MATERIAL_FINISH_READ_FAILED_LOG =
+  "[catalog] Material and finish could not be read just now; this page says it is confirmed before making.";
+
+/**
+ * True when the failure means "migration 0020 has not been applied here": Prisma's codes for
+ * a missing table (P2021) or column (P2022), or a database client generated before the model
+ * existed (a TypeError). The same test as the Personalized template read uses.
+ */
+export function isMaterialFinishSchemaMissing(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : null;
+  return code === "P2021" || code === "P2022";
+}
+
 /**
  * The shop's read: material and finish by design id; designs with none are left out. Never
- * throws: a failed read (the table is not there yet, or anything else) gives an empty map and
- * one fixed log line, then stays quiet for a minute. The page then shows the "not set" line.
+ * throws: a failed read gives an empty map, so the page shows the "not set" line. Only a
+ * missing table or column holds further reads back for a minute (it will not appear on its
+ * own, so it is not retried on every page). Any other failure, such as a dropped connection,
+ * is logged and the very next page reads again (review L6).
  */
 export async function readMaterialFinish(
   ids: ReadonlyArray<string | null | undefined>,
@@ -128,9 +145,13 @@ export async function readMaterialFinish(
   if (wanted.length === 0 || now() < state.skipUntil) return new Map();
   try {
     return byDesign(await reader(wanted));
-  } catch {
-    state.skipUntil = now() + MATERIAL_FINISH_READ_HOLD_MS;
-    log(MATERIAL_FINISH_SKIPPED_LOG);
+  } catch (error: unknown) {
+    if (isMaterialFinishSchemaMissing(error)) {
+      state.skipUntil = now() + MATERIAL_FINISH_READ_HOLD_MS;
+      log(MATERIAL_FINISH_SKIPPED_LOG);
+    } else {
+      log(MATERIAL_FINISH_READ_FAILED_LOG);
+    }
     return new Map();
   }
 }

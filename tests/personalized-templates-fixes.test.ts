@@ -13,7 +13,6 @@ import path from "node:path";
 import test from "node:test";
 import {
   CART_HAS_PERSONALIZED_DESIGN,
-  DESIGN_BEING_UPDATED,
   HELD_LINK_MESSAGE,
   PAYMENT_PENDING_MESSAGE,
   PERSONALIZED_EMAIL_TEXT,
@@ -325,7 +324,8 @@ test("PT-M1: when no size qualifies the design is 'being updated', with Custom D
   assert.equal(await designHasActiveTemplate(w.deps, DESIGN_ID), true, "the cart keeps refusing");
   assert.deepEqual(designButtons({ buyable: true, hasActiveTemplate: true, sellable: false }), { buyNow: false, personalize: false, custom: true });
   assert.deepEqual(designButtons({ buyable: true, hasActiveTemplate: true, sellable: true }), { buyNow: false, personalize: true, custom: true });
-  assert.equal(DESIGN_BEING_UPDATED, "This design is being updated; please check back or request a Custom Design.");
+  // What the page says in that state is tested in tests/made-to-order-design.test.ts: since
+  // 18 Dec 2026 it shows a starting price, the sizes and one request button, never "check back".
   assert.equal((await templateAdminView(w.deps, DESIGN_ID))?.saleWarnings.length, 2);
   for (const variant of w.store.variants) variant.hasDimensions = true;
 

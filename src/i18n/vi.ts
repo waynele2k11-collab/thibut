@@ -147,8 +147,17 @@ export const vi: Dictionary = {
     personalizeButtonsNote:
       "Cá nhân hóa giữ nguyên mẫu này đúng như hình và thêm ảnh của quý khách, với giá cố định. Thiết kế riêng thay đổi lời chữ, bố cục hoặc kích thước, và được báo giá riêng.",
     personalizePriceNote: "Phí vận chuyển và thuế được cộng thêm khi quý khách đặt hàng.",
-    beingUpdated:
-      "Mẫu này đang được cập nhật; xin quý khách quay lại sau hoặc yêu cầu Thiết kế riêng.",
+    madeToOrderTitle: "Làm riêng theo yêu cầu",
+    fromPrice: "Giá từ {price}",
+    priceOnRequest: "Giá theo yêu cầu",
+    listPriceNote:
+      "Giá niêm yết theo kích thước, một mặt. Báo giá sẽ xác nhận giá cho sản phẩm của quý khách.",
+    nextStepsTitle: "Các bước tiếp theo",
+    sendDetailsStep: [
+      "Gửi thông tin của quý khách",
+      "Xin cho chúng tôi biết nội dung trên sản phẩm: logo, đường liên kết hoặc ảnh, và lời chữ quý khách muốn ghi.",
+    ],
+    requestFreeNote: "Gửi yêu cầu không mất phí. Chúng tôi trả lời qua email kèm báo giá.",
     quoteOnly: "Sản phẩm này được làm theo kích thước của quý khách và tính giá theo báo giá.",
     notOnline: "Mẫu này chưa thể mua trực tuyến.",
     paymentsClosedNote:
@@ -659,6 +668,9 @@ export const vi: Dictionary = {
     title: "Bắt đầu đặt thiết kế riêng",
     lead: "Xin cho chúng tôi biết ý tưởng của quý khách. Chúng tôi phản hồi kèm báo giá, và không sản xuất gì cho đến khi quý khách duyệt bản thiết kế.",
     howLink: "Một đơn thiết kế riêng diễn ra thế nào",
+    chosenDesignLabel: "Yêu cầu của quý khách là về mẫu này",
+    chosenDesignNote:
+      "Mẫu này được đính kèm bên dưới làm mẫu tham khảo. Xin cho chúng tôi biết nội dung quý khách muốn đưa lên sản phẩm của mình.",
   },
   requestForm: {
     honeypot: "Trang web",

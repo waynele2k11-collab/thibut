@@ -8,7 +8,7 @@ import "server-only";
  * - The template tables do not exist yet (the code went live before migration 0010). No
  *   template can be on, so the answer is "no template" and every design keeps Buy Now.
  * - Any other failure. A template may well be on, so the design is NOT sold as it is: its
- *   page says it is being updated and offers Custom Design, and the cart and the checkout
+ *   page shows it as made to order with a request button, and the cart and the checkout
  *   refuse it. Selling a photo design without its photo is the mistake to avoid.
  */
 import { prismaTemplateStore } from "./template-store";
@@ -23,7 +23,7 @@ import {
 export const TEMPLATE_TABLES_MISSING_LOG =
   "[catalog] Personalized template tables are missing (apply migration 0010); designs keep Buy Now.";
 export const TEMPLATE_READ_FAILED_LOG =
-  "[catalog] Personalized templates could not be read; designs are shown as being updated and are not sold as they are.";
+  "[catalog] Personalized templates could not be read; designs are shown as made to order and are not sold as they are.";
 const HOLD_MS = 60_000;
 let quietUntil = 0;
 

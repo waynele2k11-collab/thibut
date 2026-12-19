@@ -15,7 +15,9 @@ import {
   MATERIAL_FINISH_FIELD,
   MATERIAL_FINISH_INVALID,
   MATERIAL_FINISH_LOADED_FIELD,
+  MATERIAL_FINISH_READ_FAILED_LOG,
   MATERIAL_FINISH_READ_HOLD_MS,
+  isMaterialFinishSchemaMissing,
   MATERIAL_FINISH_SKIPPED_LOG,
   isMaterialFinish,
   materialFinishLine,
@@ -125,7 +127,8 @@ test("the shop's read never throws; the admin's read says when it failed", async
   let calls = 0;
   const failing = async () => {
     calls += 1;
-    throw new Error("secret detail: relation DesignMaterial does not exist");
+    // Prisma's code for "the table does not exist": the only kind of failure that is held.
+    throw Object.assign(new Error("secret detail: relation DesignMaterial does not exist"), { code: "P2021" });
   };
   const state = newMaterialFinishReadState();
   assert.equal((await readMaterialFinish(["a"], failing, state, log, () => 1_000)).size, 0);
@@ -134,6 +137,33 @@ test("the shop's read never throws; the admin's read says when it failed", async
   assert.deepEqual(logs, [MATERIAL_FINISH_SKIPPED_LOG]);
   assert.doesNotMatch(logs.join(" "), /secret detail/);
   assert.equal((await readMaterialFinish(["a"], rows, state, log, () => 1_000 + MATERIAL_FINISH_READ_HOLD_MS)).get("a"), "ACRYLIC_ENGRAVED");
+
+  // Review L6: any other failure (a dropped connection) is not held. The page that met it
+  // shows "not set"; the very next read is tried, and succeeds.
+  const otherLogs: string[] = [];
+  let attempts = 0;
+  const flaky = async (ids: readonly string[]) => {
+    attempts += 1;
+    if (attempts === 1) throw Object.assign(new Error("secret detail: connection reset"), { code: "P1001" });
+    return rows(ids);
+  };
+  const flakyState = newMaterialFinishReadState();
+  assert.equal((await readMaterialFinish(["a"], flaky, flakyState, (line) => otherLogs.push(line), () => 5_000)).size, 0);
+  assert.equal(flakyState.skipUntil, 0, "not held");
+  assert.equal((await readMaterialFinish(["a"], flaky, flakyState, (line) => otherLogs.push(line), () => 5_001)).get("a"), "ACRYLIC_ENGRAVED");
+  assert.equal(attempts, 2);
+  assert.deepEqual(otherLogs, [MATERIAL_FINISH_READ_FAILED_LOG]);
+  assert.doesNotMatch(otherLogs.join(" "), /secret detail/);
+  for (const [error, missing] of [
+    [Object.assign(new Error("x"), { code: "P2021" }), true],
+    [Object.assign(new Error("x"), { code: "P2022" }), true],
+    [new TypeError("designMaterial is not available"), true],
+    [Object.assign(new Error("x"), { code: "P1001" }), false],
+    [new Error("timeout"), false],
+    [null, false],
+  ] as const) {
+    assert.equal(isMaterialFinishSchemaMissing(error), missing);
+  }
 
   // Admin: a failure is a failure (the form is then drawn without the choice), also with no design yet.
   assert.deepEqual(await strictMaterialFinishRead(["a"], failing), { ok: false });

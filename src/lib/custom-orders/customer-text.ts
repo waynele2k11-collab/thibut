@@ -308,10 +308,6 @@ export const PERSONALIZED_EMAIL_PRIVATE_LINK_NOTE =
 export const CART_HAS_PERSONALIZED_DESIGN =
   "One item in your cart is now a personalized design. Please remove it and use Personalize With Your Photo.";
 
-/** A design whose template is on but cannot be sold just now (review PT-M1). */
-export const DESIGN_BEING_UPDATED =
-  "This design is being updated; please check back or request a Custom Design.";
-
 /** Refusals on the Personalized form. */
 export const PERSONALIZE_CHECK_FIELDS = "Please check the marked fields.";
 export const PERSONALIZE_UPLOAD_OFF = "Photo upload is not available right now";

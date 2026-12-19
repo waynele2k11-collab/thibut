@@ -22,6 +22,12 @@ import {
 export const BUY_NOW_TAB_PATH = "/catalog/buy-now";
 export const DESIGNS_TAB_PATH = "/catalog/designs";
 
+/**
+ * What "hidden from the shop" is in the database: the two values a save with "published" off
+ * writes. "Hide from the shop" writes these and nothing else (review L1).
+ */
+export const HIDDEN_DESIGN_DATA = { status: "PAUSED", visibility: "PRIVATE" } as const;
+
 /** The hidden field a form of the Buy Now tab posts, so its answer comes back to that tab. */
 export const RETURN_TO_FIELD = "returnTo";
 export const RETURN_TO_BUY_NOW = "buy-now";

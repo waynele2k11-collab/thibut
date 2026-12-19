@@ -123,6 +123,86 @@ uses it.
 so on the admin dashboard and in the server log. That is intended. Roll that key and use test
 keys on the Mac.
 
+## Made-to-order design pages, and fixes after the review (18 Dec 2026)
+
+Commit on `feat/design-help`, not pushed. **No migration and no seed are needed.**
+
+**Why.** A post about the salon counter sign sent visitors to
+`/vi/design/salon-qr-counter-sign`. They found no price, no sizes, and the sentence "This
+design is being updated; please check back or request a Custom Design." That sentence showed
+on every Personalized design whose own form cannot be opened yet (the four seeded Personalized
+samples: their template has no project file).
+
+**What such a page shows now**, in English and Vietnamese:
+
+- "Made to order for you", then **"From $49.00"**. The amount is the lowest price among the
+  sizes of the design's product in your price list (Catalog, Products & Prices). Nothing is
+  typed into the code: change the list and the line follows. With no priced size it says
+  "Price on request".
+- The sizes with their real dimensions and single-sided prices, to read (nothing to pick or
+  buy there), and "List prices by size, single-sided. Your quote confirms the price for your
+  piece."
+- "What happens next", three steps: "Send your details", then the Quote step and the Review
+  and approve step **word for word from the Custom Design page**, so the promises about the
+  quote, the deposit and approval are still written once.
+- One button, "Request This Design" / "Yêu cầu mẫu này", to the request form with the design
+  attached (it stays under `/vi` on a Vietnamese page), and "Asking is free. We reply by email
+  with a quote."
+- The sample-picture note and the "Material and finish" line are unchanged.
+
+New sentences for you to read (the only ones written for this; `src/i18n/en.ts` and `vi.ts`,
+section `design`, and `requestPage`): `madeToOrderTitle`, `listPriceNote`, `nextStepsTitle`,
+`sendDetailsStep`, `requestFreeNote`, `chosenDesignLabel`, `chosenDesignNote`.
+
+**The request form opened from a design** (`/custom/request?design=<slug>`) now says at the
+top which design the request is about (picture and name), and its first two fields start on
+that design's own collection and category (the salon sign starts on Business, Business
+Signage, not Personal, Wedding). The customer can change both; what the form posts and what
+the server checks are unchanged.
+
+A design whose Personalize form does work (a complete template) is unchanged, and so are Buy
+Now designs, uploaded designs, the cart and payments.
+
+**Fixes from the independent review of 17 December's three commits:**
+
+- **Hide always works (L1).** "Hide from the shop" on the Buy Now tab changes only the two
+  fields that hide a design. It can no longer be refused because the design's category was
+  deleted or for any other rule of a save. Publishing still follows every rule.
+- **Material line after a database hiccup (L6).** Only a missing table (migration 0020 not
+  applied) pauses the read for a minute. Any other failure is logged and the next page reads
+  again.
+- **Stale translation (L5).** If you change the English title or description after pressing
+  "Translate to Vietnamese", the note under the button says the Vietnamese may no longer
+  match. It only says so: nothing is translated again and Save is not blocked.
+- **The release switch's comment (L7)** in `src/i18n/release.ts` is tidied.
+- **This page (M2):** the section below on the Vietnamese order path, and two stale lines.
+
+Not changed, waiting for your decision: the words "laser engraved" / "khắc laser", and whether
+a Buy Now design must have a material before it can be published.
+
+## The custom order path in Vietnamese: released (17 Dec 2026, commit `e50fbd4`)
+
+On your instruction ("now") the `request` section is released. On `/vi` these now read in
+Vietnamese:
+
+- the custom request form and its "received" page;
+- the Personalize form and its "received" page;
+- photo upload and form error messages;
+- the customer's private order page (`/r/<token>`): status, quote, deposit and consent
+  wording;
+- the custom-order emails to the customer. Emails to you stay in English.
+
+**Requests made before the release stay in English**, pages and emails: a request keeps the
+wording its customer was shown and ticked.
+
+The Vietnamese text is in `docs/LANGUAGE_VERSIONS_B_TEXT.md`. These sentences carry your
+promises (deposit, refund, approval, photo use); it was released before you had read them line
+by line, so read them when you can.
+
+**To hold it back again:** in `src/i18n/release.ts`, remove `"request"` from
+`RELEASED_VI_SECTIONS`, commit, push and deploy. Those pages and emails then read in English
+again, on `/vi` too. No migration either way.
+
 ## Buy Now tab, and "Translate to Vietnamese" (17 Dec 2026, evening)
 
 Commit on `feat/design-help`, not pushed. **No migration is needed**: the sizes an uploaded
@@ -189,8 +269,9 @@ resin.
 What changed:
 
 - **Each design has a "Material and finish"**: Resin, Acrylic UV printed, Acrylic engraved, or
-  Not set. You choose it in admin, Catalog, Designs: in "New Buy Now design from an image", in
-  "Add a design from pictures already on the site", and in each design's own form. The rules
+  Not set. You choose it in admin: on the **Buy Now** tab in "New Buy Now design from an image"
+  (the upload form moved there on 17 Dec), and on the **Designs** tab in "Add a design from
+  pictures already on the site" and in each design's own form. The rules
   are in `src/lib/catalog/materialFinish.ts`.
 - **The design's page shows one line**, in English and Vietnamese: "Material and finish: Clear
   acrylic, UV printed". A design with none says "Material and finish: Confirmed before your
@@ -279,7 +360,8 @@ node --env-file=.env.local --import ./scripts/test-loader.mjs scripts/seed-keeps
 **What the shop shows afterwards.** Only Memorial Portraits appears on the storefront (a
 category shows once it has a published design). The sample is a Personalized design: it is
 created with its template switched on but with no project file and no sizes, so its page
-says "This design is being updated" and offers Custom Design alone; it can never be bought
+shows it as made to order (since 18 Dec: a starting price, the sizes and a "Request This
+Design" button; it used to say "This design is being updated"); it can never be bought
 as shown. To offer "Personalize with your photo", open the design's template in Admin,
 Catalog, Designs, upload a keepsake project file with a photo block and choose sizes.
 
@@ -345,7 +427,7 @@ to start without Stripe keys, and there is no "requests only" mode yet.
 | Category management, size dimensions | Built | `CATEGORY_MANAGEMENT_NOTES.md` |
 | Storefront clean-up after the UI audit | Partly done (footer, Support, empty categories, phone design page) | chat audit of 29 Nov; commit `8d4c05c` |
 | Request opens in Studio and editor | Built | `REQUEST_TO_STUDIO_REVIEW.md` |
-| Vietnamese version under `/vi` with the globe switch | Shop and information pages live on the branch; request path built but switched OFF | `LANGUAGE_VERSIONS_PLAN.md`, `LANGUAGE_VERSIONS_CHECKLIST.md` |
+| Vietnamese version under `/vi` with the globe switch | Shop, information pages and the request path all released (the request path on 17 Dec 2026; see "The custom order path in Vietnamese: released") | `LANGUAGE_VERSIONS_PLAN.md`, `LANGUAGE_VERSIONS_CHECKLIST.md` |
 | AI background generator, own-background upload, upscale (in the editor) | Built; never run against a real service | `ORDER_AUTOMATION_PLAN.md` |
 | "New Buy Now design from an image" (Catalog, Designs): upload one finished artwork and it becomes a Buy Now design as it is, hidden until published, sold only in the sizes switched on for it: by itself only where the artwork's shape matches the size, otherwise by the founder's choice per size (whole artwork with a margin, or filled and trimmed, which the shop says beside the size). It covers that one picture: the same upload is the shop's picture and the print file. A separate "display picture" upload (a different picture for the shop than the one printed) is NOT built | Built 12 Dec and fixed after its review the same day (`UPLOADED_DESIGN_REVIEW.md`); needs migration 0017, which was changed in place by the fixes and has not been applied anywhere; never run against a database, storage or a browser | `CUSTOM_ORDER_PLAN.md` ("As built: Buy Now design by upload", with the founder's steps in order) |
 | "Show on block" in the editor (the design on a plain clear block, drawn by our own code; sample and proof pictures) and the "Sample design" / "This is your design" wording | Built 7 Dec and fixed after its review the same day (`SHOW_ON_BLOCK_REVIEW.md`); never seen in a browser | `ORDER_AUTOMATION_PLAN.md` ("As built: Show on block", "Fixes after review") |
@@ -354,7 +436,7 @@ to start without Stripe keys, and there is no "requests only" mode yet.
 
 | Switch | Where | Now |
 |---|---|---|
-| Vietnamese sections | `src/i18n/release.ts` | foundation, shopping, info released; `request` held |
+| Vietnamese sections | `src/i18n/release.ts` | foundation, shopping, info and `request` all released (`request` since 17 Dec 2026) |
 | Deposits | `DEPOSIT_PAYMENT_BUILT` in `src/lib/custom-orders/settings.ts` | false (payment not built) |
 | Google 4K images | `GOOGLE_4K_ENABLED` in `src/lib/design-help/providers.ts` | false |
 | Admin address | `ADMIN_BASE_PATH` in `src/lib/admin-path.ts` | `/adm/admin` |

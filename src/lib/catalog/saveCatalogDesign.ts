@@ -10,6 +10,7 @@ import { isValidSlug, parseCatalogImagePaths, slugify } from "@/lib/catalog/admi
 import { CUSTOM_KEEPSAKE_PRODUCT_SLUG, PLATFORM_CREATOR_SLUG, isDivisionSlug } from "@/lib/catalog/divisions";
 import { SAMPLE_SLUG_ATTEMPTS, sampleSlugBase, sampleSlugCandidate } from "@/lib/catalog/sampleSlug";
 import prisma from "@/lib/prisma";
+import { HIDDEN_DESIGN_DATA } from "@/lib/catalog/buyNow";
 import { ARTWORK_IMAGE_KIND } from "@/lib/catalog/uploadedDesign";
 import { planUploadedRejudge, type RejudgePlan } from "@/lib/catalog/uploadedDesignRecords";
 
@@ -296,10 +297,16 @@ export async function saveCatalogDesign(input: SaveCatalogDesignInput): Promise<
 
 /**
  * Shows or hides one design, changing nothing else about it (the Buy Now tab's "Publish" and
- * "Hide", and "Publish now" at the end of an upload). It goes through `saveCatalogDesign`
- * with the design's own stored values, so every rule of a save holds here too: an uploaded
- * design is published only with at least one size switched on, and a published design needs
- * a product.
+ * "Hide", and "Publish now" at the end of an upload).
+ *
+ * Publishing goes through `saveCatalogDesign` with the design's own stored values, so every
+ * rule of a save holds: an uploaded design is published only with at least one size switched
+ * on, and a published design needs a category and a product.
+ *
+ * Hiding checks nothing (review L1). It writes the two fields a hidden design has and leaves
+ * the rest alone, so a design can always be taken out of the shop, whatever else is wrong
+ * with it (a category that was deleted, a product that is no longer sold). Hiding deletes
+ * nothing: the design, its files, its sizes and its orders stay.
  */
 export async function setCatalogDesignPublished(input: {
   designId: string;
@@ -312,6 +319,7 @@ export async function setCatalogDesignPublished(input: {
     where: { id: id.data },
     select: {
       id: true,
+      slug: true,
       title: true,
       description: true,
       categoryId: true,
@@ -321,6 +329,10 @@ export async function setCatalogDesignPublished(input: {
     },
   });
   if (!design) return refuse("Design not found.");
+  if (!input.published) {
+    await prisma.design.update({ where: { id: design.id }, data: HIDDEN_DESIGN_DATA });
+    return { ok: true, designId: design.id, slug: design.slug, title: design.title, published: false };
+  }
   return saveCatalogDesign({
     designId: design.id,
     title: design.title,
@@ -329,7 +341,7 @@ export async function setCatalogDesignPublished(input: {
     imageKind: design.imageKind,
     images: design.catalogImageUrls.join("\n"),
     productIds: design.products.map((link) => link.catalogProductId),
-    published: input.published,
+    published: true,
     slug: "",
     adminId: input.adminId,
   });

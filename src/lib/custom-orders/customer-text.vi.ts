@@ -299,8 +299,6 @@ export const PERSONALIZED_EMAIL_PRIVATE_LINK_NOTE =
 export const CART_HAS_PERSONALIZED_DESIGN =
   "Một sản phẩm trong giỏ hàng của quý khách nay là mẫu cá nhân hóa. Xin gỡ sản phẩm đó và dùng Cá nhân hóa với ảnh của quý khách.";
 
-export const DESIGN_BEING_UPDATED = vi.design.beingUpdated;
-
 export const PERSONALIZE_CHECK_FIELDS = vi.formErrors.checkFields;
 export const PERSONALIZE_UPLOAD_OFF = vi.formErrors.uploadOff;
 export const PERSONALIZE_PHOTO_EXPIRED = "Một tấm ảnh của quý khách đã hết hạn. Xin thêm lại.";

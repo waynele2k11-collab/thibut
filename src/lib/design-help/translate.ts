@@ -217,6 +217,20 @@ export const TRANSLATE_NOT_SENT_TEXT =
   "Google could not be reached, so nothing was sent. The Vietnamese fields were left as they were. Try again in a moment.";
 /** Shown beside the fields once a draft has been put in them. */
 export const TRANSLATE_DRAFT_NOTE = "Draft translation: read it before saving.";
+/**
+ * Shown in place of the draft note once the English was changed after the draft was made
+ * (review L5). It only says so: nothing is translated again and Save is not blocked.
+ */
+export const TRANSLATE_STALE_NOTE =
+  "The English text was changed after this draft was made, so the Vietnamese may no longer match it. Read the Vietnamese again, or press Translate again, before saving.";
+/** True when the English in the form is no longer the English a draft was made from. */
+export function englishChangedSince(
+  translatedFrom: { title: string; description: string } | null,
+  now: { title: string; description: string }
+): boolean {
+  if (!translatedFrom) return false;
+  return translatedFrom.title.trim() !== now.title.trim() || translatedFrom.description.trim() !== now.description.trim();
+}
 export const TRANSLATE_BUTTON_LABEL = "Translate to Vietnamese";
 export const TRANSLATE_HINT =
   "Sends only the English title and description above to Google, once per press, and fills the two Vietnamese fields as a draft. Nothing is stored or shown to customers until you press Save.";

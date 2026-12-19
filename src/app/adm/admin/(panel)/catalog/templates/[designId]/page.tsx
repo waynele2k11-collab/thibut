@@ -97,7 +97,8 @@ export default async function AdminDesignTemplatePage({
             ))}
             <p className="font-body-md text-body-md">
               Sizes that cannot be sold are left off the design&rsquo;s page. If none can be sold, the page
-              says the design is being updated and offers Custom Design only.
+              shows the design as made to order: a starting price, the product&rsquo;s sizes and one
+              &ldquo;Request This Design&rdquo; button. It is not sold as it is.
             </p>
           </div>
         )}

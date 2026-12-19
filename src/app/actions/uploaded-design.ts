@@ -180,7 +180,8 @@ export async function recheckUploadedDesignSizesFormAction(formData: FormData): 
 /**
  * "Publish" and "Hide" on the Buy Now tab: shows or hides one design and changes nothing
  * else. Publishing follows every rule of a save (at least one size switched on, a product).
- * Hiding never deletes anything: the design, its files and its orders stay.
+ * Hiding follows none: a design can always be taken out of the shop. Hiding never deletes
+ * anything: the design, its files and its orders stay.
  */
 export async function setUploadedDesignPublishedFormAction(formData: FormData): Promise<void> {
   const admin = await requireAdmin();

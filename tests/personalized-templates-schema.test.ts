@@ -314,15 +314,18 @@ test("the server decides the buttons, and refuses Buy Now and add-to-cart for a 
   const buyAt = page.indexOf("buttons.buyNow && buyable ?");
   assert.ok(personalizeAt > 0 && buyAt > personalizeAt);
   assert.equal(page.slice(personalizeAt, buyAt).includes("DesignPurchasePanel"), false);
-  // A template that is on but cannot be sold: "being updated" with Custom Design, reached
-  // BEFORE Buy Now, so the page never falls back to selling the design as it is (PT-M1)
+  // A template that is on but cannot be sold: the made-to-order block with one request
+  // button (18 Dec 2026; it used to say "being updated"), reached BEFORE Buy Now, so the
+  // page never falls back to selling the design as it is (PT-M1)
   const updatingAt = page.indexOf('standing.state !== "none" ?');
   assert.ok(updatingAt > personalizeAt && updatingAt < buyAt);
   // Since the Vietnamese version (phase L2) the page takes these sentences from the
   // dictionaries; the English dictionary is held to customer-text.ts word for word below.
-  assert.match(page.slice(updatingAt, buyAt), /\{d\.beingUpdated\}/);
-  assert.match(page.slice(updatingAt, buyAt), /\{d\.customDesignButton\}/);
-  assert.equal(en.design.beingUpdated, customerText.DESIGN_BEING_UPDATED);
+  const madeToOrder = page.slice(updatingAt, page.indexOf("buttons.buyNow && buyable && !paymentsOpen ?"));
+  assert.match(madeToOrder, /<Link href=\{customRequestHref\} className=\{PRIMARY_LINK\}>\s+\{d\.requestThisDesign\}/);
+  assert.equal(/DesignPurchasePanel|personalizePath|addToCart/.test(madeToOrder), false, "nothing in it sells the design as it is");
+  assert.equal("beingUpdated" in en.design, false);
+  assert.equal("DESIGN_BEING_UPDATED" in customerText, false);
   assert.match(page, /href=\{personalizePath\(design\.slug\)\}/);
   // "Custom design" opens the custom form with this design as its reference
   assert.match(page, /const customRequestHref = `\/custom\/request\?design=\$\{encodeURIComponent\(design\.slug\)\}`;/);

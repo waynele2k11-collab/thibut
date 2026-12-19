@@ -9,6 +9,7 @@ import { LISTED_CATEGORY_WHERE, categoryIsListed } from "./listedDesigns";
 import type { Locale } from "@/i18n/locale";
 import { dimensionsText, sizeLabel } from "./sizeLabel";
 import { localizedSizeName } from "./sizeNames";
+import { lowestPriceLabel } from "./startingPrice";
 import { loadVariantDimensions } from "./variantDimensions";
 import { CATEGORY_REFERENCE, DESIGN_REFERENCE, PRODUCT_REFERENCE } from "./vietnameseReference";
 import {
@@ -68,6 +69,11 @@ export interface CatalogProductOption {
   /** "ACTIVE" products can be bought now; "QUOTE_ONLY" products are quoted by email. */
   status: "ACTIVE" | "QUOTE_ONLY";
   sizes: CatalogSizeOption[];
+  /**
+   * The lowest single-sided price among `sizes`, "$49.00", or null when no size has a price
+   * (src/lib/catalog/startingPrice.ts). For the "From …" line of a made-to-order design.
+   */
+  fromLabel: string | null;
 }
 
 export interface CatalogDesignSummary {
@@ -426,6 +432,7 @@ async function readCatalogDesign(
           })
         : [];
     if (product.status === "ACTIVE" && sizes.length === 0) continue;
+    const shownIds = new Set(sizes.map((size) => size.variantId));
     products.push({
       productId: product.id,
       ...localizedText(
@@ -436,6 +443,10 @@ async function readCatalogDesign(
       ),
       status: product.status,
       sizes,
+      // From the sizes shown above only, so the line never names a price the page does not list.
+      fromLabel: lowestPriceLabel(
+        product.variants.filter((variant) => shownIds.has(variant.id)).map((variant) => variant.baseRetailMinor)
+      ),
     });
   }
 

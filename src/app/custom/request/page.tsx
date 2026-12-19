@@ -2,10 +2,13 @@ import { consentTextVersion } from "@/lib/custom-orders/consent-text";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { Badge } from "@/components/ui/badge";
+import { CatalogThumb } from "@/components/catalog/CatalogThumb";
 import CustomRequestForm from "@/components/custom/CustomRequestForm";
 import { occasionIndex, occasionsStamp } from "@/lib/catalog/categoryTree";
 import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { localizedDesignTitles } from "@/lib/catalog/designTitles";
+import { getCatalogDesign } from "@/lib/catalog/keepsakeCatalog";
+import { startingChoice } from "@/lib/custom-orders/request-start";
 import { localizedSizeLabel } from "@/lib/catalog/sizeNames";
 import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
@@ -71,6 +74,21 @@ export default async function CustomRequestPage({
       ? [preselectedDesign, ...pickerDesigns]
       : pickerDesigns;
   const designTitles = await localizedDesignTitles(locale, referenceDesigns);
+  // Opened from a design's page (?design=<slug>): the form starts on that design's own
+  // collection and occasion, so a salon sign does not start as "Personal, Wedding". Only a
+  // starting point: the customer can change both. A design that cannot be looked up, or
+  // whose category is hidden, leaves the form's usual start.
+  const chosenCatalogDesign = preselectedDesign
+    ? await getCatalogDesign(preselectedDesign.slug, locale).catch(() => null)
+    : null;
+  const start = startingChoice(
+    shownTree.divisions.map((division) => ({
+      slug: division.slug,
+      occasions: division.subcategories.map((sub) => sub.slug),
+    })),
+    chosenCatalogDesign?.division?.slug ?? null,
+    chosenCatalogDesign?.category?.slug ?? null
+  );
 
   return (
     <main className="min-h-screen bg-background text-on-background">
@@ -95,6 +113,27 @@ export default async function CustomRequestPage({
           </p>
         </header>
 
+        {preselectedDesign && (
+          // Which design this request is about, said before the form (it is also ticked as a
+          // reference further down, where a customer who came for it would not look first).
+          <section
+            data-chosen-design
+            aria-label={t.requestPage.chosenDesignLabel}
+            className="mb-8 flex items-center gap-4 rounded-lg border border-surface-variant bg-surface-container-low p-4"
+          >
+            <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded border border-surface-variant bg-surface-container">
+              <CatalogThumb src={preselectedDesign.imageUrl} alt="" sizes="80px" />
+            </div>
+            <div>
+              <p className="font-label-caps text-label-caps uppercase text-secondary">{t.requestPage.chosenDesignLabel}</p>
+              <p className="font-headline-sm text-headline-sm text-primary mt-1">
+                {designTitles.get(preselectedDesign.id) ?? preselectedDesign.title}
+              </p>
+              <p className="font-body-md text-body-md text-on-surface-variant mt-1">{t.requestPage.chosenDesignNote}</p>
+            </div>
+          </section>
+        )}
+
         <CustomRequestForm
           action={submitCustomRequestAction}
           occasionsStamp={occasionsStamp(occasionIndex(tree))}
@@ -116,6 +155,8 @@ export default async function CustomRequestPage({
             title: designTitles.get(design.id) ?? design.title,
           }))}
           preselectedDesignSlug={preselectedDesign?.slug ?? null}
+          startDivisionSlug={start.division}
+          startOccasionSlug={start.occasion}
           maxReferences={settings.maxReferences}
           uploadsAvailable={uploadsAvailable(uploadFileDeps())}
           uploadSession={issueUploadSession()}

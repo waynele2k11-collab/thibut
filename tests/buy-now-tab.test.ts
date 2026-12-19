@@ -14,6 +14,7 @@ import { vi } from "@/i18n/vi";
 import {
   BUY_NOW_TAB_PATH,
   DESIGNS_TAB_PATH,
+  HIDDEN_DESIGN_DATA,
   RETURN_TO_BUY_NOW,
   VI_DESCRIPTION_NEEDS_ENGLISH_NOTE,
   catalogReturnPath,
@@ -45,6 +46,8 @@ import {
   TRANSLATE_DAILY_LIMIT,
   TRANSLATE_DESCRIPTION_MAX,
   TRANSLATE_DRAFT_NOTE,
+  TRANSLATE_STALE_NOTE,
+  englishChangedSince,
   TRANSLATE_INSTRUCTION,
   TRANSLATE_LIMIT_TEXT,
   TRANSLATE_LOG_TEXT,
@@ -208,12 +211,27 @@ test("a new design is saved hidden; it is published only by the administrator's 
   const complete = actions.slice(actions.indexOf("export async function completeUploadedDesignAction"), actions.indexOf("function finish("));
   assert.match(complete, /if \(choice\.publish === true\) \{\s+if \(sizesProblem\) \{\s+publishProblem = /);
   assert.ok(complete.indexOf("setUploadedDesignSizes(") < complete.indexOf("setCatalogDesignPublished("));
-  // Publishing and hiding go through the one save, so its rules hold (a size switched on, a product).
+  // Publishing goes through the one save, so its rules hold (a size switched on, a product).
   const service = withoutComments(read("src/lib/catalog/saveCatalogDesign.ts"));
   const show = service.slice(service.indexOf("export async function setCatalogDesignPublished"));
   assert.match(show, /return saveCatalogDesign\(\{/);
   assert.match(show, /images: design\.catalogImageUrls\.join\("\\n"\),/);
-  assert.equal(/\.update\(|\.delete\(|deleteMany/.test(show), false, "it writes nothing itself and deletes nothing");
+  assert.match(show, /published: true,\n\s+slug: "",/, "the save is reached only to publish");
+  // Hiding (review L1) is decided before the save and never reaches it: it writes the two
+  // fields of a hidden design and nothing else, so no rule of a save (a category that was
+  // deleted, a product, a size) can keep a design in the shop. It deletes nothing.
+  const hideAt = show.indexOf("if (!input.published) {");
+  const saveAt = show.indexOf("return saveCatalogDesign({");
+  assert.ok(hideAt > 0 && hideAt < saveAt);
+  assert.match(
+    show.slice(hideAt, saveAt),
+    /^if \(!input\.published\) \{\s+await prisma\.design\.update\(\{ where: \{ id: design\.id \}, data: HIDDEN_DESIGN_DATA \}\);\s+return \{ ok: true, designId: design\.id, slug: design\.slug, title: design\.title, published: false \};\s+\}\s+$/
+  );
+  assert.deepEqual(HIDDEN_DESIGN_DATA, { status: "PAUSED", visibility: "PRIVATE" });
+  // ...the same two values a save with "published" off writes.
+  assert.match(service, /status: published \? \("PUBLISHED" as const\) : \("PAUSED" as const\),\s+visibility: published \? \("PUBLIC" as const\) : \("PRIVATE" as const\),/);
+  assert.equal((show.match(/\.update\(/g) ?? []).length, 1);
+  assert.equal(/\.delete\(|deleteMany|\.create\(|upsert/.test(show), false, "it deletes nothing and creates nothing");
   // The list offers Publish and Hide, never Delete.
   const screen = read(SCREEN);
   assert.match(screen, /<form action=\{setUploadedDesignPublishedFormAction\}/);
@@ -498,7 +516,18 @@ test("translate, the button: a draft in the form, marked, with the fields left a
   assert.equal(TRANSLATE_BUTTON_LABEL, "Translate to Vietnamese");
   assert.equal(TRANSLATE_DRAFT_NOTE, "Draft translation: read it before saving.");
   assert.match(button, /\{busy \? "Translating…" : TRANSLATE_BUTTON_LABEL\}/);
-  assert.match(button, /\{TRANSLATE_DRAFT_NOTE\}/);
+  assert.match(button, /\{stale \? TRANSLATE_STALE_NOTE : TRANSLATE_DRAFT_NOTE\}/);
+  // Review L5: the English changed after the draft was made. The note says the Vietnamese may
+  // no longer match; nothing is sent again and nothing is blocked.
+  assert.match(TRANSLATE_STALE_NOTE, /^The English text was changed after this draft was made/);
+  assert.match(button, /const stale = "ids" in props \? changed : englishChangedSince\(translatedFrom, props\.english\(\)\);/);
+  assert.match(button, /addEventListener\("input", compare\)/);
+  const from = { title: "Grand Opening Blessing", description: "Gold on clear acrylic." };
+  assert.equal(englishChangedSince(null, from), false, "no draft yet: nothing to warn about");
+  assert.equal(englishChangedSince(from, { ...from }), false);
+  assert.equal(englishChangedSince(from, { title: " Grand Opening Blessing ", description: "Gold on clear acrylic.\n" }), false, "spaces alone are not a change");
+  assert.equal(englishChangedSince(from, { ...from, title: "Grand Opening Sign" }), true);
+  assert.equal(englishChangedSince(from, { ...from, description: "" }), true);
   assert.match(button, /type="button" onClick=\{\(\) => void press\(\)\}/, "a button press, never a form submit");
   const code = withoutComments(button);
   assert.equal((code.match(/translateCatalogTextAction\(/g) ?? []).length, 1);
