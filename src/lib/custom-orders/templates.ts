@@ -161,8 +161,8 @@ export type SaveTemplateResult = TemplateResult<{ templateId: string; cannotBeSo
  * Creates or edits a design's template. A project file is checked with the editor's own
  * parser and must hold exactly one photo slot. Sizes must be ones the design can be made in.
  * An edit that leaves an active template incomplete does NOT switch it off (review PT-M1):
- * the design's page then says the design is being updated, never Buy Now, and the admin is
- * told (`cannotBeSold`) and sees the warning. Only the admin switches a template off.
+ * the design's page then shows it as made to order (asked for, with a quote), never Buy Now,
+ * and the admin is told (`cannotBeSold`) and sees the warning. Only the admin switches a template off.
  */
 export async function saveTemplate(deps: Pick<TemplateDeps, "store">, designId: string, input: TemplateFormInput): Promise<SaveTemplateResult> {
   const design = await deps.store.findDesign(designId);

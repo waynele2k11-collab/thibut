@@ -12,6 +12,7 @@ import { materialFinishLine } from "@/lib/catalog/materialFinish";
 import { ARTWORK_IMAGE_KIND } from "@/lib/catalog/uploadedDesign";
 import { loadMaterialFinish } from "@/lib/catalog/materialFinishStore";
 import { localizedSizeName } from "@/lib/catalog/sizeNames";
+import { startingPriceLine } from "@/lib/catalog/startingPrice";
 import { fill } from "@/i18n/dictionaries";
 import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
@@ -51,8 +52,10 @@ export default async function DesignPage({ params }: Props) {
   const customHref = `/custom?design=${encodeURIComponent(design.slug)}`;
   // Decided here, on the server: a design with an active Personalized template offers
   // "Personalize" (in the sizes that can be sold) and "Custom design", and never Buy Now.
-  // While nothing about the template can be sold, or it cannot be read, the page says the
-  // design is being updated and offers Custom Design alone. The cart refuses it throughout.
+  // While nothing about the template can be sold, or it cannot be read, the page shows the
+  // design as made to order: a starting price, the sizes, what happens next, and one button
+  // that asks for it (18 December 2026; it used to say "being updated, check back", which
+  // sent away the visitors who had come for this design). The cart refuses it throughout.
   const standing = await storefrontTemplateStanding(design.slug);
   const offer = standing.state === "offer" ? standing.offer : null;
   const buttons = designButtons({
@@ -61,6 +64,11 @@ export default async function DesignPage({ params }: Props) {
     sellable: standing.state === "offer",
   });
   const customRequestHref = `/custom/request?design=${encodeURIComponent(design.slug)}`;
+  // What happens after "Request this design": the customer's details, then the quote and the
+  // approval steps exactly as the Custom Design page promises them (one wording of each).
+  const nextSteps = [d.sendDetailsStep, t.custom.steps[2], t.custom.steps[4]];
+  const PRIMARY_LINK =
+    "inline-flex w-full items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary";
   // A design made from an uploaded image (admin, Catalog, Buy Now) is sold as it is: the page
   // offers Buy Now alone with a note saying so, and no Custom Design or Personalize entry.
   const soldAsIs = design.imageKind === ARTWORK_IMAGE_KIND;
@@ -202,11 +210,52 @@ export default async function DesignPage({ params }: Props) {
                 <p className="font-body-md text-body-md text-on-surface-variant">{d.personalizeButtonsNote}</p>
               </div>
             ) : standing.state !== "none" ? (
-              <div className="border-t border-surface-variant pt-5 flex flex-col gap-3">
-                <p className="font-body-md text-body-md text-on-surface-variant">{d.beingUpdated}</p>
-                <Link href={customRequestHref} className={QUIET_LINK}>
-                  {d.customDesignButton}
-                </Link>
+              // Made to order: this design's own form is not open, so it is asked for. The
+              // price is the lowest in the price list, and the sizes are there to read.
+              <div data-made-to-order className="border-t border-surface-variant pt-5 flex flex-col gap-5">
+                <div>
+                  <p className="font-label-caps text-label-caps uppercase text-secondary">{d.madeToOrderTitle}</p>
+                  <p data-starting-price className="font-headline-sm text-headline-sm text-primary mt-1">
+                    {startingPriceLine(d, buyable?.fromLabel)}
+                  </p>
+                </div>
+                {buyable && buyable.sizes.length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    <ul className="flex flex-col gap-1">
+                      {buyable.sizes.map((size) => (
+                        <li
+                          key={size.variantId}
+                          className="flex items-baseline justify-between gap-3 font-body-md text-body-md text-on-surface"
+                        >
+                          <span>{sizeRowLabel({ name: size.size, label: size.label })}</span>
+                          <span>{size.singleLabel}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="font-body-md text-sm text-on-surface-variant">{d.listPriceNote}</p>
+                  </div>
+                )}
+                <div className="flex flex-col gap-2">
+                  <h2 className="font-label-caps text-label-caps uppercase text-on-surface-variant">{d.nextStepsTitle}</h2>
+                  <ol className="flex flex-col gap-3">
+                    {nextSteps.map(([title, body], index) => (
+                      <li key={title} className="font-body-md text-body-md text-on-surface-variant">
+                        <span className="text-on-surface">
+                          {index + 1}. {title}
+                        </span>
+                        <br />
+                        {body}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+                <div className="flex flex-col gap-3">
+                  <Link href={customRequestHref} className={PRIMARY_LINK}>
+                    {d.requestThisDesign}
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </Link>
+                  <p className="font-body-md text-body-md text-on-surface-variant">{d.requestFreeNote}</p>
+                </div>
               </div>
             ) : buttons.buyNow && buyable && !paymentsOpen ? (
               // Online payments are switched off (admin, Finance, Online payments): the design

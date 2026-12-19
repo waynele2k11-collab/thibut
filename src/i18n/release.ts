@@ -22,8 +22,9 @@
  *    approval, photo use); the Vietnamese is in docs/LANGUAGE_VERSIONS_B_TEXT.md. A request
  *    made before the release stays in English: a request keeps the wording its customer saw.
  *
- * TO HOLD THE REQUEST PATH BACK AGAIN: remove "request" from RELEASED_VI_SECTIONS below. (To
- * release it: TO RELEASE THE REQUEST PATH: add "request" to RELEASED_VI_SECTIONS below.) That is the whole
+ * TO HOLD THE REQUEST PATH BACK AGAIN: remove "request" from RELEASED_VI_SECTIONS below. That
+ * is the whole change; its pages and emails then read in English again, on /vi too.
+ * TO RELEASE THE REQUEST PATH: add "request" to RELEASED_VI_SECTIONS below. That is the whole
  * change. (tests/language-versions-b.test.ts checks both settings.)
  * TO HOLD THE INFORMATION PAGES BACK: remove "info" from the list below.
  * TO HOLD THE SHOPPING PAGES BACK: remove "shopping" from the list below. That is the whole

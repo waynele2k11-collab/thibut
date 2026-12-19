@@ -190,8 +190,8 @@ const DESIGNS = [
  * A Personalized seeded design is created together with its template row, switched on, in
  * one transaction, so there is no moment at which the shop would sell it as shown. The
  * template has no project file and no sizes yet: until the founder adds them (admin,
- * Catalog, Designs, the design's template) its page says the design is being updated and
- * offers Custom Design alone, and the cart and checkout refuse it.
+ * Catalog, Designs, the design's template) its page shows the design as made to order (a
+ * starting price, the sizes and a request button), and the cart and checkout refuse it.
  * Only on first create: a design that already exists is left as the administrator has it.
  * Answers false when the template table is not there (migration 0010 not applied); the
  * design is then not created at all.

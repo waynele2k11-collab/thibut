@@ -6,10 +6,18 @@
 // src/lib/design-help/translate.ts. One press sends only the English title and description
 // that are in the form right now. The answer is put into the two Vietnamese fields as a
 // draft the administrator can edit. Nothing is stored here: the form's own Save stores it.
-import { useState } from "react";
+// When the English is changed after a draft was made, the note under the button says the
+// Vietnamese may no longer match (review L5). It only says so: nothing is sent again.
+import { useRef, useState } from "react";
 import { translateCatalogTextAction } from "@/app/adm/admin/(panel)/catalog/translate-actions";
 import { ADMIN_BUTTON } from "@/components/admin/AdminNotice";
-import { TRANSLATE_BUTTON_LABEL, TRANSLATE_DRAFT_NOTE, TRANSLATE_HINT } from "@/lib/design-help/translate";
+import {
+  TRANSLATE_BUTTON_LABEL,
+  TRANSLATE_DRAFT_NOTE,
+  TRANSLATE_HINT,
+  TRANSLATE_STALE_NOTE,
+  englishChangedSince,
+} from "@/lib/design-help/translate";
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
@@ -37,6 +45,13 @@ export function TranslateToVietnamese(props: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState(false);
+  // The English the draft in the fields was made from, to tell when it has been changed since.
+  const [translatedFrom, setTranslatedFrom] = useState<{ title: string; description: string } | null>(null);
+  // A server-drawn form keeps its fields outside React: its two English fields are listened
+  // to from the first draft on, and `changed` says what the listener found.
+  const [changed, setChanged] = useState(false);
+  const watched = useRef<{ title: string; description: string } | null>(null);
+  const watching = useRef(false);
 
   const press = async () => {
     if (busy) return;
@@ -77,12 +92,32 @@ export function TranslateToVietnamese(props: Props) {
         props.onDraft({ title: result.title, description: english.description.trim() ? result.description : current.description });
       }
       setDraft(true);
+      setTranslatedFrom(english);
+      setChanged(false);
+      if ("ids" in props) {
+        watched.current = english;
+        if (!watching.current) {
+          watching.current = true;
+          const { title: titleId, description: descriptionId } = props.ids;
+          const compare = () =>
+            setChanged(
+              englishChangedSince(watched.current, {
+                title: fieldById(titleId)?.value ?? "",
+                description: fieldById(descriptionId)?.value ?? "",
+              })
+            );
+          fieldById(titleId)?.addEventListener("input", compare);
+          fieldById(descriptionId)?.addEventListener("input", compare);
+        }
+      }
     } catch {
       setError("The translation could not be asked for. Sign in again and retry. The Vietnamese fields were left as they were.");
     } finally {
       setBusy(false);
     }
   };
+
+  const stale = "ids" in props ? changed : englishChangedSince(translatedFrom, props.english());
 
   return (
     <div className={props.className}>
@@ -92,7 +127,7 @@ export function TranslateToVietnamese(props: Props) {
       <p className="font-body-md text-body-md text-on-surface-variant mt-1">{TRANSLATE_HINT}</p>
       {draft && !error && (
         <p role="status" className="mt-2 rounded bg-error-container text-on-error-container px-3 py-2 font-body-md text-body-md">
-          {TRANSLATE_DRAFT_NOTE}
+          {stale ? TRANSLATE_STALE_NOTE : TRANSLATE_DRAFT_NOTE}
         </p>
       )}
       {error && (

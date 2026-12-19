@@ -873,7 +873,9 @@ test("promises read the same in English as before, and say the same thing in Vie
   // One English wording of each promise: the dictionary equals customer-text.ts.
   assert.equal(en.design.personalizeButtonsNote, customerText.PERSONALIZE_BUTTONS_NOTE);
   assert.equal(en.design.personalizePriceNote, customerText.PERSONALIZE_PRICE_NOTE);
-  assert.equal(en.design.beingUpdated, customerText.DESIGN_BEING_UPDATED);
+  // 18 Dec 2026: a made-to-order design page no longer says "being updated". Its quote and
+  // approval steps ARE the Custom Design page's (the page reads custom.steps 3 and 5), so
+  // each promise still has one English wording, checked on the next two lines.
   assert.equal(en.cartErrors.templateRefused, customerText.BUY_NOW_REFUSED_FOR_TEMPLATE);
   assert.deepEqual(en.custom.steps[2], [customerText.HOW_IT_WORKS_QUOTE_STEP.title, customerText.HOW_IT_WORKS_QUOTE_STEP.description]);
   assert.equal(en.custom.steps[4][1], customerText.HOW_IT_WORKS_REVIEW_STEP);
@@ -896,8 +898,13 @@ test("promises read the same in English as before, and say the same thing in Vie
   assert.match(vi.design.renderNoteMadeToOrder, /^Mẫu tham khảo\. /);
   assert.equal(/duyệt/.test(vi.design.renderNoteMadeToOrder), false);
   // Transactional pages address the customer as "quý khách"; browsing pages are warmer.
-  for (const sentence of [vi.cart.emptyTitle, vi.cart.emptyBody, vi.purchase.note, vi.cartErrors.tooMany, vi.design.beingUpdated]) {
+  for (const sentence of [vi.cart.emptyTitle, vi.cart.emptyBody, vi.purchase.note, vi.cartErrors.tooMany, vi.design.listPriceNote, vi.design.sendDetailsStep[0], vi.design.sendDetailsStep[1]]) {
     assert.match(sentence, /quý khách/i);
+  }
+  // The made-to-order block's own sentences never use the informal "bạn" (the two steps it
+  // borrows from the Custom Design page keep that page's voice, word for word).
+  for (const sentence of [vi.design.madeToOrderTitle, vi.design.fromPrice, vi.design.priceOnRequest, vi.design.listPriceNote, vi.design.nextStepsTitle, ...vi.design.sendDetailsStep, vi.design.requestFreeNote]) {
+    assert.equal(/\bbạn\b/.test(sentence), false, sentence);
   }
   for (const sentence of [...Object.values(vi.cart), ...Object.values(vi.cartErrors), ...Object.values(vi.purchase)]) {
     assert.equal(/\bbạn\b/.test(sentence), false, sentence);

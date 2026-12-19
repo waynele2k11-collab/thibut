@@ -228,7 +228,7 @@ export function designButtons(facts: {
 /**
  * Which note goes under a design's sample pictures. "withApproval" promises that the customer
  * sees and approves their own design first, so it is used only where the page offers a path
- * that has that step (Personalize, or Custom Design while the template is being updated).
+ * that has that step (Personalize, or a request for the design while its own form is not open).
  * A design sold as it is shown, or one that only takes a quote request by e-mail, gets
  * "madeToOrder", which promises no approval.
  */

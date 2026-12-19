@@ -147,7 +147,22 @@ export const en = {
     personalizeButtonsNote:
       "Personalize keeps this design exactly as shown and adds your photo, at a fixed price. Custom Design changes the wording, layout or size, and is quoted.",
     personalizePriceNote: "Shipping and tax are added when you order.",
-    beingUpdated: "This design is being updated; please check back or request a Custom Design.",
+    /**
+     * A Personalized design whose own form is not open (its template is on but cannot be
+     * sold just now): the page shows a starting price, the sizes, what happens next and one
+     * button to ask for it. The quote and approval steps are `custom.steps` 3 and 5, word for
+     * word, so the promises are said once. `fromPrice` takes the lowest price in the price list.
+     */
+    madeToOrderTitle: "Made to order for you",
+    fromPrice: "From {price}",
+    priceOnRequest: "Price on request",
+    listPriceNote: "List prices by size, single-sided. Your quote confirms the price for your piece.",
+    nextStepsTitle: "What happens next",
+    sendDetailsStep: [
+      "Send your details",
+      "Tell us what goes on your piece: your logo, link or photos, and the wording you would like.",
+    ],
+    requestFreeNote: "Asking is free. We reply by email with a quote.",
     quoteOnly: "This piece is made to your dimensions and priced by quotation.",
     notOnline: "This design is not available to buy online yet.",
     /** Shown in place of Buy Now while the admin has online payments switched off. */
@@ -694,6 +709,9 @@ export const en = {
     title: "Start a Custom Order",
     lead: "Tell us what you have in mind. We reply with a quote, and nothing is made until you approve the design.",
     howLink: "How a custom order works",
+    /** Shown above the form when it was opened from a design's page (?design=<slug>). */
+    chosenDesignLabel: "Your request is about this design",
+    chosenDesignNote: "It is attached below as your reference. Tell us what should go on yours.",
   },
   requestForm: {
     honeypot: "Website",

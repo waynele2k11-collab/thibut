@@ -72,6 +72,8 @@ export default function CustomRequestForm({
   verses,
   referenceDesigns,
   preselectedDesignSlug,
+  startDivisionSlug = null,
+  startOccasionSlug = null,
   maxReferences,
   uploadsAvailable,
   uploadSession,
@@ -90,6 +92,13 @@ export default function CustomRequestForm({
   verses: { id: string; occasion: string; preview: string }[];
   referenceDesigns: { slug: string; title: string }[];
   preselectedDesignSlug: string | null;
+  /**
+   * Where the first two fields start when the form was opened from a design's page: that
+   * design's collection and occasion (src/lib/custom-orders/request-start.ts). Null for the
+   * usual start. Only a start: an answer the server sent back always wins.
+   */
+  startDivisionSlug?: string | null;
+  startOccasionSlug?: string | null;
   maxReferences: number;
   uploadsAvailable: boolean;
   /** Sealed by the server for this showing of the form; sent with each upload and the form. */
@@ -113,7 +122,7 @@ export default function CustomRequestForm({
   const errors = state.fieldErrors;
   const echoed = (field: EchoedField, fallback = "") => state.values?.[field] ?? fallback;
 
-  const [division, setDivision] = useState(echoed("division", divisions[0]?.slug ?? ""));
+  const [division, setDivision] = useState(echoed("division", startDivisionSlug ?? divisions[0]?.slug ?? ""));
   const [sizeChoice, setSizeChoice] = useState(echoed("sizeChoice", sizes[0]?.variantId ?? OTHER_SIZE));
   const [verseChoice, setVerseChoice] = useState(echoed("verseChoice", "none"));
   const [chosenDesigns, setChosenDesigns] = useState<string[]>(
@@ -226,7 +235,10 @@ export default function CustomRequestForm({
               id={id("occasion")}
               name="occasion"
               className={FIELD}
-              defaultValue={echoed("occasion", occasions[0]?.slug ?? OTHER_OCCASION)}
+              defaultValue={echoed(
+                "occasion",
+                (division === startDivisionSlug ? startOccasionSlug : null) ?? occasions[0]?.slug ?? OTHER_OCCASION
+              )}
               aria-invalid={errors.occasion ? true : undefined}
               aria-describedby={errors.occasion ? id("occasion-error") : undefined}
               required

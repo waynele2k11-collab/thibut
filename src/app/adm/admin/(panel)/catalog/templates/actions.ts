@@ -61,7 +61,7 @@ export async function saveTemplateAction(formData: FormData) {
     templatePath(designId),
     "notice",
     result.cannotBeSold
-      ? "Template saved. It is still on, but it is no longer complete, so the design is shown as being updated and is not sold. See the warning below, or switch the template off to bring Buy Now back."
+      ? "Template saved. It is still on, but it is no longer complete, so the design is shown as made to order (a starting price and a request button) and is not sold as it is. See the warning below, or switch the template off to bring Buy Now back."
       : "Template saved."
   );
 }
@@ -99,7 +99,7 @@ export async function removeTemplateLayerAction(formData: FormData) {
     templatePath(designId),
     "notice",
     result.cannotBeSold
-      ? "Layer file removed. The template is still on, but its project names that layer, so the design is shown as being updated and is not sold. Upload the layer again, or switch the template off."
+      ? "Layer file removed. The template is still on, but its project names that layer, so the design is shown as made to order (a starting price and a request button) and is not sold as it is. Upload the layer again, or switch the template off."
       : "Layer file removed."
   );
 }
