@@ -153,7 +153,11 @@ in `docs/PHASE2_PLAN.md`. Its first step is built:
 - **Where addresses are written:** `src/lib/shop-paths.ts`. A test fails if a page writes a
   shop address by hand.
 
-**Nothing to run.** No migration, no seed. Push `feat/design-help` and merge to `main`.
+**No migration, no seed.** If the Vietnamese fill from the 18 Dec section ("bạn") has not
+been run with `--apply` yet, run it first, or stored design descriptions keep "quý khách".
+Then push `feat/design-help` and merge to `main`. Deploy at a quiet hour: a Personalize or
+Vietnamese request form left open across the deploy must be reloaded before it can be sent,
+and what was typed in it may be lost.
 
 **On the Mac:** the development server keeps a list of the site's pages in `.next`. If
 `npx tsc` or `npm run dev` complains about `src/app/design` or `src/app/cart` after pulling

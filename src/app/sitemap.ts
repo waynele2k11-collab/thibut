@@ -9,6 +9,10 @@ import { isReleased, type ViSection } from '@/i18n/release';
 type Entry = MetadataRoute.Sitemap[number];
 type Frequency = NonNullable<Entry['changeFrequency']>;
 
+// Rebuilt at most once an hour, so a design published or hidden in the admin reaches the
+// sitemap without a new deploy (the list is read from the database, not from the request).
+export const revalidate = 3600;
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl = 'https://thibut.com';
   // Visible divisions and subcategories, as managed in the catalog's Categories page.
