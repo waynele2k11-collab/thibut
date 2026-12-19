@@ -104,7 +104,7 @@ test("Support says the same things in both languages: the facts a customer relie
   assert.ok(verses!.body.includes(vi.header.verseLibrary));
   // Approval comes before making, for Personalized and Custom only: no more, no less.
   assert.match(en.support.topics[3]!.body, /For Personalized and Custom orders .* Nothing is made until you approve it\./);
-  assert.match(proofs!.body, /^Với đơn Cá nhân hóa và Thiết kế riêng, .* chỉ làm sản phẩm sau khi quý khách đã duyệt\.$/);
+  assert.match(proofs!.body, /^Với đơn Cá nhân hóa và Thiết kế riêng, .* chỉ làm sản phẩm sau khi bạn đã duyệt\.$/);
   assert.match(status!.body, /đường dẫn riêng, gửi qua email/);
   // A-L9: Personalized orders have the private link too, and both languages say so.
   assert.match(en.support.topics[4]!.body, /^Each Personalized or Custom order has a private link/);
@@ -117,18 +117,18 @@ test("Support says the same things in both languages: the facts a customer relie
     assert.equal(/Include your order link|gửi kèm/.test(body), false);
   }
   assert.match(en.support.contactBody, /Include your request number and the email address you used\. Keep your order link private: anyone who has it can open your order\.$/);
-  assert.match(vi.support.contactBody, /Xin ghi kèm mã yêu cầu và địa chỉ email quý khách đã dùng\. Xin giữ kín đường dẫn đơn hàng: bất kỳ ai có đường dẫn đều mở được đơn hàng của quý khách\.$/);
+  assert.match(vi.support.contactBody, /Xin ghi kèm mã yêu cầu và địa chỉ email bạn đã dùng\. Xin giữ kín đường dẫn đơn hàng: bất kỳ ai có đường dẫn đều mở được đơn hàng của bạn\.$/);
   // Shipping cost is shown before paying; no delivery time is promised in either language.
-  assert.match(shipping!.body, /trước khi quý khách trả tiền/);
+  assert.match(shipping!.body, /trước khi bạn trả tiền/);
   for (const topics of [en.support.topics, vi.support.topics]) {
     assert.equal(/\b\d+\s*(days?|weeks?|ngày|tuần)\b/i.test(topics.map((t) => t.body).join(" ")), false);
   }
   assert.ok(business!.body.includes(vi.header.businessPartners), "the page is named as the menu names it");
-  // The transactional pages and Business Partners address the customer as "quý khách".
+  // 18 Dec 2026 (founder): the shop addresses the customer as "bạn" everywhere, these pages too.
   for (const section of ["support", "orders", "checkout", "checkoutResult", "partners"] as const) {
     const text = leaves(vi[section], section).map(([, sentence]) => sentence).join(" ");
-    assert.match(text, /quý khách/i, section);
-    assert.equal(/\bbạn\b/i.test(text), false, `${section} must not say "bạn"`);
+    assert.match(text, /\bbạn\b/i, section);
+    assert.equal(/quý\s+khách|quý\s+vị/i.test(text), false, `${section} must not say the formal form`);
   }
   // One formal form only, anywhere on the site.
   assert.equal(/quý vị/i.test(JSON.stringify(vi)), false);
@@ -283,7 +283,7 @@ test("A-M1: the Pay button says why, in Vietnamese, for every answer the payment
   // 409 with a fixed sentence: the reason and the way forward.
   assert.equal(payRefusalText(409, ITEM_UNAVAILABLE_MESSAGE, "vi"), vi.checkout.refusals.itemUnavailable);
   assert.equal(payRefusalText(409, BUY_NOW_REFUSED_FOR_TEMPLATE, "vi"), vi.cartErrors.templateRefused);
-  assert.match(vi.cartErrors.templateRefused, /Cá nhân hóa với ảnh của quý khách/);
+  assert.match(vi.cartErrors.templateRefused, /Cá nhân hóa với ảnh của bạn/);
   assert.match(vi.checkout.refusals.itemUnavailable, /quay lại giỏ hàng/);
   // 409 with another sentence (a cart already checked out): the general one.
   assert.equal(payRefusalText(409, "Cart has already been checked out", "vi"), vi.checkout.payFailed);

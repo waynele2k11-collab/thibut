@@ -432,6 +432,14 @@ export interface FillCandidate {
   english: { name: string; description: string | null };
   stored: StoredVietnamese | null;
   reference: ReferenceText | null;
+  /** Earlier reviewed wordings of this row that the reference list has since replaced. */
+  superseded?: SupersededVietnamese | null;
+}
+
+/** Reviewed Vietnamese wordings that were replaced in the reference list, per field. */
+export interface SupersededVietnamese {
+  name?: readonly string[];
+  description?: readonly string[];
 }
 
 export interface FillWrite {
@@ -441,34 +449,62 @@ export interface FillWrite {
   /** Only the fields that are filled. Each carries the English it is written for. */
   change: VietnameseChange;
   filled: StoredField[];
+  /** Fields whose stored text was an untouched earlier reviewed wording, brought up to date. */
+  replaced: StoredField[];
 }
 
 /**
  * What the fill script would store. A field is filled only while nothing at all is stored in
- * it and the row's English still reads exactly as the reviewed list has it. A stored
- * Vietnamese text is never replaced, current or not. Rows with nothing to fill are left out.
+ * it and the row's English still reads exactly as the reviewed list has it. Rows with
+ * nothing to write are left out.
+ *
+ * A stored Vietnamese text is replaced in one case only: it still reads exactly as an earlier
+ * reviewed wording that the list has since replaced (`superseded`), it was written for the
+ * English the row still has, and that English is still the reviewed list's. Any other stored
+ * text, current or not, typed in admin or corrected there, is never replaced.
  */
+/** True when a stored text is, word for word, an earlier reviewed wording and not the current one. */
+function isSupersededWording(stored: string, current: string, earlier: readonly string[] | undefined): boolean {
+  if (!earlier || stored === tidyText(current)) return false;
+  return earlier.some((wording) => tidyText(wording) === stored);
+}
+
 export function planVietnameseFill(candidates: readonly FillCandidate[]): FillWrite[] {
   const writes: FillWrite[] = [];
   for (const candidate of candidates) {
     const change: VietnameseChange = {};
     const filled: StoredField[] = [];
-    if (!tidyText(candidate.stored?.name)) {
-      const text = referenceVietnamese(candidate.english.name, candidate.reference?.name);
-      if (text) {
-        change.name = { text, english: tidyText(candidate.english.name) };
+    const replaced: StoredField[] = [];
+    const storedName = tidyText(candidate.stored?.name);
+    const nameText = referenceVietnamese(candidate.english.name, candidate.reference?.name);
+    if (nameText) {
+      if (!storedName) {
+        change.name = { text: nameText, english: tidyText(candidate.english.name) };
         filled.push("name");
+      } else if (
+        isSupersededWording(storedName, nameText, candidate.superseded?.name) &&
+        tidyText(candidate.stored?.nameFor) === tidyText(candidate.english.name)
+      ) {
+        change.name = { text: nameText, english: tidyText(candidate.english.name) };
+        replaced.push("name");
       }
     }
-    if (!tidyText(candidate.stored?.description)) {
-      const text = referenceVietnamese(candidate.english.description, candidate.reference?.description);
-      if (text) {
-        change.description = { text, english: tidyText(candidate.english.description) || null };
+    const storedDescription = tidyText(candidate.stored?.description);
+    const descriptionText = referenceVietnamese(candidate.english.description, candidate.reference?.description);
+    if (descriptionText) {
+      if (!storedDescription) {
+        change.description = { text: descriptionText, english: tidyText(candidate.english.description) || null };
         filled.push("description");
+      } else if (
+        isSupersededWording(storedDescription, descriptionText, candidate.superseded?.description) &&
+        tidyText(candidate.stored?.descriptionFor) === tidyText(candidate.english.description)
+      ) {
+        change.description = { text: descriptionText, english: tidyText(candidate.english.description) || null };
+        replaced.push("description");
       }
     }
-    if (filled.length > 0) {
-      writes.push({ kind: candidate.kind, rowId: candidate.rowId, label: candidate.label, change, filled });
+    if (filled.length > 0 || replaced.length > 0) {
+      writes.push({ kind: candidate.kind, rowId: candidate.rowId, label: candidate.label, change, filled, replaced });
     }
   }
   return writes;

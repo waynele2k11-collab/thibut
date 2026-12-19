@@ -163,9 +163,9 @@ test("block picture: the caption follows the kind of picture, what the sample is
   assert.deepEqual(blockCaption("proof", "en"), ["Your design.", "Your piece is made with the same photo, wording and layout."]);
   // What a sample is for never changes a proof's line.
   assert.deepEqual(blockCaption("proof", "en", "ready-made"), blockCaption("proof", "en"));
-  assert.deepEqual(blockCaption("sample", "vi"), ["Mẫu tham khảo.", "Sản phẩm của quý khách được làm với ảnh của chính quý khách."]);
+  assert.deepEqual(blockCaption("sample", "vi"), ["Mẫu tham khảo.", "Sản phẩm của bạn được làm với ảnh của chính bạn."]);
   assert.deepEqual(blockCaption("sample", "vi", "ready-made"), ["Mẫu tham khảo.", "Làm theo đơn đặt hàng."]);
-  assert.deepEqual(blockCaption("proof", "vi"), ["Bản thiết kế của quý khách.", "Sản phẩm của quý khách được làm với cùng ảnh, lời chữ và bố cục."]);
+  assert.deepEqual(blockCaption("proof", "vi"), ["Bản thiết kế của bạn.", "Sản phẩm của bạn được làm với cùng ảnh, lời chữ và bố cục."]);
   assert.equal(captionLocaleFor("Vietnamese"), "vi");
   for (const other of ["English", "Not recorded", "", null, undefined, "vietnamese"]) assert.equal(captionLocaleFor(other), "en");
   const every = [
@@ -363,7 +363,7 @@ test("sample wording: the catalog note promises approval only where the page off
   assert.equal(vi.card.conceptRender, "Mẫu tham khảo");
   // Only the photo is promised: a Personalized design keeps its own wording unless the customer asks.
   assert.equal(en.design.renderNote, "Sample design. Yours is made with your own photo, and you approve it before we make it.");
-  assert.equal(vi.design.renderNote, "Mẫu tham khảo. Sản phẩm của quý khách được làm với ảnh của chính quý khách, và quý khách duyệt trước khi chúng tôi làm.");
+  assert.equal(vi.design.renderNote, "Mẫu tham khảo. Sản phẩm của bạn được làm với ảnh của chính bạn, và bạn duyệt trước khi chúng tôi làm.");
   assert.equal(en.design.renderNoteMadeToOrder, "Sample design. This piece is made to order.");
   assert.equal(vi.design.renderNoteMadeToOrder, "Mẫu tham khảo. Sản phẩm này được làm theo đơn đặt hàng.");
   assert.equal(/approv/i.test(en.design.renderNoteMadeToOrder), false);
@@ -381,7 +381,7 @@ test("proof wording: the promise is about content, true of every proof, in both 
   );
   assert.equal(
     vi.privatePage.conceptNote,
-    "Đây là bản thiết kế của quý khách. Sản phẩm của quý khách được làm với cùng ảnh, lời chữ và bố cục. Đây là hình của bản thiết kế, không phải ảnh chụp sản phẩm đã hoàn thiện: màu sắc có thể trông khác, và những vùng nhạt màu hoặc trong suốt có thể nhìn xuyên qua được."
+    "Đây là bản thiết kế của bạn. Sản phẩm của bạn được làm với cùng ảnh, lời chữ và bố cục. Đây là hình của bản thiết kế, không phải ảnh chụp sản phẩm đã hoàn thiện: màu sắc có thể trông khác, và những vùng nhạt màu hoặc trong suốt có thể nhìn xuyên qua được."
   );
   assert.equal(en.privatePage.approveNote, "Approving means the names, dates and wording are right. We make the piece from the approved design.");
   assert.equal(
@@ -390,7 +390,7 @@ test("proof wording: the promise is about content, true of every proof, in both 
   );
   assert.equal(
     vi.requestEmails.DESIGN_READY.body,
-    "Xin mở trang riêng của quý khách để xem bản thiết kế. Đây là bản thiết kế chúng tôi sẽ làm cho quý khách. Quý khách có thể duyệt hoặc yêu cầu chỉnh sửa."
+    "Xin mở trang riêng của bạn để xem bản thiết kế. Đây là bản thiết kế chúng tôi sẽ làm cho bạn. Bạn có thể duyệt hoặc yêu cầu chỉnh sửa."
   );
   // Nothing about a proof says "exactly", in either language.
   for (const text of [en.privatePage.conceptNote, en.requestEmails.DESIGN_READY.body, ...blockCaption("proof", "en")]) assert.equal(/exact/i.test(text), false, text);
@@ -407,7 +407,7 @@ test("proof wording: the promise is about content, true of every proof, in both 
   const english = customerText("en");
   const vietnamese = customerText("vi");
   assert.equal(english.PERSONALIZED_PREVIEW_HEADING, "Your Design");
-  assert.equal(vietnamese.PERSONALIZED_PREVIEW_HEADING, "Bản thiết kế của quý khách");
+  assert.equal(vietnamese.PERSONALIZED_PREVIEW_HEADING, "Bản thiết kế của bạn");
   assert.equal(english.PERSONALIZED_APPROVE_NOTE, "Approving means the photo and the design are right. We make the piece from the approved design.");
   assert.equal(vietnamese.PERSONALIZED_APPROVE_NOTE, "Duyệt nghĩa là ảnh và bản thiết kế đã đúng. Chúng tôi làm sản phẩm theo bản thiết kế đã được duyệt.");
   assert.equal(english.PERSONALIZED_ACCEPT_BUTTON, "Accept and Start My Design");

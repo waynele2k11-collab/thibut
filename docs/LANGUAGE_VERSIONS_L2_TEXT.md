@@ -1,5 +1,11 @@
 # Vietnamese text, phase L2: for the founder to read and correct
 
+> **18 Dec 2026: the voice changed.** The founder decided the Vietnamese shop addresses the customer as
+> "bạn" everywhere. Every "quý khách" below now reads "bạn" on the site ("Xin quý khách …" reads
+> "Vui lòng …", the email greeting reads "Chào bạn,"). No promise changed in meaning. This list was not
+> rewritten: the current wording is in `src/i18n/vi.ts`, `src/lib/custom-orders/customer-text.vi.ts` and
+> `src/lib/catalog/vietnameseReference.ts`.
+
 Every Vietnamese sentence that phase L2 puts on the shopping pages, beside its English: the
 collection and category pages, the design page, the Verse Library, How It Works, the Custom
 Design page and the cart. A person wrote each one, but no Vietnamese speaker has read them yet.

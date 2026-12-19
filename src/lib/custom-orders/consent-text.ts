@@ -74,7 +74,10 @@ export function consentTextHash(locale: SiteLocale): string {
  */
 export const CONSENT_TEXT_RECORD: Record<SiteLocale, { date: string; hash: string }> = {
   en: { date: "2026-12-01", hash: "b3032bd13fa3fe3a" },
-  vi: { date: "2026-12-01", hash: "f691da0fe540ec49" },
+  // 18 Dec 2026: the customer is addressed as "bạn" (was "quý khách"). The meaning of every
+  // sentence is unchanged; the wording is not, so it is a new version. Requests made under
+  // "vi@2026-12-01#f691da0fe540ec49" keep that version in their record.
+  vi: { date: "2026-12-18", hash: "e800499205ec4963" },
 };
 
 /** "vi@2026-12-01#3fa9…": the wording of one language, as recorded above. */

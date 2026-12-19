@@ -4,13 +4,16 @@
  * by the keepsake seed. No framework here; the database is passed in, so the choice of what
  * to write is tested with fakes.
  *
- * It only ever fills an empty field. A Vietnamese text somebody has stored is never replaced,
- * and a row whose English was changed is left alone (its Vietnamese is for a person to write).
+ * It fills an empty field. A Vietnamese text somebody has stored is never replaced, with one
+ * exception: a stored text that still reads exactly as an earlier reviewed wording the list
+ * has since replaced (vietnameseSuperseded.ts) is brought up to date. A row whose English was
+ * changed is left alone (its Vietnamese is for a person to write).
  * Each text is stored with the English it was written for, so a later English change stops
  * it being shown (vietnameseText.ts).
  */
 import { DIVISIONS } from "./divisions";
 import { CATEGORY_REFERENCE, DESIGN_REFERENCE, PRODUCT_REFERENCE } from "./vietnameseReference";
+import { SUPERSEDED_DESIGN_VIETNAMESE } from "./vietnameseSuperseded";
 import {
   planVietnameseFill,
   type FillCandidate,
@@ -82,6 +85,7 @@ export async function planCatalogVietnameseFill(db: VietnameseFillDb): Promise<F
       english: { name: row.title, description: row.description },
       stored: storedDesigns.get(row.id) ?? null,
       reference: DESIGN_REFERENCE.get(row.slug) ?? null,
+      superseded: SUPERSEDED_DESIGN_VIETNAMESE.get(row.slug) ?? null,
     })),
     ...products.map((row) => ({
       kind: "PRODUCT" as const,

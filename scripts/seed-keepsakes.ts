@@ -703,7 +703,7 @@ async function main() {
   // line when that table is not there yet: the shop then shows the same wording built in.
   try {
     const filled = await fillCatalogVietnamese(vietnameseFillDb(prisma), { apply: true });
-    console.log(`Vietnamese catalog text: ${filled.length} rows filled.`);
+    console.log(`Vietnamese catalog text: ${filled.length} rows filled or brought up to date.`);
   } catch (error: unknown) {
     const failure = vietnameseFailure(error);
     console.log(

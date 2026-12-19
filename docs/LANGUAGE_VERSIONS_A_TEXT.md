@@ -1,5 +1,11 @@
 # Vietnamese text, Batch A: for the founder to read and correct
 
+> **18 Dec 2026: the voice changed.** The founder decided the Vietnamese shop addresses the customer as
+> "bạn" everywhere. Every "quý khách" below now reads "bạn" on the site ("Xin quý khách …" reads
+> "Vui lòng …", the email greeting reads "Chào bạn,"). No promise changed in meaning. This list was not
+> rewritten: the current wording is in `src/i18n/vi.ts`, `src/lib/custom-orders/customer-text.vi.ts` and
+> `src/lib/catalog/vietnameseReference.ts`.
+
 Every sentence Batch A of `docs/LANGUAGE_VERSIONS_CHECKLIST.md` puts on the site, English
 beside Vietnamese: Support, About, Business Partners, Orders, checkout and its result page,
 the site's default title and shared-link card, and the note on Terms and Legal. No Vietnamese

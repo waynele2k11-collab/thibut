@@ -1167,7 +1167,7 @@ test("the shop's sentences for an uploaded design, in both languages", () => {
   assert.equal(vi.card.artwork, "Hình thiết kế");
   // No material and no process stated as fact (UD-M2).
   assert.equal(en.design.artworkNote, "This is the artwork on your piece. Made to order.");
-  assert.equal(vi.design.artworkNote, "Đây là hình thiết kế trên sản phẩm của quý khách. Làm theo đơn đặt hàng.");
+  assert.equal(vi.design.artworkNote, "Đây là hình thiết kế trên sản phẩm của bạn. Làm theo đơn đặt hàng.");
   assert.equal(/print|được in|resin|acrylic/i.test(en.design.artworkNote + vi.design.artworkNote), false);
   assert.equal(en.purchase.sizeTrimmed, "Edges are trimmed to fit this size.");
   assert.equal(en.purchase.sizeMargin, "The whole artwork, with a margin around it.");
