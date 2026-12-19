@@ -223,7 +223,7 @@ function DesignForm({
           ) : (
             <TranslateToVietnamese
               className="md:col-span-2"
-              designId={design?.id}
+              owner={design ? { form: "design", designId: design.id } : { form: "new-design", artistId: "" }}
               ids={{
                 title: `title-${key}`,
                 description: `description-${key}`,
@@ -914,7 +914,12 @@ export async function DesignsScreen({
                           removed by the clean-up of unused files, a day or more later, when this page or the Admin
                           Studio is opened. This is the only way to change the print file of an uploaded design.
                         </p>
-                        <UploadDesignForm mode="replace" designId={design.id} sizes={uploadSizes} />
+                        <UploadDesignForm
+                          mode="replace"
+                          designId={design.id}
+                          sizes={uploadSizes}
+                          artistOwned={artistOf(design.creatorId) !== null}
+                        />
                       </div>
                     </details>
                   )}
@@ -929,6 +934,7 @@ export async function DesignsScreen({
                   hasProof={provenanceRead.rows.get(design.id)?.hasProof ?? false}
                   proofUploadedAt={provenanceRead.rows.get(design.id)?.proofUploadedAt ?? null}
                   buyNow={buyNow}
+                  assignable={isUpload}
                 />
               ) : (
                 !artistsRead.ok &&

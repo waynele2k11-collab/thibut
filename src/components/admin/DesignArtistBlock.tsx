@@ -24,6 +24,7 @@ export function DesignArtistBlock({
   hasProof,
   proofUploadedAt,
   buyNow,
+  assignable,
 }: {
   designId: string;
   artists: readonly ArtistChoice[];
@@ -33,6 +34,12 @@ export function DesignArtistBlock({
   hasProof: boolean;
   proofUploadedAt: Date | null;
   buyNow: boolean;
+  /**
+   * True for artwork uploaded in Catalog, Buy Now: the only kind of design that can be an
+   * artist's work. A Studio sample or a seeded design stays the shop's own (the server
+   * refuses it too).
+   */
+  assignable: boolean;
 }) {
   const owner = ownerArtistId ? (artists.find((artist) => artist.id === ownerArtistId) ?? null) : null;
   const missing = artistPublishRefusal({
@@ -41,6 +48,18 @@ export function DesignArtistBlock({
     hasArtStyle: artStyle !== null,
     hasProof,
   });
+  if (!assignable && ownerArtistId === null) {
+    return (
+      <section data-artist-block className="rounded border border-outline-variant px-4 py-4 space-y-2">
+        <h2 className="font-label-caps text-label-caps uppercase text-on-surface-variant">Artist and proof</h2>
+        <p className="font-body-md text-body-md text-on-surface-variant">
+          One of the shop’s own designs. It was made in the Studio or is one of the shop’s samples, so it cannot be
+          given to an artist: to sell an artist’s work, upload the artist’s file in Catalog, Buy Now and choose the
+          artist there.
+        </p>
+      </section>
+    );
+  }
   return (
     <section data-artist-block className="rounded border border-outline-variant px-4 py-4 space-y-4">
       <h2 className="font-label-caps text-label-caps uppercase text-on-surface-variant">Artist and proof</h2>

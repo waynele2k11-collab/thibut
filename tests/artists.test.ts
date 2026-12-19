@@ -14,7 +14,21 @@ import { vi } from "@/i18n/vi";
 import {
   ADMIN_ONLY_ARTIST_COLUMNS,
   ARTISTS_MIGRATION_TEXT,
+  ARTIST_PICTURE_FOLDER,
+  ARTIST_PICTURE_MAX_BYTES,
   ARTIST_PROOF_FOLDER,
+  ARTIST_SLUG_LOCKED_WHILE_SHOWN,
+  ASSIGN_NEEDS_UPLOADED_ARTWORK,
+  ASSIGNED_WITH_EARLIER_VIETNAMESE,
+  ArtistSchemaMissingError,
+  HAND_MADE_AGREEMENT_VERSION,
+  REPLACED_IMAGE_PROOF_REMINDER,
+  TRANSLATE_OWNER_MISSING,
+  TRANSLATE_OWNER_UNREADABLE,
+  artistPicturePath,
+  parseTranslateOwner,
+  storedArtistPicturePath,
+  unconfirmedArtistNotice,
   ARTIST_SHOW_NEEDS_AGREEMENT,
   ARTIST_USER_STATUS,
   ARTIST_WORK_AI_REFUSAL,
@@ -46,6 +60,15 @@ import {
   toPublicArtist,
   type PublicArtistRow,
 } from "@/lib/artists/artist";
+import {
+  ARTIST_PICTURE_ADMIN_CACHE,
+  ARTIST_PICTURE_PUBLIC_CACHE,
+  isWebp,
+  saveArtistPictureWith,
+  serveArtistPicture,
+  type SaveArtistPictureDeps,
+  type ServeArtistPictureDeps,
+} from "@/lib/artists/artistPicture";
 import { PLATFORM_CREATOR_SLUG } from "@/lib/catalog/divisions";
 import { isCatalogImageObjectKey, objectKeyInFolder } from "@/lib/catalog/catalogImages";
 import { ARTISTS_PATH, artistProfilePath } from "@/lib/shop-paths";
@@ -80,11 +103,19 @@ interface FakeArtist {
   websiteUrl: string | null;
   links: unknown;
   picturePath: string | null;
+  pictureObjectKey: string | null;
   visible: boolean;
   handMadeAgreedAt: Date | null;
   handMadeAgreementVersion: string | null;
   taxFormOnFile: boolean;
   payoutNote: string | null;
+}
+interface FakeDesign {
+  id: string;
+  creatorId: string;
+  creatorSlug: string;
+  status?: string;
+  visibility?: string;
 }
 interface FakeProvenance {
   designId: string;
@@ -99,13 +130,15 @@ interface FakeWorld {
   mode: "ok" | "no-model" | "no-table" | "down";
   artists: FakeArtist[];
   provenance: FakeProvenance[];
-  designs: Array<{ id: string; creatorId: string; creatorSlug: string }>;
+  designs: FakeDesign[];
+  /** True while a transaction's writes are being collected (see $transaction below). */
+  writes: string[];
   /** Every select an artist read asked for, to show what a public read may see. */
   selects: Array<Record<string, unknown>>;
   reads: number;
 }
 
-const world: FakeWorld = { mode: "ok", artists: [], provenance: [], designs: [], selects: [], reads: 0 };
+const world: FakeWorld = { mode: "ok", artists: [], provenance: [], designs: [], selects: [], reads: 0, writes: [] };
 (globalThis as unknown as { __artistWorld: FakeWorld }).__artistWorld = world;
 
 function pick(row: Record<string, unknown>, select: Record<string, unknown>): Record<string, unknown> {
@@ -151,6 +184,14 @@ const artistDetail = {
   async findUnique(args: { where: { creatorId: string }; select: Record<string, unknown> }) {
     return (await artistDetail.findMany({ where: { creatorId: args.where.creatorId }, select: args.select }))[0] ?? null;
   },
+  async update(args: { where: { creatorId: string }; data: Record<string, unknown> }) {
+    if (world.mode !== "ok") fail();
+    const row = world.artists.find((item) => item.creatorId === args.where.creatorId);
+    if (!row) throw Object.assign(new Error("no row"), { code: "P2025" });
+    Object.assign(row, args.data);
+    world.writes.push(`artistDetail.update:${args.where.creatorId}`);
+    return row;
+  },
 };
 const designProvenance = {
   async findMany(args: { where: { designId: { in: string[] } }; select: Record<string, unknown> }) {
@@ -177,6 +218,42 @@ const designProvenance = {
       const design = world.designs.find((row) => row.id === args.where.id);
       return design ? { creator: { slug: design.creatorSlug } } : null;
     },
+    async updateMany(args: { where: { creatorId: string; OR: Array<{ status?: string; visibility?: string }> }; data: { status: string; visibility: string } }) {
+      if (world.mode !== "ok") fail();
+      const hit = world.designs.filter(
+        (row) => row.creatorId === args.where.creatorId && args.where.OR.some((either) => (either.status !== undefined && row.status === either.status) || (either.visibility !== undefined && row.visibility === either.visibility))
+      );
+      for (const row of hit) Object.assign(row, args.data);
+      world.writes.push(`design.updateMany:${args.where.creatorId}:${hit.length}`);
+      return { count: hit.length };
+    },
+  },
+  creatorProfile: {
+    async findUnique(args: { where: { slug: string } }) {
+      const row = world.artists.find((item) => item.slug === args.where.slug);
+      return row ? { id: row.creatorId } : null;
+    },
+    async update(args: { where: { id: string }; data: { slug: string; displayName: string; bio: string | null } }) {
+      if (world.mode !== "ok") fail();
+      const row = world.artists.find((item) => item.creatorId === args.where.id);
+      if (!row) throw Object.assign(new Error("no row"), { code: "P2025" });
+      Object.assign(row, args.data);
+      world.writes.push(`creatorProfile.update:${args.where.id}`);
+      return row;
+    },
+  },
+  // One transaction: the callback gets this same stand-in, and a failure inside it puts
+  // every row back, as the database would.
+  async $transaction<T>(run: (tx: unknown) => Promise<T>): Promise<T> {
+    const before = JSON.stringify({ artists: world.artists, designs: world.designs });
+    try {
+      return await run((globalThis as unknown as { __artistDb: unknown }).__artistDb);
+    } catch (error: unknown) {
+      const kept = JSON.parse(before, (key, value) => (key === "handMadeAgreedAt" && typeof value === "string" ? new Date(value) : value)) as Pick<FakeWorld, "artists" | "designs">;
+      world.artists = kept.artists;
+      world.designs = kept.designs;
+      throw error;
+    }
   },
 };
 
@@ -196,6 +273,15 @@ registerHooks({
 });
 
 const AGREED = new Date("2026-12-20T00:00:00Z");
+const PICTURE_ID = "1a2b3c4d-1111-4111-8111-11111111abcd";
+const PICTURE_PATH = `/artist-picture/${PICTURE_ID}`;
+const PICTURE_KEY = `https://store.blob.vercel-storage.com/${ARTIST_PICTURE_FOLDER}/one-abc.webp`;
+const HIDDEN_PICTURE_ID = "2a2b3c4d-2222-4222-8222-22222222abcd";
+const HIDDEN_PICTURE_PATH = `/artist-picture/${HIDDEN_PICTURE_ID}`;
+const HIDDEN_PICTURE_KEY = `https://store.blob.vercel-storage.com/${ARTIST_PICTURE_FOLDER}/two-def.webp`;
+/** The first bytes of a WebP file and of a PNG file, long enough for the sniffers. */
+const WEBP = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x10, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20, 0, 0, 0, 0]);
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1]);
 function artist(over: Partial<FakeArtist> = {}): FakeArtist {
   return {
     creatorId: "artist-1",
@@ -209,7 +295,8 @@ function artist(over: Partial<FakeArtist> = {}): FakeArtist {
     city: "Huế",
     websiteUrl: "https://example.com/duc",
     links: [{ label: "Facebook", url: "https://facebook.com/duc" }],
-    picturePath: "/catalog-image/abc-12345678-800x800.webp",
+    picturePath: PICTURE_PATH,
+    pictureObjectKey: PICTURE_KEY,
     visible: true,
     handMadeAgreedAt: AGREED,
     handMadeAgreementVersion: "2026-12-19",
@@ -226,7 +313,7 @@ async function store() {
 }
 
 function reset(over: Partial<FakeWorld> = {}): void {
-  Object.assign(world, { mode: "ok", artists: [], provenance: [], designs: [], selects: [], reads: 0 }, over);
+  Object.assign(world, { mode: "ok", artists: [], provenance: [], designs: [], selects: [], reads: 0, writes: [] }, over);
 }
 
 // ── The address word ─────────────────────────────────────────────────────────────────────────
@@ -321,7 +408,7 @@ test("the artist form: plain text within limits, https links only, at least one 
   assert.deepEqual(artStylesOf(["ILLUSTRATION", "nonsense", "ART", "ART"]), ["ART", "ILLUSTRATION"]);
   assert.deepEqual([...ART_STYLES], ["CALLIGRAPHY", "ART", "ILLUSTRATION"]);
   assert.deepEqual([...HAND_MADE_KINDS], ["HAND_ARTWORK_REPRODUCED", "HAND_OBJECT"]);
-  assert.match(HAND_MADE_AGREEMENT_SENTENCE, /made by hand by them, with no AI generation\.$/);
+  assert.match(HAND_MADE_AGREEMENT_SENTENCE, /made by hand by them, with no AI generation, and that they hold the rights to it and license it to Thi Bút non-exclusively\.$/);
 });
 
 // ── What the public may read ─────────────────────────────────────────────────────────────────
@@ -343,6 +430,15 @@ test("the public view: hidden, unconfirmed and platform rows are no artist; the 
   // A row edited by hand cannot put a bad link or a foreign picture on a page.
   const odd = toPublicArtist(publicRow({ websiteUrl: "http://plain.example", picturePath: "https://elsewhere.example/a.png", links: [{ label: "x", url: "javascript:1" }] }), PLATFORM_CREATOR_SLUG);
   assert.deepEqual([odd?.websiteUrl, odd?.picturePath, odd?.links], [null, null, []]);
+  // A picture's public address is /artist-picture/<id> and nothing else: not a catalog
+  // picture's address, and never where the file is kept.
+  assert.equal(shown.picturePath, PICTURE_PATH);
+  assert.equal(JSON.stringify(shown).includes("blob.vercel-storage.com"), false, "the storage address is not in the public view");
+  assert.equal(toPublicArtist(publicRow({ picturePath: "/catalog-image/abc-12345678-800x800.webp" }), PLATFORM_CREATOR_SLUG)?.picturePath, null);
+  assert.equal(toPublicArtist(publicRow({ picturePath: PICTURE_KEY }), PLATFORM_CREATOR_SLUG)?.picturePath, null);
+  assert.equal(artistPicturePath(PICTURE_ID), PICTURE_PATH);
+  for (const bad of ["", "abc", `${PICTURE_ID}.webp`, `../${PICTURE_ID}`, PICTURE_ID.toUpperCase(), 5, null]) assert.equal(artistPicturePath(bad), null, String(bad));
+  assert.equal(storedArtistPicturePath(`${PICTURE_PATH}?w=240`), null);
   // Names and bios by language, each falling back to the other.
   assert.equal(artistName("vi", shown), "Nguyễn Văn Đức");
   assert.equal(artistName("en", shown), "Nguyen Van Duc");
@@ -365,7 +461,7 @@ test("the shop's reads, run: only shown artists, by slug or all; a hidden artist
   reset({
     artists: [
       artist(),
-      artist({ creatorId: "artist-2", slug: "tran-thu", displayName: "Tran Thu", displayNameVi: null, visible: false, picturePath: "/catalog-image/hidden-12345678-10x10.webp" }),
+      artist({ creatorId: "artist-2", slug: "tran-thu", displayName: "Tran Thu", displayNameVi: null, visible: false, picturePath: HIDDEN_PICTURE_PATH, pictureObjectKey: HIDDEN_PICTURE_KEY }),
       artist({ creatorId: "artist-3", slug: "le-an", displayName: "Le An", handMadeAgreedAt: null }),
     ],
     provenance: [
@@ -390,19 +486,25 @@ test("the shop's reads, run: only shown artists, by slug or all; a hidden artist
   assert.deepEqual([...bylines.keys()].sort(), ["d1", "d2", "d4"]);
   assert.deepEqual(bylines.get("d1"), { artist: { id: "artist-1", slug: "nguyen-van-duc", name: "Nguyen Van Duc", nameVi: "Nguyễn Văn Đức" }, handMadeKind: "HAND_ARTWORK_REPRODUCED", artStyle: "CALLIGRAPHY" });
   assert.deepEqual([bylines.get("d2")?.handMadeKind, bylines.get("d4")?.handMadeKind, bylines.get("d4")?.artStyle], [null, null, null], "no mark without a well-formed record");
-  // The picture route: a shown artist's picture is public, a hidden artist's is not; the
-  // clean-up keeps both.
-  assert.equal(await s.isShownArtistPicture("/catalog-image/abc-12345678-800x800.webp"), true);
-  assert.equal(await s.isShownArtistPicture("/catalog-image/hidden-12345678-10x10.webp"), false);
-  assert.equal(await s.artistPictureInUse("/catalog-image/hidden-12345678-10x10.webp"), "yes");
-  assert.equal(await s.artistPictureInUse("/catalog-image/unused-12345678-10x10.webp"), "no");
-  // No read above asked for a column that is the shop's own note.
+  // The profile page's own read gives the same answers when the records can be read.
+  assert.equal((await s.loadArtistProfileBySlug("nguyen-van-duc"))?.name, "Nguyen Van Duc");
+  assert.equal(await s.loadArtistProfileBySlug("tran-thu"), null, "hidden");
+  // No read above asked for a column that is the shop's own note, or for where a picture is kept.
+  assert.ok(world.selects.length > 0);
   for (const select of world.selects) {
     for (const column of ADMIN_ONLY_ARTIST_COLUMNS) assert.equal(column in select, false, column);
   }
+  // The picture route's read: the record behind a public address, and whether the artist is shown.
+  assert.deepEqual(await s.loadArtistPictureRecord(PICTURE_PATH), { objectKey: PICTURE_KEY, shown: true });
+  assert.deepEqual(await s.loadArtistPictureRecord(HIDDEN_PICTURE_PATH), { objectKey: HIDDEN_PICTURE_KEY, shown: false });
+  assert.equal(await s.loadArtistPictureRecord(`/artist-picture/33333333-3333-4333-8333-333333333333`), null);
+  const asked = world.reads;
+  assert.equal(await s.loadArtistPictureRecord("/catalog-image/abc-12345678-800x800.webp"), null);
+  assert.equal(await s.loadArtistPictureRecord(PICTURE_KEY), null);
+  assert.equal(world.reads, asked, "an address of another shape is not looked up at all");
 });
 
-test("a database without migration 0021, run: the shop shows no artist, reads are held back, and nothing throws", async () => {
+test("a database without the artist migrations, run: the shop shows no artist, reads are held back, and nothing throws", async () => {
   for (const mode of ["no-model", "no-table"] as const) {
     const s = await store();
     reset({ mode, artists: [artist()] });
@@ -411,10 +513,10 @@ test("a database without migration 0021, run: the shop shows no artist, reads ar
     assert.equal(await s.loadVisibleArtistBySlug("nguyen-van-duc"), null);
     assert.equal(await s.anyArtistVisible(), false);
     assert.deepEqual([...(await s.loadDesignBylines([{ id: "d1", creatorId: "artist-1" }])).keys()], []);
-    assert.equal(await s.isShownArtistPicture("/catalog-image/abc-12345678-800x800.webp"), false);
+    assert.equal(await s.loadArtistProfileBySlug("nguyen-van-duc"), null, "no table: the profile is 'not found', not an error");
     assert.equal(world.reads, afterFirst, `${mode}: a missing table is not asked again on every page`);
-    // The clean-up: with no table no artist can be using a picture.
-    assert.equal(await s.artistPictureInUse("/catalog-image/abc-12345678-800x800.webp"), "no");
+    // The picture route's read throws, and the route answers "not found" (see the files test).
+    await assert.rejects(s.loadArtistPictureRecord(PICTURE_PATH), (error: unknown) => isArtistSchemaMissing(error));
     // Admin is told, never shown "no artists".
     const admin = await s.loadArtistsForAdmin();
     assert.deepEqual(admin, { ok: false, missing: true, message: ARTISTS_MIGRATION_TEXT });
@@ -429,10 +531,24 @@ test("a database without migration 0021, run: the shop shows no artist, reads ar
   const reads = world.reads;
   assert.deepEqual(await s.loadVisibleArtists(), []);
   assert.equal(world.reads, reads + 1, "a dropped connection is tried again");
-  assert.equal(await s.artistPictureInUse("/catalog-image/abc-12345678-800x800.webp"), "unknown");
+  // A page about something else shows no artist; the artist's own profile page is an error,
+  // never "this artist does not exist" (review L4).
+  assert.equal(await s.loadVisibleArtistBySlug("nguyen-van-duc"), null);
+  await assert.rejects(s.loadArtistProfileBySlug("nguyen-van-duc"), (error: unknown) => error instanceof s.ArtistReadError);
+  const afterStrict = world.reads;
+  await assert.rejects(s.loadArtistProfileBySlug("nguyen-van-duc"), (error: unknown) => error instanceof s.ArtistReadError);
+  assert.equal(world.reads, afterStrict + 1, "and it is read again on the next request: nothing is held back");
+  await assert.rejects(s.loadArtistPictureRecord(PICTURE_PATH));
   assert.deepEqual(await s.loadArtistsForAdmin(), { ok: false, missing: false, message: "The artists could not be read just now. Reload this page." });
   assert.deepEqual(await s.loadPublishFacts("d1", "artist-1", "platform"), { ok: false });
-  assert.equal(isArtistSchemaMissing(new TypeError("x")), true);
+  // Only a missing table, a missing column or a client without the models is "no migration".
+  // A mistake in the code (a plain TypeError) is a failure like any other.
+  assert.equal(isArtistSchemaMissing(new ArtistSchemaMissingError("artistDetail")), true);
+  assert.equal(isArtistSchemaMissing(new TypeError("x")), false);
+  const storeCode = withoutComments(read("src/lib/artists/artistStore.ts"));
+  assert.equal(/new TypeError\(/.test(storeCode), false);
+  assert.match(storeCode, /if \(!found\) throw new ArtistSchemaMissingError\("artistDetail"\);/);
+  assert.match(storeCode, /if \(!found\) throw new ArtistSchemaMissingError\("designProvenance"\);/);
   assert.equal(isArtistSchemaMissing({ code: "P2021" }), true);
   assert.equal(isArtistSchemaMissing({ code: "P2022" }), true);
   assert.equal(isArtistSchemaMissing({ code: "P1001" }), false);
@@ -540,6 +656,19 @@ test("showing and publishing: an artist needs the hand-made confirmation; their 
   assert.match(assign, /if \(published\) \{\s+const read = await loadPublishFacts\(design\.id, input\.artistId, platform\.id\);/);
   assert.ok(assign.indexOf("if (refusal) {") < assign.indexOf("await prisma.design.update({ where: { id: design.id }, data: { creatorId: input.artistId } });"));
   assert.match(assign, /if \(!\(await isManagedArtist\(input\.artistId\)\)\) return \{ ok: false, message: "Choose an artist from the list\." \};/);
+  // Only artwork uploaded in Catalog, Buy Now can be an artist's: a Studio sample or a seeded
+  // design (which may be AI-made) is refused before anything is read or written (review L2).
+  const kindGate = assign.indexOf("if (design.imageKind !== ARTWORK_IMAGE_KIND) return { ok: false, message: ASSIGN_NEEDS_UPLOADED_ARTWORK };");
+  assert.ok(kindGate > 0, "the kind is checked");
+  assert.ok(kindGate > assign.indexOf("if (toShop) {"), "a design can always go back to being the shop's own");
+  for (const later of ["await isManagedArtist(input.artistId)", "await saveDesignArtStyle(", "data: { creatorId: input.artistId }"]) {
+    assert.ok(kindGate < assign.indexOf(later), later);
+  }
+  assert.match(assign, /select: \{ id: true, title: true, creatorId: true, status: true, visibility: true, imageKind: true \},/);
+  assert.match(ASSIGN_NEEDS_UPLOADED_ARTWORK, /Only artwork uploaded in Catalog, Buy Now can be given to an artist/);
+  const block = read("src/components/admin/DesignArtistBlock.tsx");
+  assert.match(block, /if \(!assignable && ownerArtistId === null\) \{/, "the form is not drawn for a Studio sample");
+  assert.match(read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx"), /assignable=\{isUpload\}/);
   // Showing an artist: the action asks first; unticking the confirmation hides the artist.
   const actions = withoutComments(read("src/app/adm/admin/(panel)/artists/actions.ts"));
   assert.match(actions, /if \(show\) \{\s+const refusal = artistShowRefusal\(\{ handMadeAgreed: artist\.handMadeAgreedAt !== null \}\);\s+if \(refusal\) back\(here, "error", refusal\);\s+\}\s+await setArtistVisible\(artistId, show\);/);
@@ -550,33 +679,175 @@ test("showing and publishing: an artist needs the hand-made confirmation; their 
   assert.match(read("prisma/migrations/0021_artist_profiles/migration.sql"), /CHECK \("visible" = false OR "handMadeAgreedAt" IS NOT NULL\)/);
 });
 
+test("the confirmation, run: unticking it hides the artist and every design of theirs on sale, in one transaction (review M1)", async () => {
+  const s = await store();
+  const form = (over: Record<string, unknown> = {}) => {
+    const parsed = parseArtistInput({ displayName: "Nguyen Van Duc", slug: "nguyen-van-duc", style_CALLIGRAPHY: "on", handMadeAgreed: "on", ...over });
+    assert.ok(parsed.ok);
+    return parsed.input;
+  };
+  const designs = (): FakeDesign[] => [
+    { id: "d1", creatorId: "artist-1", creatorSlug: "nguyen-van-duc", status: "PUBLISHED", visibility: "PUBLIC" },
+    { id: "d2", creatorId: "artist-1", creatorSlug: "nguyen-van-duc", status: "PUBLISHED", visibility: "PUBLIC" },
+    { id: "d3", creatorId: "artist-1", creatorSlug: "nguyen-van-duc", status: "PAUSED", visibility: "PRIVATE" },
+    { id: "d4", creatorId: "artist-2", creatorSlug: "tran-thu", status: "PUBLISHED", visibility: "PUBLIC" },
+    { id: "d5", creatorId: "platform", creatorSlug: PLATFORM_CREATOR_SLUG, status: "PUBLISHED", visibility: "PUBLIC" },
+  ];
+  const state = (id: string) => {
+    const row = world.designs.find((design) => design.id === id);
+    return `${row?.status}/${row?.visibility}`;
+  };
+
+  // Ticked: nothing of the artist's is touched, and the first date and wording are kept.
+  reset({ artists: [artist(), artist({ creatorId: "artist-2", slug: "tran-thu", displayName: "Tran Thu" })], designs: designs() });
+  const kept = await s.updateArtist("artist-1", form(), new Date("2027-01-05T00:00:00Z"));
+  assert.deepEqual(kept, { ok: true, artistId: "artist-1", slug: "nguyen-van-duc", hiddenDesigns: 0 });
+  assert.deepEqual(world.writes, ["creatorProfile.update:artist-1", "artistDetail.update:artist-1"]);
+  assert.equal(world.artists[0]!.handMadeAgreedAt?.toISOString(), AGREED.toISOString());
+  assert.equal(world.artists[0]!.visible, true);
+  assert.deepEqual(["d1", "d2", "d3"].map(state), ["PUBLISHED/PUBLIC", "PUBLISHED/PUBLIC", "PAUSED/PRIVATE"]);
+
+  // Unticked: the artist is hidden, the confirmation is cleared, and both designs on sale
+  // are hidden with it. Another artist's design and the shop's own are not touched.
+  reset({ artists: [artist(), artist({ creatorId: "artist-2", slug: "tran-thu", displayName: "Tran Thu" })], designs: designs() });
+  const cleared = await s.updateArtist("artist-1", form({ handMadeAgreed: "" }));
+  assert.deepEqual(cleared, { ok: true, artistId: "artist-1", slug: "nguyen-van-duc", hiddenDesigns: 2 });
+  assert.deepEqual(world.writes, ["creatorProfile.update:artist-1", "artistDetail.update:artist-1", "design.updateMany:artist-1:2"]);
+  assert.deepEqual([world.artists[0]!.visible, world.artists[0]!.handMadeAgreedAt, world.artists[0]!.handMadeAgreementVersion], [false, null, null]);
+  assert.deepEqual(["d1", "d2", "d3", "d4", "d5"].map(state), ["PAUSED/PRIVATE", "PAUSED/PRIVATE", "PAUSED/PRIVATE", "PUBLISHED/PUBLIC", "PUBLISHED/PUBLIC"]);
+  assert.equal(world.artists[1]!.visible, true);
+  // Ticking it again later does not put the designs back: each is published by hand.
+  const back = await s.updateArtist("artist-1", form(), new Date("2027-02-01T00:00:00Z"));
+  assert.equal(back.ok && back.hiddenDesigns, 0);
+  assert.deepEqual(["d1", "d2"].map(state), ["PAUSED/PRIVATE", "PAUSED/PRIVATE"]);
+  assert.equal(world.artists[0]!.handMadeAgreementVersion, HAND_MADE_AGREEMENT_VERSION, "a new confirmation records the current wording");
+  assert.equal(world.artists[0]!.visible, false, "and the artist stays hidden until shown again by hand");
+
+  // One transaction: when hiding the designs fails, the artist keeps the confirmation and stays shown.
+  reset({ artists: [artist()], designs: designs() });
+  const db = (globalThis as unknown as { __artistDb: { design: { updateMany: unknown } } }).__artistDb;
+  const realUpdateMany = db.design.updateMany;
+  db.design.updateMany = async () => {
+    throw Object.assign(new Error("connection lost"), { code: "P1001" });
+  };
+  try {
+    await assert.rejects(s.updateArtist("artist-1", form({ handMadeAgreed: "" })));
+  } finally {
+    db.design.updateMany = realUpdateMany;
+  }
+  assert.deepEqual([world.artists[0]!.visible, world.artists[0]!.handMadeAgreedAt !== null], [true, true], "nothing was half done");
+  assert.deepEqual(["d1", "d2"].map(state), ["PUBLISHED/PUBLIC", "PUBLISHED/PUBLIC"]);
+
+  // The wiring: one place clears the confirmation, inside the transaction, with the hidden state Hide uses.
+  const code = withoutComments(read("src/lib/artists/artistStore.ts"));
+  assert.equal((code.match(/handMadeAgreedAt: (?:input\.handMadeAgreed \? [^:]+: )?null/g) ?? []).length, 2, "create (no designs yet) and update");
+  const update = code.slice(code.indexOf("export async function updateArtist"), code.indexOf("export async function setArtistVisible"));
+  assert.match(update, /const hiddenDesigns = await prisma\.\$transaction\(async \(tx\) => \{/);
+  assert.match(update, /if \(input\.handMadeAgreed\) return 0;\s+const hidden = await tx\.design\.updateMany\(\{ where: \{ creatorId: artistId, \.\.\.ON_SALE_WHERE \}, data: HIDDEN_DESIGN_DATA \}\);\s+return hidden\.count;/);
+  assert.match(code, /const ON_SALE_WHERE = \{ OR: \[\{ status: "PUBLISHED" as const \}, \{ visibility: "PUBLIC" as const \}\] \};/);
+  assert.match(code, /import \{ HIDDEN_DESIGN_DATA \} from "@\/lib\/catalog\/buyNow";/);
+  // The admin is told how many, in plain words.
+  const actions = withoutComments(read("src/app/adm/admin/(panel)/artists/actions.ts"));
+  assert.match(actions, /parsed\.input\.handMadeAgreed \? "Saved\." : unconfirmedArtistNotice\(result\.hiddenDesigns\)/);
+  assert.match(unconfirmedArtistNotice(0), /this artist is hidden\. None of their designs was shown in the shop\./);
+  assert.match(unconfirmedArtistNotice(1), /1 of their designs was shown in the shop and is now hidden too\./);
+  assert.match(unconfirmedArtistNotice(3), /3 of their designs were shown in the shop and are now hidden too\. No design of theirs can be published until the confirmation is ticked again/);
+  assert.match(read("src/components/admin/ArtistFormFields.tsx"), /Unticking this and saving hides the artist and every design of theirs that is shown in the shop\./);
+});
+
+test("the address word, run: it cannot be changed while the artist is shown (review L6)", async () => {
+  const s = await store();
+  const form = (slug: string) => {
+    const parsed = parseArtistInput({ displayName: "Nguyen Van Duc", slug, style_CALLIGRAPHY: "on", handMadeAgreed: "on" });
+    assert.ok(parsed.ok);
+    return parsed.input;
+  };
+  reset({ artists: [artist(), artist({ creatorId: "artist-2", slug: "tran-thu", displayName: "Tran Thu", visible: false })] });
+  // Shown: refused, with the reason and what to do; nothing is written.
+  assert.deepEqual(await s.updateArtist("artist-1", form("nguyen-duc")), { ok: false, message: ARTIST_SLUG_LOCKED_WHILE_SHOWN });
+  assert.deepEqual(world.writes, []);
+  assert.equal(world.artists[0]!.slug, "nguyen-van-duc");
+  assert.match(ARTIST_SLUG_LOCKED_WHILE_SHOWN, /Hide from the site/);
+  assert.match(ARTIST_SLUG_LOCKED_WHILE_SHOWN, /Old links to the earlier address will no longer work\./);
+  // The same word saved again is no change, so a shown artist's other fields can be saved.
+  assert.equal((await s.updateArtist("artist-1", form("nguyen-van-duc"))).ok, true);
+  // Hidden: the word can be changed, unless another artist has it.
+  const moved = await s.updateArtist("artist-2", form("tran-thi-thu"));
+  assert.deepEqual([moved.ok, world.artists[1]!.slug], [true, "tran-thi-thu"]);
+  const taken = await s.updateArtist("artist-2", form("nguyen-van-duc"));
+  assert.equal(taken.ok, false);
+  assert.match(taken.ok ? "" : taken.message, /already has that address word/);
+  // The form says so and does not offer the field for a shown artist.
+  const fields = read("src/components/admin/ArtistFormFields.tsx");
+  assert.match(fields, /readOnly=\{artist\?\.visible \?\? false\}/);
+  assert.match(fields, /It cannot be changed while the artist is shown on the site/);
+});
+
 // ── AI ───────────────────────────────────────────────────────────────────────────────────────
 
 test("AI: an artist's work and words are never sent; the one text action refuses, and no image service takes a design or a picture", async () => {
   assert.equal(artistWorkAiRefusal({ artistOwned: true }), ARTIST_WORK_AI_REFUSAL);
   assert.equal(artistWorkAiRefusal({ artistOwned: false }), null);
-  // Run: which forms are about an artist's work.
+  // What a form must say about itself. Anything else is no statement at all (review L1).
+  assert.deepEqual(parseTranslateOwner({ form: "new-design", artistId: "" }), { form: "new-design", artistId: "" });
+  assert.deepEqual(parseTranslateOwner({ form: "new-design", artistId: " artist-1 " }), { form: "new-design", artistId: "artist-1" });
+  assert.deepEqual(parseTranslateOwner({ form: "design", designId: " d-own " }), { form: "design", designId: "d-own" });
+  for (const none of [undefined, null, {}, "new-design", { designId: "d-own" }, { artistId: "" }, { form: "design" }, { form: "design", designId: "" }, { form: "design", designId: "  " }, { form: "new-design" }, { form: "new-design", artistId: 5 }, { form: "other", designId: "d" }, { form: "design", designId: "x".repeat(101) }]) {
+    assert.equal(parseTranslateOwner(none), null, JSON.stringify(none));
+  }
+  // Run: whose work a form is about.
   const s = await store();
   reset({ designs: [{ id: "d-own", creatorId: "platform", creatorSlug: PLATFORM_CREATOR_SLUG }, { id: "d-art", creatorId: "artist-1", creatorSlug: "nguyen-van-duc" }] });
-  assert.equal(await s.formIsAboutArtistWork(undefined), false);
-  assert.equal(await s.formIsAboutArtistWork({}), false);
-  assert.equal(await s.formIsAboutArtistWork({ designId: "d-own" }), false);
-  assert.equal(await s.formIsAboutArtistWork({ designId: "d-art" }), true);
-  assert.equal(await s.formIsAboutArtistWork({ artistId: "artist-1" }), true, "an artist chosen in the upload form");
-  assert.equal(await s.formIsAboutArtistWork({ designId: "d-own", artistId: " artist-1 " }), true);
+  assert.equal(await s.translateOwnerKind({ form: "new-design", artistId: "" }), "shop");
+  assert.equal(await s.translateOwnerKind({ form: "new-design", artistId: "artist-1" }), "artist", "an artist chosen in the upload form");
+  assert.equal(await s.translateOwnerKind({ form: "design", designId: "d-own" }), "shop");
+  assert.equal(await s.translateOwnerKind({ form: "design", designId: "d-art" }), "artist");
+  assert.equal(await s.translateOwnerKind({ form: "design", designId: "nobody" }), "unknown", "a design that cannot be found is not taken for the shop's own");
   world.mode = "down";
-  assert.equal(await s.formIsAboutArtistWork({ designId: "d-own" }), true, "when it cannot tell, nothing is sent");
+  assert.equal(await s.translateOwnerKind({ form: "design", designId: "d-own" }), "unknown", "when it cannot tell, nothing is sent");
 
-  // "Translate to Vietnamese": the refusal comes after the admin check and before anything is sent.
+  // "Translate to Vietnamese": after the admin check, and before anything is sent, the form's
+  // statement is required, and only "the shop's own" lets the press through.
   const action = withoutComments(read("src/app/adm/admin/(panel)/catalog/translate-actions.ts"));
-  const order = ["await requireAdmin()", "if (await formIsAboutArtistWork(owner)) return { ok: false, code: \"refused\", message: ARTIST_WORK_AI_REFUSAL };", "translateCatalogText(translateDeps()"].map((needle) => action.indexOf(needle));
-  assert.ok(order.every((at) => at > 0) && order[0]! < order[1]! && order[1]! < order[2]!, JSON.stringify(order));
-  assert.equal(/owner/.test(action.slice(action.indexOf("const fields ="))), false, "the owner is never passed on");
+  const order = [
+    "await requireAdmin()",
+    "const stated = parseTranslateOwner(owner);",
+    "if (!stated) return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_MISSING };",
+    "const kind = await translateOwnerKind(stated);",
+    "if (kind === \"artist\") return { ok: false, code: \"refused\", message: ARTIST_WORK_AI_REFUSAL };",
+    "if (kind !== \"shop\") return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_UNREADABLE };",
+    "translateCatalogText(translateDeps()",
+  ].map((needle) => action.indexOf(needle));
+  assert.ok(order.every((at, index) => at > 0 && (index === 0 || order[index - 1]! < at)), JSON.stringify(order));
+  assert.match(action, /input: \{ title: string; description: string \},\s+owner: unknown\s+\): Promise<TranslateResult>/, "the statement is not optional");
+  assert.equal(/owner|stated|kind/.test(action.slice(action.indexOf("const fields ="))), false, "the owner is never passed on");
+  assert.match(TRANSLATE_OWNER_MISSING, /nothing was sent\. Reload the page/);
+  assert.match(TRANSLATE_OWNER_UNREADABLE, /nothing was sent/);
+  // Both forms say what they are, and the button has no way to leave it out.
+  const button = read("src/components/admin/TranslateToVietnamese.tsx");
+  assert.match(button, /\n  owner: TranslateOwner;\n/);
+  assert.match(button, /\{ title: english\.title, description: english\.description \},\s+props\.owner\s+\);/);
+  assert.equal(/designId\?: string|artistId\?: string/.test(button), false);
+  // The upload form: "Made by" is chosen before anything is typed, so before any draft.
+  const upload = read("src/components/admin/UploadDesignForm.tsx");
+  assert.match(upload, /owner=\{\{ form: "new-design", artistId \}\}/);
+  const madeBy = upload.indexOf("htmlFor={`${id}-artist`}");
+  assert.ok(madeBy > 0 && madeBy < upload.indexOf("htmlFor={`${id}-title`}") && madeBy < upload.indexOf("<TranslateToVietnamese"), "Made by comes first");
+  // A design given to an artist after it had Vietnamese text: not blocked, and the admin is told.
+  const adminCode = withoutComments(read("src/lib/artists/artistAdmin.ts"));
+  assert.match(adminCode, /const hadVietnamese = design\.creatorId === platform\.id && \(await designHasVietnameseText\(design\.id\)\);/);
+  assert.ok(adminCode.indexOf("const hadVietnamese =") < adminCode.indexOf("data: { creatorId: input.artistId }"), "asked while the design is still the shop's own");
+  const artistActions = withoutComments(read("src/app/adm/admin/(panel)/artists/actions.ts"));
+  assert.match(artistActions, /note: result\.hadVietnamese \? ASSIGNED_WITH_EARLIER_VIETNAMESE : null/);
+  assert.match(artistActions, /result\.hadVietnamese \? ` \$\{ASSIGNED_WITH_EARLIER_VIETNAMESE\}` : ""/);
+  assert.match(upload, /\.\.\.\(artistNote \? \[artistNote\] : \[\]\),/);
+  assert.match(ASSIGNED_WITH_EARLIER_VIETNAMESE, /drafted before the design was an artist’s/);
   // The button is not drawn for an artist's design, in either catalog form.
   const screen = read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx");
   assert.match(screen, /\{artistOwned \? \(\s+<p[^>]*>\s+This design belongs to an artist, so “Translate to Vietnamese” is not offered/);
   assert.match(screen, /artistOwned=\{artistOf\(design\.creatorId\) !== null\}/);
-  assert.match(read("src/components/admin/UploadDesignForm.tsx"), /\{artistId === "" \? \(\s+<TranslateToVietnamese/);
+  assert.match(screen, /owner=\{design \? \{ form: "design", designId: design\.id \} : \{ form: "new-design", artistId: "" \}\}/);
+  assert.match(upload, /\{artistId === "" \? \(\s+<TranslateToVietnamese/);
   // The artist's own name and bio: typed by hand; the form has no such button and names no AI module.
   for (const file of ["src/components/admin/ArtistFormFields.tsx", "src/app/adm/admin/(panel)/artists/page.tsx", "src/app/adm/admin/(panel)/artists/[id]/page.tsx", "src/app/adm/admin/(panel)/artists/actions.ts", "src/components/admin/DesignArtistBlock.tsx", "src/components/admin/AdminPictureUpload.tsx"]) {
     assert.equal(/TranslateToVietnamese|translateCatalogText|design-help|genai|openai|fal\b/i.test(withoutComments(read(file))), false, file);
@@ -601,7 +872,7 @@ test("AI: an artist's work and words are never sent; the one text action refuses
 
 // ── Files ────────────────────────────────────────────────────────────────────────────────────
 
-test("files: the proof is private and admin-only; an artist's picture is public only while the artist is shown", () => {
+test("files: the proof is private and admin-only; the admin routes ask for the admin first", () => {
   // The proof folder is not the catalog-image folder, so the public picture route cannot read it.
   const proofKey = `https://store.blob.vercel-storage.com/${ARTIST_PROOF_FOLDER}/abc.webp`;
   assert.equal(objectKeyInFolder(proofKey, ARTIST_PROOF_FOLDER), true);
@@ -634,18 +905,223 @@ test("files: the proof is private and admin-only; an artist's picture is public 
   assert.ok(get.indexOf("await assertAdminApi()") > 0 && get.indexOf("await assertAdminApi()") < get.indexOf("await readDesignProof(id)"));
   assert.match(get, /"Cache-Control": "private, no-store",/);
   assert.match(get, /if \(error instanceof AdminAuthError\) return NOT_FOUND\(\);/, "a visitor gets the same 'not found' as for no proof");
-  // The picture: stored like every catalog picture, and public only for a shown artist.
-  assert.match(admin, /const stored = await saveSampleDeps\.storeImage\(bytes\);/);
+});
+
+test("an artist's picture, run: one WebP file in its own folder, recorded on the artist; never a catalog picture (review M2)", async () => {
+  function pictureWorld(over: Partial<SaveArtistPictureDeps> = {}) {
+    const log: string[] = [];
+    const deps: SaveArtistPictureDeps = {
+      async artistExists(artistId) {
+        log.push(`exists:${artistId}`);
+        return artistId === "artist-1";
+      },
+      async encode(bytes) {
+        log.push(`encode:${bytes.byteLength}`);
+        return WEBP;
+      },
+      async store(bytes) {
+        log.push(`store:${bytes.byteLength}`);
+        return PICTURE_KEY;
+      },
+      async remove(objectKey) {
+        log.push(`remove:${objectKey}`);
+      },
+      async record(artistId, picture) {
+        log.push(`record:${artistId}:${picture.path}:${picture.objectKey}`);
+        return null;
+      },
+      newId: () => PICTURE_ID,
+      ...over,
+    };
+    return { deps, log };
+  }
+  // A picture: checked, written again, stored, recorded, in that order.
+  const fine = pictureWorld();
+  assert.deepEqual(await saveArtistPictureWith(fine.deps, "artist-1", PNG), { ok: true });
+  assert.deepEqual(fine.log, ["exists:artist-1", `encode:${PNG.byteLength}`, `store:${WEBP.byteLength}`, `record:artist-1:${PICTURE_PATH}:${PICTURE_KEY}`]);
+  // The picture it replaces is removed, and only if it is a file of the artist-picture folder.
+  const replacing = pictureWorld({ record: async () => HIDDEN_PICTURE_KEY });
+  assert.equal((await saveArtistPictureWith(replacing.deps, "artist-1", PNG)).ok, true);
+  assert.deepEqual(replacing.log.slice(-1), [`remove:${HIDDEN_PICTURE_KEY}`]);
+  const foreign = pictureWorld({ record: async () => "https://store.blob.vercel-storage.com/catalog-images/x.webp" });
+  assert.equal((await saveArtistPictureWith(foreign.deps, "artist-1", PNG)).ok, true);
+  assert.equal(foreign.log.some((line) => line.startsWith("remove:")), false, "a file of another folder is never removed here");
+  // Every refusal, and what was done before it.
+  const cases: Array<[string, Partial<SaveArtistPictureDeps>, string, Uint8Array, number, string[]]> = [
+    ["too large", {}, "artist-1", new Uint8Array(ARTIST_PICTURE_MAX_BYTES + 1), 413, []],
+    ["not a picture", {}, "artist-1", new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>"), 400, []],
+    ["a PDF", {}, "artist-1", new TextEncoder().encode("%PDF-1.7 ........................"), 400, []],
+    ["unknown artist", {}, "nobody", PNG, 404, ["exists:nobody"]],
+    ["artists unreadable", { artistExists: async () => { throw Object.assign(new Error("down"), { code: "P1001" }); } }, "artist-1", PNG, 503, []],
+    ["cannot be decoded", { encode: async () => null }, "artist-1", PNG, 400, ["exists:artist-1"]],
+    ["the encoder answered something that is not WebP", { encode: async () => PNG }, "artist-1", PNG, 400, ["exists:artist-1"]],
+    ["storage is down", { store: async () => null }, "artist-1", PNG, 503, ["exists:artist-1", `encode:${PNG.byteLength}`]],
+  ];
+  for (const [name, over, artistId, bytes, status, log] of cases) {
+    const world = pictureWorld(over);
+    const result = await saveArtistPictureWith(world.deps, artistId, bytes);
+    assert.equal(result.ok ? 200 : result.status, status, name);
+    assert.deepEqual(world.log, log, name);
+    assert.equal(world.log.some((line) => line.startsWith("record:")), false, `${name}: nothing is recorded`);
+  }
+  // A file the storage put anywhere but the artist-picture folder is removed and not recorded.
+  for (const elsewhere of ["https://store.blob.vercel-storage.com/catalog-images/x.webp", "https://store.public.blob.vercel-storage.com/artist-pictures/x.webp", "https://elsewhere.example/artist-pictures/x.webp"]) {
+    const world = pictureWorld({ store: async () => elsewhere });
+    const result = await saveArtistPictureWith(world.deps, "artist-1", PNG);
+    assert.equal(result.ok ? 200 : result.status, 500, elsewhere);
+    assert.deepEqual(world.log.slice(-1), [`remove:${elsewhere}`]);
+  }
+  // A failed record leaves no file behind.
+  const unrecorded = pictureWorld({ record: async () => { throw Object.assign(new Error("no column"), { code: "P2022" }); } });
+  assert.deepEqual(await saveArtistPictureWith(unrecorded.deps, "artist-1", PNG), { ok: false, status: 503, message: ARTISTS_MIGRATION_TEXT });
+  assert.deepEqual(unrecorded.log.slice(-1), [`remove:${PICTURE_KEY}`]);
+  assert.equal(isWebp(WEBP), true);
+  assert.equal(isWebp(PNG), false);
+  assert.equal(isWebp(new Uint8Array(4)), false);
+
+  // The wiring: decoded and written again, stored in the artist-picture folder of the private
+  // store, and recorded on the artist with its storage address.
+  const admin = withoutComments(read("src/lib/artists/artistAdmin.ts"));
+  assert.match(admin, /const made = await webpRendition\(bytes, ARTIST_PICTURE_WIDTH, ARTIST_PICTURE_QUALITY, ARTIST_PICTURE_MAX_INPUT_PIXELS\);/);
+  assert.match(admin, /store: \(bytes\) => putPrivateObject\(bytes, ARTIST_PICTURE_FOLDER, "webp", ARTIST_PICTURE_MIME\),/);
+  assert.match(admin, /if \(objectKeyInFolder\(objectKey, ARTIST_PICTURE_FOLDER\)\) await privateFileStore\.remove\(objectKey\);/);
+  assert.match(admin, /return saveArtistPictureWith\(artistPictureDeps, artistId, bytes\);/);
+  assert.equal(/access: "public"/.test(withoutComments(read("src/lib/catalog/catalogObjects.ts"))), false);
+  assert.equal(objectKeyInFolder(PICTURE_KEY, ARTIST_PICTURE_FOLDER), true);
+  assert.equal(isCatalogImageObjectKey(PICTURE_KEY), false, "not the catalog-image folder: the catalog's picture route can never read it");
+  assert.notEqual(ARTIST_PICTURE_FOLDER, ARTIST_PROOF_FOLDER);
+
+  // Why no clean-up can delete it, in this code or in any older code sharing the database.
+  // The clean-ups of unused pictures read two tables, CatalogImage and CatalogImageVariant,
+  // and remove only files those rows name. An artist's picture has no row in either:
+  //  1. nothing in the artist code writes to, or reads, the catalog's picture tables or store;
+  for (const file of listFiles("src/lib/artists")) {
+    const code = withoutComments(read(file));
+    assert.equal(/catalogImage\b|catalogImageVariant|catalogImageStore|saveSampleDeps|recordImage|ensureCatalogImageVariants|catalogImagePath|CATALOG_IMAGE_FOLDER/.test(code), false, file);
+  }
+  assert.equal(/catalogImage|saveSampleDeps/.test(withoutComments(read("src/app/api/admin/artists/[id]/picture/route.ts"))), false);
+  //  2. the catalog's picture code knows nothing about artists, so it is the same clean-up
+  //     that ran before artists existed, and it selects rows of its own two tables only;
   const images = withoutComments(read("src/lib/catalog/catalogImageStore.ts"));
-  assert.match(images, /if \(design !== null\) return true;\s+return isShownArtistPicture\(path\);/);
-  assert.match(images, /if \(\(await artistPictureInUse\(path\)\) !== "no"\) continue;/, "the clean-up never removes a picture an artist uses");
+  assert.equal(/artist/i.test(images), false, "no artist code in the catalog's picture store");
+  const sweep = images.slice(images.indexOf("export async function sweepOrphanCatalogImages"), images.indexOf("export async function liveCatalogImagePath"));
+  assert.deepEqual([...new Set([...sweep.matchAll(/\.(\w+)\.(?:findMany|updateMany|deleteMany|update|delete)\(/g)].map((m) => m[1]))].sort(), ["catalogImage"]);
+  assert.match(sweep, /where: \{ designId: null, deletedAt: null, createdAt: \{ lt: new Date\(now\.getTime\(\) - ORPHAN_IMAGE_AGE_MS\) \} \},/);
+  assert.match(images, /async isListedByPublishedDesign\(path\) \{[\s\S]{0,400}?return design !== null;\s+\},/, "the catalog picture route sends a published design's pictures and nothing else");
+  //  3. and nothing in this site lists the file store, so a file no row names is never found.
+  for (const file of [...listFiles("src/lib"), ...listFiles("src/app"), ...listFiles("scripts")]) {
+    const code = read(file);
+    if (!/@vercel\/blob/.test(code)) continue;
+    assert.equal(/\blist\b/.test(code.replace(/^\s*(\*|\/\/).*$/gm, "")), false, `${file} lists the file store`);
+  }
+  // Where the file is kept is read by the server-only store and written by the admin's
+  // upload: no page, component or other module names the column.
+  const everything = [...listFiles("src/app"), ...listFiles("src/lib"), ...listFiles("src/components")];
+  assert.deepEqual(everything.filter((file) => /pictureObjectKey/.test(withoutComments(read(file)))).sort(), ["src/lib/artists/artist.ts", "src/lib/artists/artistStore.ts"]);
+});
+
+test("an artist's picture, sent: to the public only while the artist is shown; a hidden one to an administrator only", async () => {
+  function serveWorld(record: { objectKey: string | null; shown: boolean } | null | Error, over: Partial<ServeArtistPictureDeps> = {}, admin = false) {
+    const log: string[] = [];
+    const deps: ServeArtistPictureDeps = {
+      async find(path) {
+        log.push(`find:${path}`);
+        if (record instanceof Error) throw record;
+        return record;
+      },
+      async isAdmin() {
+        log.push("isAdmin");
+        return admin;
+      },
+      async read(objectKey) {
+        log.push(`read:${objectKey}`);
+        return WEBP;
+      },
+      ...over,
+    };
+    return { deps, log };
+  }
+  const etag = `"ap-${PICTURE_ID}"`;
+  // A shown artist: the file, cacheable for five minutes, with no admin question asked.
+  const shown = serveWorld({ objectKey: PICTURE_KEY, shown: true });
+  assert.deepEqual(await serveArtistPicture(shown.deps, PICTURE_ID, null), {
+    ok: true,
+    notModified: false,
+    etag,
+    cacheControl: ARTIST_PICTURE_PUBLIC_CACHE,
+    contentType: "image/webp",
+    bytes: WEBP,
+  });
+  assert.deepEqual(shown.log, [`find:${PICTURE_PATH}`, `read:${PICTURE_KEY}`]);
+  assert.match(ARTIST_PICTURE_PUBLIC_CACHE, /^public, max-age=300/);
+  // "Not modified" is answered only after the artist was found to be still shown.
+  const again = serveWorld({ objectKey: PICTURE_KEY, shown: true });
+  assert.deepEqual(await serveArtistPicture(again.deps, PICTURE_ID, etag), { ok: true, notModified: true, etag, cacheControl: ARTIST_PICTURE_PUBLIC_CACHE });
+  assert.deepEqual(again.log, [`find:${PICTURE_PATH}`]);
+  // A hidden artist: "not found" for the public, even with the tag of a copy kept earlier.
+  for (const tag of [null, etag]) {
+    const hidden = serveWorld({ objectKey: PICTURE_KEY, shown: false });
+    assert.deepEqual(await serveArtistPicture(hidden.deps, PICTURE_ID, tag), { ok: false });
+    assert.deepEqual(hidden.log, [`find:${PICTURE_PATH}`, "isAdmin"], "the file is not even read");
+  }
+  // ...and the file, never to be kept, for an administrator.
+  const preview = serveWorld({ objectKey: PICTURE_KEY, shown: false }, {}, true);
+  const sent = await serveArtistPicture(preview.deps, PICTURE_ID, etag);
+  assert.ok(sent.ok && !sent.notModified);
+  assert.equal(sent.cacheControl, ARTIST_PICTURE_ADMIN_CACHE);
+  assert.equal(ARTIST_PICTURE_ADMIN_CACHE, "private, no-store");
+  // Everything else is the same plain "not found".
+  const nothing: Array<[string, ReturnType<typeof serveWorld>, string]> = [
+    ["no artist uses the address", serveWorld(null), PICTURE_ID],
+    ["the artist has no file", serveWorld({ objectKey: null, shown: true }), PICTURE_ID],
+    ["the records cannot be read", serveWorld(Object.assign(new Error("down"), { code: "P1001" })), PICTURE_ID],
+    ["no artist tables", serveWorld(new ArtistSchemaMissingError("artistDetail")), PICTURE_ID],
+    ["a file outside the artist-picture folder", serveWorld({ objectKey: "https://store.blob.vercel-storage.com/artist-proofs/x.webp", shown: true }), PICTURE_ID],
+    ["a catalog picture's file", serveWorld({ objectKey: "https://store.blob.vercel-storage.com/catalog-images/x.webp", shown: true }), PICTURE_ID],
+    ["a public store", serveWorld({ objectKey: "https://store.public.blob.vercel-storage.com/artist-pictures/x.webp", shown: true }), PICTURE_ID],
+    ["the file is gone", serveWorld({ objectKey: PICTURE_KEY, shown: true }, { read: async () => null }), PICTURE_ID],
+    ["the file is not a WebP picture", serveWorld({ objectKey: PICTURE_KEY, shown: true }, { read: async () => new TextEncoder().encode("<html><script>1</script></html>") }), PICTURE_ID],
+    ["the admin check fails", serveWorld({ objectKey: PICTURE_KEY, shown: false }, { isAdmin: async () => { throw new Error("no session store"); } }), PICTURE_ID],
+  ];
+  for (const [name, world, id] of nothing) assert.deepEqual(await serveArtistPicture(world.deps, id, null), { ok: false }, name);
+  // A malformed id is refused before anything is looked up.
+  for (const bad of ["", "abc", `${PICTURE_ID}.webp`, `..%2f${PICTURE_ID}`, PICTURE_ID.toUpperCase(), "catalog-image"]) {
+    const world = serveWorld({ objectKey: PICTURE_KEY, shown: true });
+    assert.deepEqual(await serveArtistPicture(world.deps, bad, null), { ok: false }, bad);
+    assert.deepEqual(world.log, [], bad);
+  }
+
+  // The route: only GET, the rules above, and safe headers. It exists once, never under /vi.
+  const route = withoutComments(read("src/app/artist-picture/[id]/route.ts"));
+  assert.deepEqual([...route.matchAll(/export async function (\w+)\(/g)].map((m) => m[1]), ["GET"]);
+  assert.match(route, /find: \(path\) => loadArtistPictureRecord\(path\),/);
+  assert.match(route, /isAdmin: \(\) => serveCatalogImageDeps\.isAdmin\(\),/);
+  assert.match(route, /result = await serveArtistPicture\(deps, id, request\.headers\.get\("if-none-match"\)\);/);
+  assert.match(route, /if \(!result\.ok\) return notFound\(\);/);
+  assert.match(route, /"X-Content-Type-Options": "nosniff",\s+"Content-Disposition": "inline",/);
+  assert.match(route, /bucket: "artist-picture-ip",/);
+  assert.equal(/params\b[^;]*objectKey|searchParams/.test(route), false, "nothing about where the file is kept comes from the caller");
+  const locale = await import("@/i18n/locale");
+  assert.equal(locale.isUnprefixedArea(PICTURE_PATH), true);
+  // Pages draw it with a plain <img>, never the image optimizer (which would keep a public copy).
+  const portrait = read("src/components/artists/ArtistPortrait.tsx");
+  assert.match(portrait, /const src = storedArtistPicturePath\(picturePath\);/);
+  assert.match(portrait, /<img\s+src=\{src\}/);
+  assert.equal(/next\/image|CatalogPicture/.test(withoutComments(portrait)), false);
+  assert.equal(JSON.stringify((nextConfig.images?.localPatterns ?? []).map((pattern) => pattern.pathname)).includes("artist-picture"), false);
+  assert.match(read("src/app/artists/[slug]/page.tsx"), /image: artist\.picturePath \? `\$\{SITE\}\$\{artist\.picturePath\}` : null,/);
 });
 
 // ── Pages ────────────────────────────────────────────────────────────────────────────────────
 
 test("pages: the list and the profile show shown artists only; an unknown or hidden one is 'not found'; nothing redirects /artists", async () => {
   const profile = withoutComments(read("src/app/artists/[slug]/page.tsx"));
-  assert.match(profile, /const artist = await loadVisibleArtistBySlug\(slug\);\s+if \(!artist\) notFound\(\);/);
+  // The profile's own read: "not found" only when there is no such shown artist; a read that
+  // failed throws, so the page is an error and never "this artist does not exist" (review L4).
+  assert.match(profile, /const artist = await loadArtistProfileBySlug\(slug\);\s+if \(!artist\) notFound\(\);/);
+  assert.equal(/loadVisibleArtistBySlug/.test(profile), false);
+  assert.equal(/try \{|catch \(/.test(profile), false, "the page does not swallow the failure");
+  assert.match(withoutComments(read("src/app/shop/design/[slug]/page.tsx")), /loadVisibleArtistBySlug\(byArtist\.slug\)/, "a design page still shows without its artist card");
   assert.match(profile, /if \(!artist\) return \{ title: t\.pageMeta\.notFound, robots: \{ index: false \} \};/);
   assert.match(profile, /alternates: sectionAlternates\("shopping", requestLocale, path\),\s+openGraph: sectionCard\("shopping", requestLocale, path, title, description\),/);
   // The artist's own pages: https only (checked when read), a new tab, no opener, followable.
@@ -658,6 +1134,9 @@ test("pages: the list and the profile show shown artists only; an unknown or hid
   assert.match(profile, /dangerouslySetInnerHTML=\{\{ __html: jsonLdText\(data\) \}\}/);
   const list = withoutComments(read("src/app/artists/page.tsx"));
   assert.match(list, /const artists = await loadVisibleArtists\(\);/);
+  // With no artist to show the list only says "soon": search engines are asked not to list it (review L5).
+  assert.match(list, /const shown = await anyArtistVisible\(\);/);
+  assert.match(list, /\.\.\.\(shown \? \{\} : \{ robots: \{ index: false, follow: true \} \}\),/);
   assert.match(list, /alternates: sectionAlternates\("shopping", requestLocale, ARTISTS_PATH\),/);
   for (const page of [profile, list]) {
     assert.equal(/loadArtistsForAdmin|loadArtistForAdmin|payoutNote|taxFormOnFile|proof/i.test(page), false, "no admin read on a public page");
@@ -758,7 +1237,29 @@ test("words: every artist sentence exists in both languages with the same blanks
 
 // ── Schema and admin wiring ──────────────────────────────────────────────────────────────────
 
-test("migration 0021: two new tables, nothing existing altered; the hand-typed names match the schema", () => {
+test("the statement and the confirmation say the same thing (review L3); a replaced image asks for a fresh proof (review L7)", () => {
+  // What the admin ticks is what the public page says: hand-made, no AI, and the artist's own rights.
+  assert.equal(
+    HAND_MADE_AGREEMENT_SENTENCE,
+    "The artist confirmed in writing that every work is made by hand by them, with no AI generation, and that they hold the rights to it and license it to Thi Bút non-exclusively."
+  );
+  assert.equal(HAND_MADE_AGREEMENT_VERSION, "2026-12-19.2", "a changed sentence is a new version");
+  assert.match(en.artists.handMadeStatement, /and the artist keeps the rights to it\.$/);
+  assert.match(vi.artists.handMadeStatement, /nghệ sĩ vẫn giữ bản quyền tác phẩm\.$/);
+  // Nothing the confirmation does not cover is promised: not who holds the original.
+  for (const sentence of [en.artists.handMadeStatement, en.artists.handMadeNote, en.artists.handMadeMark]) assert.equal(/\boriginal\b/i.test(sentence), false, sentence);
+  for (const sentence of [vi.artists.handMadeStatement, vi.artists.handMadeNote, vi.artists.handMadeMark]) assert.equal(/bản gốc/i.test(sentence), false, sentence);
+  assert.equal(vi.artists.basedIn, "Tại {place}");
+  assert.equal(en.artists.basedIn, "Based in {place}");
+  // "Replace image" on an artist's design: a reminder, never a refusal.
+  const upload = read("src/components/admin/UploadDesignForm.tsx");
+  assert.match(upload, /\.\.\.\(props\.mode === "replace" && props\.artistOwned \? \[REPLACED_IMAGE_PROOF_REMINDER\] : \[\]\),/);
+  const screen = read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx");
+  assert.match(screen, /<UploadDesignForm\s+mode="replace"\s+designId=\{design\.id\}\s+sizes=\{uploadSizes\}\s+artistOwned=\{artistOf\(design\.creatorId\) !== null\}\s+\/>/);
+  assert.match(REPLACED_IMAGE_PROOF_REMINDER, /store a new proof picture under “Artist and proof”/);
+});
+
+test("migrations 0021 and 0022: two new tables and one column on one of them, nothing existing altered; the hand-typed names match the schema", () => {
   const sql = read("prisma/migrations/0021_artist_profiles/migration.sql").replace(/^--.*$/gm, "");
   assert.deepEqual([...sql.matchAll(/CREATE TABLE "(\w+)"/g)].map((m) => m[1]), ["ArtistDetail", "DesignProvenance"]);
   assert.deepEqual([...sql.matchAll(/ALTER TABLE "(\w+)"/g)].map((m) => m[1]), ["ArtistDetail", "DesignProvenance"], "only the new tables get their foreign keys");
@@ -769,9 +1270,14 @@ test("migration 0021: two new tables, nothing existing altered; the hand-typed n
   assert.match(sql, /CHECK \("artStyles" <@ ARRAY\['CALLIGRAPHY', 'ART', 'ILLUSTRATION'\]::TEXT\[\]\)/);
   assert.match(sql, /CHECK \("handMadeKind" IN \('HAND_ARTWORK_REPRODUCED', 'HAND_OBJECT'\)\)/);
   assert.match(sql, /"visible" BOOLEAN NOT NULL DEFAULT false,/);
-  // It is the newest migration, and the earlier ones are untouched by this step.
+  // 0022 (review M2): where an artist's picture file is kept. One nullable column on the
+  // table 0021 created; no existing table is touched, nothing is dropped, rewritten or filled.
+  const later = read("prisma/migrations/0022_artist_picture_file/migration.sql").replace(/^--.*$/gm, "");
+  assert.deepEqual(later.split(";").map((part) => part.trim()).filter(Boolean), ['ALTER TABLE "ArtistDetail" ADD COLUMN "pictureObjectKey" TEXT']);
+  // They are the two newest migrations, and the earlier ones are untouched by this step.
   const migrations = fs.readdirSync(path.join(REPO_ROOT, "prisma/migrations")).filter((name) => /^\d{4}_/.test(name)).sort();
-  assert.equal(migrations.at(-1), "0021_artist_profiles");
+  assert.deepEqual(migrations.slice(-2), ["0021_artist_profiles", "0022_artist_picture_file"]);
+  assert.match(ARTISTS_MIGRATION_TEXT, /apply migrations 0021 and 0022/);
   const schema = read("prisma/schema.prisma");
   const model = (name: string) => schema.slice(schema.indexOf(`model ${name} {`), schema.indexOf("\n}", schema.indexOf(`model ${name} {`)));
   const columns = (name: string) => [...model(name).matchAll(/^\s+(\w+)\s+[A-Z]\w*(\?|\[\])?\s/gm)].map((m) => m[1]);
@@ -780,7 +1286,7 @@ test("migration 0021: two new tables, nothing existing altered; the hand-typed n
     const body = sql.slice(sql.indexOf(`CREATE TABLE "${table}" (`), sql.indexOf(");", sql.indexOf(`CREATE TABLE "${table}" (`)));
     return [...body.matchAll(/^\s+"(\w+)" [A-Z]/gm)].map((m) => m[1]).sort();
   };
-  assert.deepEqual(columns("ArtistDetail").filter((c) => c !== "creator").sort(), sqlColumns("ArtistDetail"));
+  assert.deepEqual(columns("ArtistDetail").filter((c) => c !== "creator").sort(), [...sqlColumns("ArtistDetail"), "pictureObjectKey"].sort());
   assert.deepEqual(columns("DesignProvenance").filter((c) => c !== "design").sort(), sqlColumns("DesignProvenance"));
   // The store names the tables and columns by hand: each must exist.
   const store = read("src/lib/artists/artistStore.ts");

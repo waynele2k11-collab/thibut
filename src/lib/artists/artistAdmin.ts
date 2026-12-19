@@ -1,25 +1,33 @@
 import "server-only";
 import crypto from "node:crypto";
 import prisma from "@/lib/prisma";
-import { ensureCatalogImageVariants, saveSampleDeps } from "@/lib/catalog/catalogImageStore";
-import { catalogImagePath, objectKeyInFolder } from "@/lib/catalog/catalogImages";
+import { objectKeyInFolder } from "@/lib/catalog/catalogImages";
+import { putPrivateObject } from "@/lib/catalog/catalogObjects";
 import { PLATFORM_CREATOR_SLUG } from "@/lib/catalog/divisions";
+import { webpRendition } from "@/lib/catalog/imageRenditions";
+import { ARTWORK_IMAGE_KIND } from "@/lib/catalog/uploadedDesign";
 import { privateFileStore } from "@/lib/custom-orders/private-files";
 import { checkUploadCandidate } from "@/lib/custom-orders/upload-rules";
 import { UploadService } from "@/lib/services/UploadService";
 import {
-  ARTIST_PICTURE_MAX_BYTES,
-  ARTIST_PICTURE_MAX_LABEL,
+  ARTIST_PICTURE_FOLDER,
+  ARTIST_PICTURE_MAX_INPUT_PIXELS,
+  ARTIST_PICTURE_MIME,
+  ARTIST_PICTURE_QUALITY,
+  ARTIST_PICTURE_WIDTH,
   ARTIST_PROOF_FOLDER,
   ARTIST_PROOF_MAX_BYTES,
   ARTIST_PROOF_MAX_DIMENSION,
   ARTIST_PROOF_MAX_LABEL,
   ARTISTS_MIGRATION_TEXT,
+  ASSIGN_NEEDS_UPLOADED_ARTWORK,
   artistPublishRefusal,
   isArtStyle,
   isArtistSchemaMissing,
 } from "./artist";
+import { saveArtistPictureWith, type SaveArtistPictureDeps } from "./artistPicture";
 import {
+  designHasVietnameseText,
   isManagedArtist,
   loadArtistForAdmin,
   loadDesignProofFile,
@@ -45,36 +53,35 @@ function refuse(status: number, message: string): AdminFileResult {
 }
 
 /**
- * Stores an artist's profile picture or seal: checked by its first bytes, decoded and
- * re-written (which removes camera data), stored privately like every catalog picture, and
- * recorded on the artist. The public picture route sends it only while the artist is shown.
+ * How an artist's picture is stored here: written again as one WebP file, kept in the
+ * artist-picture folder of the private store, recorded on the artist. Never the catalog's
+ * picture table: see src/lib/artists/artistPicture.ts for why (review M2).
  */
-export async function saveArtistPicture(artistId: string, bytes: Uint8Array): Promise<AdminFileResult> {
-  if (bytes.byteLength > ARTIST_PICTURE_MAX_BYTES) return refuse(413, `The picture is larger than ${ARTIST_PICTURE_MAX_LABEL}.`);
-  const candidate = checkUploadCandidate(bytes);
-  if (!candidate.ok) return refuse(400, candidate.message);
-  let artist: Awaited<ReturnType<typeof loadArtistForAdmin>>;
-  try {
-    artist = await loadArtistForAdmin(artistId);
-  } catch (error: unknown) {
-    return refuse(503, isArtistSchemaMissing(error) ? ARTISTS_MIGRATION_TEXT : "The artist could not be read. Try again.");
-  }
-  if (!artist) return refuse(404, "Artist not found.");
-  const stored = await saveSampleDeps.storeImage(bytes);
-  if (!stored.ok) {
-    return refuse(stored.reason === "bad-image" ? 400 : 503, stored.reason === "bad-image" ? "That file could not be read as a picture." : "Picture storage is not available right now. Nothing was saved.");
-  }
-  const record = await saveSampleDeps.recordImage(stored.image, crypto.randomUUID());
-  const path = catalogImagePath({ id: record.id, ...stored.image });
-  if (!path) {
-    await saveSampleDeps.discardImage(record.id).catch(() => undefined);
-    return refuse(500, "The picture could not be recorded. Try again.");
-  }
-  // The earlier picture, if any, is no longer used by anyone: the clean-up of unused
-  // pictures removes its files later.
-  await setArtistPicture(artistId, path);
-  await ensureCatalogImageVariants(record.id);
-  return { ok: true };
+export const artistPictureDeps: SaveArtistPictureDeps = {
+  async artistExists(artistId) {
+    return (await loadArtistForAdmin(artistId)) !== null;
+  },
+  async encode(bytes) {
+    const made = await webpRendition(bytes, ARTIST_PICTURE_WIDTH, ARTIST_PICTURE_QUALITY, ARTIST_PICTURE_MAX_INPUT_PIXELS);
+    return made ? made.bytes : null;
+  },
+  store: (bytes) => putPrivateObject(bytes, ARTIST_PICTURE_FOLDER, "webp", ARTIST_PICTURE_MIME),
+  async remove(objectKey) {
+    // Only ever a file in the artist-picture folder is removed here.
+    if (objectKeyInFolder(objectKey, ARTIST_PICTURE_FOLDER)) await privateFileStore.remove(objectKey);
+  },
+  record: (artistId, picture) => setArtistPicture(artistId, picture),
+  newId: () => crypto.randomUUID(),
+};
+
+/**
+ * Stores an artist's profile picture or seal: checked by its first bytes, decoded and
+ * re-written (which removes camera data), stored privately in its own folder, and recorded
+ * on the artist. The public route /artist-picture/<id> sends it only while the artist is
+ * shown.
+ */
+export function saveArtistPicture(artistId: string, bytes: Uint8Array): Promise<AdminFileResult> {
+  return saveArtistPictureWith(artistPictureDeps, artistId, bytes);
 }
 
 /**
@@ -136,11 +143,26 @@ export async function readDesignProof(designId: string): Promise<{ bytes: Uint8A
   return bytes ? { bytes, mimeType: file.mimeType } : null;
 }
 
-export type AssignArtistResult = { ok: true; title: string; artistOwned: boolean } | { ok: false; message: string };
+export type AssignArtistResult =
+  | {
+      ok: true;
+      title: string;
+      artistOwned: boolean;
+      /**
+       * True when the design was the shop's own, already had Vietnamese text, and is now an
+       * artist's: that text may be an AI draft made before the artist was chosen.
+       */
+      hadVietnamese: boolean;
+    }
+  | { ok: false; message: string };
 
 /**
  * Says who made a design: one of the admin's artists (with the design's art style), or the
  * shop itself (`artistId` empty). Changes the design's owner and nothing else about it.
+ *
+ * Only artwork uploaded in Catalog, Buy Now can be given to an artist (review L2): a Studio
+ * sample or a seeded design is the shop's own and may be AI-made, so it can never carry an
+ * artist's name and the hand-made statement.
  *
  * A published design can be given to an artist only when everything publishing asks for is
  * already there (the artist's hand-made confirmation and the design's proof); otherwise it
@@ -155,7 +177,7 @@ export async function assignDesignArtist(input: {
   if (!platform) return { ok: false, message: "Platform creator missing. Run the keepsake seed first." };
   const design = await prisma.design.findUnique({
     where: { id: input.designId },
-    select: { id: true, title: true, creatorId: true, status: true, visibility: true },
+    select: { id: true, title: true, creatorId: true, status: true, visibility: true, imageKind: true },
   });
   if (!design) return { ok: false, message: "Design not found." };
   if (design.creatorId !== platform.id && !(await isManagedArtist(design.creatorId))) {
@@ -166,8 +188,9 @@ export async function assignDesignArtist(input: {
     if (design.creatorId !== platform.id) {
       await prisma.design.update({ where: { id: design.id }, data: { creatorId: platform.id } });
     }
-    return { ok: true, title: design.title, artistOwned: false };
+    return { ok: true, title: design.title, artistOwned: false, hadVietnamese: false };
   }
+  if (design.imageKind !== ARTWORK_IMAGE_KIND) return { ok: false, message: ASSIGN_NEEDS_UPLOADED_ARTWORK };
   if (!(await isManagedArtist(input.artistId))) return { ok: false, message: "Choose an artist from the list." };
   if (!isArtStyle(input.artStyle)) return { ok: false, message: "Choose the design’s art style." };
   const published = design.status === "PUBLISHED" && design.visibility === "PUBLIC";
@@ -185,8 +208,11 @@ export async function assignDesignArtist(input: {
   } catch (error: unknown) {
     return { ok: false, message: isArtistSchemaMissing(error) ? ARTISTS_MIGRATION_TEXT : "The art style could not be saved. Nothing was changed. Try again." };
   }
+  // Asked before the owner changes: only a design that was the shop's own can have a draft
+  // made by "Translate to Vietnamese".
+  const hadVietnamese = design.creatorId === platform.id && (await designHasVietnameseText(design.id));
   if (design.creatorId !== input.artistId) {
     await prisma.design.update({ where: { id: design.id }, data: { creatorId: input.artistId } });
   }
-  return { ok: true, title: design.title, artistOwned: true };
+  return { ok: true, title: design.title, artistOwned: true, hadVietnamese };
 }

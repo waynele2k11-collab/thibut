@@ -6,7 +6,7 @@ import { fill } from "@/i18n/dictionaries";
 import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 import { artistName, artistPlace } from "@/lib/artists/artist";
-import { countArtistWorks, loadVisibleArtists } from "@/lib/artists/artistStore";
+import { anyArtistVisible, countArtistWorks, loadVisibleArtists } from "@/lib/artists/artistStore";
 import { ARTISTS_PATH, SHOP_PATH, artistProfilePath } from "@/lib/shop-paths";
 
 /**
@@ -18,11 +18,15 @@ export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { requestLocale, t } = await getSectionDictionary("shopping");
+  // With no artist to show this page only says "soon": search engines are asked not to list
+  // it until there is one (review L5). The header's own answer is used, so it costs no read.
+  const shown = await anyArtistVisible();
   return {
     title: t.artists.metaTitle,
     description: t.artists.metaDescription,
     alternates: sectionAlternates("shopping", requestLocale, ARTISTS_PATH),
     openGraph: sectionCard("shopping", requestLocale, ARTISTS_PATH, t.artists.metaTitle, t.artists.metaDescription),
+    ...(shown ? {} : { robots: { index: false, follow: true } }),
   };
 }
 

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { adminPath } from "@/lib/admin-path";
-import { artistShowRefusal, parseArtistInput } from "@/lib/artists/artist";
+import { ASSIGNED_WITH_EARLIER_VIETNAMESE, artistShowRefusal, parseArtistInput, unconfirmedArtistNotice } from "@/lib/artists/artist";
 import { assignDesignArtist } from "@/lib/artists/artistAdmin";
 import { createArtist, loadArtistForAdmin, setArtistVisible, updateArtist } from "@/lib/artists/artistStore";
 import { RETURN_TO_FIELD, catalogReturnPath } from "@/lib/catalog/buyNow";
@@ -68,9 +68,8 @@ export async function updateArtistFormAction(formData: FormData): Promise<void> 
   back(
     here,
     "notice",
-    parsed.input.handMadeAgreed
-      ? "Saved."
-      : "Saved. The hand-made confirmation is not ticked, so this artist is hidden and their designs cannot be published."
+    // Without the confirmation the save also took the artist's designs out of the shop: say how many.
+    parsed.input.handMadeAgreed ? "Saved." : unconfirmedArtistNotice(result.hiddenDesigns)
   );
 }
 
@@ -105,7 +104,9 @@ export async function setArtistVisibleFormAction(formData: FormData): Promise<vo
   );
 }
 
-export type AssignArtistActionResult = { ok: true; artistOwned: boolean } | { ok: false; message: string };
+export type AssignArtistActionResult =
+  | { ok: true; artistOwned: boolean; /** A reminder for the admin, or null. */ note: string | null }
+  | { ok: false; message: string };
 
 /**
  * Called by the Buy Now upload form once the new design is stored: says which artist made
@@ -117,7 +118,7 @@ export async function assignDesignArtistAction(designId: string, artistId: strin
     const result = await assignDesignArtist({ designId: String(designId ?? ""), artistId: String(artistId ?? ""), artStyle: String(artStyle ?? "") });
     if (!result.ok) return { ok: false, message: result.message };
     revalidatePath("/", "layout");
-    return { ok: true, artistOwned: result.artistOwned };
+    return { ok: true, artistOwned: result.artistOwned, note: result.hadVietnamese ? ASSIGNED_WITH_EARLIER_VIETNAMESE : null };
   } catch (error: unknown) {
     console.error("[Artists] assign failed:", error instanceof Error ? error.name : "UnknownError");
     return { ok: false, message: "The artist could not be saved on the design. Try again." };
@@ -144,7 +145,7 @@ export async function assignDesignArtistFormAction(formData: FormData): Promise<
     returnPath,
     "notice",
     result.artistOwned
-      ? `${result.title}: the artist and art style were saved.`
+      ? `${result.title}: the artist and art style were saved.${result.hadVietnamese ? ` ${ASSIGNED_WITH_EARLIER_VIETNAMESE}` : ""}`
       : `${result.title} is now one of the shop’s own designs.`
   );
 }

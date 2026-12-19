@@ -7,7 +7,6 @@ import "server-only";
  */
 import prisma from "@/lib/prisma";
 import { privateFileStore } from "@/lib/custom-orders/private-files";
-import { artistPictureImageIds, artistPictureInUse, isShownArtistPicture } from "@/lib/artists/artistStore";
 import { UploadService } from "@/lib/services/UploadService";
 import { getAdminIdentity } from "@/lib/auth/admin-identity";
 import crypto from "node:crypto";
@@ -98,7 +97,7 @@ interface CatalogImagesDb {
       select: typeof IMAGE_SELECT | { id: true };
     }): Promise<CatalogImageRow | { id: string } | null>;
     findMany(args: {
-      where: { designId: null; deletedAt: null; createdAt: { lt: Date }; id?: { notIn: string[] } };
+      where: { designId: null; deletedAt: null; createdAt: { lt: Date } };
       select: { id: true; objectKey: true };
       orderBy: { createdAt: "asc" };
       take: number;
@@ -623,10 +622,9 @@ export const serveCatalogImageDeps: ServeCatalogImageDeps = {
       where: { status: "PUBLISHED", visibility: "PUBLIC", catalogImageUrls: { has: path } },
       select: { id: true },
     });
-    if (design !== null) return true;
-    // The one other public picture: the profile picture of an artist the shop shows
-    // (migration 0021). A hidden artist's picture is not public; any failure is "no".
-    return isShownArtistPicture(path);
+    // Nothing else is public here. An artist's profile picture is not a catalog picture: it
+    // has its own folder and its own route (src/lib/artists/artistPicture.ts).
+    return design !== null;
   },
   async isAdmin() {
     const identity = await getAdminIdentity();
@@ -794,17 +792,11 @@ export async function sweepOrphanCatalogImages(
 ): Promise<number> {
   let removed = 0;
   try {
-    // Artists' profile pictures belong to no design and are not orphans: they are left out
-    // of the batch, so they can never crowd real orphans out of it (and each row is checked
-    // once more below). When the artists cannot be read, nothing is swept this time.
-    const artistPictures = await artistPictureImageIds();
+    // Every row of this table is a picture saved for a design. An artist's profile picture
+    // is deliberately not in this table (src/lib/artists/artistPicture.ts), so this clean-up,
+    // in this code or any older code sharing the database, can never select one.
     const rows = await db().catalogImage.findMany({
-      where: {
-        designId: null,
-        deletedAt: null,
-        createdAt: { lt: new Date(now.getTime() - ORPHAN_IMAGE_AGE_MS) },
-        ...(artistPictures.length > 0 ? { id: { notIn: artistPictures } } : {}),
-      },
+      where: { designId: null, deletedAt: null, createdAt: { lt: new Date(now.getTime() - ORPHAN_IMAGE_AGE_MS) } },
       select: { id: true, objectKey: true },
       orderBy: { createdAt: "asc" },
       take: Math.max(1, Math.min(50, batch)),
@@ -821,9 +813,6 @@ export async function sweepOrphanCatalogImages(
           await db().catalogImage.update({ where: { id: row.id }, data: { designId: listed.id } });
           continue;
         }
-        // An artist's profile picture belongs to no design: it is kept while any artist
-        // (shown or hidden) uses it, and also when that cannot be told.
-        if ((await artistPictureInUse(path)) !== "no") continue;
       }
       const marked = await db().catalogImage.updateMany({
         where: { id: row.id, designId: null, deletedAt: null },

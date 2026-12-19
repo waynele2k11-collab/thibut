@@ -11,6 +11,7 @@
 import { useRef, useState } from "react";
 import { translateCatalogTextAction } from "@/app/adm/admin/(panel)/catalog/translate-actions";
 import { ADMIN_BUTTON } from "@/components/admin/AdminNotice";
+import type { TranslateOwner } from "@/lib/artists/artist";
 import {
   TRANSLATE_BUTTON_LABEL,
   TRANSLATE_DRAFT_NOTE,
@@ -29,12 +30,12 @@ function fieldById(id: string): Field | null {
 type Props = {
   className?: string;
   /**
-   * The design this form edits, when it has one. The server refuses the draft for a design
-   * that belongs to an artist (an artist's words are never sent to an AI service).
+   * What this form is: the upload form with the artist chosen in it ("" for one of the
+   * shop's own designs), or the edit form of one design. Required: the server sends nothing
+   * for a press that does not say so, and refuses the draft for an artist's work (an
+   * artist's words are never sent to an AI service).
    */
-  designId?: string;
-  /** The artist chosen in the upload form, when one is: the server then refuses the draft. */
-  artistId?: string;
+  owner: TranslateOwner;
 } & (
   | {
       /** A form drawn on the server: the four fields are found by their ids. */
@@ -85,7 +86,7 @@ export function TranslateToVietnamese(props: Props) {
     try {
       const result = await translateCatalogTextAction(
         { title: english.title, description: english.description },
-        { designId: props.designId, artistId: props.artistId }
+        props.owner
       );
       if (!result.ok) {
         // The fields are left exactly as they were.

@@ -163,7 +163,7 @@ export const vi: Dictionary = {
     },
     profileMetaTitle: "{name} — Nghệ sĩ tại ThiBút",
     profileMetaDescription: "Tác phẩm làm bằng tay của {name}, được Thi Bút in lại theo đơn.",
-    basedIn: "Sống và làm việc tại {place}",
+    basedIn: "Tại {place}",
     about: "Về nghệ sĩ",
     linksHeading: "Tìm {name} ở nơi khác",
     website: "Trang web",
@@ -172,7 +172,7 @@ export const vi: Dictionary = {
     copyFailed: "Hãy sao chép địa chỉ này: {url}",
     handMadeHeading: "Làm bằng tay",
     handMadeStatement:
-      "Mọi tác phẩm trên trang này đều do chính {name} làm bằng tay. Không có tác phẩm nào do AI tạo ra. Thi Bút in lại từng tác phẩm theo đơn; nghệ sĩ vẫn giữ bản gốc và bản quyền.",
+      "Mọi tác phẩm trên trang này đều do chính {name} làm bằng tay. Không có tác phẩm nào do AI tạo ra. Thi Bút in lại từng tác phẩm theo đơn; nghệ sĩ vẫn giữ bản quyền tác phẩm.",
     worksHeading: "Tác phẩm của {name}",
     worksEmpty: "Những tác phẩm đầu tiên của {name} sẽ sớm có mặt ở đây.",
     allArtists: "Tất cả nghệ sĩ",

@@ -40,7 +40,7 @@ export function otherLocale(locale: Locale): Locale {
  * pictures and the private order link with its files.
  */
 const ADMIN_ROOT = `/${ADMIN_BASE_PATH.split("/")[1]}`;
-const UNPREFIXED_AREAS = [ADMIN_ROOT, "/api", "/_next", "/catalog-image", "/r"] as const;
+const UNPREFIXED_AREAS = [ADMIN_ROOT, "/api", "/_next", "/catalog-image", "/artist-picture", "/r"] as const;
 
 function inArea(path: string, area: string): boolean {
   return path === area || path.startsWith(`${area}/`);

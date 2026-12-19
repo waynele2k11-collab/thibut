@@ -13,7 +13,6 @@ import {
 } from "@/lib/artists/artist";
 import { loadArtistForAdmin, type AdminArtist } from "@/lib/artists/artistStore";
 import { BUY_NOW_TAB_PATH } from "@/lib/catalog/buyNow";
-import { catalogThumbSources } from "@/lib/catalog/catalogImages";
 import prisma from "@/lib/prisma";
 import { artistProfilePath } from "@/lib/shop-paths";
 import { requireAdmin } from "@/utils/admin/auth";
@@ -50,7 +49,8 @@ export default async function AdminArtistPage({
     select: { id: true, title: true, status: true, visibility: true },
   });
   const agreed = artist.handMadeAgreedAt !== null;
-  const thumb = artist.picturePath ? catalogThumbSources(artist.picturePath) : null;
+  // The one stored file, at its own address; an administrator also sees a hidden artist's.
+  const thumb = artist.picturePath;
 
   return (
     <div className="space-y-6">
@@ -97,8 +97,7 @@ export default async function AdminArtistPage({
         {thumb ? (
           <picture className="contents">
             <img
-              src={thumb.src}
-              srcSet={thumb.srcSet}
+              src={thumb}
               alt=""
               className="h-24 w-24 rounded border border-surface-variant object-contain bg-surface-container"
             />

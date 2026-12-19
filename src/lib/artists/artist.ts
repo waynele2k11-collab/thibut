@@ -58,9 +58,11 @@ export const ART_STYLE_ADMIN_NAMES: Readonly<Record<ArtStyle, string>> = {
 };
 
 /** The sentence the admin ticks; its version is stored with the date. */
-export const HAND_MADE_AGREEMENT_VERSION = "2026-12-19";
+// Version 2 (review L3): the sentence also records that the artist holds the rights and
+// licenses the work non-exclusively, which is what the public hand-made statement says.
+export const HAND_MADE_AGREEMENT_VERSION = "2026-12-19.2";
 export const HAND_MADE_AGREEMENT_SENTENCE =
-  "The artist confirmed in writing that every work is made by hand by them, with no AI generation.";
+  "The artist confirmed in writing that every work is made by hand by them, with no AI generation, and that they hold the rights to it and license it to Thi Bút non-exclusively.";
 export const HAND_MADE_AGREEMENT_HINT =
   "Hand work includes drawing by hand on a tablet. Keep the artist’s written confirmation with your records.";
 
@@ -311,6 +313,28 @@ export function artistUserData(displayName: string): {
 
 // ---------------------------------------------------------------- showing and publishing
 
+/**
+ * The address word of a shown artist is the address the artist has shared: it is not changed
+ * while the artist is shown (review L6).
+ */
+export const ARTIST_SLUG_LOCKED_WHILE_SHOWN =
+  "The address word cannot be changed while this artist is shown on the site: links the artist has shared would stop working. Press “Hide from the site” first, change the word, then show the artist again. Old links to the earlier address will no longer work.";
+
+/**
+ * What the admin is told after saving an artist's form with the hand-made confirmation not
+ * ticked. `hiddenDesigns` is how many of the artist's designs that save took out of the shop
+ * (an artist's design is never on sale without the confirmation: review M1).
+ */
+export function unconfirmedArtistNotice(hiddenDesigns: number): string {
+  const designs =
+    hiddenDesigns === 0
+      ? "None of their designs was shown in the shop."
+      : hiddenDesigns === 1
+        ? "1 of their designs was shown in the shop and is now hidden too."
+        : `${hiddenDesigns} of their designs were shown in the shop and are now hidden too.`;
+  return `Saved. The hand-made confirmation is not ticked, so this artist is hidden. ${designs} No design of theirs can be published until the confirmation is ticked again; a design hidden here is published again by hand, one at a time.`;
+}
+
 export const ARTIST_SHOW_NEEDS_AGREEMENT =
   "This artist cannot be shown yet: tick the hand-made confirmation and save first.";
 
@@ -345,6 +369,26 @@ export function artistPublishRefusal(facts: ArtistPublishFacts): string | null {
   return null;
 }
 
+/**
+ * Only artwork uploaded in Catalog, Buy Now can be an artist's work. A Studio sample or one
+ * of the shop's seeded designs was not made by an artist (a sample may be AI-made), so it
+ * can never carry an artist's name and the hand-made statement (review L2).
+ */
+export const ASSIGN_NEEDS_UPLOADED_ARTWORK =
+  "Only artwork uploaded in Catalog, Buy Now can be given to an artist. This design was made in the Studio or is one of the shop’s own samples, so it stays one of the shop’s own. To sell an artist’s work, upload the artist’s file in Catalog, Buy Now and choose the artist there.";
+
+/**
+ * Added to the admin's notice when a design that already has Vietnamese text is given to an
+ * artist: that text may have been drafted with "Translate to Vietnamese" before the artist
+ * was chosen. Nothing is blocked; the admin is told (review L1).
+ */
+export const ASSIGNED_WITH_EARLIER_VIETNAMESE =
+  "This design already had a Vietnamese title or description when the artist was chosen. If that text was drafted with “Translate to Vietnamese”, it was drafted before the design was an artist’s: read it again, and replace it with words you typed yourself or that the artist gave you.";
+
+/** After "Replace image" on an artist's design: the stored proof may no longer match (review L7). */
+export const REPLACED_IMAGE_PROOF_REMINDER =
+  "This design belongs to an artist. If the artwork itself changed, store a new proof picture under “Artist and proof”, so the proof on record matches the work that is shown.";
+
 // ---------------------------------------------------------------- AI
 
 /**
@@ -355,6 +399,32 @@ export function artistPublishRefusal(facts: ArtistPublishFacts): string | null {
  */
 export const ARTIST_WORK_AI_REFUSAL =
   "This design belongs to an artist. An artist’s work and words are never sent to an AI service: type the Vietnamese yourself.";
+
+/**
+ * What a catalog form must say about itself before "Translate to Vietnamese" sends anything
+ * (review L1): the upload form says which artist is chosen ("" for the shop's own design),
+ * a design's edit form says which design it edits. A press that does not say so (a page
+ * drawn before this rule, a hand-made request) is refused and nothing is sent.
+ */
+export type TranslateOwner = { form: "new-design"; artistId: string } | { form: "design"; designId: string };
+
+export const TRANSLATE_OWNER_MISSING =
+  "This page is out of date, so nothing was sent. Reload the page and press “Translate to Vietnamese” again.";
+export const TRANSLATE_OWNER_UNREADABLE =
+  "It could not be checked just now whether this design belongs to an artist, so nothing was sent. Reload the page and try again.";
+
+export function parseTranslateOwner(value: unknown): TranslateOwner | null {
+  if (typeof value !== "object" || value === null) return null;
+  const owner = value as { form?: unknown; artistId?: unknown; designId?: unknown };
+  if (owner.form === "new-design" && typeof owner.artistId === "string" && owner.artistId.length <= 100) {
+    return { form: "new-design", artistId: owner.artistId.trim() };
+  }
+  if (owner.form === "design" && typeof owner.designId === "string") {
+    const designId = owner.designId.trim();
+    return designId.length > 0 && designId.length <= 100 ? { form: "design", designId } : null;
+  }
+  return null;
+}
 
 /** The refusal for an AI action about a design, or null when it is one of the shop's own. */
 export function artistWorkAiRefusal(owner: { artistOwned: boolean }): string | null {
@@ -395,7 +465,7 @@ export const PUBLIC_ARTIST_COLUMNS = [
 ] as const;
 
 /** Columns no public read may ever select. */
-export const ADMIN_ONLY_ARTIST_COLUMNS = ["taxFormOnFile", "payoutNote"] as const;
+export const ADMIN_ONLY_ARTIST_COLUMNS = ["taxFormOnFile", "payoutNote", "pictureObjectKey"] as const;
 
 export interface PublicArtistRow {
   creatorId: string;
@@ -412,7 +482,37 @@ export interface PublicArtistRow {
   creator: { id: string; slug: string; displayName: string; bio: string | null };
 }
 
-const STORED_PICTURE = /^\/catalog-image\/[A-Za-z0-9._-]{1,200}$/;
+/**
+ * An artist's profile picture or seal. It is NOT a catalog picture (review M2): it has no
+ * row in the catalog's picture table, so no clean-up of that table, in this code or in any
+ * older code sharing the database, can ever select it. The file is kept in its own private
+ * folder; ArtistDetail holds its storage address (admin only, never selected by a public
+ * read) and its public address, "/artist-picture/<id>", which the route of that name sends
+ * only while the artist is shown. A new picture gets a new id.
+ */
+export const ARTIST_PICTURE_ROUTE = "/artist-picture";
+export const ARTIST_PICTURE_FOLDER = "artist-pictures";
+/** The one file kept and sent: WebP, at most this wide, never enlarged. */
+export const ARTIST_PICTURE_WIDTH = 960;
+export const ARTIST_PICTURE_QUALITY = 82;
+export const ARTIST_PICTURE_MAX_INPUT_PIXELS = 4096 * 4096;
+export const ARTIST_PICTURE_MIME = "image/webp";
+const ARTIST_PICTURE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const STORED_PICTURE = /^\/artist-picture\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export function isArtistPictureId(value: unknown): value is string {
+  return typeof value === "string" && ARTIST_PICTURE_ID.test(value);
+}
+
+/** The public address of a picture id, or null for anything that is not one. */
+export function artistPicturePath(id: unknown): string | null {
+  return isArtistPictureId(id) ? `${ARTIST_PICTURE_ROUTE}/${id}` : null;
+}
+
+/** The stored public address when it is well formed, else null. */
+export function storedArtistPicturePath(value: unknown): string | null {
+  return typeof value === "string" && STORED_PICTURE.test(value) ? value : null;
+}
 
 /**
  * A stored row as a public page may use it, or null when the artist is not to be shown:
@@ -437,7 +537,7 @@ export function toPublicArtist(row: PublicArtistRow, platformSlug: string): Publ
     city: line(row.city) || null,
     websiteUrl: safeHttpsUrl(row.websiteUrl),
     links: artistLinksOf(row.links),
-    picturePath: typeof row.picturePath === "string" && STORED_PICTURE.test(row.picturePath) ? row.picturePath : null,
+    picturePath: storedArtistPicturePath(row.picturePath),
   };
 }
 
@@ -527,19 +627,31 @@ export function jsonLdText(data: Record<string, unknown>): string {
 // ---------------------------------------------------------------- a database without 0021
 
 /**
- * True when a failure means "migration 0021 has not been applied here": Prisma's codes for a
- * missing table (P2021) or column (P2022), or a database client generated before the models
- * existed (a TypeError). Only this is read as "there are no artists"; any other failure is a
- * failure.
+ * Thrown by the store when the database client was generated before the artist models
+ * existed: the same as "the tables are not there". A class of its own, so that a mistake in
+ * the code (a plain TypeError) is never read as "no migration" (review L4).
+ */
+export class ArtistSchemaMissingError extends Error {
+  constructor(model: string) {
+    super(`${model} is not available in this database client`);
+    this.name = "ArtistSchemaMissingError";
+  }
+}
+
+/**
+ * True when a failure means "the artist migrations (0021 and 0022) have not been applied
+ * here": Prisma's codes for a missing table (P2021) or column (P2022), or a database client
+ * generated before the models existed (ArtistSchemaMissingError). Only this is read as
+ * "there are no artists"; any other failure, a TypeError included, is a failure.
  */
 export function isArtistSchemaMissing(error: unknown): boolean {
-  if (error instanceof TypeError) return true;
+  if (error instanceof ArtistSchemaMissingError) return true;
   const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : null;
   return code === "P2021" || code === "P2022";
 }
 
 export const ARTISTS_MIGRATION_TEXT =
-  "Artists are not set up in this database yet: apply migration 0021 (docs/HANDOFF.md), then reload this page.";
+  "Artists are not set up in this database yet: apply migrations 0021 and 0022 (docs/HANDOFF.md), then reload this page.";
 
 /** The private folder proof pictures are stored in. No public route reads it. */
 export const ARTIST_PROOF_FOLDER = "artist-proofs";

@@ -160,6 +160,11 @@ const ROUTES: Record<string, RouteClass> = {
     accepts: "GET by font id; read only.",
   },
   "/api/fonts/active": { kind: "PUBLIC", reason: "The list of those fonts, for the same pages.", accepts: "GET, no input; read only." },
+  "/artist-picture/[id]": {
+    kind: "PUBLIC",
+    reason: "The profile picture or seal of an artist the shop shows (a hidden artist's only to an administrator).",
+    accepts: "GET <picture id>; read only.",
+  },
   "/catalog-image/[file]": {
     kind: "PUBLIC",
     reason: "Published catalog pictures at fixed widths.",

@@ -226,8 +226,12 @@ paused, not deleted.
 
 **Learned in this step**
 
-- The shop's "unused picture" clean-up removes stored pictures that no design lists. An
-  artist's picture belongs to no design, so the clean-up now leaves artists' pictures out.
+- The shop's "unused picture" clean-up removes stored pictures that no design lists. The
+  first build kept an artist's picture among those and taught the clean-up to leave it
+  out, which older code sharing the database would not have done. After the review an
+  artist's picture is one file of its own (private folder `artist-pictures`, address
+  `/artist-picture/<id>`, migration `0022_artist_picture_file` for where it is kept), with
+  no row in the catalog's picture table, so no clean-up can select it.
 - The catalog managed "the platform creator's designs" in three places (the list, a save,
   an uploaded design's reads). It now manages those and the designs of the artists added in
   admin; any other creator's design is still "not found" there.
@@ -235,3 +239,20 @@ paused, not deleted.
   disappear with its artist, hide the design too.
 - Still open for later steps: filters by artist and art style (2a-3), the artist's share of
   a sale (2c), and limited editions.
+
+**Fixed after the independent review (19 Dec 2026)**
+
+- Unticking the hand-made confirmation hides the artist and, in the same transaction, every
+  design of theirs that is on sale.
+- Only artwork uploaded in Catalog, Buy Now can be given to an artist; a Studio sample or a
+  seeded design cannot.
+- "Translate to Vietnamese" sends nothing unless the form says what it is about and that
+  is one of the shop's own designs; "Made by" is the first field of the upload form.
+- The address word of a shown artist cannot be changed.
+- The artists list is not offered to search engines while it is empty; a profile page that
+  cannot be read is an error, not "not found".
+- The confirmation the admin ticks now also records that the artist holds the rights and
+  licenses the work non-exclusively (wording version 2026-12-19.2), and the public
+  statement promises only that ("the artist keeps the rights to it").
+- Step 2c, before online payments are turned on: review the old code that writes a
+  `CreatorEarning` row per paid item (`StripeWebhookService.ts`, around line 731).

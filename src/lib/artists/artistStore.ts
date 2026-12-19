@@ -1,10 +1,12 @@
 import "server-only";
 import prisma from "@/lib/prisma";
-import { catalogImageIdOf } from "@/lib/catalog/catalogImages";
+import { HIDDEN_DESIGN_DATA } from "@/lib/catalog/buyNow";
 import { PLATFORM_CREATOR_SLUG } from "@/lib/catalog/divisions";
 import { LISTED_CATEGORY_WHERE } from "@/lib/catalog/listedDesigns";
 import {
   ARTISTS_MIGRATION_TEXT,
+  ARTIST_SLUG_LOCKED_WHILE_SHOWN,
+  ArtistSchemaMissingError,
   DEFAULT_HAND_MADE_KIND,
   HAND_MADE_AGREEMENT_VERSION,
   artStylesOf,
@@ -13,6 +15,7 @@ import {
   handMadeKindOr,
   isArtStyle,
   isArtistSchemaMissing,
+  storedArtistPicturePath,
   toPublicArtist,
   type ArtStyle,
   type ArtistInput,
@@ -21,16 +24,19 @@ import {
   type DesignByline,
   type PublicArtist,
   type PublicArtistRow,
+  type TranslateOwner,
 } from "./artist";
+import type { ArtistPictureRecord } from "./artistPicture";
 
 /**
- * The ArtistDetail and DesignProvenance tables (migration 0021), named by hand so this file
+ * The ArtistDetail and DesignProvenance tables (migrations 0021 and 0022), named by hand so this file
  * type-checks against a database client generated before the tables existed.
  * tests/artists.test.ts checks the names against prisma/schema.prisma.
  *
  * Public reads select PUBLIC_SELECT only: the shop's own notes about an artist
- * (taxFormOnFile, payoutNote) and a design's proof file are read by the admin functions at
- * the bottom of this file and by nothing else.
+ * (taxFormOnFile, payoutNote), where an artist's picture file is kept (pictureObjectKey) and
+ * a design's proof file are read by the server-only functions further down and by nothing
+ * else.
  */
 
 const PUBLIC_SELECT = {
@@ -94,6 +100,7 @@ interface ArtistDetailData {
   payoutNote: string | null;
   visible?: boolean;
   picturePath?: string | null;
+  pictureObjectKey?: string | null;
 }
 
 interface ArtistDb {
@@ -118,13 +125,13 @@ interface ArtistDb {
 function details(client: unknown = prisma): NonNullable<ArtistDb["artistDetail"]> {
   const found = (client as ArtistDb).artistDetail;
   // A client generated before the model existed: the same as "the table is not there".
-  if (!found) throw new TypeError("artistDetail is not available");
+  if (!found) throw new ArtistSchemaMissingError("artistDetail");
   return found;
 }
 
 function provenance(client: unknown = prisma): NonNullable<ArtistDb["designProvenance"]> {
   const found = (client as ArtistDb).designProvenance;
-  if (!found) throw new TypeError("designProvenance is not available");
+  if (!found) throw new ArtistSchemaMissingError("designProvenance");
   return found;
 }
 
@@ -139,12 +146,23 @@ export const ARTISTS_READ_FAILED_LOG =
 export const ARTISTS_READ_HOLD_MS = 60_000;
 let skipUntil = 0;
 
+/** Thrown by a "strict" shop read when the artist records could not be read just now. */
+export class ArtistReadError extends Error {
+  constructor() {
+    super("The artist records could not be read just now.");
+    this.name = "ArtistReadError";
+  }
+}
+
 /**
- * Runs one of the shop's reads. Never throws: a failed read gives `empty`, so a page shows
- * no artist rather than an error. Only a missing table holds further reads back for a minute
- * (it will not appear by itself); any other failure is logged and the next page reads again.
+ * Runs one of the shop's reads. A missing table gives `empty` and holds further reads back
+ * for a minute (it will not appear by itself). Any other failure is logged and the next
+ * page reads again: it gives `empty` too, so a page shows no artist rather than an error,
+ * unless the read is "strict". A strict read (the artist's own profile page) throws
+ * ArtistReadError then, so a moment's trouble is an error page and never "this artist does
+ * not exist" (review L4).
  */
-async function shopRead<T>(empty: T, read: () => Promise<T>): Promise<T> {
+async function shopRead<T>(empty: T, read: () => Promise<T>, onFailure: "empty" | "throw" = "empty"): Promise<T> {
   if (Date.now() < skipUntil) return empty;
   try {
     return await read();
@@ -152,9 +170,10 @@ async function shopRead<T>(empty: T, read: () => Promise<T>): Promise<T> {
     if (isArtistSchemaMissing(error)) {
       skipUntil = Date.now() + ARTISTS_READ_HOLD_MS;
       console.error(ARTISTS_SKIPPED_LOG);
-    } else {
-      console.error(ARTISTS_READ_FAILED_LOG);
+      return empty;
     }
+    console.error(ARTISTS_READ_FAILED_LOG);
+    if (onFailure === "throw") throw new ArtistReadError();
     return empty;
   }
 }
@@ -175,12 +194,27 @@ export function loadVisibleArtists(): Promise<PublicArtist[]> {
   });
 }
 
-/** One shown artist by address word; null for an unknown or hidden one. */
+async function readVisibleArtistBySlug(slug: string): Promise<PublicArtist | null> {
+  const row = await details().findFirst({ where: { ...VISIBLE_WHERE, creator: { slug } }, select: PUBLIC_SELECT });
+  return row ? (publicArtists([row])[0] ?? null) : null;
+}
+
+/**
+ * One shown artist by address word, for a page that is about something else (a design's
+ * "About the artist" card): null for an unknown or hidden one, and also when the records
+ * could not be read. Never throws.
+ */
 export function loadVisibleArtistBySlug(slug: string): Promise<PublicArtist | null> {
-  return shopRead<PublicArtist | null>(null, async () => {
-    const row = await details().findFirst({ where: { ...VISIBLE_WHERE, creator: { slug } }, select: PUBLIC_SELECT });
-    return row ? (publicArtists([row])[0] ?? null) : null;
-  });
+  return shopRead<PublicArtist | null>(null, () => readVisibleArtistBySlug(slug));
+}
+
+/**
+ * One shown artist by address word, for the artist's own profile page: null only when there
+ * is no such shown artist (or the tables are not there). When the records could not be read
+ * it throws ArtistReadError: the page is then an error, never "not found".
+ */
+export function loadArtistProfileBySlug(slug: string): Promise<PublicArtist | null> {
+  return shopRead<PublicArtist | null>(null, () => readVisibleArtistBySlug(slug), "throw");
 }
 
 /** How long the header keeps its answer to "is there an artist to show?". */
@@ -275,68 +309,70 @@ export async function countArtistWorks(artistIds: readonly string[]): Promise<Ma
 }
 
 /**
- * True when a stored picture is a shown artist's profile picture: the one case, besides a
- * published design's own pictures, in which the public picture route may send a file.
+ * For the public picture route ("/artist-picture/<id>"): the record of the artist that uses
+ * this public address, or null when no artist does. `shown` is true only for an artist the
+ * shop shows. Throws when the records cannot be read; the route then answers "not found".
+ * The storage address is read here and by the admin's picture upload, and by nothing else;
+ * it is never part of a public page's data.
  */
-export function isShownArtistPicture(path: string): Promise<boolean> {
-  return shopRead<boolean>(false, async () => {
-    const row = await details().findFirst({ where: { ...VISIBLE_WHERE, picturePath: path }, select: { creatorId: true } });
-    return row !== null;
-  });
-}
-
-/**
- * For the clean-up of unused pictures: "yes" when any artist (shown or hidden) uses this
- * picture, "no" when none does, "unknown" when that could not be read. The clean-up removes
- * a picture only on "no".
- */
-export async function artistPictureInUse(path: string): Promise<"yes" | "no" | "unknown"> {
-  try {
-    const row = await details().findFirst({ where: { picturePath: path }, select: { creatorId: true } });
-    return row === null ? "no" : "yes";
-  } catch (error: unknown) {
-    // No table: no artist can be using it.
-    return isArtistSchemaMissing(error) ? "no" : "unknown";
-  }
+export async function loadArtistPictureRecord(path: string): Promise<ArtistPictureRecord | null> {
+  const wanted = storedArtistPicturePath(path);
+  if (!wanted) return null;
+  const row = (await details().findFirst({
+    where: { picturePath: wanted },
+    select: {
+      pictureObjectKey: true,
+      visible: true,
+      handMadeAgreedAt: true,
+      creator: { select: { id: true, slug: true, displayName: true, bio: true } },
+    },
+  })) as
+    | { pictureObjectKey: string | null; visible: boolean; handMadeAgreedAt: Date | null; creator: { slug: string } }
+    | null;
+  if (!row || row.creator.slug === PLATFORM_CREATOR_SLUG) return null;
+  return { objectKey: row.pictureObjectKey, shown: row.visible && row.handMadeAgreedAt !== null };
 }
 
 /**
  * For the one AI action that takes text from a catalog form ("Translate to Vietnamese"):
- * true when the form is about an artist's work, so nothing may be sent. That is: an artist
- * is chosen in the upload form, or the design being edited is not one of the shop's own.
- * When that cannot be read the answer is "yes": nothing is sent on a guess.
+ * whose work the form is about. "artist" when an artist is chosen in the upload form or the
+ * design being edited is not one of the shop's own: nothing may be sent. "unknown" when the
+ * design cannot be found or read: nothing is sent on a guess. Only "shop" lets a draft be
+ * asked for. The form must say which it is (TranslateOwner); the action refuses a press
+ * that does not.
  */
-export async function formIsAboutArtistWork(
-  owner: { designId?: string; artistId?: string } | undefined
-): Promise<boolean> {
-  if (typeof owner?.artistId === "string" && owner.artistId.trim() !== "") return true;
-  const designId = typeof owner?.designId === "string" ? owner.designId.trim() : "";
-  if (designId === "") return false;
+export async function translateOwnerKind(owner: TranslateOwner): Promise<"shop" | "artist" | "unknown"> {
+  if (owner.form === "new-design") return owner.artistId === "" ? "shop" : "artist";
   try {
     const design = await prisma.design.findUnique({
-      where: { id: designId },
+      where: { id: owner.designId },
       select: { creator: { select: { slug: true } } },
     });
-    return design !== null && design.creator.slug !== PLATFORM_CREATOR_SLUG;
+    if (design === null) return "unknown";
+    return design.creator.slug === PLATFORM_CREATOR_SLUG ? "shop" : "artist";
   } catch {
-    return true;
+    return "unknown";
   }
 }
 
 /**
- * For the clean-up of unused pictures: the stored-picture ids every artist (shown or hidden)
- * uses. Empty when the tables are missing (no artist can be using a picture). Throws for any
- * other failure, so the clean-up is skipped rather than run without knowing.
+ * True when a design has a stored Vietnamese title or description. Asked when a design is
+ * given to an artist: that text may have been drafted with "Translate to Vietnamese" while
+ * the design was still the shop's own, and the admin is told so. False when it cannot be
+ * read: the note is a reminder, not a rule.
  */
-export async function artistPictureImageIds(): Promise<string[]> {
+export async function designHasVietnameseText(designId: string): Promise<boolean> {
   try {
-    const rows = (await details().findMany({ select: { picturePath: true } })) as Array<{ picturePath: string | null }>;
-    return rows
-      .map((row) => catalogImageIdOf(row.picturePath))
-      .filter((id): id is string => id !== null);
-  } catch (error: unknown) {
-    if (isArtistSchemaMissing(error)) return [];
-    throw error;
+    const table = (prisma as unknown as {
+      catalogTextVi?: {
+        findFirst(args: { where: { kind: string; rowId: string }; select: { name: true; description: true } }): Promise<{ name: string | null; description: string | null } | null>;
+      };
+    }).catalogTextVi;
+    if (!table) return false;
+    const row = await table.findFirst({ where: { kind: "DESIGN", rowId: designId }, select: { name: true, description: true } });
+    return Boolean(row && ((row.name ?? "").trim() !== "" || (row.description ?? "").trim() !== ""));
+  } catch {
+    return false;
   }
 }
 
@@ -375,7 +411,7 @@ function toAdminArtist(row: AdminArtistRow): AdminArtist {
     city: row.city,
     websiteUrl: row.websiteUrl,
     links: artistLinksOf(row.links),
-    picturePath: row.picturePath,
+    picturePath: storedArtistPicturePath(row.picturePath),
     visible: row.visible,
     handMadeAgreedAt: row.handMadeAgreedAt,
     handMadeAgreementVersion: row.handMadeAgreementVersion,
@@ -437,7 +473,15 @@ export async function isManagedArtist(creatorId: string): Promise<boolean> {
   }
 }
 
-export type ArtistWriteResult = { ok: true; artistId: string; slug: string } | { ok: false; message: string };
+export type ArtistWriteResult =
+  | {
+      ok: true;
+      artistId: string;
+      slug: string;
+      /** How many of the artist's designs this save took out of the shop (see updateArtist). */
+      hiddenDesigns: number;
+    }
+  | { ok: false; message: string };
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
@@ -485,7 +529,7 @@ export async function createArtist(input: ArtistInput, now: Date = new Date()): 
       });
       return creator.id;
     });
-    return { ok: true, artistId, slug: input.slug };
+    return { ok: true, artistId, slug: input.slug, hiddenDesigns: 0 };
   } catch (error: unknown) {
     if (isUniqueViolation(error)) return { ok: false, message: SLUG_TAKEN };
     if (isArtistSchemaMissing(error)) return { ok: false, message: ARTISTS_MIGRATION_TEXT };
@@ -493,20 +537,29 @@ export async function createArtist(input: ArtistInput, now: Date = new Date()): 
   }
 }
 
+/** A design a shopper can see: what "hide this artist's designs" looks for. */
+const ON_SALE_WHERE = { OR: [{ status: "PUBLISHED" as const }, { visibility: "PUBLIC" as const }] };
+
 /**
  * Saves an artist's form. The hand-made confirmation keeps its first date while the box
- * stays ticked; unticking it clears the date and hides the artist (an artist is never shown
- * without it).
+ * stays ticked. Unticking it clears the date and, in the same transaction, hides the artist
+ * and every design of theirs that is shown in the shop (review M1): an artist's work is
+ * never on sale without the recorded confirmation. This is the only place the confirmation
+ * is cleared. `hiddenDesigns` says how many designs that was; they are published again by
+ * hand, one at a time, once the confirmation is back.
+ *
+ * The address word of a shown artist is not changed (review L6): the artist has shared it.
  */
 export async function updateArtist(artistId: string, input: ArtistInput, now: Date = new Date()): Promise<ArtistWriteResult> {
   try {
     const current = await loadArtistForAdmin(artistId);
     if (!current) return { ok: false, message: "Artist not found." };
     if (input.slug !== current.slug) {
+      if (current.visible) return { ok: false, message: ARTIST_SLUG_LOCKED_WHILE_SHOWN };
       const taken = await prisma.creatorProfile.findUnique({ where: { slug: input.slug }, select: { id: true } });
       if (taken && taken.id !== artistId) return { ok: false, message: SLUG_TAKEN };
     }
-    await prisma.$transaction(async (tx) => {
+    const hiddenDesigns = await prisma.$transaction(async (tx) => {
       await tx.creatorProfile.update({
         where: { id: artistId },
         data: { slug: input.slug, displayName: input.displayName, bio: input.bio },
@@ -522,9 +575,13 @@ export async function updateArtist(artistId: string, input: ArtistInput, now: Da
           ...(input.handMadeAgreed ? {} : { visible: false }),
         },
       });
+      if (input.handMadeAgreed) return 0;
+      // No confirmation on record: nothing of this artist's stays in the shop.
+      const hidden = await tx.design.updateMany({ where: { creatorId: artistId, ...ON_SALE_WHERE }, data: HIDDEN_DESIGN_DATA });
+      return hidden.count;
     });
     forgetArtistsLinkAnswer();
-    return { ok: true, artistId, slug: input.slug };
+    return { ok: true, artistId, slug: input.slug, hiddenDesigns };
   } catch (error: unknown) {
     if (isUniqueViolation(error)) return { ok: false, message: SLUG_TAKEN };
     if (isArtistSchemaMissing(error)) return { ok: false, message: ARTISTS_MIGRATION_TEXT };
@@ -538,8 +595,16 @@ export async function setArtistVisible(artistId: string, visible: boolean): Prom
   forgetArtistsLinkAnswer();
 }
 
-export async function setArtistPicture(artistId: string, picturePath: string | null): Promise<void> {
-  await details().update({ where: { creatorId: artistId }, data: { picturePath } });
+/**
+ * Records an artist's new picture: its public address and where the file is kept. Returns
+ * the storage address of the picture it replaced, if any, so the caller can remove that file.
+ */
+export async function setArtistPicture(artistId: string, picture: { path: string; objectKey: string }): Promise<string | null> {
+  const before = (await details().findUnique({ where: { creatorId: artistId }, select: { pictureObjectKey: true } })) as
+    | { pictureObjectKey: string | null }
+    | null;
+  await details().update({ where: { creatorId: artistId }, data: { picturePath: picture.path, pictureObjectKey: picture.objectKey } });
+  return before?.pictureObjectKey ?? null;
 }
 
 // ---------------------------------------------------------------- a design's artist and proof

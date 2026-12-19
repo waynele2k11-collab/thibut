@@ -63,11 +63,15 @@ export function ArtistFormFields({ artist, idPrefix }: { artist: AdminArtist | n
           maxLength={ARTIST_SLUG_MAX}
           defaultValue={artist?.slug ?? ""}
           placeholder="Leave empty to make it from the name, for example nguyen-van-a"
+          readOnly={artist?.visible ?? false}
           className={ADMIN_FIELD}
         />
         <p className="font-body-md text-body-md text-on-surface-variant mt-1">
           Lower-case letters, digits and hyphens, without Vietnamese marks. The artist shares this address, so change
           it only before they do: the old address stops working.
+          {artist?.visible
+            ? " It cannot be changed while the artist is shown on the site: press “Hide from the site” first."
+            : ""}
         </p>
       </div>
       <div>
@@ -170,6 +174,11 @@ export function ArtistFormFields({ artist, idPrefix }: { artist: AdminArtist | n
             ? ` Recorded on ${artist.handMadeAgreedAt.toISOString().slice(0, 10)} (wording of ${artist.handMadeAgreementVersion ?? "unknown date"}).`
             : " Not recorded yet: without it the artist cannot be shown and their designs cannot be published."}
         </p>
+        {artist?.handMadeAgreedAt && (
+          <p className="font-body-md text-body-md text-on-surface-variant">
+            Unticking this and saving hides the artist and every design of theirs that is shown in the shop.
+          </p>
+        )}
       </div>
       <div className="md:col-span-2 rounded border border-outline-variant px-4 py-3 space-y-3">
         <p className={ADMIN_LABEL}>For your records only (never shown on the site)</p>

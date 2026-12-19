@@ -148,16 +148,34 @@ sign-in. Nothing changes on the site until you add an artist and switch them to 
 **Rules the site now keeps**
 
 - An artist is shown only after you tick "The artist confirmed in writing that every work
-  is made by hand by them, with no AI generation." Keep the artist's written confirmation.
-  Hand work includes drawing by hand on a tablet.
+  is made by hand by them, with no AI generation, and that they hold the rights to it and
+  license it to Thi Bút non-exclusively." Keep the artist's written confirmation, and make
+  sure it says all three things. Hand work includes drawing by hand on a tablet.
 - An artist's design is published only with that confirmation, an art style and a proof
   picture. Until then "Publish" says what is missing.
+- **Unticking the confirmation and saving** hides the artist and, at the same moment, every
+  design of theirs that is shown in the shop. The notice says how many. Ticking it again
+  does not put them back: you publish each one again by hand.
+- Only artwork you **upload in Catalog, Buy Now** can be given to an artist. A Studio
+  sample or one of the shop's own samples cannot (it may be AI-made), so it can never carry
+  an artist's name and the hand-made statement.
+- The **address word** of an artist cannot be changed while the artist is shown, because
+  the artist has shared that address. Hide the artist first; old links then stop working.
 - The proof picture is private: only you, signed in to admin, can open it ("View proof").
   It has no public address.
-- An artist's picture is public only while the artist is shown.
+- An artist's picture is public only while the artist is shown. It is kept as one file of
+  its own (address `/artist-picture/<id>`), not among the catalog's pictures: see "Fixes
+  after the review" below.
 - An artist's work and words are never sent to an AI service. "Translate to Vietnamese" is
   not offered for an artist's design or bio: type the Vietnamese yourself. (The image
   services of the keepsake editor take no catalog design and no picture at all.)
+- **In the upload form, choose "Made by" first.** It is now the first field. The server
+  decides from it whether the title and description may be sent for a draft translation,
+  so choose the artist before typing anything. If a design already had Vietnamese text
+  when you gave it to an artist, the notice reminds you to read that text again: it may
+  have been a draft made by "Translate to Vietnamese" before the design was an artist's.
+- After **"Replace image"** on an artist's design, the form reminds you to store a new
+  proof picture if the artwork itself changed.
 - "For your records only" on the artist's form (tax form on file, payout note) never
   appears on the site.
 - Hiding an artist removes their page and their name from their designs; the designs stay
@@ -174,15 +192,42 @@ npx prisma generate
 git push origin feat/design-help
 ```
 
-1. `migrate status` should list only `0021_artist_profiles` as not applied. If it lists
-   anything else, stop.
-2. `migrate deploy` adds two new tables (`ArtistDetail`, `DesignProvenance`). No existing
-   table and no existing row is changed.
+1. `migrate status` should list exactly two as not applied: `0021_artist_profiles` and
+   `0022_artist_picture_file`. If it lists anything else, stop. (If you already applied
+   0021, it lists only 0022: that is fine.)
+2. `migrate deploy` adds two new tables (`ArtistDetail`, `DesignProvenance`) and then one
+   column on `ArtistDetail` (where an artist's picture file is kept). No existing table
+   and no existing row is changed.
 3. No seed and no fill script for this step.
 4. Push, then merge `feat/design-help` into `main` on GitHub.
 
 The order is safe either way: if the code is live before the migration, the site shows no
 artist and Admin, Artists says the migration is missing; nothing else is affected.
+
+**Fixes after the review (19 Dec 2026, evening)**
+
+An independent review of this step found no serious defect and nine smaller ones. All are
+fixed in the commit after `dcc102d`; the rules above already describe the result. The two
+that matter most:
+
+- **Unticking the confirmation left designs on sale.** Fixed: the same save hides them.
+- **An artist's picture could be deleted by the clean-up of unused catalog pictures.** The
+  first build kept the picture among the catalog's pictures, where a picture with no design
+  is removed after an hour. Any older copy of the code (an older branch on the Mac, an old
+  preview deployment) would have removed it, because old code knows nothing about artists.
+  Fixed for good: an artist's picture is now one file in its own private folder, with no
+  row in the catalog's picture table, so that clean-up, in this code or any older code,
+  can never select it. **It is now safe** to open admin on older code even when artists
+  have pictures. One caution remains: do not add an artist's picture from code older than
+  this fix (commit `dcc102d` itself); such a picture would be stored the old way and would
+  disappear within the hour. If an artist's picture ever shows as the first letter of
+  their name again, store the picture once more.
+
+Also from the review, for later (step 2c, **before online payments are turned on**): the
+old marketplace code in `src/lib/services/stripe/StripeWebhookService.ts` (around line
+731) writes a `CreatorEarning` row for every paid item whose design has a creator. With
+payments off it never runs. Now that designs can belong to artists, that code must be
+read and brought in line with the share rule before Stripe is switched on.
 
 **How to add your first artist**
 
@@ -191,9 +236,10 @@ artist and Admin, Artists says the migration is missing; nothing else is affecte
    other pages (full `https://` addresses), and tick the hand-made confirmation once you
    have it in writing. Press "Add artist (hidden)".
 2. On the artist's page, add their picture or seal ("Store picture").
-3. Admin, **Catalog, Buy Now**, "New Buy Now design from an image": choose the artwork,
-   title, category, sizes; under "Made by" choose the artist, then the art style and the
-   proof picture (a photo of the original or of the work in progress). Leave "Publish now"
+3. Admin, **Catalog, Buy Now**, "New Buy Now design from an image": **first** choose the
+   artist under "Made by" (the first field), then the art style and the proof picture (a
+   photo of the original or of the work in progress); then the title, category, artwork
+   and sizes. Type the Vietnamese title and description yourself. Leave "Publish now"
    unticked the first time.
 4. Open the design in the list below, check it, and press "Publish".
 5. Back on the artist's page, press **"Show on the site"**. Open `thibut.com/artists` and

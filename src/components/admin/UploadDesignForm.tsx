@@ -58,6 +58,7 @@ import {
   ARTIST_PROOF_MAX_BYTES,
   ART_STYLES,
   ART_STYLE_ADMIN_NAMES,
+  REPLACED_IMAGE_PROOF_REMINDER,
   SHOP_OWN_DESIGN_LABEL,
   type ArtistChoice,
 } from "@/lib/artists/artist";
@@ -96,7 +97,13 @@ type Props =
        */
       artists: readonly ArtistChoice[];
     }
-  | { mode: "replace"; designId: string; sizes: SizeToJudge[] };
+  | {
+      mode: "replace";
+      designId: string;
+      sizes: SizeToJudge[];
+      /** True when the design belongs to an artist: a reminder about its proof follows a replacement. */
+      artistOwned?: boolean;
+    };
 
 interface Chosen {
   file: File;
@@ -283,12 +290,14 @@ export function UploadDesignForm(props: Props) {
       // picture, before anything is published. If either step fails the design stays hidden
       // as one of the shop's own, and the note says how to finish it from the list below.
       let artistProblem: string | null = null;
+      let artistNote: string | null = null;
       if (props.mode === "create" && artistId !== "") {
         setBusy("Recording the artist…");
         const assigned = await assignDesignArtistAction(designId, artistId, artStyle);
         if (!assigned.ok) {
           artistProblem = `The artist was not recorded: ${assigned.message}`;
         } else {
+          artistNote = assigned.note;
           const proof = proofInput.current?.files?.[0];
           if (proof) {
             setBusy("Storing the proof picture…");
@@ -311,6 +320,10 @@ export function UploadDesignForm(props: Props) {
       const notes = [
         ...(body.materialSaved === false ? [`${MATERIAL_FINISH_NOT_SAVED_NOTE} (Open the design in the list below to choose it.)`] : []),
         ...(body.vietnameseNote ? [`${body.vietnameseNote} (Open the design in the list below to type it.)`] : []),
+        // The Vietnamese may be a draft made before the artist was chosen: the admin is told.
+        ...(artistNote ? [artistNote] : []),
+        // "Replace image" on an artist's design: the proof on record may no longer match.
+        ...(props.mode === "replace" && props.artistOwned ? [REPLACED_IMAGE_PROOF_REMINDER] : []),
       ];
       const problems: string[] = [];
       if (artistProblem) {
@@ -370,6 +383,70 @@ export function UploadDesignForm(props: Props) {
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       {props.mode === "create" && (
         <>
+          {/* "Made by" comes first: the server decides from it whether the words typed below may
+              be sent for a draft translation, so it is chosen before anything is typed (review L1). */}
+          {props.artists.length > 0 && (
+            <div className="md:col-span-2 rounded border border-outline-variant px-4 py-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor={`${id}-artist`} className={ADMIN_LABEL}>
+                  Made by
+                </label>
+                <select
+                  id={`${id}-artist`}
+                  value={artistId}
+                  onChange={(event) => setArtistId(event.target.value)}
+                  className={ADMIN_FIELD}
+                >
+                  <option value="">{SHOP_OWN_DESIGN_LABEL}</option>
+                  {props.artists.map((artist) => (
+                    <option key={artist.id} value={artist.id}>
+                      {artist.name}
+                      {artist.handMadeAgreed ? "" : " (hand-made confirmation not recorded)"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {artistId !== "" && (
+                <>
+                  <div>
+                    <label htmlFor={`${id}-art-style`} className={ADMIN_LABEL}>
+                      Art style
+                    </label>
+                    <select
+                      id={`${id}-art-style`}
+                      value={artStyle}
+                      onChange={(event) => setArtStyle(event.target.value)}
+                      className={ADMIN_FIELD}
+                    >
+                      <option value="">Choose…</option>
+                      {ART_STYLES.map((style) => (
+                        <option key={style} value={style}>
+                          {ART_STYLE_ADMIN_NAMES[style]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="md:col-span-2">
+                    <label htmlFor={`${id}-proof`} className={ADMIN_LABEL}>
+                      Proof picture (private)
+                    </label>
+                    <input
+                      ref={proofInput}
+                      id={`${id}-proof`}
+                      type="file"
+                      accept={UPLOAD_SOURCE_TYPES.join(",")}
+                      className="block w-full font-body-md text-body-md text-on-surface file:mr-4 file:min-h-11 file:rounded file:border file:border-outline-variant file:bg-surface-container-lowest file:px-4 file:font-label-caps file:text-label-caps file:uppercase"
+                    />
+                    <p className="font-body-md text-body-md text-on-surface-variant mt-1">
+                      A photo of the original, or of the work in progress, sent by the artist. Kept privately as your
+                      record that the work was made by hand; never shown on the site. Needed before the design can be
+                      published. The artwork, the proof and the artist’s words are never sent to an AI service.
+                    </p>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           <div>
             <label htmlFor={`${id}-title`} className={ADMIN_LABEL}>
               Title
@@ -450,6 +527,7 @@ export function UploadDesignForm(props: Props) {
               {artistId === "" ? (
                 <TranslateToVietnamese
                   className="md:col-span-2"
+                  owner={{ form: "new-design", artistId }}
                   english={() => ({ title, description })}
                   vietnamese={() => ({ title: titleVi, description: descriptionVi })}
                   onDraft={(draft) => {
@@ -469,68 +547,6 @@ export function UploadDesignForm(props: Props) {
               The Vietnamese title and description cannot be stored right now, so they are not asked for here. You
               can type them on the design after saving, once they can be read again.
             </p>
-          )}
-          {props.artists.length > 0 && (
-            <div className="md:col-span-2 rounded border border-outline-variant px-4 py-4 grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor={`${id}-artist`} className={ADMIN_LABEL}>
-                  Made by
-                </label>
-                <select
-                  id={`${id}-artist`}
-                  value={artistId}
-                  onChange={(event) => setArtistId(event.target.value)}
-                  className={ADMIN_FIELD}
-                >
-                  <option value="">{SHOP_OWN_DESIGN_LABEL}</option>
-                  {props.artists.map((artist) => (
-                    <option key={artist.id} value={artist.id}>
-                      {artist.name}
-                      {artist.handMadeAgreed ? "" : " (hand-made confirmation not recorded)"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {artistId !== "" && (
-                <>
-                  <div>
-                    <label htmlFor={`${id}-art-style`} className={ADMIN_LABEL}>
-                      Art style
-                    </label>
-                    <select
-                      id={`${id}-art-style`}
-                      value={artStyle}
-                      onChange={(event) => setArtStyle(event.target.value)}
-                      className={ADMIN_FIELD}
-                    >
-                      <option value="">Choose…</option>
-                      {ART_STYLES.map((style) => (
-                        <option key={style} value={style}>
-                          {ART_STYLE_ADMIN_NAMES[style]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="md:col-span-2">
-                    <label htmlFor={`${id}-proof`} className={ADMIN_LABEL}>
-                      Proof picture (private)
-                    </label>
-                    <input
-                      ref={proofInput}
-                      id={`${id}-proof`}
-                      type="file"
-                      accept={UPLOAD_SOURCE_TYPES.join(",")}
-                      className="block w-full font-body-md text-body-md text-on-surface file:mr-4 file:min-h-11 file:rounded file:border file:border-outline-variant file:bg-surface-container-lowest file:px-4 file:font-label-caps file:text-label-caps file:uppercase"
-                    />
-                    <p className="font-body-md text-body-md text-on-surface-variant mt-1">
-                      A photo of the original, or of the work in progress, sent by the artist. Kept privately as your
-                      record that the work was made by hand; never shown on the site. Needed before the design can be
-                      published. The artwork, the proof and the artist’s words are never sent to an AI service.
-                    </p>
-                  </div>
-                </>
-              )}
-            </div>
           )}
           <div>
             <label htmlFor={`${id}-product`} className={ADMIN_LABEL}>

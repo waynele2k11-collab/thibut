@@ -10,15 +10,16 @@ import { localePath } from "@/i18n/locale";
 import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 import { artistBio, artistName, artistPlace, jsonLdText, personJsonLd } from "@/lib/artists/artist";
-import { loadVisibleArtistBySlug } from "@/lib/artists/artistStore";
-import { catalogImageVariantUrl } from "@/lib/catalog/catalogImages";
+import { loadArtistProfileBySlug } from "@/lib/artists/artistStore";
 import { listArtistDesigns } from "@/lib/catalog/keepsakeCatalog";
 import { ARTISTS_PATH, artistProfilePath } from "@/lib/shop-paths";
 
 /**
  * One artist's profile (step 2a-2 of docs/PHASE2_PLAN.md): the page the artist shares. It
  * shows only what the artist's public record holds; an unknown or hidden artist is "not
- * found", the same answer for both.
+ * found", the same answer for both. When the artist records cannot be read just now the
+ * read throws, so the visitor (and a search engine) gets the site's error page and never
+ * "this artist does not exist".
  */
 export const dynamic = "force-dynamic";
 
@@ -31,7 +32,7 @@ interface Props {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const { requestLocale, locale, t } = await getSectionDictionary("shopping");
-  const artist = await loadVisibleArtistBySlug(slug);
+  const artist = await loadArtistProfileBySlug(slug);
   if (!artist) return { title: t.pageMeta.notFound, robots: { index: false } };
   const name = artistName(locale, artist);
   const title = fill(t.artists.profileMetaTitle, { name });
@@ -49,7 +50,7 @@ export default async function ArtistProfilePage({ params }: Props) {
   const { slug } = await params;
   const { requestLocale, locale, t } = await getSectionDictionary("shopping");
   const a = t.artists;
-  const artist = await loadVisibleArtistBySlug(slug);
+  const artist = await loadArtistProfileBySlug(slug);
   if (!artist) notFound();
 
   const name = artistName(locale, artist);
@@ -66,7 +67,7 @@ export default async function ArtistProfilePage({ params }: Props) {
     name,
     url: pageUrl,
     description: bio,
-    image: artist.picturePath ? `${SITE}${catalogImageVariantUrl(artist.picturePath, 960)}` : null,
+    image: artist.picturePath ? `${SITE}${artist.picturePath}` : null,
     sameAs: outside.map((link) => link.url),
   });
 

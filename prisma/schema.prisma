@@ -621,8 +621,11 @@ model ArtistDetail {
   websiteUrl               String?
   /// [{ "label": string, "url": string }], at most five, https only
   links                    Json           @default("[]")
-  /// A stored catalog picture's site path (/catalog-image/...), public only while `visible`
+  /// The picture's public address, "/artist-picture/<id>"; sent only while `visible`
   picturePath              String?
+  /// Where the picture file is kept (its own private folder, never a CatalogImage row).
+  /// Server only: no public read selects it. Migration 0022.
+  pictureObjectKey         String?
   visible                  Boolean        @default(false)
   handMadeAgreedAt         DateTime?
   handMadeAgreementVersion String?
