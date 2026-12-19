@@ -1,5 +1,11 @@
 # Vietnamese text, Batch B: the request path. For the founder to read line by line
 
+> **18 Dec 2026: the voice changed.** The founder decided the Vietnamese shop addresses the customer as
+> "bạn" everywhere. Every "quý khách" below now reads "bạn" on the site ("Xin quý khách …" reads
+> "Vui lòng …", the email greeting reads "Chào bạn,"). No promise changed in meaning. This list was not
+> rewritten: the current wording is in `src/i18n/vi.ts`, `src/lib/custom-orders/customer-text.vi.ts` and
+> `src/lib/catalog/vietnameseReference.ts`.
+
 Every sentence Batch B of `docs/LANGUAGE_VERSIONS_CHECKLIST.md` adds: the custom request form,
 the Personalize form, their "received" pages, what the forms answer when something is wrong,
 the private order page, and the emails to the customer. English beside Vietnamese.

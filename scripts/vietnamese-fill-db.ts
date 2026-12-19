@@ -55,7 +55,8 @@ export function vietnameseFillDb(prisma: PrismaClient): VietnameseFillDb {
             where: { kind, rowId: { in: [...ids] } },
             select: { rowId: true, name: true, nameFor: true, description: true, descriptionFor: true },
           }),
-    // The fill only ever adds text, so an upsert of the named columns is all it needs.
+    // The fill writes whole fields (an empty one, or an untouched earlier reviewed wording), so
+    // an upsert of the named columns is all it needs.
     save: async (kind: VietnameseTextKind, rowId: string, change: VietnameseChange) => {
       const columns = changeColumns(change);
       await db.catalogTextVi.upsert({

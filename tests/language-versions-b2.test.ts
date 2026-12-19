@@ -144,7 +144,7 @@ test("emails: every kind in both languages, the one private link in each, every 
     for (const part of ["subject", "heading", "body", "button"] as const) {
       assert.notEqual(vietnamese[part], english[part], `${kind}.${part}`);
       assert.match(vietnamese[part], VIETNAMESE, `${kind}.${part}`);
-      assert.equal(/quý vị|\bbạn\b/i.test(vietnamese[part]), false, `${kind}.${part}`);
+      assert.equal(/quý\s+vị|quý\s+khách|kính\s+chào/i.test(vietnamese[part]), false, `${kind}.${part}: the customer is "bạn" (18 Dec 2026)`);
     }
     if (/Thi Bút/.test(english.subject)) assert.match(vietnamese.subject, /Thi Bút/, kind);
     for (const locale of ["en", "vi"] as const) {

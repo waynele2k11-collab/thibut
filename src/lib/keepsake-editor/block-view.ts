@@ -48,7 +48,7 @@ export type SamplePurpose = "personalized" | "ready-made";
 export const SAMPLE_CAPTIONS: Record<SamplePurpose, Record<CaptionLocale, readonly [string, string]>> = {
   personalized: {
     en: ["Sample design.", "Yours is made with your own photo."],
-    vi: ["Mẫu tham khảo.", "Sản phẩm của quý khách được làm với ảnh của chính quý khách."],
+    vi: ["Mẫu tham khảo.", "Sản phẩm của bạn được làm với ảnh của chính bạn."],
   },
   "ready-made": {
     en: ["Sample design.", "Made to order."],
@@ -57,7 +57,7 @@ export const SAMPLE_CAPTIONS: Record<SamplePurpose, Record<CaptionLocale, readon
 };
 export const PROOF_CAPTIONS: Record<CaptionLocale, readonly [string, string]> = {
   en: ["Your design.", "Your piece is made with the same photo, wording and layout."],
-  vi: ["Bản thiết kế của quý khách.", "Sản phẩm của quý khách được làm với cùng ảnh, lời chữ và bố cục."],
+  vi: ["Bản thiết kế của bạn.", "Sản phẩm của bạn được làm với cùng ảnh, lời chữ và bố cục."],
 };
 
 /** A proof's line follows the request's customer language as the request panel names it. */

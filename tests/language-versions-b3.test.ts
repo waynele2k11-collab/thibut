@@ -614,6 +614,6 @@ test("wording: the status sentences follow status.ts, the link sentence tells th
   assert.match(rule, /cho đến khi số tiền còn phải trả sẽ xuống dưới \d+% giá trị báo giá\./);
   assert.match(vietnamese.changeDepositSentence(10, "$5.00", false), /số tiền còn phải trả sẽ xuống dưới \d+% giá trị báo giá\./);
   assert.match(english.depositRuleSentences(10)[5]!, /would fall under/);
-  // The Terms are in English: a Vietnamese form says so, as "quý khách" wording allows.
+  // The Terms are in English: a Vietnamese form says so.
   assert.match(vi.requestForm.termsLanguageNote, /tiếng Anh/);
 });

@@ -64,7 +64,7 @@ const VIETNAMESE = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹ
 
 // ───────────────────────────────────────────────── the dictionaries
 
-test("Batch B dictionaries: the same keys and marks, every sentence really Vietnamese, the customer addressed as quý khách", () => {
+test("Batch B dictionaries: the same keys and marks, every sentence really Vietnamese, the customer addressed as bạn", () => {
   for (const section of SECTIONS) {
     const english = leaves(en[section], section);
     const vietnamese = new Map(leaves(vi[section], section));
@@ -78,7 +78,7 @@ test("Batch B dictionaries: the same keys and marks, every sentence really Vietn
       if (translated.replace(/\{\w+\}/g, "").split(/\s+/).length >= 3) {
         assert.match(translated, VIETNAMESE, `${key} does not look Vietnamese`);
       }
-      assert.equal(/quý vị|\bbạn\b/i.test(translated), false, `${key}: this batch says "quý khách"`);
+      assert.equal(/quý\s+vị|quý\s+khách/i.test(translated), false, `${key}: the customer is "bạn" (18 Dec 2026)`);
       if (/Thi Bút/.test(sentence)) assert.match(translated, /Thi Bút/, key);
     }
   }
@@ -141,7 +141,7 @@ test("customer-text: every sentence and every branch exists in Vietnamese, with 
         assert.equal(translated, translated.normalize("NFC"), name);
         if (translated.split(/\s+/).length >= 3) assert.match(translated, VIETNAMESE, name);
         if (!FROM_THE_SHOPPING_PAGES.has(name.split(/[.(]/)[0]!)) {
-          assert.equal(/quý vị|\bbạn\b/i.test(translated), false, `${name}: "quý khách" throughout`);
+          assert.equal(/quý\s+vị|quý\s+khách/i.test(translated), false, `${name}: "bạn" throughout (18 Dec 2026)`);
         }
       }
       // Percentages, amounts, counts and limits are the same figures in both languages.

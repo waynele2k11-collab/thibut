@@ -10,9 +10,12 @@
  * Without --apply it writes nothing: it lists what it would store. With --apply it stores
  * exactly that list.
  *
- * Safe to run again. It only fills a field that is still empty, and only for a row whose
- * English text still reads exactly as the reviewed list has it. A Vietnamese text typed in
- * admin is never replaced, and a row renamed in English is left for a person to translate.
+ * Safe to run again. It fills a field that is still empty, and only for a row whose English
+ * text still reads exactly as the reviewed list has it. It also brings a stored text up to
+ * date when that text still reads exactly as an earlier reviewed wording the list has since
+ * replaced (18 Dec 2026: "quý khách" became "bạn"; src/lib/catalog/vietnameseSuperseded.ts).
+ * A Vietnamese text typed or corrected in admin is never replaced, and a row renamed in
+ * English is left for a person to translate.
  * Each text is stored together with the English it was written for: if that English is
  * changed later, the shop stops showing the Vietnamese until someone checks it in admin.
  *
@@ -55,14 +58,18 @@ async function main() {
       return;
     }
     for (const write of writes) {
-      console.log(`${write.label}  [${write.filled.join(", ")}]`);
+      const what = [
+        ...(write.filled.length > 0 ? [`fill: ${write.filled.join(", ")}`] : []),
+        ...(write.replaced.length > 0 ? [`update earlier wording: ${write.replaced.join(", ")}`] : []),
+      ];
+      console.log(`${write.label}  [${what.join("; ")}]`);
       if (write.change.name) console.log(`    name: ${write.change.name.text}`);
       if (write.change.description) console.log(`    description: ${write.change.description.text}`);
     }
     console.log(
       apply
         ? `\nStored Vietnamese text for ${writes.length} rows.`
-        : `\n${writes.length} rows would be filled. Run again with --apply to store them.`
+        : `\n${writes.length} rows would be written. Run again with --apply to store them.`
     );
   } catch (error: unknown) {
     // Only the error's code is shown; nothing from the database's own message is echoed.

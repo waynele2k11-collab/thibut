@@ -179,7 +179,7 @@ export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
         english:
           "The four-word blessing Tân Gia Đại Cát, great fortune in your new home, in brush calligraphy with a small lotus beneath. A housewarming gift that needs no photo. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
         vietnamese:
-          "Lời chúc bốn chữ Tân Gia Đại Cát viết theo lối thư pháp, bên dưới là một đóa sen nhỏ. Món quà mừng nhà mới không cần ảnh. Hình là ảnh minh họa ý tưởng: màu vàng kim và đế đèn chỉ để minh họa, chúng tôi sẽ xác nhận cách hoàn thiện với quý khách trước khi làm.",
+          "Lời chúc bốn chữ Tân Gia Đại Cát viết theo lối thư pháp, bên dưới là một đóa sen nhỏ. Món quà mừng nhà mới không cần ảnh. Hình là ảnh minh họa ý tưởng: màu vàng kim và đế đèn chỉ để minh họa, chúng tôi sẽ xác nhận cách hoàn thiện với bạn trước khi làm.",
       },
     },
   ],
@@ -194,7 +194,7 @@ export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
         english:
           "Khai Trương Tấn Phát, a wish for a prosperous opening, in brush calligraphy with a small lotus beneath. A gift for a new shop, salon or office. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
         vietnamese:
-          "Khai Trương Tấn Phát viết theo lối thư pháp, bên dưới là một đóa sen nhỏ. Món quà mừng tiệm mới, salon hay văn phòng mới khai trương. Hình là ảnh minh họa ý tưởng: màu vàng kim và đế đèn chỉ để minh họa, chúng tôi sẽ xác nhận cách hoàn thiện với quý khách trước khi làm.",
+          "Khai Trương Tấn Phát viết theo lối thư pháp, bên dưới là một đóa sen nhỏ. Món quà mừng tiệm mới, salon hay văn phòng mới khai trương. Hình là ảnh minh họa ý tưởng: màu vàng kim và đế đèn chỉ để minh họa, chúng tôi sẽ xác nhận cách hoàn thiện với bạn trước khi làm.",
       },
     },
   ],
@@ -209,7 +209,7 @@ export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
         english:
           "Phúc Lộc Thọ, the three traditional wishes of blessing, prosperity and long life, in expressive brush calligraphy with a small lotus beneath. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
         vietnamese:
-          "Phúc Lộc Thọ, ba điều chúc lành truyền thống, viết theo lối thư pháp phóng khoáng, bên dưới là một đóa sen nhỏ. Hình là ảnh minh họa ý tưởng: màu vàng kim và đế đèn chỉ để minh họa, chúng tôi sẽ xác nhận cách hoàn thiện với quý khách trước khi làm.",
+          "Phúc Lộc Thọ, ba điều chúc lành truyền thống, viết theo lối thư pháp phóng khoáng, bên dưới là một đóa sen nhỏ. Hình là ảnh minh họa ý tưởng: màu vàng kim và đế đèn chỉ để minh họa, chúng tôi sẽ xác nhận cách hoàn thiện với bạn trước khi làm.",
       },
     },
   ],
@@ -224,7 +224,7 @@ export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
         english:
           "Khai Trương Hồng Phát, a wish for a flourishing opening, in brush calligraphy beside a galloping horse, the traditional sign of swift success, with a small lotus beneath. A gift for a new shop, salon or office. The picture is a concept image: the gold finish and the lit base are shown for illustration, and we confirm the finish with you before your piece is made.",
         vietnamese:
-          "Khai Trương Hồng Phát viết theo lối thư pháp, bên cạnh là tuấn mã phi nước đại, biểu tượng mã đáo thành công, phía dưới là một đóa sen nhỏ. Món quà mừng tiệm mới, salon hay văn phòng mới khai trương. Hình là ảnh minh họa ý tưởng: màu vàng kim và đế đèn chỉ để minh họa, chúng tôi sẽ xác nhận cách hoàn thiện với quý khách trước khi làm.",
+          "Khai Trương Hồng Phát viết theo lối thư pháp, bên cạnh là tuấn mã phi nước đại, biểu tượng mã đáo thành công, phía dưới là một đóa sen nhỏ. Món quà mừng tiệm mới, salon hay văn phòng mới khai trương. Hình là ảnh minh họa ý tưởng: màu vàng kim và đế đèn chỉ để minh họa, chúng tôi sẽ xác nhận cách hoàn thiện với bạn trước khi làm.",
       },
     },
   ],
@@ -239,7 +239,7 @@ export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
         english:
           "A memorial portrait made from your family's own photo, with the name and dates added if you wish. The portrait in the picture is an example. The altar, flowers, candles and incense burner are shown for illustration and are not included.",
         vietnamese:
-          "Di ảnh được làm từ chính tấm ảnh của gia đình quý khách, có thể thêm tên và ngày tháng nếu quý khách muốn. Chân dung trong hình là hình mẫu. Bàn thờ, hoa, nến và lư nhang trong hình chỉ để minh họa, không đi kèm sản phẩm.",
+          "Di ảnh được làm từ chính tấm ảnh của gia đình bạn, có thể thêm tên và ngày tháng nếu bạn muốn. Chân dung trong hình là hình mẫu. Bàn thờ, hoa, nến và lư nhang trong hình chỉ để minh họa, không đi kèm sản phẩm.",
       },
     },
   ],
@@ -254,7 +254,7 @@ export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
         english:
           "A keepsake made from your own photo of a mother and child, with a name, date or short message added if you wish. The photo in the picture is an example; yours takes its place. The lit base and the glowing background are shown for illustration.",
         vietnamese:
-          "Kỷ vật được làm từ chính tấm ảnh mẹ và con của quý khách, có thể thêm tên, ngày tháng hoặc lời nhắn ngắn nếu quý khách muốn. Tấm ảnh trong hình là hình mẫu; ảnh của quý khách sẽ thay vào đó. Đế đèn và nền sáng trong hình chỉ để minh họa.",
+          "Kỷ vật được làm từ chính tấm ảnh mẹ và con của bạn, có thể thêm tên, ngày tháng hoặc lời nhắn ngắn nếu bạn muốn. Tấm ảnh trong hình là hình mẫu; ảnh của bạn sẽ thay vào đó. Đế đèn và nền sáng trong hình chỉ để minh họa.",
       },
     },
   ],
@@ -269,7 +269,7 @@ export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
         english:
           "A keepsake made from your own family photo, with names, a date or a short message added if you wish. The photo in the picture is an example; yours takes its place. The lit base and the glowing background are shown for illustration.",
         vietnamese:
-          "Kỷ vật được làm từ chính tấm ảnh gia đình của quý khách, có thể thêm tên, ngày tháng hoặc lời nhắn ngắn nếu quý khách muốn. Tấm ảnh trong hình là hình mẫu; ảnh của quý khách sẽ thay vào đó. Đế đèn và nền sáng trong hình chỉ để minh họa.",
+          "Kỷ vật được làm từ chính tấm ảnh gia đình của bạn, có thể thêm tên, ngày tháng hoặc lời nhắn ngắn nếu bạn muốn. Tấm ảnh trong hình là hình mẫu; ảnh của bạn sẽ thay vào đó. Đế đèn và nền sáng trong hình chỉ để minh họa.",
       },
     },
   ],
@@ -284,7 +284,7 @@ export const DESIGN_REFERENCE: ReadonlyMap<string, ReferenceText> = new Map([
         english:
           "A counter sign made for your salon: your name, your own picture or colours, and a QR code that opens your booking page, service menu, reviews or payment link. The name, photo and QR code in the picture are examples, and that code does not open anything. We test your code before your piece is made. The lit base is shown for illustration.",
         vietnamese:
-          "Bảng đặt quầy làm riêng cho tiệm của quý khách: tên tiệm, hình ảnh hoặc màu sắc riêng, và mã QR mở trang đặt lịch, bảng giá dịch vụ, trang đánh giá hoặc liên kết thanh toán. Tên tiệm, hình ảnh và mã QR trong hình là ví dụ, mã đó không mở trang nào. Chúng tôi quét thử mã của quý khách trước khi làm. Đế đèn trong hình chỉ để minh họa.",
+          "Bảng đặt quầy làm riêng cho tiệm của bạn: tên tiệm, hình ảnh hoặc màu sắc riêng, và mã QR mở trang đặt lịch, bảng giá dịch vụ, trang đánh giá hoặc liên kết thanh toán. Tên tiệm, hình ảnh và mã QR trong hình là ví dụ, mã đó không mở trang nào. Chúng tôi quét thử mã của bạn trước khi làm. Đế đèn trong hình chỉ để minh họa.",
       },
     },
   ],

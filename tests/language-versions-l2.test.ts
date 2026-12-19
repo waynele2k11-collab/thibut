@@ -894,20 +894,16 @@ test("promises read the same in English as before, and say the same thing in Vie
   assert.match(vi.how.customNote, /khi chưa có sự đồng ý của bạn/);
   // 7 Dec 2026: catalog pictures are samples. The note promises approval only where the page
   // offers a path with that step; the made-to-order note promises none.
-  assert.match(vi.design.renderNote, /^Mẫu tham khảo\. .*quý khách duyệt trước khi chúng tôi làm\.$/);
+  assert.match(vi.design.renderNote, /^Mẫu tham khảo\. .*bạn duyệt trước khi chúng tôi làm\.$/);
   assert.match(vi.design.renderNoteMadeToOrder, /^Mẫu tham khảo\. /);
   assert.equal(/duyệt/.test(vi.design.renderNoteMadeToOrder), false);
-  // Transactional pages address the customer as "quý khách"; browsing pages are warmer.
-  for (const sentence of [vi.cart.emptyTitle, vi.cart.emptyBody, vi.purchase.note, vi.cartErrors.tooMany, vi.design.listPriceNote, vi.design.sendDetailsStep[0], vi.design.sendDetailsStep[1]]) {
-    assert.match(sentence, /quý khách/i);
+  // 18 Dec 2026 (founder): one voice everywhere. The customer is "bạn" on transactional
+  // pages too, and the formal form is gone from every sentence.
+  for (const sentence of [vi.cart.emptyTitle, vi.cart.emptyBody, vi.purchase.note, vi.design.listPriceNote, vi.design.sendDetailsStep[0], vi.design.sendDetailsStep[1]]) {
+    assert.match(sentence, /\bbạn\b/i);
   }
-  // The made-to-order block's own sentences never use the informal "bạn" (the two steps it
-  // borrows from the Custom Design page keep that page's voice, word for word).
-  for (const sentence of [vi.design.madeToOrderTitle, vi.design.fromPrice, vi.design.priceOnRequest, vi.design.listPriceNote, vi.design.nextStepsTitle, ...vi.design.sendDetailsStep, vi.design.requestFreeNote]) {
-    assert.equal(/\bbạn\b/.test(sentence), false, sentence);
-  }
-  for (const sentence of [...Object.values(vi.cart), ...Object.values(vi.cartErrors), ...Object.values(vi.purchase)]) {
-    assert.equal(/\bbạn\b/.test(sentence), false, sentence);
+  for (const sentence of [vi.design.madeToOrderTitle, vi.design.fromPrice, vi.design.priceOnRequest, vi.design.listPriceNote, vi.design.nextStepsTitle, ...vi.design.sendDetailsStep, vi.design.requestFreeNote, ...Object.values(vi.cart), ...Object.values(vi.cartErrors), ...Object.values(vi.purchase)]) {
+    assert.equal(/quý\s+khách|quý\s+vị/i.test(sentence), false, sentence);
   }
 });
 

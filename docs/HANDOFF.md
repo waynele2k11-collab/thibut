@@ -123,6 +123,50 @@ uses it.
 so on the admin dashboard and in the server log. That is intended. Roll that key and use test
 keys on the Mac.
 
+## Vietnamese voice: "bạn" everywhere (18 Dec 2026, evening)
+
+**Decision (founder).** The Vietnamese shop addresses the customer as "bạn" on every page,
+form, message and email. Until now transactional pages said "quý khách" and browsing pages
+said "bạn", so one order showed both. His audience data shows mostly 25 to 44 year olds.
+
+**What changed.** Wording only, Vietnamese only. No promise changed in meaning (deposit,
+refund, approval, photo use, quote, timing): the form of address and the politeness words
+around it moved, nothing else.
+
+- "quý khách" is "bạn"; "Xin quý khách …" is "Vui lòng …"; the email greeting "Kính chào
+  quý khách," is "Chào bạn," ("Chào {name}," with a name). "Chúng tôi" stays.
+- Files: `src/i18n/vi.ts`, `src/lib/custom-orders/customer-text.vi.ts`,
+  `src/lib/catalog/vietnameseReference.ts` (eight design descriptions),
+  `src/lib/keepsake-editor/block-view.ts` (the two captions under the block picture).
+- `tests/vietnamese-voice.test.ts` fails if the formal form comes back in any customer sentence.
+- The four reading lists (`docs/LANGUAGE_VERSIONS_*_TEXT.md`) were not rewritten; each has a
+  note at its top. The current wording is in the code files above.
+
+**Text already stored in the database.** The eight sample designs' Vietnamese descriptions are
+stored in the database, so the live design pages keep the old "quý khách" wording until you
+run the fill. It replaces a stored description only while it still reads word for word as
+the earlier reviewed wording (`src/lib/catalog/vietnameseSuperseded.ts`) and was written for
+the English the design still has. Anything you typed or corrected in admin is left alone,
+and a second run finds nothing to do. `.env.local` is the live database.
+
+```
+cd ~/thibut
+node --env-file=.env.local --import ./scripts/test-loader.mjs scripts/fill-vietnamese-text.ts
+node --env-file=.env.local --import ./scripts/test-loader.mjs scripts/fill-vietnamese-text.ts --apply
+```
+
+The first line only lists what it would write (expect up to eight designs, each
+"update earlier wording: description"). The second stores it. The keepsake seed does the same
+if you run that instead. No migration.
+
+**Requests already made.** Nothing is rewritten. A request records the version of the
+consent wording its customer ticked; the Vietnamese wording has a new version
+(`vi@2026-12-18#e800499205ec4963` in `src/lib/custom-orders/consent-text.ts`) and requests
+made under the old one keep the old one in their record. Their private page and emails use
+the current sentences in the request's language, as before. A Vietnamese form left open in a
+browser across the deploy is asked to reload and send again (the existing rule when wording
+changes); nothing is lost but the customer presses Send twice.
+
 ## Made-to-order design pages, and fixes after the review (18 Dec 2026)
 
 Commit on `feat/design-help`, not pushed. **No migration and no seed are needed.**

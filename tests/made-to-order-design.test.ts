@@ -146,7 +146,7 @@ test("the new sentences promise nothing new, and both languages have every one o
   }
   // The price shown is the list price; the quote is what confirms the customer's own.
   assert.match(en.design.listPriceNote, /Your quote confirms the price for your piece\.$/);
-  assert.match(vi.design.listPriceNote, /Báo giá sẽ xác nhận giá cho sản phẩm của quý khách\.$/);
+  assert.match(vi.design.listPriceNote, /Báo giá sẽ xác nhận giá cho sản phẩm của bạn\.$/);
   assert.match(en.design.requestFreeNote, /^Asking is free\./);
   assert.match(vi.design.requestFreeNote, /^Gửi yêu cầu không mất phí\./);
 });
@@ -179,7 +179,7 @@ test("the request form, opened from a design: it says which design, and starts o
   for (const words of [en.requestPage, vi.requestPage]) {
     assert.ok(words.chosenDesignLabel.trim() && words.chosenDesignNote.trim());
   }
-  assert.equal(/\bbạn\b/.test(vi.requestPage.chosenDesignLabel + vi.requestPage.chosenDesignNote), false);
+  assert.equal(/quý\s+khách/i.test(vi.requestPage.chosenDesignLabel + vi.requestPage.chosenDesignNote), false);
   // Only a public design found by its name in the address is ever shown (as before).
   assert.match(page, /wantedSlug \? customRequestStore\.findPublicDesignsBySlugs\(\[wantedSlug\]\) : Promise\.resolve\(\[\]\)/);
   // The start: from the design's own collection and category; a failed look-up changes nothing.
