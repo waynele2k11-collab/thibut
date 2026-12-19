@@ -59,9 +59,8 @@ const nextConfig: NextConfig = {
         "/chinese-shufa",
       ].map((source) => ({ source, destination: "/custom", permanent: false })),
       // Pages written for the old creator marketplace (artists, royalties, licence tiers).
-      // "/artists" comes back as the artist profiles in step 2a-2 of docs/PHASE2_PLAN.md:
-      // remove this line then, and set SHOW_ARTISTS_LINK in src/lib/shop-paths.ts.
-      { source: "/artists", destination: "/", permanent: false },
+      // "/artists" is no longer here: since step 2a-2 of docs/PHASE2_PLAN.md it is the list
+      // of artist profiles (src/app/artists).
       { source: "/licensing", destination: "/terms", permanent: false },
       { source: "/cultural-guide", destination: "/verses", permanent: false },
     ];

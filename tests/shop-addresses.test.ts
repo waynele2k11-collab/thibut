@@ -29,7 +29,6 @@ import {
   SHOP_COLLECTION_SLUGS,
   SHOP_PATH,
   SHOP_RESERVED_SEGMENTS,
-  SHOW_ARTISTS_LINK,
   VERSES_PATH,
   categoryPath,
   designPath,
@@ -173,10 +172,9 @@ test("redirects: every old address goes to its new one for good, in English and 
   assert.equal(follow(rules, "/gallery")?.to, "/shop/personal");
   assert.equal(follow(rules, "/vi/gallery/some-item")?.to, "/vi/shop/personal");
   assert.equal(follow(rules, "/cultural-guide")?.to, "/verses");
-  // Artist profiles are the next step: until then the old page still goes home, and the
-  // header does not offer the link.
-  assert.deepEqual(follow(rules, "/artists"), { to: "/", permanent: false });
-  assert.equal(SHOW_ARTISTS_LINK, false);
+  // Since step 2a-2 /artists is the list of artist profiles: nothing redirects it any more.
+  assert.equal(follow(rules, "/artists"), null);
+  assert.equal(follow(rules, "/vi/artists"), null);
 });
 
 test("redirects: the private order link, the request path and every other page are left alone", async () => {
@@ -259,13 +257,14 @@ test("menu: the header is Shop, (Artists), How It Works; Partners and Verses are
   const header = withoutComments(read("src/components/layout/Header.tsx"));
   assert.match(
     header,
-    /const navLinks: readonly NavLinkItem\[\] = \[\s+\{ href: SHOP_PATH, label: t\.header\.shop \},\s+\.\.\.\(SHOW_ARTISTS_LINK \? \[\{ href: ARTISTS_PATH, label: t\.header\.artists \}\] : \[\]\),\s+\{ href: "\/how-it-works", label: t\.header\.howItWorks \},\s+\];/
+    /const navLinks: readonly NavLinkItem\[\] = \[\s+\{ href: SHOP_PATH, label: t\.header\.shop \},\s+\.\.\.\(showArtists \? \[\{ href: ARTISTS_PATH, label: t\.header\.artists \}\] : \[\]\),\s+\{ href: "\/how-it-works", label: t\.header\.howItWorks \},\s+\];/
   );
   assert.equal(/verseLibrary|businessPartners|division/.test(header), false, "nothing else is in the header");
   // Search, orders, cart and the language switch stay.
   for (const kept of [/<Search /, /href="\/orders"/, /<CartBadge /, /<LanguageSwitch \/>/]) assert.match(header, kept);
-  // One value shows the Artists link.
-  assert.match(read("src/lib/shop-paths.ts"), /^export const SHOW_ARTISTS_LINK = false;$/m);
+  // The Artists link is offered only while an artist is shown (tests/artists.test.ts).
+  assert.match(header, /const \[\{ t \}, showArtists\] = await Promise\.all\(\[getLocaleDictionary\(\), anyArtistVisible\(\)\]\);/);
+  assert.equal(/SHOW_ARTISTS_LINK/.test(read("src/lib/shop-paths.ts")), false);
   // The phone menu draws the same list.
   assert.match(read("src/components/layout/HeaderNavClient.tsx"), /links\.map\(/);
 

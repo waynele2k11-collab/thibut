@@ -123,6 +123,91 @@ uses it.
 so on the admin dashboard and in the server log. That is intended. Roll that key and use test
 keys on the Mac.
 
+## Artist profiles (19 Dec 2026, step 2a-2 of the phase 2 plan)
+
+Thi Bút can now carry work by artists. You create each artist in admin; an artist has no
+sign-in. Nothing changes on the site until you add an artist and switch them to "shown".
+
+**What is new**
+
+- **Admin, Artists** (new item in the sidebar): a list of artists, a form to add one, and a
+  page per artist with their profile, picture or seal, a "Show on the site" switch and their
+  works.
+- **Catalog, Buy Now, upload form:** a "Made by" list (the shop itself, or one of your
+  artists). For an artist's work the form also asks for the art style and a private proof
+  picture.
+- **Each design in Catalog:** an "Artist and proof" block to choose or change the artist,
+  the art style and the proof picture.
+- **On the site:** `/artists` lists the artists you show; `/artists/<name>` is one artist's
+  page (the address they share). An artist's design says "By <artist>", carries the mark
+  "Hand-made artwork, reproduced", has an "About the artist" card and "More from <artist>".
+  The header and footer show "Artists" only while at least one artist is shown.
+- **Search engines:** the artists' pages are in the sitemap, with structured data (a person
+  and their work). No price, rating or review is claimed there.
+
+**Rules the site now keeps**
+
+- An artist is shown only after you tick "The artist confirmed in writing that every work
+  is made by hand by them, with no AI generation." Keep the artist's written confirmation.
+  Hand work includes drawing by hand on a tablet.
+- An artist's design is published only with that confirmation, an art style and a proof
+  picture. Until then "Publish" says what is missing.
+- The proof picture is private: only you, signed in to admin, can open it ("View proof").
+  It has no public address.
+- An artist's picture is public only while the artist is shown.
+- An artist's work and words are never sent to an AI service. "Translate to Vietnamese" is
+  not offered for an artist's design or bio: type the Vietnamese yourself. (The image
+  services of the keepsake editor take no catalog design and no picture at all.)
+- "For your records only" on the artist's form (tax form on file, payout note) never
+  appears on the site.
+- Hiding an artist removes their page and their name from their designs; the designs stay
+  published as plain designs. Nothing is ever deleted.
+
+**To put it live, in this order** (`.env.local` is the live database; plain
+`npx prisma migrate …` reads `.env`, the old unused one, so never use that form):
+
+```
+cd ~/thibut
+node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+npx prisma generate
+git push origin feat/design-help
+```
+
+1. `migrate status` should list only `0021_artist_profiles` as not applied. If it lists
+   anything else, stop.
+2. `migrate deploy` adds two new tables (`ArtistDetail`, `DesignProvenance`). No existing
+   table and no existing row is changed.
+3. No seed and no fill script for this step.
+4. Push, then merge `feat/design-help` into `main` on GitHub.
+
+The order is safe either way: if the code is live before the migration, the site shows no
+artist and Admin, Artists says the migration is missing; nothing else is affected.
+
+**How to add your first artist**
+
+1. Admin, **Artists**, "Add an artist": name, Vietnamese spelling of the name, bio in both
+   languages (type both: no AI is used here), art styles, city and country, website and
+   other pages (full `https://` addresses), and tick the hand-made confirmation once you
+   have it in writing. Press "Add artist (hidden)".
+2. On the artist's page, add their picture or seal ("Store picture").
+3. Admin, **Catalog, Buy Now**, "New Buy Now design from an image": choose the artwork,
+   title, category, sizes; under "Made by" choose the artist, then the art style and the
+   proof picture (a photo of the original or of the work in progress). Leave "Publish now"
+   unticked the first time.
+4. Open the design in the list below, check it, and press "Publish".
+5. Back on the artist's page, press **"Show on the site"**. Open `thibut.com/artists` and
+   the artist's own page, in English and under `/vi`.
+
+**Check by hand after deploying**
+
+1. `thibut.com/artists` opens (an empty, friendly page until an artist is shown) and no
+   longer jumps to the home page.
+2. The header shows no "Artists" link until an artist is shown; within a minute of showing
+   one it appears.
+3. A hidden artist's address (`/artists/<name>`) says "not found".
+4. Signed out, `thibut.com/api/admin/catalog/designs/<any id>/proof` says "not found".
+
 ## Phase 2 plan, and the shop moved under /shop (19 Dec 2026)
 
 The plan for phase 2 (Vietnamese artists, the shop, partners, filters, the pricing page) is
@@ -146,9 +231,8 @@ in `docs/PHASE2_PLAN.md`. Its first step is built:
   and the customer's private order link `/r/<token>`.
 - **Menu:** the header is Shop and How It Works. The collections are on the Shop page, the
   home page and in the footer; Verses and Partners are in the footer.
-- **Artists link:** hidden until artist profiles exist. To show it, set
-  `SHOW_ARTISTS_LINK` to `true` in `src/lib/shop-paths.ts` (and remove the `/artists`
-  redirect in `next.config.ts`). That is step 2a-2 of the plan.
+- **Artists link:** shown by itself while at least one artist is shown (since step 2a-2,
+  the section above). `/artists` is the list of artists and no longer redirects.
 - **Sitemap:** now lists `/shop` and every design a shopper can open from a list.
 - **Where addresses are written:** `src/lib/shop-paths.ts`. A test fails if a page writes a
   shop address by hand.

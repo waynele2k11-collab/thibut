@@ -17,6 +17,7 @@ const SIDEBAR_ITEMS: [name: string, href: string][] = [
   ["Orders", 'adminPath("/orders")'],
   ["Custom Orders", 'adminPath("/custom-orders")'],
   ["Catalog", 'adminPath("/catalog")'],
+  ["Artists", 'adminPath("/artists")'],
   ["Keepsake Editor", 'adminPath("/keepsake-editor")'],
   ["Fonts", 'adminPath("/fonts")'],
   ["Calligraphy", 'adminPath("/ai/calligraphy")'],
@@ -34,7 +35,7 @@ const HIDDEN_PAGES = [
   "users/page.tsx",
 ];
 
-test("the admin sidebar lists exactly the nine keepsake sections, in order, built from adminPath", () => {
+test("the admin sidebar lists exactly the nine keepsake sections and Artists, in order, built from adminPath", () => {
   const sidebar = read("src/components/admin/AdminSidebar.tsx");
   const listed = [...sidebar.matchAll(/\{ name: "([^"]+)", href: (adminPath\([^)]*\)), icon: \w+ \}/g)].map(
     (match) => [match[1], match[2]]

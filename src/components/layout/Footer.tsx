@@ -4,16 +4,23 @@ import { sectionLocale } from "@/i18n/release";
 import { getLocaleDictionary } from "@/i18n/server";
 import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { Logo } from "@/components/layout/Logo";
-import { PARTNERS_PATH, SHOP_PATH, VERSES_PATH, divisionPath } from "@/lib/shop-paths";
+import { ARTISTS_PATH, PARTNERS_PATH, SHOP_PATH, VERSES_PATH, divisionPath } from "@/lib/shop-paths";
+import { anyArtistVisible } from "@/lib/artists/artistStore";
 
 export async function Footer() {
   // Division links follow the Category table, like the header.
-  const [englishTree, { locale, t }] = await Promise.all([loadCategoryTree(), getLocaleDictionary()]);
+  const [englishTree, { locale, t }, showArtists] = await Promise.all([
+    loadCategoryTree(),
+    getLocaleDictionary(),
+    anyArtistVisible(),
+  ]);
   // Names of collections belong to the shopping section (src/i18n/release.ts).
   const tree = await inLocale(englishTree, sectionLocale("shopping", locale));
   const links = [
     { label: t.footer.shop, href: SHOP_PATH },
     ...tree.divisions.map((division) => ({ label: division.name, href: divisionPath(division.slug) })),
+    // Offered only while at least one artist is shown, like the header's link.
+    ...(showArtists ? [{ label: t.footer.artists, href: ARTISTS_PATH }] : []),
     { label: t.footer.customDesign, href: "/custom" },
     // Verses and Partners left the header on 19 December 2026 and are reached from here.
     { label: t.footer.verseLibrary, href: VERSES_PATH },

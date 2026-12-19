@@ -1,4 +1,4 @@
-import { SHOP_PATH, categoryPath, designPath, divisionPath } from "@/lib/shop-paths";
+import { SHOP_PATH, artistProfilePath, categoryPath, designPath, divisionPath } from "@/lib/shop-paths";
 import type { Metadata } from "next";
 import { storedCatalogImage } from "@/lib/catalog/catalogImages";
 import Link from "@/i18n/Link";
@@ -8,7 +8,13 @@ import { CatalogPicture } from "@/components/catalog/CatalogPicture";
 import { ConceptRenderBadge } from "@/components/catalog/ConceptRenderBadge";
 import { DesignPurchasePanel } from "@/components/catalog/DesignPurchasePanel";
 import { orderMailto } from "@/lib/catalog/contact";
-import { getCatalogDesign } from "@/lib/catalog/keepsakeCatalog";
+import { getCatalogDesign, listArtistDesigns } from "@/lib/catalog/keepsakeCatalog";
+import { ArtistPortrait } from "@/components/artists/ArtistPortrait";
+import { DesignCard } from "@/components/catalog/DesignCard";
+import { artistBio, artworkJsonLd, jsonLdText } from "@/lib/artists/artist";
+import { loadVisibleArtistBySlug } from "@/lib/artists/artistStore";
+import { catalogImageVariantUrl } from "@/lib/catalog/catalogImages";
+import { localePath } from "@/i18n/locale";
 import { materialFinishLine } from "@/lib/catalog/materialFinish";
 import { ARTWORK_IMAGE_KIND } from "@/lib/catalog/uploadedDesign";
 import { loadMaterialFinish } from "@/lib/catalog/materialFinishStore";
@@ -39,9 +45,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
+/** The site's own address, for structured data (the same one the sitemap writes). */
+const SITE = "https://thibut.com";
+/** How many other works "More from this artist" shows. */
+const MORE_FROM_ARTIST = 3;
+
 export default async function DesignPage({ params }: Props) {
   const { slug } = await params;
-  const { locale, t } = await getSectionDictionary("shopping");
+  const { requestLocale, locale, t } = await getSectionDictionary("shopping");
   const d = t.design;
   const design = await getCatalogDesign(slug, locale);
   if (!design) notFound();
@@ -95,6 +106,29 @@ export default async function DesignPage({ params }: Props) {
       : size.label;
   const QUIET_LINK =
     "inline-flex w-full items-center justify-center min-h-12 border border-outline text-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary";
+  // Who made it, when the design belongs to an artist the shop shows (step 2a-2 of
+  // docs/PHASE2_PLAN.md). The shop's own designs have none of this and look as before.
+  const a = t.artists;
+  const byArtist = design.artist;
+  const [artistProfile, artistWorks] = byArtist
+    ? await Promise.all([loadVisibleArtistBySlug(byArtist.slug), listArtistDesigns(byArtist.id, locale, MORE_FROM_ARTIST + 1)])
+    : [null, []];
+  const moreFromArtist = artistWorks.filter((other) => other.id !== design.id).slice(0, MORE_FROM_ARTIST);
+  const artistAbout = artistProfile ? artistBio(locale, artistProfile) : null;
+  // Structured data only for an artist's design: the work and who created it. It names no
+  // price, stock or review, so it can never promise an offer the page does not make.
+  const artworkData = byArtist
+    ? artworkJsonLd({
+        name: design.title,
+        url: `${SITE}${localePath(requestLocale, designPath(design.slug))}`,
+        description: design.description,
+        image: design.imageUrl ? `${SITE}${catalogImageVariantUrl(design.imageUrl, 1600)}` : null,
+        creator: {
+          name: byArtist.name,
+          url: `${SITE}${localePath(requestLocale, artistProfilePath(byArtist.slug))}`,
+        },
+      })
+    : null;
   const backHref = design.division
     ? design.category
       ? categoryPath(design.division.slug, design.category.slug)
@@ -103,6 +137,9 @@ export default async function DesignPage({ params }: Props) {
 
   return (
     <main className="min-h-screen bg-background text-on-background">
+      {artworkData && (
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdText(artworkData) }} />
+      )}
       <div className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop py-6 md:py-12">
         <Link
           href={backHref}
@@ -124,6 +161,21 @@ export default async function DesignPage({ params }: Props) {
             <h1 className="font-headline-md text-headline-md text-primary">
               {design.title}
             </h1>
+            {byArtist && (
+              <div data-design-artist className="mt-3 flex flex-col gap-1">
+                <Link
+                  href={artistProfilePath(byArtist.slug)}
+                  className="inline-flex items-center min-h-11 font-body-lg text-body-lg text-secondary underline self-start"
+                >
+                  {fill(a.by, { name: byArtist.name })}
+                </Link>
+                {byArtist.handMade && (
+                  <p data-hand-made className="font-label-caps text-label-caps uppercase text-secondary">
+                    {a.handMadeMark}
+                  </p>
+                )}
+              </div>
+            )}
           </header>
 
           <div className="flex flex-col gap-3 lg:col-start-1 lg:row-start-1 lg:row-span-2">
@@ -181,6 +233,9 @@ export default async function DesignPage({ params }: Props) {
               <span className="text-on-surface-variant">{material.label}: </span>
               {material.text}
             </p>
+            {byArtist?.handMade && (
+              <p className="font-body-md text-body-md text-on-surface-variant mb-6">{a.handMadeNote}</p>
+            )}
 
             {buttons.personalize && offer ? (
               <div className="border-t border-surface-variant pt-5 flex flex-col gap-5">
@@ -314,6 +369,47 @@ export default async function DesignPage({ params }: Props) {
             )}
           </div>
         </div>
+
+        {byArtist && (
+          <section
+            aria-labelledby="about-the-artist"
+            data-artist-card
+            className="mt-12 md:mt-16 rounded-lg border border-surface-variant bg-surface-container-lowest p-6 grid grid-cols-1 sm:grid-cols-[8rem_1fr] gap-6 items-start"
+          >
+            <ArtistPortrait picturePath={artistProfile?.picturePath ?? null} name={byArtist.name} sizes="8rem" />
+            <div className="flex flex-col gap-3">
+              <h2 id="about-the-artist" className="font-label-caps text-label-caps uppercase text-secondary">
+                {a.aboutCardTitle}
+              </h2>
+              <p className="font-headline-sm text-headline-sm text-primary">{byArtist.name}</p>
+              {artistAbout && (
+                <p className="font-body-md text-body-md text-on-surface-variant whitespace-pre-line line-clamp-6">
+                  {artistAbout}
+                </p>
+              )}
+              <Link
+                href={artistProfilePath(byArtist.slug)}
+                className="inline-flex items-center gap-2 min-h-11 font-label-caps text-label-caps uppercase text-primary hover:text-secondary self-start"
+              >
+                {fill(a.viewProfile, { name: byArtist.name })}
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
+            </div>
+          </section>
+        )}
+
+        {byArtist && moreFromArtist.length > 0 && (
+          <section aria-labelledby="more-from-artist" className="mt-12 md:mt-16">
+            <h2 id="more-from-artist" className="font-headline-md text-headline-md text-primary mb-6">
+              {fill(a.moreFrom, { name: byArtist.name })}
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-gutter">
+              {moreFromArtist.map((other) => (
+                <DesignCard key={other.id} design={other} locale={locale} />
+              ))}
+            </div>
+          </section>
+        )}
       </div>
     </main>
   );

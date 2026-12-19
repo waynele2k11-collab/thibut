@@ -183,7 +183,7 @@ test("the upload form: tick boxes with dimensions and price, at least one, and t
   assert.match(form, /<span className=\{fit\.defaultOn \? "text-on-surface" : "text-on-surface-variant"\}>\{fitSentence\(fit\)\}<\/span>/, "the print check beside each size");
   assert.match(form, /disabled=\{!fit\.known \|\| busy !== null\}/);
   assert.match(form, /if \(wanted\.length === 0\) return setError\("Tick at least one size to sell this design in\."\);/);
-  assert.match(form, /await completeUploadedDesignAction\(designId, body\.imageId, \{ sizes: wanted, publish \}\)/);
+  assert.match(form, /await completeUploadedDesignAction\(designId, body\.imageId, \{ sizes: wanted, publish: publish && artistProblem === null \}\)/);
   assert.match(form, /a design has no price of its own/);
   // The price is the price list's: the screen reads it from the product's own sizes.
   const screen = read(SCREEN);
@@ -475,7 +475,7 @@ test("translate, wiring: admin first, the two fields only, the design-help key, 
   const action = read(TRANSLATE_ACTION);
   assert.match(action, /^"use server";/);
   const body = withoutComments(action);
-  assert.match(body, /export async function translateCatalogTextAction\(input: \{ title: string; description: string \}\): Promise<TranslateResult> \{\s+const admin = await requireAdmin\(\);\s+const fields = \{ title: input\?\.title, description: input\?\.description \};/);
+  assert.match(body, /export async function translateCatalogTextAction\(\s+input: \{ title: string; description: string \},\s+owner\?: \{ designId\?: string; artistId\?: string \}\s+\): Promise<TranslateResult> \{\s+const admin = await requireAdmin\(\);\s+if \(await formIsAboutArtistWork\(owner\)\) return \{ ok: false, code: "refused", message: ARTIST_WORK_AI_REFUSAL \};\s+const fields = \{ title: input\?\.title, description: input\?\.description \};/);
   assert.match(body, /return await translateCatalogText\(translateDeps\(\), admin\.id, fields\);/);
   assert.equal(/prisma|saveVietnameseChange|formData/.test(body), false, "the action stores nothing");
 
@@ -531,7 +531,7 @@ test("translate, the button: a draft in the form, marked, with the fields left a
   assert.match(button, /type="button" onClick=\{\(\) => void press\(\)\}/, "a button press, never a form submit");
   const code = withoutComments(button);
   assert.equal((code.match(/translateCatalogTextAction\(/g) ?? []).length, 1);
-  assert.match(code, /await translateCatalogTextAction\(\{ title: english\.title, description: english\.description \}\)/);
+  assert.match(code, /await translateCatalogTextAction\(\s+\{ title: english\.title, description: english\.description \},\s+\{ designId: props\.designId, artistId: props\.artistId \}\s+\)/);
   assert.match(code, /if \(!result\.ok\) \{\s+setError\(result\.message\);\s+return;\s+\}/);
   assert.equal(/useEffect|setInterval|setTimeout|requestSubmit|\.submit\(|fetch\(/.test(code), false, "nothing runs by itself and nothing is saved from here");
   assert.match(code, /window\.confirm\("Replace the Vietnamese text that is in the two fields now with a new draft translation\?"\)/);

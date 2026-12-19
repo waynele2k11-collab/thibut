@@ -2,14 +2,16 @@ import { MetadataRoute } from 'next';
 import { inLocale, loadCategoryTree } from '@/lib/catalog/categoryTreeLoader';
 import { listShopDesigns } from '@/lib/catalog/keepsakeCatalog';
 import { designEntries } from '@/lib/catalog/sitemapDesigns';
-import { SHOP_PATH, VERSES_PATH, categoryPath, divisionPath } from '@/lib/shop-paths';
+import { ARTISTS_PATH, SHOP_PATH, VERSES_PATH, artistProfilePath, categoryPath, divisionPath } from '@/lib/shop-paths';
+import { loadVisibleArtists } from '@/lib/artists/artistStore';
+import { isValidArtistSlug } from '@/lib/artists/artist';
 import { localePath } from '@/i18n/locale';
 import { isReleased, type ViSection } from '@/i18n/release';
 
 type Entry = MetadataRoute.Sitemap[number];
 type Frequency = NonNullable<Entry['changeFrequency']>;
 
-// Rebuilt at most once an hour, so a design published or hidden in the admin reaches the
+// Rebuilt at most once an hour, so a design published or hidden in the catalog reaches the
 // sitemap without a new deploy (the list is read from the database, not from the request).
 export const revalidate = 3600;
 
@@ -29,6 +31,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     listShopDesigns('en'),
     listShopDesigns('vi'),
   ]).catch(() => [[], []] as [Awaited<ReturnType<typeof listShopDesigns>>, Awaited<ReturnType<typeof listShopDesigns>>]);
+  // The artists the shop shows (never a hidden one). Never throws: none when unreadable.
+  const artists = (await loadVisibleArtists()).filter((artist) => isValidArtistSlug(artist.slug));
   const at = (path: string) => `${baseUrl}${path === '/' ? '' : path}`;
 
   // A page that is still English only, or whose section is held back: listed once.
@@ -93,6 +97,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...designEntries(englishDesigns, vietnameseDesigns).flatMap((design) =>
       inBothLanguages('shopping', design.path, 'weekly', 0.6, design.hasVietnamese)
     ),
+    // The artists' pages, only while there is an artist to show (the menu's own rule).
+    ...(artists.length > 0 ? inBothLanguages('shopping', ARTISTS_PATH, 'weekly', 0.7) : []),
+    ...artists.flatMap((artist) => inBothLanguages('shopping', artistProfilePath(artist.slug), 'weekly', 0.7)),
     ...inBothLanguages('shopping', '/how-it-works', 'monthly', 0.6),
     ...inBothLanguages('shopping', VERSES_PATH, 'monthly', 0.6),
     // Batch A of docs/LANGUAGE_VERSIONS_CHECKLIST.md. About is not listed: nothing links to it.

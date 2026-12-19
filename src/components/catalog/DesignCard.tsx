@@ -17,7 +17,9 @@ export function DesignCard({
   /** Language of the card's own words. A page passes it once all of that page is translated. */
   locale?: Locale;
 }) {
-  const t = getDictionary(locale).card;
+  const dictionary = getDictionary(locale);
+  const t = dictionary.card;
+  const a = dictionary.artists;
   // A stored image (a Studio sample) is film-shaped: square, portrait or landscape. The card
   // stays one shape, and a picture that is not 3:2 is shown whole on the card's neutral ground
   // rather than cropped. The shop's own 3:2 pictures look as they always did.
@@ -47,6 +49,18 @@ export function DesignCard({
         <h3 className="font-headline-sm text-headline-sm text-primary">
           {design.title}
         </h3>
+        {design.artist && (
+          // Who made it. The whole card is one link to the design, so the name is plain
+          // text here; the design's own page links to the artist's profile.
+          <p data-design-artist className="font-body-md text-body-md text-on-surface">
+            {fill(a.by, { name: design.artist.name })}
+            {design.artist.handMade && (
+              <span data-hand-made className="block font-label-caps text-label-caps uppercase text-secondary mt-0.5">
+                {a.handMadeMark}
+              </span>
+            )}
+          </p>
+        )}
         <p className="font-body-md text-body-md text-on-surface-variant">
           {design.fromLabel ? fill(t.from, { price: design.fromLabel }) : t.byQuotation}
         </p>

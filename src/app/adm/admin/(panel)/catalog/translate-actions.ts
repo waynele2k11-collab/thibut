@@ -2,6 +2,8 @@
 
 import { translateDeps } from "@/lib/design-help/runtime.server";
 import { TRANSLATE_FAILED_TEXT, translateCatalogText, type TranslateResult } from "@/lib/design-help/translate";
+import { ARTIST_WORK_AI_REFUSAL } from "@/lib/artists/artist";
+import { formIsAboutArtistWork } from "@/lib/artists/artistStore";
 import { requireAdmin } from "@/utils/admin/auth";
 
 /**
@@ -11,9 +13,19 @@ import { requireAdmin } from "@/utils/admin/auth";
  * the answer goes back to the form as a draft: nothing is stored here, and nothing reaches a
  * customer until the administrator reads the draft and presses Save. The rules, the limits
  * and the instruction are in src/lib/design-help/translate.ts.
+ *
+ * `owner` says which form the button is on. It only ever makes the action refuse: an artist's
+ * design gets no draft (src/lib/artists/artist.ts). It is never passed on to the AI service.
  */
-export async function translateCatalogTextAction(input: { title: string; description: string }): Promise<TranslateResult> {
+export async function translateCatalogTextAction(
+  input: { title: string; description: string },
+  owner?: { designId?: string; artistId?: string }
+): Promise<TranslateResult> {
   const admin = await requireAdmin();
+  // Founder's rule, 19 December 2026: an artist's work and words are never sent to an AI
+  // service. The draft is for the shop's own designs only; for a design that belongs to an
+  // artist (or a new one being uploaded for an artist) nothing is sent and the answer says so.
+  if (await formIsAboutArtistWork(owner)) return { ok: false, code: "refused", message: ARTIST_WORK_AI_REFUSAL };
   // Only the two fields are passed on, whatever else the call carried.
   const fields = { title: input?.title, description: input?.description };
   try {

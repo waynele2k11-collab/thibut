@@ -3,19 +3,20 @@ import { ScrollText, Search } from "lucide-react";
 import { CartBadge } from "./CartBadge";
 import { HeaderNavClient, type NavLinkItem } from "./HeaderNavClient";
 import { LanguageSwitch } from "./LanguageSwitch";
-import { ARTISTS_PATH, SHOP_PATH, SHOW_ARTISTS_LINK } from "@/lib/shop-paths";
+import { ARTISTS_PATH, SHOP_PATH } from "@/lib/shop-paths";
+import { anyArtistVisible } from "@/lib/artists/artistStore";
 import { getLocaleDictionary } from "@/i18n/server";
 import { Logo } from "@/components/layout/Logo";
 
 export async function Header() {
-  const { t } = await getLocaleDictionary();
+  const [{ t }, showArtists] = await Promise.all([getLocaleDictionary(), anyArtistVisible()]);
   // Founder's decision, 19 December 2026 (docs/PHASE2_PLAN.md): the menu has three links (the
   // shop, the artists, how an order works). The collections are reached from the shop page
-  // and the home page; the partners page and the verses are in the footer. Artists appears once profiles exist: SHOW_ARTISTS_LINK in
-  // src/lib/shop-paths.ts is the one value to change.
+  // and the home page; the partners page and the verses are in the footer. Artists is offered only
+  // while at least one artist is shown (asked once a minute; any failure means "not offered").
   const navLinks: readonly NavLinkItem[] = [
     { href: SHOP_PATH, label: t.header.shop },
-    ...(SHOW_ARTISTS_LINK ? [{ href: ARTISTS_PATH, label: t.header.artists }] : []),
+    ...(showArtists ? [{ href: ARTISTS_PATH, label: t.header.artists }] : []),
     { href: "/how-it-works", label: t.header.howItWorks },
   ];
   const browseHref = SHOP_PATH;

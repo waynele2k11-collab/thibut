@@ -12,6 +12,9 @@ import { adminPath } from "@/lib/admin-path";
 import Link from "next/link";
 import { saveCatalogDesignFormAction } from "@/app/actions/keepsake-admin";
 import { TranslateToVietnamese } from "@/components/admin/TranslateToVietnamese";
+import { DesignArtistBlock } from "@/components/admin/DesignArtistBlock";
+import type { ArtistChoice } from "@/lib/artists/artist";
+import { loadArtistsForAdmin, loadProvenanceForAdmin } from "@/lib/artists/artistStore";
 import { BUY_NOW_TAB_PATH, DESIGNS_TAB_PATH, RETURN_TO_BUY_NOW, RETURN_TO_FIELD, type BuyNowSizeOption } from "@/lib/catalog/buyNow";
 import { catalogThumbSources } from "@/lib/catalog/catalogImages";
 import { sizeLabel } from "@/lib/catalog/sizeLabel";
@@ -121,6 +124,7 @@ function DesignForm({
   vietnamese,
   material,
   view,
+  artistOwned = false,
 }: {
   design: DesignFormValues | null;
   categories: CategoryOption[];
@@ -128,6 +132,8 @@ function DesignForm({
   vietnamese: DesignVietnamese;
   material: DesignMaterialState;
   view: DesignsView;
+  /** True for a design that belongs to an artist: no AI drafting of its text is offered. */
+  artistOwned?: boolean;
 }) {
   const key = design?.id ?? "new";
   // An uploaded design's picture and kind are set by the upload ("Replace image" changes the
@@ -206,16 +212,26 @@ function DesignForm({
             multiline
             className="md:col-span-2"
           />
-          {/* A draft only: it fills the two fields above, and this form's Save stores them. */}
-          <TranslateToVietnamese
-            className="md:col-span-2"
-            ids={{
-              title: `title-${key}`,
-              description: `description-${key}`,
-              titleVi: `title-vi-${key}`,
-              descriptionVi: `description-vi-${key}`,
-            }}
-          />
+          {/* A draft only: it fills the two fields above, and this form's Save stores them.
+              Not offered for an artist's design: an artist's words are never sent to an AI
+              service (the action refuses it too). */}
+          {artistOwned ? (
+            <p className="md:col-span-2 font-body-md text-body-md text-on-surface-variant">
+              This design belongs to an artist, so “Translate to Vietnamese” is not offered: type the Vietnamese
+              yourself.
+            </p>
+          ) : (
+            <TranslateToVietnamese
+              className="md:col-span-2"
+              designId={design?.id}
+              ids={{
+                title: `title-${key}`,
+                description: `description-${key}`,
+                titleVi: `title-vi-${key}`,
+                descriptionVi: `description-vi-${key}`,
+              }}
+            />
+          )}
         </>
       ) : (
         <VietnameseUnavailable read={vietnamese} className="md:col-span-2" />
@@ -356,6 +372,18 @@ export async function DesignsScreen({
   // batch each time; never throws. The Admin Studio page does the same.
   const removedFiles = await sweepOrphanCatalogImages();
 
+  // The artists added in admin, Artists (migration 0021), read strictly: when they cannot be
+  // read, the catalog lists the shop's own designs only and offers no artist, as before.
+  const artistsRead = await loadArtistsForAdmin();
+  const artists: ArtistChoice[] = artistsRead.ok
+    ? artistsRead.artists.map((artist) => ({
+        id: artist.id,
+        name: artist.displayName,
+        handMadeAgreed: artist.handMadeAgreedAt !== null,
+      }))
+    : [];
+  const artistIds = artists.map((artist) => artist.id);
+
   const [divisions, products, designs] = await Promise.all([
     prisma.category.findMany({
       where: { parentId: null, slug: { in: [...DIVISION_SLUGS] } },
@@ -375,7 +403,8 @@ export async function DesignsScreen({
     }),
     prisma.design.findMany({
       where: {
-        creator: { slug: PLATFORM_CREATOR_SLUG },
+        // The shop's own designs and the designs of the artists the admin manages.
+        OR: [{ creator: { slug: PLATFORM_CREATOR_SLUG } }, ...(artistIds.length > 0 ? [{ creatorId: { in: artistIds } }] : [])],
         category: { parent: { slug: { in: [...DIVISION_SLUGS] } } },
       },
       orderBy: { createdAt: "desc" },
@@ -410,6 +439,12 @@ export async function DesignsScreen({
   const materials = await loadMaterialFinishForAdmin(designs.map((design) => design.id));
   const materialFor = (designId: string | null): DesignMaterialState =>
     materials.ok ? { ok: true, value: designId ? (materials.values.get(designId) ?? null) : null } : { ok: false };
+
+  // Each design's art style and proof (migration 0021), read strictly like the artists.
+  const provenanceRead = artistsRead.ok
+    ? await loadProvenanceForAdmin(designs.map((design) => design.id))
+    : ({ ok: false, missing: artistsRead.missing } as const);
+  const artistOf = (creatorId: string): string | null => (artistIds.includes(creatorId) ? creatorId : null);
 
   // Templates that are switched on while something about them cannot be sold. A failed read
   // (the template tables are not there yet) shows no warnings and never breaks this page.
@@ -520,6 +555,7 @@ export async function DesignsScreen({
                 products={uploadProducts}
                 materialAvailable={materials.ok}
                 vietnameseAvailable={stored.ok}
+                artists={provenanceRead.ok ? artists : []}
               />
             )
           ) : (
@@ -884,6 +920,24 @@ export async function DesignsScreen({
                   )}
                 </section>
               )}
+              {artistsRead.ok && provenanceRead.ok ? (
+                <DesignArtistBlock
+                  designId={design.id}
+                  artists={artists}
+                  ownerArtistId={artistOf(design.creatorId)}
+                  artStyle={provenanceRead.rows.get(design.id)?.artStyle ?? null}
+                  hasProof={provenanceRead.rows.get(design.id)?.hasProof ?? false}
+                  proofUploadedAt={provenanceRead.rows.get(design.id)?.proofUploadedAt ?? null}
+                  buyNow={buyNow}
+                />
+              ) : (
+                !artistsRead.ok &&
+                !artistsRead.missing && (
+                  <p role="alert" className="font-body-md text-body-md text-error">
+                    The artists could not be read just now, so “Artist and proof” is not shown. Reload this page.
+                  </p>
+                )
+              )}
               <DesignForm
                 design={{
                   id: design.id,
@@ -901,6 +955,7 @@ export async function DesignsScreen({
                 vietnamese={vietnameseFor(design)}
                 material={materialFor(design.id)}
                 view={view}
+                artistOwned={artistOf(design.creatorId) !== null}
               />
             </div>
           </details>

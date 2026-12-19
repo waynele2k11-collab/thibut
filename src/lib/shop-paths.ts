@@ -24,11 +24,13 @@ export const ARTISTS_PATH = "/artists";
 export const PARTNERS_PATH = "/business-partners";
 
 /**
- * Shown in the header once artist profiles exist (step 2a-2 of docs/PHASE2_PLAN.md).
- * TO SHOW THE ARTISTS LINK: change this one value to true. Until then /artists still sends
- * a visitor to the home page (next.config.ts), so the link is not offered.
+ * An artist's profile (step 2a-2 of docs/PHASE2_PLAN.md). The header and footer offer
+ * "Artists" only while at least one artist is shown: anyArtistVisible in
+ * src/lib/artists/artistStore.ts, which answers "no" whenever it cannot tell.
  */
-export const SHOW_ARTISTS_LINK = false;
+export function artistProfilePath(artistSlug: string): string {
+  return `${ARTISTS_PATH}/${artistSlug}`;
+}
 
 /**
  * Words directly under /shop that are not collections. "design", "cart" and "checkout" are

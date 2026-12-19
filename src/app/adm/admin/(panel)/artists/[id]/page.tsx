@@ -1,0 +1,162 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { AdminNotice, ADMIN_BUTTON } from "@/components/admin/AdminNotice";
+import { AdminPictureUpload } from "@/components/admin/AdminPictureUpload";
+import { ArtistFormFields } from "@/components/admin/ArtistFormFields";
+import { adminPath } from "@/lib/admin-path";
+import {
+  ARTISTS_MIGRATION_TEXT,
+  ARTIST_PICTURE_MAX_BYTES,
+  ARTIST_SHOW_NEEDS_AGREEMENT,
+  isArtistSchemaMissing,
+} from "@/lib/artists/artist";
+import { loadArtistForAdmin, type AdminArtist } from "@/lib/artists/artistStore";
+import { BUY_NOW_TAB_PATH } from "@/lib/catalog/buyNow";
+import { catalogThumbSources } from "@/lib/catalog/catalogImages";
+import prisma from "@/lib/prisma";
+import { artistProfilePath } from "@/lib/shop-paths";
+import { requireAdmin } from "@/utils/admin/auth";
+import { setArtistVisibleFormAction, updateArtistFormAction } from "../actions";
+
+export const metadata: Metadata = { title: "Artist", robots: { index: false, follow: false } };
+export const dynamic = "force-dynamic";
+
+/** Admin, Artists: one artist's profile, picture, show/hide switch and list of works. */
+export default async function AdminArtistPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ notice?: string; error?: string }>;
+}) {
+  await requireAdmin();
+  const { id } = await params;
+  const { notice, error } = await searchParams;
+  let artist: AdminArtist | null;
+  try {
+    artist = await loadArtistForAdmin(id);
+  } catch (problem: unknown) {
+    return (
+      <p role="alert" className="rounded border border-error bg-error-container text-on-error-container px-4 py-3 font-body-md text-body-md">
+        {isArtistSchemaMissing(problem) ? ARTISTS_MIGRATION_TEXT : "The artist could not be read just now. Reload this page."}
+      </p>
+    );
+  }
+  if (!artist) notFound();
+  const designs = await prisma.design.findMany({
+    where: { creatorId: artist.id },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, title: true, status: true, visibility: true },
+  });
+  const agreed = artist.handMadeAgreedAt !== null;
+  const thumb = artist.picturePath ? catalogThumbSources(artist.picturePath) : null;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <Link href={adminPath("/artists")} className="font-label-caps text-label-caps uppercase text-secondary hover:underline">
+          All artists
+        </Link>
+        <h1 className="font-headline-md text-headline-md text-on-background mt-2 mb-2">{artist.displayName}</h1>
+        <p className="font-body-md text-body-md text-on-surface-variant">
+          {artist.visible ? "Shown on the site at " : "Hidden. When shown, the page will be at "}
+          <span className="text-on-surface">thibut.com{artistProfilePath(artist.slug)}</span>
+        </p>
+      </div>
+      <AdminNotice notice={notice} error={error} />
+
+      <section className="bg-surface-container-lowest border border-surface-variant rounded-lg px-6 py-6 space-y-3">
+        <h2 className="font-headline-sm text-headline-sm text-on-background">On the site</h2>
+        <form action={setArtistVisibleFormAction} className="flex flex-wrap items-center gap-3">
+          <input type="hidden" name="artistId" value={artist.id} />
+          <input type="hidden" name="show" value={artist.visible ? "0" : "1"} />
+          <button type="submit" disabled={!artist.visible && !agreed} className={`${ADMIN_BUTTON} disabled:opacity-60`}>
+            {artist.visible ? "Hide from the site" : "Show on the site"}
+          </button>
+          <span className="font-body-md text-body-md text-on-surface-variant">
+            {artist.visible
+              ? "Hiding removes the artist’s page and their name from their designs. Nothing is deleted."
+              : agreed
+                ? "Showing adds the artist’s page, lists them under Artists and names them on their published designs."
+                : ARTIST_SHOW_NEEDS_AGREEMENT}
+          </span>
+        </form>
+        {artist.visible && (
+          <Link
+            href={artistProfilePath(artist.slug)}
+            className="inline-flex items-center min-h-11 font-label-caps text-label-caps uppercase text-secondary hover:underline"
+          >
+            View the artist’s page
+          </Link>
+        )}
+      </section>
+
+      <section className="bg-surface-container-lowest border border-surface-variant rounded-lg px-6 py-6 space-y-4">
+        <h2 className="font-headline-sm text-headline-sm text-on-background">Picture or seal</h2>
+        {thumb ? (
+          <picture className="contents">
+            <img
+              src={thumb.src}
+              srcSet={thumb.srcSet}
+              alt=""
+              className="h-24 w-24 rounded border border-surface-variant object-contain bg-surface-container"
+            />
+          </picture>
+        ) : (
+          <p className="font-body-md text-body-md text-on-surface-variant">No picture yet: the page shows the first letter of the name.</p>
+        )}
+        <AdminPictureUpload
+          endpoint={`/api/admin/artists/${artist.id}/picture`}
+          label={thumb ? "Replace the picture" : "Add a picture"}
+          hint="A portrait or the artist’s seal, sent by the artist. JPEG, PNG or WebP. It is shown whole in a square, and only while the artist is shown."
+          button="Store picture"
+          doneText="The picture was stored."
+          maxSide={1600}
+          maxBytes={ARTIST_PICTURE_MAX_BYTES - 64 * 1024}
+        />
+      </section>
+
+      <section className="bg-surface-container-lowest border border-surface-variant rounded-lg px-6 py-6 space-y-4">
+        <h2 className="font-headline-sm text-headline-sm text-on-background">Profile</h2>
+        <form action={updateArtistFormAction} className="space-y-4">
+          <input type="hidden" name="artistId" value={artist.id} />
+          <ArtistFormFields artist={artist} idPrefix="artist" />
+          <button type="submit" className={ADMIN_BUTTON}>
+            Save
+          </button>
+        </form>
+      </section>
+
+      <section className="bg-surface-container-lowest border border-surface-variant rounded-lg px-6 py-6 space-y-3">
+        <h2 className="font-headline-sm text-headline-sm text-on-background">Works ({designs.length})</h2>
+        {designs.length === 0 ? (
+          <p className="font-body-md text-body-md text-on-surface-variant">
+            No work yet. Upload one in{" "}
+            <Link href={`${adminPath(BUY_NOW_TAB_PATH)}#upload`} className="text-secondary underline">
+              Catalog, Buy Now
+            </Link>{" "}
+            and choose this artist in the form.
+          </p>
+        ) : (
+          <>
+            <ul className="list-disc pl-5 font-body-md text-body-md text-on-surface">
+              {designs.map((design) => (
+                <li key={design.id}>
+                  {design.title} ({design.status === "PUBLISHED" && design.visibility === "PUBLIC" ? "published" : "hidden"})
+                </li>
+              ))}
+            </ul>
+            <p className="font-body-md text-body-md text-on-surface-variant">
+              Sizes, proof pictures and publishing are in{" "}
+              <Link href={adminPath(BUY_NOW_TAB_PATH)} className="text-secondary underline">
+                Catalog, Buy Now
+              </Link>
+              .
+            </p>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}

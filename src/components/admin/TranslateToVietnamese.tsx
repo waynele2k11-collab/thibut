@@ -28,6 +28,13 @@ function fieldById(id: string): Field | null {
 
 type Props = {
   className?: string;
+  /**
+   * The design this form edits, when it has one. The server refuses the draft for a design
+   * that belongs to an artist (an artist's words are never sent to an AI service).
+   */
+  designId?: string;
+  /** The artist chosen in the upload form, when one is: the server then refuses the draft. */
+  artistId?: string;
 } & (
   | {
       /** A form drawn on the server: the four fields are found by their ids. */
@@ -76,7 +83,10 @@ export function TranslateToVietnamese(props: Props) {
     }
     setBusy(true);
     try {
-      const result = await translateCatalogTextAction({ title: english.title, description: english.description });
+      const result = await translateCatalogTextAction(
+        { title: english.title, description: english.description },
+        { designId: props.designId, artistId: props.artistId }
+      );
       if (!result.ok) {
         // The fields are left exactly as they were.
         setError(result.message);
