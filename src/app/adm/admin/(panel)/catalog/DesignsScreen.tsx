@@ -15,6 +15,7 @@ import { TranslateToVietnamese } from "@/components/admin/TranslateToVietnamese"
 import { DesignArtistBlock } from "@/components/admin/DesignArtistBlock";
 import { ARTIST_TEXT_TRANSLATE_NOTE, type ArtistChoice } from "@/lib/artists/artist";
 import { loadArtistsForAdmin, loadProvenanceForAdmin } from "@/lib/artists/artistStore";
+import { loadArtListsForAdmin } from "@/lib/artists/artListStore";
 import { BUY_NOW_TAB_PATH, DESIGNS_TAB_PATH, RETURN_TO_BUY_NOW, RETURN_TO_FIELD, type BuyNowSizeOption } from "@/lib/catalog/buyNow";
 import { catalogThumbSources } from "@/lib/catalog/catalogImages";
 import { sizeLabel } from "@/lib/catalog/sizeLabel";
@@ -379,6 +380,10 @@ export async function DesignsScreen({
       }))
     : [];
   const artistIds = artists.map((artist) => artist.id);
+  // The two lists a work's styles and specialties are ticked from (migration 0023). Without
+  // them an artist's work cannot be given its styles, so no artist is offered.
+  const listsRead = await loadArtListsForAdmin();
+  const artLists = listsRead.ok ? { styles: listsRead.styles, specialties: listsRead.specialties } : { styles: [], specialties: [] };
 
   const [divisions, products, designs] = await Promise.all([
     prisma.category.findMany({
@@ -551,7 +556,11 @@ export async function DesignsScreen({
                 products={uploadProducts}
                 materialAvailable={materials.ok}
                 vietnameseAvailable={stored.ok}
-                artists={provenanceRead.ok ? artists : []}
+                artists={provenanceRead.ok && listsRead.ok ? artists : []}
+                artLists={{
+                  styles: artLists.styles.filter((value) => !value.hidden),
+                  specialties: artLists.specialties.filter((value) => !value.hidden),
+                }}
               />
             )
           ) : (
@@ -921,12 +930,19 @@ export async function DesignsScreen({
                   )}
                 </section>
               )}
-              {artistsRead.ok && provenanceRead.ok ? (
+              {artistsRead.ok && provenanceRead.ok && !listsRead.ok && artists.length > 0 && (
+                <p role="alert" className="font-body-md text-body-md text-error">
+                  {listsRead.message}
+                </p>
+              )}
+              {artistsRead.ok && provenanceRead.ok && listsRead.ok ? (
                 <DesignArtistBlock
                   designId={design.id}
                   artists={artists}
                   ownerArtistId={artistOf(design.creatorId)}
-                  artStyle={provenanceRead.rows.get(design.id)?.artStyle ?? null}
+                  lists={artLists}
+                  styleIds={provenanceRead.rows.get(design.id)?.styleIds ?? []}
+                  specialtyIds={provenanceRead.rows.get(design.id)?.specialtyIds ?? []}
                   hasProof={provenanceRead.rows.get(design.id)?.hasProof ?? false}
                   proofUploadedAt={provenanceRead.rows.get(design.id)?.proofUploadedAt ?? null}
                   buyNow={buyNow}

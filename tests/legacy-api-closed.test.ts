@@ -101,6 +101,7 @@ const ROUTES: Record<string, RouteClass> = {
   "/adm/admin/keepsake-editor/fonts/[id]": ADMIN,
   "/adm/admin/studio/glyphs": ADMIN,
   "/api/admin/artists/[id]/picture": ADMIN,
+  "/api/admin/artists/applications/[id]/images/[imageId]": ADMIN,
   "/api/admin/calligraphy/benchmark": ADMIN,
   "/api/admin/catalog-images/[id]/original": ADMIN,
   "/api/admin/catalog-images/[id]/original/complete": ADMIN,
@@ -649,6 +650,15 @@ const ACTIONS: Record<string, ActionClass> = {
   // The one case in which an AI service writes text: a draft of the founder's own catalog
   // title and description, for the admin alone (src/lib/design-help/translate.ts).
   "src/app/adm/admin/(panel)/artists/actions.ts#createArtistFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/applications/actions.ts#approveApplicationFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/applications/actions.ts#declineApplicationFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/applications/actions.ts#markApplicationSpamFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/applications/actions.ts#deleteApplicationImagesFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/styles/actions.ts#createArtListValueFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/styles/actions.ts#updateArtListValueFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/styles/actions.ts#setArtListValueHiddenFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/styles/actions.ts#moveArtListValueFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/styles/actions.ts#deleteArtListValueFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/actions.ts#updateArtistFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/actions.ts#setArtistVisibleFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/actions.ts#assignDesignArtistAction": "ADMIN",
@@ -688,6 +698,10 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/adm/admin/(sign-in)/login/actions.ts#verifySignInCodeAction": SIGN_IN,
   "src/app/adm/admin/(sign-in)/login/actions.ts#signOutAction": { public: "Ends the caller's own admin session, if there is one." },
   "src/app/adm/admin/(sign-in)/login/actions.ts#signOutEverywhereAction": { public: "Ends the caller's own admin sessions; does nothing without one." },
+  "src/app/artists/apply/actions.ts#submitArtistApplicationAction": {
+    public:
+      "The artist application form: anyone may apply. Honeypot, rate limits, own-session upload tickets and recorded consent; it stores an application only (no artist, no sign-in, nothing public).",
+  },
   "src/app/custom/request/actions.ts#submitCustomRequestAction": {
     public: "The Custom request form: stores a request, with flood limits and an upload ticket.",
   },

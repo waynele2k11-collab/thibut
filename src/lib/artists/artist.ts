@@ -21,6 +21,14 @@
  *    is translated automatically, and the artist's name is never sent.
  */
 
+import { tickedArtListIds, type ArtListValue } from "./artLists";
+
+/**
+ * The three fixed style codes of migration 0021. Since stage A1 (migration 0023) styles are a
+ * list the administrator manages (src/lib/artists/artLists.ts); these codes are kept only
+ * for the two old columns, which still receive the matching code, and for reading a
+ * database that has 0021 without 0023.
+ */
 export const ART_STYLES = ["CALLIGRAPHY", "ART", "ILLUSTRATION"] as const;
 export type ArtStyle = (typeof ART_STYLES)[number];
 
@@ -90,7 +98,9 @@ export const RESERVED_ARTIST_SLUGS = [
   "admin",
   "artists",
   "style",
+  "specialty",
   "apply",
+  "received",
 ] as const;
 
 /**
@@ -181,7 +191,9 @@ export interface ArtistInput {
   slug: string;
   bio: string | null;
   bioVi: string | null;
-  artStyles: ArtStyle[];
+  /** Ids of the styles and specialties ticked in the form (the lists of migration 0023). */
+  styleIds: string[];
+  specialtyIds: string[];
   country: string | null;
   city: string | null;
   websiteUrl: string | null;
@@ -222,8 +234,9 @@ function refuse(message: string): ArtistInputResult {
 
 /**
  * What the admin's artist form sent, checked. `fields` is a plain object of the form's
- * values; `links` are "linkLabel1".."linkLabel5" with "linkUrl1".."linkUrl5"; styles are the
- * ticked "style_<CODE>" boxes. Nothing is guessed: anything out of range is refused with a
+ * values; `links` are "linkLabel1".."linkLabel5" with "linkUrl1".."linkUrl5"; styles and
+ * specialties are the ticked "style_<id>" and "specialty_<id>" boxes (whether each id is a
+ * value of its list is checked by the store, against the list itself). Nothing is guessed: anything out of range is refused with a
  * sentence that says what to change.
  */
 export function parseArtistInput(fields: Readonly<Record<string, unknown>>): ArtistInputResult {
@@ -247,8 +260,9 @@ export function parseArtistInput(fields: Readonly<Record<string, unknown>>): Art
   if (bio.length > ARTIST_BIO_MAX || bioVi.length > ARTIST_BIO_MAX) {
     return refuse(`Each bio must be ${ARTIST_BIO_MAX.toLocaleString("en-US")} characters or fewer.`);
   }
-  const artStyles = ART_STYLES.filter((style) => ticked(fields[`style_${style}`]));
-  if (artStyles.length === 0) return refuse("Tick at least one art style.");
+  const styleIds = tickedArtListIds(fields, "style");
+  const specialtyIds = tickedArtListIds(fields, "specialty");
+  if (styleIds.length === 0) return refuse("Tick at least one style.");
   const country = line(fields.country);
   const city = line(fields.city);
   if (country.length > ARTIST_PLACE_MAX || city.length > ARTIST_PLACE_MAX) {
@@ -284,7 +298,8 @@ export function parseArtistInput(fields: Readonly<Record<string, unknown>>): Art
       slug,
       bio: bio || null,
       bioVi: bioVi || null,
-      artStyles,
+      styleIds,
+      specialtyIds,
       country: country || null,
       city: city || null,
       websiteUrl,
@@ -359,7 +374,7 @@ export interface ArtistPublishFacts {
 export const PUBLISH_NEEDS_AGREEMENT =
   "This design belongs to an artist whose hand-made confirmation is not recorded. Open Artists, tick the confirmation for the artist, then publish.";
 export const PUBLISH_NEEDS_STYLE =
-  "This design belongs to an artist: choose its art style under “Artist and proof”, then publish.";
+  "This design belongs to an artist: tick at least one style for it under “Artist and proof”, then publish.";
 export const PUBLISH_NEEDS_PROOF =
   "This design belongs to an artist: upload the private proof picture (a photo of the original or of the work in progress) under “Artist and proof”, then publish.";
 export const PUBLISH_FACTS_UNREADABLE =
@@ -458,7 +473,12 @@ export interface PublicArtist {
   nameVi: string | null;
   bio: string | null;
   bioVi: string | null;
-  artStyles: ArtStyle[];
+  /**
+   * The artist's visible styles and specialties, in the lists' order (migration 0023). The
+   * store fills these in; both are empty when the lists are not there or cannot be read.
+   */
+  styles: ArtListValue[];
+  specialties: ArtListValue[];
   country: string | null;
   city: string | null;
   websiteUrl: string | null;
@@ -471,7 +491,6 @@ export const PUBLIC_ARTIST_COLUMNS = [
   "creatorId",
   "displayNameVi",
   "bioVi",
-  "artStyles",
   "country",
   "city",
   "websiteUrl",
@@ -488,7 +507,6 @@ export interface PublicArtistRow {
   creatorId: string;
   displayNameVi: string | null;
   bioVi: string | null;
-  artStyles: unknown;
   country: string | null;
   city: string | null;
   websiteUrl: string | null;
@@ -549,7 +567,9 @@ export function toPublicArtist(row: PublicArtistRow, platformSlug: string): Publ
     nameVi: line(row.displayNameVi) || null,
     bio: paragraph(row.creator.bio) || null,
     bioVi: paragraph(row.bioVi) || null,
-    artStyles: artStylesOf(row.artStyles),
+    // Filled in by the store from the lists (loadArtistChoicesForShop).
+    styles: [],
+    specialties: [],
     country: line(row.country) || null,
     city: line(row.city) || null,
     websiteUrl: safeHttpsUrl(row.websiteUrl),
@@ -581,7 +601,9 @@ export interface DesignByline {
   artist: { id: string; slug: string; name: string; nameVi: string | null };
   /** Null when the design has no provenance row: the byline is shown, the mark is not. */
   handMadeKind: HandMadeKind | null;
-  artStyle: ArtStyle | null;
+  /** The work's visible styles and specialties (migration 0023); empty when there are none. */
+  styles: ArtListValue[];
+  specialties: ArtListValue[];
 }
 
 // ---------------------------------------------------------------- structured data

@@ -2,9 +2,20 @@ import { MetadataRoute } from 'next';
 import { inLocale, loadCategoryTree } from '@/lib/catalog/categoryTreeLoader';
 import { listShopDesigns } from '@/lib/catalog/keepsakeCatalog';
 import { designEntries } from '@/lib/catalog/sitemapDesigns';
-import { ARTISTS_PATH, SHOP_PATH, VERSES_PATH, artistProfilePath, categoryPath, divisionPath } from '@/lib/shop-paths';
+import {
+  ARTISTS_APPLY_PATH,
+  ARTISTS_PATH,
+  SHOP_PATH,
+  VERSES_PATH,
+  artistProfilePath,
+  artistsSpecialtyPath,
+  artistsStylePath,
+  categoryPath,
+  divisionPath,
+} from '@/lib/shop-paths';
 import { loadVisibleArtists } from '@/lib/artists/artistStore';
 import { isValidArtistSlug } from '@/lib/artists/artist';
+import { isValidArtListSlug } from '@/lib/artists/artLists';
 import { localePath } from '@/i18n/locale';
 import { isReleased, type ViSection } from '@/i18n/release';
 
@@ -33,6 +44,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   ]).catch(() => [[], []] as [Awaited<ReturnType<typeof listShopDesigns>>, Awaited<ReturnType<typeof listShopDesigns>>]);
   // The artists the shop shows (never a hidden one). Never throws: none when unreadable.
   const artists = (await loadVisibleArtists()).filter((artist) => isValidArtistSlug(artist.slug));
+  // The filtered artists pages that have somebody on them: a style or a specialty at least
+  // one shown artist carries. (An artist only carries values that are not hidden.) An empty
+  // filtered page exists but is kept out of search engines, so it is not listed.
+  const wordsOf = (list: 'styles' | 'specialties') =>
+    [...new Set(artists.flatMap((artist) => artist[list].map((value) => value.slug)))]
+      .filter((word) => isValidArtListSlug(word))
+      .sort();
+  const styleWords = wordsOf('styles');
+  const specialtyWords = wordsOf('specialties');
   const at = (path: string) => `${baseUrl}${path === '/' ? '' : path}`;
 
   // A page that is still English only, or whose section is held back: listed once.
@@ -97,8 +117,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...designEntries(englishDesigns, vietnameseDesigns).flatMap((design) =>
       inBothLanguages('shopping', design.path, 'weekly', 0.6, design.hasVietnamese)
     ),
-    // The artists' pages, only while there is an artist to show (the menu's own rule).
-    ...(artists.length > 0 ? inBothLanguages('shopping', ARTISTS_PATH, 'weekly', 0.7) : []),
+    // The artists' pages. The list and the application form are always there (the menu
+    // always links to them); a filtered page only while an artist is on it.
+    ...inBothLanguages('shopping', ARTISTS_PATH, 'weekly', 0.7),
+    ...inBothLanguages('shopping', ARTISTS_APPLY_PATH, 'monthly', 0.5),
+    ...styleWords.flatMap((word) => inBothLanguages('shopping', artistsStylePath(word), 'weekly', 0.6)),
+    ...specialtyWords.flatMap((word) => inBothLanguages('shopping', artistsSpecialtyPath(word), 'weekly', 0.6)),
     ...artists.flatMap((artist) => inBothLanguages('shopping', artistProfilePath(artist.slug), 'weekly', 0.7)),
     ...inBothLanguages('shopping', '/how-it-works', 'monthly', 0.6),
     ...inBothLanguages('shopping', VERSES_PATH, 'monthly', 0.6),

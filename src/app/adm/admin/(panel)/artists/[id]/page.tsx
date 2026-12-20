@@ -12,6 +12,7 @@ import {
   isArtistSchemaMissing,
 } from "@/lib/artists/artist";
 import { loadArtistForAdmin, type AdminArtist } from "@/lib/artists/artistStore";
+import { loadArtListsForAdmin } from "@/lib/artists/artListStore";
 import { BUY_NOW_TAB_PATH } from "@/lib/catalog/buyNow";
 import prisma from "@/lib/prisma";
 import { artistProfilePath } from "@/lib/shop-paths";
@@ -43,6 +44,8 @@ export default async function AdminArtistPage({
     );
   }
   if (!artist) notFound();
+  // The two lists the styles and specialties are ticked from (migration 0023).
+  const listsRead = await loadArtListsForAdmin();
   const designs = await prisma.design.findMany({
     where: { creatorId: artist.id },
     orderBy: { createdAt: "desc" },
@@ -118,13 +121,19 @@ export default async function AdminArtistPage({
 
       <section className="bg-surface-container-lowest border border-surface-variant rounded-lg px-6 py-6 space-y-4">
         <h2 className="font-headline-sm text-headline-sm text-on-background">Profile</h2>
-        <form action={updateArtistFormAction} className="space-y-4">
-          <input type="hidden" name="artistId" value={artist.id} />
-          <ArtistFormFields artist={artist} idPrefix="artist" />
-          <button type="submit" className={ADMIN_BUTTON}>
-            Save
-          </button>
-        </form>
+        {!listsRead.ok ? (
+          <p role="alert" className="rounded border border-error bg-error-container text-on-error-container px-4 py-3 font-body-md text-body-md">
+            {listsRead.message}
+          </p>
+        ) : (
+          <form action={updateArtistFormAction} className="space-y-4">
+            <input type="hidden" name="artistId" value={artist.id} />
+            <ArtistFormFields artist={artist} idPrefix="artist" lists={listsRead} />
+            <button type="submit" className={ADMIN_BUTTON}>
+              Save
+            </button>
+          </form>
+        )}
       </section>
 
       <section className="bg-surface-container-lowest border border-surface-variant rounded-lg px-6 py-6 space-y-3">

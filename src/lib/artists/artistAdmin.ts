@@ -22,9 +22,9 @@ import {
   ARTISTS_MIGRATION_TEXT,
   ASSIGN_NEEDS_UPLOADED_ARTWORK,
   artistPublishRefusal,
-  isArtStyle,
   isArtistSchemaMissing,
 } from "./artist";
+import { artListIdsOf } from "./artLists";
 import { saveArtistPictureWith, type SaveArtistPictureDeps } from "./artistPicture";
 import {
   designHasVietnameseText,
@@ -32,7 +32,8 @@ import {
   loadArtistForAdmin,
   loadDesignProofFile,
   loadPublishFacts,
-  saveDesignArtStyle,
+  missingMigrationText,
+  saveDesignLists,
   saveDesignProof,
   setArtistPicture,
 } from "./artistStore";
@@ -157,8 +158,8 @@ export type AssignArtistResult =
   | { ok: false; message: string };
 
 /**
- * Says who made a design: one of the admin's artists (with the design's art style), or the
- * shop itself (`artistId` empty). Changes the design's owner and nothing else about it.
+ * Says who made a design: one of the admin's artists (with the work's styles, at least one,
+ * and its specialties, from the two admin lists), or the shop itself (`artistId` empty). Changes the design's owner and nothing else about it.
  *
  * Only artwork uploaded in Catalog, Buy Now can be given to an artist (review L2): a Studio
  * sample or a seeded design is the shop's own and may be AI-made, so it can never carry an
@@ -171,7 +172,9 @@ export type AssignArtistResult =
 export async function assignDesignArtist(input: {
   designId: string;
   artistId: string;
-  artStyle: string;
+  /** Ids from the style list (at least one must be a value of it) and the specialty list. */
+  styleIds: unknown;
+  specialtyIds: unknown;
 }): Promise<AssignArtistResult> {
   const platform = await prisma.creatorProfile.findUnique({ where: { slug: PLATFORM_CREATOR_SLUG }, select: { id: true } });
   if (!platform) return { ok: false, message: "Platform creator missing. Run the keepsake seed first." };
@@ -192,7 +195,8 @@ export async function assignDesignArtist(input: {
   }
   if (design.imageKind !== ARTWORK_IMAGE_KIND) return { ok: false, message: ASSIGN_NEEDS_UPLOADED_ARTWORK };
   if (!(await isManagedArtist(input.artistId))) return { ok: false, message: "Choose an artist from the list." };
-  if (!isArtStyle(input.artStyle)) return { ok: false, message: "Choose the design’s art style." };
+  const lists = { styleIds: artListIdsOf(input.styleIds), specialtyIds: artListIdsOf(input.specialtyIds) };
+  if (lists.styleIds.length === 0) return { ok: false, message: "Tick at least one style for this work." };
   const published = design.status === "PUBLISHED" && design.visibility === "PUBLIC";
   if (published) {
     const read = await loadPublishFacts(design.id, input.artistId, platform.id);
@@ -204,9 +208,10 @@ export async function assignDesignArtist(input: {
     }
   }
   try {
-    await saveDesignArtStyle(design.id, input.artStyle);
+    const saved = await saveDesignLists(design.id, lists);
+    if (!saved.ok) return { ok: false, message: saved.message };
   } catch (error: unknown) {
-    return { ok: false, message: isArtistSchemaMissing(error) ? ARTISTS_MIGRATION_TEXT : "The art style could not be saved. Nothing was changed. Try again." };
+    return { ok: false, message: missingMigrationText(error) ?? "The styles could not be saved. Nothing was changed. Try again." };
   }
   // Asked before the owner changes: only a design that was the shop's own can have a draft
   // made by "Translate to Vietnamese".

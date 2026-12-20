@@ -4,19 +4,19 @@ import { CartBadge } from "./CartBadge";
 import { HeaderNavClient, type NavLinkItem } from "./HeaderNavClient";
 import { LanguageSwitch } from "./LanguageSwitch";
 import { ARTISTS_PATH, SHOP_PATH } from "@/lib/shop-paths";
-import { anyArtistVisible } from "@/lib/artists/artistStore";
 import { getLocaleDictionary } from "@/i18n/server";
 import { Logo } from "@/components/layout/Logo";
 
 export async function Header() {
-  const [{ t }, showArtists] = await Promise.all([getLocaleDictionary(), anyArtistVisible()]);
-  // Founder's decision, 19 December 2026 (docs/PHASE2_PLAN.md): the menu has three links (the
-  // shop, the artists, how an order works). The collections are reached from the shop page
-  // and the home page; the partners page and the verses are in the footer. Artists is offered only
-  // while at least one artist is shown (asked once a minute; any failure means "not offered").
+  const { t } = await getLocaleDictionary();
+  // Founder's decisions, 19 and 20 December 2026 (docs/PHASE2_PLAN.md): the menu has three
+  // links, in this order: the shop, the artists, how an order works. The collections are
+  // reached from the shop page and the home page; the partners page and the verses are in
+  // the footer. Artists is ALWAYS shown: with no artist to show yet, the page invites artists
+  // to apply.
   const navLinks: readonly NavLinkItem[] = [
     { href: SHOP_PATH, label: t.header.shop },
-    ...(showArtists ? [{ href: ARTISTS_PATH, label: t.header.artists }] : []),
+    { href: ARTISTS_PATH, label: t.header.artists },
     { href: "/how-it-works", label: t.header.howItWorks },
   ];
   const browseHref = SHOP_PATH;

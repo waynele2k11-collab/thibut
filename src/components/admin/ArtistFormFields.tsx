@@ -15,19 +15,28 @@ import {
   ARTIST_PLACE_MAX,
   ARTIST_SLUG_MAX,
   ARTIST_URL_MAX,
-  ART_STYLES,
-  ART_STYLE_ADMIN_NAMES,
   HAND_MADE_AGREEMENT_HINT,
   HAND_MADE_AGREEMENT_SENTENCE,
 } from "@/lib/artists/artist";
 import type { AdminArtist } from "@/lib/artists/artistStore";
+import type { ArtListRow } from "@/lib/artists/artLists";
+import { ArtListTicks } from "@/components/admin/ArtListTicks";
 import { TranslateBioToVietnamese } from "@/components/admin/TranslateBioToVietnamese";
 
 const AREA =
   "w-full rounded border border-outline-variant bg-surface-container-lowest px-3 py-2 font-body-md text-body-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary";
 const CHECK = "inline-flex items-start gap-2 min-h-11 font-body-md text-body-md text-on-surface";
 
-export function ArtistFormFields({ artist, idPrefix }: { artist: AdminArtist | null; idPrefix: string }) {
+export function ArtistFormFields({
+  artist,
+  idPrefix,
+  lists,
+}: {
+  artist: AdminArtist | null;
+  idPrefix: string;
+  /** The two admin lists (Styles & specialties), hidden values included. */
+  lists: { styles: readonly ArtListRow[]; specialties: readonly ArtListRow[] };
+}) {
   const id = (name: string) => `${idPrefix}-${name}`;
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -98,22 +107,20 @@ export function ArtistFormFields({ artist, idPrefix }: { artist: AdminArtist | n
         artistId={artist?.id ?? ""}
         ids={{ bio: id("bio"), bioVi: id("bioVi") }}
       />
-      <fieldset className="md:col-span-2">
-        <legend className={ADMIN_LABEL}>Art styles (at least one)</legend>
-        <div className="flex flex-wrap gap-x-6">
-          {ART_STYLES.map((style) => (
-            <label key={style} className={CHECK}>
-              <input
-                type="checkbox"
-                name={`style_${style}`}
-                defaultChecked={artist ? artist.artStyles.includes(style) : false}
-                className="mt-1"
-              />
-              {ART_STYLE_ADMIN_NAMES[style]}
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      <ArtListTicks
+        className="md:col-span-2"
+        legend="Styles: how the work is made (at least one)"
+        prefix="style"
+        values={lists.styles}
+        chosen={artist?.styleIds ?? []}
+      />
+      <ArtListTicks
+        className="md:col-span-2"
+        legend="Specialties: what the work is for (optional)"
+        prefix="specialty"
+        values={lists.specialties}
+        chosen={artist?.specialtyIds ?? []}
+      />
       <div>
         <label htmlFor={id("city")} className={ADMIN_LABEL}>
           City (optional)

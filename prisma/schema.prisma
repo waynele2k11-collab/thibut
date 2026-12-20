@@ -386,6 +386,11 @@ model CreatorProfile {
   transfers    CreatorTransfer[]
   /// Present for an artist added in admin, Artists (migration 0021). The platform creator has none.
   artistDetail ArtistDetail?
+  /// The artist's styles and specialties, from the two admin lists (migration 0023).
+  artistStyles      ArtistStyle[]
+  artistSpecialties ArtistSpecialty[]
+  /// Applications that were approved into this artist (migration 0023).
+  approvedApplications ArtistApplication[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -582,6 +587,9 @@ model Design {
   template          DesignTemplate?
   material          DesignMaterial?
   provenance        DesignProvenance?
+  /// A work's styles and specialties, from the two admin lists (migration 0023).
+  designStyles      DesignStyle[]
+  designSpecialties DesignSpecialty[]
 
   publishedAt DateTime?
   createdAt   DateTime  @default(now())
@@ -2387,4 +2395,134 @@ model PaymentWebhookSkip {
 
   @@unique([environment, eventId])
   @@index([environment, createdAt])
+}
+
+/// An art style the administrator manages (Admin, Artists, Styles & specialties): calligraphy,
+/// painting, illustration to start. Migration 0023. "hidden" takes it off every public page
+/// and every form without deleting it.
+model ArtStyleOption {
+  id        String   @id @default(uuid())
+  slug      String   @unique
+  nameEn    String
+  nameVi    String
+  sortOrder Int      @default(0)
+  hidden    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  artists ArtistStyle[]
+  designs DesignStyle[]
+}
+
+/// A specialty the administrator manages: wall art, t-shirt design, logo and signage to
+/// start. Migration 0023.
+model ArtSpecialtyOption {
+  id        String   @id @default(uuid())
+  slug      String   @unique
+  nameEn    String
+  nameVi    String
+  sortOrder Int      @default(0)
+  hidden    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  artists ArtistSpecialty[]
+  designs DesignSpecialty[]
+}
+
+model ArtistStyle {
+  creatorId String
+  creator   CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  styleId   String
+  style     ArtStyleOption @relation(fields: [styleId], references: [id], onDelete: Restrict)
+
+  @@id([creatorId, styleId])
+  @@index([styleId])
+}
+
+model ArtistSpecialty {
+  creatorId   String
+  creator     CreatorProfile     @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  specialtyId String
+  specialty   ArtSpecialtyOption @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+
+  @@id([creatorId, specialtyId])
+  @@index([specialtyId])
+}
+
+model DesignStyle {
+  designId String
+  design   Design         @relation(fields: [designId], references: [id], onDelete: Cascade)
+  styleId  String
+  style    ArtStyleOption @relation(fields: [styleId], references: [id], onDelete: Restrict)
+
+  @@id([designId, styleId])
+  @@index([styleId])
+}
+
+model DesignSpecialty {
+  designId    String
+  design      Design             @relation(fields: [designId], references: [id], onDelete: Cascade)
+  specialtyId String
+  specialty   ArtSpecialtyOption @relation(fields: [specialtyId], references: [id], onDelete: Restrict)
+
+  @@id([designId, specialtyId])
+  @@index([specialtyId])
+}
+
+/// An application from an artist (the public form at /artists/apply). Never public: read
+/// only by Admin, Artists, Applications. Migration 0023.
+model ArtistApplication {
+  id                String          @id @default(uuid())
+  /// "NEW" | "APPROVED" | "DECLINED" | "SPAM"
+  status            String          @default("NEW")
+  name              String
+  email             String
+  city              String?
+  country           String?
+  bio               String?
+  websiteUrl        String?
+  /// Up to five https addresses, as text
+  links             Json            @default("[]")
+  styleIds          String[]        @default([])
+  specialtyIds      String[]        @default([])
+  /// "en" | "vi": the language of the wording the applicant ticked
+  locale            String          @default("en")
+  /// The version of that wording, and the sentences themselves as they were shown
+  consentVersion    String
+  consentSentences  Json            @default("[]")
+  consentAt         DateTime
+  /// A keyed hash of the sender's network address, for the per-address cap. Never the address.
+  clientHash        String?
+  declineNote       String?
+  decidedAt         DateTime?
+  approvedCreatorId String?
+  approvedCreator   CreatorProfile? @relation(fields: [approvedCreatorId], references: [id], onDelete: SetNull)
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @default(now()) @updatedAt
+
+  images ArtistApplicationImage[]
+
+  @@index([status, createdAt])
+  @@index([email, createdAt])
+  @@index([clientHash, createdAt])
+  @@index([createdAt])
+}
+
+/// A sample picture sent with an application: stored privately, read only by the admin route.
+model ArtistApplicationImage {
+  id            String            @id @default(uuid())
+  applicationId String
+  application   ArtistApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  objectKey     String            @unique
+  mimeType      String
+  sha256        String
+  width         Int
+  height        Int
+  sizeBytes     Int
+  position      Int               @default(0)
+  deletedAt     DateTime?
+  createdAt     DateTime          @default(now())
+
+  @@index([applicationId])
 }

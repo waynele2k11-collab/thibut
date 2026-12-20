@@ -123,6 +123,94 @@ uses it.
 so on the admin dashboard and in the server log. That is intended. Roll that key and use test
 keys on the Mac.
 
+## Artist area, stage A1 (20 Dec 2026): lists, filter, applications
+
+The plan for the whole artist area is in `PHASE2_PLAN.md`, section 13; what this stage
+built is in section 14. In short:
+
+- **Artists is always in the menu** (Shop, Artists, How It Works), and the footer has
+  "Apply as an artist".
+- **Two lists you manage**: Admin, Artists, **Styles & specialties**. They start as
+  calligraphy, painting, illustration and wall art, t-shirt design, logo and signage.
+- **The Artists page has a filter** by style and by specialty, with addresses such as
+  `/artists/style/calligraphy` and `/artists/specialty/t-shirt-design`.
+- **Artists can apply** at `/artists/apply` (and `/vi/artists/apply`).
+- **Admin, Artists, Applications**: read each application and its sample pictures, then
+  Approve, Decline or Mark as spam.
+
+**Rules the site now keeps**
+
+- An application is not an account. Approving it creates a **hidden** artist and no
+  sign-in. You still press "Show on the site" yourself.
+- The applicant's three ticks (drawn by hand with no AI; rights held and a non-exclusive
+  licence; automated translation checked by a person) are stored with their date and exact
+  wording. On approval they become the artist's recorded confirmation, so you do not tick
+  the box again. Keep the email exchange as your written record all the same.
+- Sample pictures are private. Only you, signed in to admin, can open them. They are never
+  shown on the site and never sent to an AI service.
+- A style or specialty that an artist or a work uses cannot be deleted. Hide it instead.
+  Its address word also stays, because the page may have been shared.
+- A work needs at least one style before it can be published. A specialty is optional.
+- A declined application keeps its sample pictures until you press "Remove the sample
+  pictures". Spam removes them at once.
+
+**To put it live, in this order** (`.env.local` is the live database; never use plain
+`npx prisma migrate …`, which reads the old unused one):
+
+```
+cd ~/thibut
+node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+```
+
+Read what it lists as not yet applied before going on:
+
+- If you have **not** yet applied the artist profiles: `0021_artist_profiles`,
+  `0022_artist_picture_file` and `0023_art_lists_and_applications` (three).
+- If you **have**: only `0023_art_lists_and_applications` (one).
+- Anything else in the list: stop and ask before running the next command.
+
+```
+node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+npx prisma generate
+git push origin feat/design-help
+```
+
+Then merge `feat/design-help` into `main` on GitHub as before, and let Vercel deploy.
+
+Migration 0023 only adds eight new tables, six starting values and copies of the styles
+already stored. It changes no existing table. The site works if the code is deployed before
+the migration: it then shows no styles, the filter row is absent, `/artists/apply` says
+applications are not open yet, and the admin pages say which migration to apply.
+
+**After the deploy, check**
+
+1. The header shows Shop, Artists, How It Works, in English and under `/vi`.
+2. `/artists` opens and shows the "Apply as an artist" invitation.
+3. Admin, Artists, Styles & specialties lists three styles and three specialties.
+4. `/artists/apply` shows the form. Send one test application with one sample picture.
+5. Admin, Artists, Applications shows it, with the picture. Press "Mark as spam" to clear it.
+6. `/artists/style/calligraphy` opens (it says nobody is listed yet until a shown artist
+   has that style); `/artists/style/nothing` is "not found".
+7. Open an existing artist in admin and check the ticked styles match what they had.
+
+**Settings** (names only; set them in Vercel, Production)
+
+| Name | Needed for | Without it |
+|---|---|---|
+| `RESEND_API_KEY` | The applicant's confirmation and decline emails | No email is sent; applications are stored and the admin page says so |
+| `CUSTOM_ORDERS_NOTIFY_EMAIL` | Your notice that an application arrived | No notice; look in Admin, Artists, Applications |
+| `ANON_SESSION_SECRET` | Sample pictures (upload tickets) and the per-address cap | No picture upload (links only); in production the form refuses to send |
+| `BLOB_READ_WRITE_TOKEN` | Storing sample pictures | No picture upload; the form asks for links instead |
+
+These are the same four the custom request form already uses; nothing new is needed.
+
+**Known limits of this stage**
+
+- The form uses the same hidden anti-script field as the custom request form. A browser
+  add-on that fills hidden fields would make an application vanish without an error (the
+  sender sees "received"). This is the existing form's behaviour too.
+- Artists cannot sign in yet. That is stage A2.
+
 ## Artist profiles (19 Dec 2026, step 2a-2 of the phase 2 plan)
 
 Thi Bút can now carry work by artists. You create each artist in admin; an artist has no
@@ -141,7 +229,7 @@ sign-in. Nothing changes on the site until you add an artist and switch them to 
 - **On the site:** `/artists` lists the artists you show; `/artists/<name>` is one artist's
   page (the address they share). An artist's design says "By <artist>", carries the mark
   "Hand-made artwork, reproduced", has an "About the artist" card and "More from <artist>".
-  The header and footer show "Artists" only while at least one artist is shown.
+  The header and footer always show "Artists" (changed in stage A1, 20 Dec).
 - **Search engines:** the artists' pages are in the sitemap, with structured data (a person
   and their work). No price, rating or review is claimed there.
 

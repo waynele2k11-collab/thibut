@@ -19,7 +19,8 @@ import {
   type VietnameseTextKind,
 } from "./vietnameseText";
 import { loadVietnameseText } from "./vietnameseTextStore";
-import { artistName, type ArtStyle, type DesignByline } from "@/lib/artists/artist";
+import { artistName, type DesignByline } from "@/lib/artists/artist";
+import { artListName } from "@/lib/artists/artLists";
 import { loadDesignBylines } from "@/lib/artists/artistStore";
 
 /**
@@ -101,7 +102,9 @@ export interface CatalogDesignArtist {
   name: string;
   /** True when the design is recorded as hand-made artwork: the mark is shown. */
   handMade: boolean;
-  artStyle: ArtStyle | null;
+  /** The work's styles and specialties, named in the page's language (migration 0023). */
+  styles: string[];
+  specialties: string[];
 }
 
 function toDesignArtist(locale: Locale, byline: DesignByline | undefined): CatalogDesignArtist | null {
@@ -111,7 +114,8 @@ function toDesignArtist(locale: Locale, byline: DesignByline | undefined): Catal
     slug: byline.artist.slug,
     name: artistName(locale, byline.artist),
     handMade: byline.handMadeKind !== null,
-    artStyle: byline.artStyle,
+    styles: byline.styles.map((value) => artListName(locale, value)),
+    specialties: byline.specialties.map((value) => artListName(locale, value)),
   };
 }
 

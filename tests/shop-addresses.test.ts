@@ -253,17 +253,18 @@ test("/shop/<word>: only the three collections are pages; reserved words and unk
 
 // ───────────────────────────────────────────────── the menu
 
-test("menu: the header is Shop, (Artists), How It Works; Partners and Verses are in the footer", () => {
+test("menu: the header is Shop, Artists, How It Works; Partners and Verses are in the footer", () => {
   const header = withoutComments(read("src/components/layout/Header.tsx"));
   assert.match(
     header,
-    /const navLinks: readonly NavLinkItem\[\] = \[\s+\{ href: SHOP_PATH, label: t\.header\.shop \},\s+\.\.\.\(showArtists \? \[\{ href: ARTISTS_PATH, label: t\.header\.artists \}\] : \[\]\),\s+\{ href: "\/how-it-works", label: t\.header\.howItWorks \},\s+\];/
+    /const navLinks: readonly NavLinkItem\[\] = \[\s+\{ href: SHOP_PATH, label: t\.header\.shop \},\s+\{ href: ARTISTS_PATH, label: t\.header\.artists \},\s+\{ href: "\/how-it-works", label: t\.header\.howItWorks \},\s+\];/
   );
   assert.equal(/verseLibrary|businessPartners|division/.test(header), false, "nothing else is in the header");
   // Search, orders, cart and the language switch stay.
   for (const kept of [/<Search /, /href="\/orders"/, /<CartBadge /, /<LanguageSwitch \/>/]) assert.match(header, kept);
-  // The Artists link is offered only while an artist is shown (tests/artists.test.ts).
-  assert.match(header, /const \[\{ t \}, showArtists\] = await Promise\.all\(\[getLocaleDictionary\(\), anyArtistVisible\(\)\]\);/);
+  // The Artists link is always offered (founder, 20 December 2026): no question is asked for it.
+  assert.match(header, /const \{ t \} = await getLocaleDictionary\(\);/);
+  assert.equal(/anyArtistVisible|showArtists/.test(header), false);
   assert.equal(/SHOW_ARTISTS_LINK/.test(read("src/lib/shop-paths.ts")), false);
   // The phone menu draws the same list.
   assert.match(read("src/components/layout/HeaderNavClient.tsx"), /links\.map\(/);

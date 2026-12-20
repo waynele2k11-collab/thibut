@@ -174,6 +174,17 @@ export default async function DesignPage({ params }: Props) {
                     {a.handMadeMark}
                   </p>
                 )}
+                {/* The work's styles and specialties, from the two lists managed in admin. */}
+                {byArtist.styles.length > 0 && (
+                  <p data-design-styles className="font-body-md text-body-md text-on-surface-variant">
+                    {a.stylesLabel}: {byArtist.styles.join(" · ")}
+                  </p>
+                )}
+                {byArtist.specialties.length > 0 && (
+                  <p data-design-specialties className="font-body-md text-body-md text-on-surface-variant">
+                    {a.specialtiesLabel}: {byArtist.specialties.join(" · ")}
+                  </p>
+                )}
               </div>
             )}
           </header>
