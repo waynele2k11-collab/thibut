@@ -272,8 +272,9 @@ paused, not deleted.
 ## 13. Artist area (decided 20 Dec 2026)
 
 Artists get an area of their own at `/studio`, separate from the admin and from the shop.
-It is built in stages; stage A1 is built and independently reviewed (section 14). Until stage A2 an artist still has no
-sign-in, and you manage everything for them in admin as before.
+It is built in stages; stage A1 is built and independently reviewed (section 14) and stage A2 is built
+(section 15). Since stage A2 an artist you invite can sign in to the studio and propose profile changes;
+everything else you still manage for them in admin.
 
 **Who gets in**
 
@@ -332,7 +333,7 @@ sign-in, and you manage everything for them in admin as before.
 | Stage | What | State |
 |---|---|---|
 | **A1** | The two lists and their admin page, the Artists filter and its addresses, Artists always in the menu, the application form, the admin Applications queue | **Built**, 20 Dec 2026 (section 14) |
-| A2 | Artist accounts, sign-in by emailed code, the `/studio` shell, profile editing with approval, the agreement | Planned |
+| **A2** | Artist accounts, sign-in by emailed code, the `/studio` shell, profile editing with approval, the agreement | **Built**, 20 Dec 2026 (section 15); not yet independently reviewed |
 | B | Works: upload, statuses, the admin approval queue | Planned |
 | C | The pricing page and print products | Planned; needs the choice of printer and sample costs |
 | D | Commission and earnings | Planned; needs the three open decisions above and the tax answers |
@@ -423,3 +424,81 @@ An independent review of stage A1 found nothing serious. These were fixed the sa
 Left as it is, on purpose: the caps are counted and then the application is stored, so sends
 in the very same instant can go slightly over a cap.
 
+## 15. Stage A2 as built
+
+Built 20 Dec 2026. Migration `0025_artist_studio` (six new tables, nothing existing changed).
+This is the first time anyone other than the founder signs in to the site.
+
+**Accounts**
+
+- There is no sign-up. You press **Invite to the studio** on an artist's page in admin. The
+  address is filled in from the artist's approved application; you choose the language of
+  their emails. The invitation is emailed in that language.
+- The address must not belong to another artist or to any account on the site (yours
+  included).
+- **Suspend studio access** ends every session of that artist at once and stops new
+  sign-ins. Changing an artist's address also ends every session.
+- **Done differently from the first sketch:** the artist's user record is NOT given an
+  email, a role or an active status. Studio access is kept in its own tables. So the
+  artist's user record is still the non-login record of step 2a-2, there is no "artist"
+  role anywhere, and nothing that checks for the administrator can ever be satisfied by an
+  artist. A signed-in artist is an artist inside `/studio` and nobody everywhere else.
+
+**Signing in** (`/studio/sign-in`, and `/vi/studio/sign-in`)
+
+- The artist types their address and receives a six-digit code by email. No password.
+- The page answers the same way whether or not the address is known.
+- A code works for 10 minutes, once. Five wrong tries kill it. A new code kills the earlier one.
+- Limits per hour: 5 codes per email address, 10 requests per network address; 15 tries
+  per email address, 30 per network address. If the count cannot be read, nothing is sent.
+- A session lasts 30 days at most and ends after 7 days without use. The artist sees their
+  open sessions and can sign out everywhere.
+- The studio uses its own cookie, its own tables and its own secret
+  (`ARTIST_SESSION_SECRET`). Without that secret the studio is closed and admin refuses to
+  invite, saying which setting is missing. The site itself starts without it.
+
+**The studio** (`/studio`): three sections for now.
+
+- **Overview**: whether the profile is shown, whether a change is waiting, whether the
+  agreement is accepted.
+- **Profile**: names and bios in both languages, city, country, website, up to five links,
+  styles, specialties, picture. A change is NOT public. It is stored as one waiting change
+  set per artist. The artist can replace or withdraw it. The address word of the page
+  cannot be changed. A proposed picture is private until approved.
+- **Account**: the sign-in address (read only), open sessions, and the agreement.
+- Works, earnings and payouts are not shown: they do not exist yet (stages B to E).
+
+**The agreement**
+
+- Three statements (drawn by hand with no AI; rights held and a non-exclusive licence;
+  automated translation checked by a person) and a six-line plain summary, marked as a
+  summary that does not replace the written agreement.
+- It names no commission, no date and no payment method.
+- Accepting records the artist, the session, the date, the language and the exact wording
+  with a version. It becomes the artist's recorded confirmation when none is on record.
+- When a sentence changes, a test fails until a new version is recorded, and artists are
+  asked to accept the new wording.
+
+**Admin** (English)
+
+- An artist's page has a **Studio access** block: invite, resend, suspend, last sign-in,
+  open sessions, agreement version and date.
+- **Admin, Artists, Profile changes**: each waiting change with "now" beside "proposed",
+  the proposed picture, a form to correct the text (with "Translate to Vietnamese" on the
+  bio), then Approve or Decline with an optional note. The artist is emailed either way.
+- Approving writes exactly the fields of the change and nothing else: never the address
+  word, "shown on the site", the confirmation or your notes. A hidden artist stays hidden.
+- The Artists page says when the secret, email or the migration is missing.
+
+**Rules kept**
+
+- An artist's pictures are never sent to an AI service. An artist's bio is sent only when
+  you press Translate, as a draft you read.
+- No code or session token is stored in the clear, shown on a screen or written to a log.
+- `/studio` is never indexed and is not in the sitemap.
+- Tests: `tests/artist-studio.test.ts`; every action and route is classified as admin,
+  artist or public in `tests/legacy-api-closed.test.ts`.
+
+**Not in this stage**: works, pricing, earnings, payouts. The old Creator Studio pages that
+used to sit at `/studio` (paused, never reachable) were replaced; its old actions remain
+closed to everyone and are due to be removed.

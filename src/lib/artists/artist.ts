@@ -224,6 +224,10 @@ function paragraph(value: unknown): string {
     .trim();
 }
 
+/** The same two rules for other forms about an artist (the studio's profile form). */
+export const plainLine = line;
+export const plainParagraph = paragraph;
+
 function ticked(value: unknown): boolean {
   return value === true || value === "on" || value === "1" || value === "true";
 }

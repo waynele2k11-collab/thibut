@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { AdminNotice, ADMIN_BUTTON } from "@/components/admin/AdminNotice";
 import { AdminPictureUpload } from "@/components/admin/AdminPictureUpload";
 import { ArtistFormFields } from "@/components/admin/ArtistFormFields";
+import { StudioAccessBlock } from "@/components/admin/StudioAccessBlock";
 import { adminPath } from "@/lib/admin-path";
 import {
   ARTISTS_MIGRATION_TEXT,
@@ -13,11 +14,15 @@ import {
 } from "@/lib/artists/artist";
 import { loadArtistForAdmin, type AdminArtist } from "@/lib/artists/artistStore";
 import { loadArtListsForAdmin } from "@/lib/artists/artListStore";
+import { isStudioConfigured } from "@/lib/artists/studio";
+import { studioEmailConfigured } from "@/lib/artists/studioEmails";
+import { applicationContactFor, loadStudioAccessForAdmin } from "@/lib/artists/studioStore";
 import { BUY_NOW_TAB_PATH } from "@/lib/catalog/buyNow";
 import prisma from "@/lib/prisma";
 import { artistProfilePath } from "@/lib/shop-paths";
 import { requireAdmin } from "@/utils/admin/auth";
 import { setArtistVisibleFormAction, updateArtistFormAction } from "../actions";
+import { inviteArtistToStudioFormAction, suspendStudioAccessFormAction } from "../studio-actions";
 
 export const metadata: Metadata = { title: "Artist", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
@@ -51,6 +56,9 @@ export default async function AdminArtistPage({
     orderBy: { createdAt: "desc" },
     select: { id: true, title: true, status: true, visibility: true },
   });
+  // The artist's sign-in to the studio (stage A2), and the address of their approved application.
+  const studioRead = await loadStudioAccessForAdmin(artist.id, new Date());
+  const studioPrefill = await applicationContactFor(artist.id);
   const agreed = artist.handMadeAgreedAt !== null;
   // The one stored file, at its own address; an administrator also sees a hidden artist's.
   const thumb = artist.picturePath;
@@ -93,6 +101,19 @@ export default async function AdminArtistPage({
             View the artist’s page
           </Link>
         )}
+      </section>
+
+      <section className="bg-surface-container-lowest border border-surface-variant rounded-lg px-6 py-6 space-y-4">
+        <h2 className="font-headline-sm text-headline-sm text-on-background">Studio access</h2>
+        <StudioAccessBlock
+          artistId={artist.id}
+          read={studioRead}
+          prefill={studioPrefill}
+          secretReady={isStudioConfigured()}
+          emailReady={studioEmailConfigured()}
+          inviteAction={inviteArtistToStudioFormAction}
+          suspendAction={suspendStudioAccessFormAction}
+        />
       </section>
 
       <section className="bg-surface-container-lowest border border-surface-variant rounded-lg px-6 py-6 space-y-4">

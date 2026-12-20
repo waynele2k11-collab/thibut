@@ -86,6 +86,8 @@ function addressOf(file: string): string {
 
 type RouteClass =
   | { kind: "ADMIN" }
+  /** The artist studio (stage A2): starts with the studio's own session check, never the admin's. */
+  | { kind: "ARTIST" }
   | { kind: "ADMIN_LEGACY" }
   | { kind: "CLOSED" }
   | { kind: "WEBHOOK"; proof: RegExp }
@@ -102,6 +104,8 @@ const ROUTES: Record<string, RouteClass> = {
   "/adm/admin/studio/glyphs": ADMIN,
   "/api/admin/artists/[id]/picture": ADMIN,
   "/api/admin/artists/applications/[id]/images/[imageId]": ADMIN,
+  // A picture an artist proposed and that still waits: read by the administrator only.
+  "/api/admin/artists/profile-changes/[id]/picture": ADMIN,
   "/api/admin/calligraphy/benchmark": ADMIN,
   "/api/admin/catalog-images/[id]/original": ADMIN,
   "/api/admin/catalog-images/[id]/original/complete": ADMIN,
@@ -125,6 +129,9 @@ const ROUTES: Record<string, RouteClass> = {
   "/api/admin/studio/samples": ADMIN,
   // Admin, or the fulfilment job with its own signed request.
   "/api/print-master": ADMIN,
+
+  // The artist studio: a signed-in artist proposes a picture for their OWN profile.
+  "/api/studio/profile/picture": { kind: "ARTIST" },
 
   // Old Studio services the Admin Studio and the admin gallery form still call.
   "/api/personalization/analyze": { kind: "ADMIN_LEGACY" },
@@ -190,7 +197,7 @@ function handlersOf(source: string): { method: string; body: string }[] {
   }));
 }
 
-test("every route handler is classified once: admin, admin-only legacy, closed, webhook, or public with a reason", () => {
+test("every route handler is classified once: admin, artist, admin-only legacy, closed, webhook, or public with a reason", () => {
   const found = routeFiles.map(addressOf).sort();
   assert.deepEqual(found, Object.keys(ROUTES).sort(), "a route.ts was added or removed: classify it in ROUTES");
   assert.equal(new Set(found).size, found.length);
@@ -215,6 +222,21 @@ test("every route handler is classified once: admin, admin-only legacy, closed, 
         address.startsWith("/api/admin/") || address.startsWith("/adm/admin/") || address === "/api/print-master",
         address
       );
+      assert.equal(/\b(assertArtistApi|requireArtist|getArtistIdentity)\(/.test(source), false, `${address} must not accept a studio session`);
+    } else if (rule.kind === "ARTIST") {
+      // The studio's own check is the first thing every handler does, before the request is
+      // read; the admin's check is not used, and the address is under /api/studio/.
+      assert.ok(address.startsWith("/api/studio/"), address);
+      assert.ok(handlers.length > 0, address);
+      assert.equal(/\b(assertAdminApi|requireAdmin)\(/.test(source), false, `${address} must not use the admin check`);
+      for (const handler of handlers) {
+        const guardAt = handler.body.search(/await assertArtistApi\(\)/);
+        assert.ok(guardAt >= 0, `${address} ${handler.method} must check the studio session`);
+        const firstRead = handler.body.search(/\brequest\.|\bcontext\.|readFormDataCapped\(|\bprisma\./);
+        assert.ok(firstRead === -1 || guardAt < firstRead, `${address} ${handler.method}: the studio check comes before the request is read`);
+        // Whose data it is comes from the session: the handler takes no id from the address or the form.
+        assert.equal(/params|\.get\("(artistId|creatorId|id)"\)/.test(handler.body), false, `${address} must not take an artist id from the request`);
+      }
     } else if (rule.kind === "ADMIN_LEGACY") {
       assert.ok(handlers.length > 0, address);
       for (const handler of handlers) {
@@ -599,6 +621,8 @@ type ActionClass =
   | "ADMIN"
   /** Old Studio: starts with the legacy gate (admin session, while the Studio is paused). */
   | "ADMIN_LEGACY"
+  /** The artist studio (stage A2): starts with requireArtist(), the studio's own session check. */
+  | "ARTIST"
   /** Needs a signed-in customer, and there are no customer accounts: nobody can call it. */
   | "NOBODY"
   | { public: string };
@@ -606,6 +630,10 @@ type ActionClass =
 const SHOP_CART = { public: "The shop's own cart: acts only on the cart of the caller's guest cookie." };
 const PRIVATE_LINK = { public: "Acts on one request, for the holder of its private link." };
 const SIGN_IN = { public: "Admin sign-in itself: password and code checks with a database lockout." };
+const STUDIO_SIGN_IN = {
+  public:
+    "Studio sign-in itself: anyone may ask for a code or try one. Same answer for every address, per-address and per-email caps counted in the database, five wrong tries a code.",
+};
 
 /**
  * Every exported function of every "use server" file. A visitor can call any of them by its
@@ -665,6 +693,19 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/adm/admin/(panel)/artists/actions.ts#setArtistVisibleFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/actions.ts#assignDesignArtistAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/actions.ts#assignDesignArtistFormAction": "ADMIN",
+  // The artist studio's switches and the "Profile changes" queue (stage A2).
+  "src/app/adm/admin/(panel)/artists/studio-actions.ts#inviteArtistToStudioFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/studio-actions.ts#suspendStudioAccessFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/studio-actions.ts#approveProfileChangeFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/studio-actions.ts#declineProfileChangeFormAction": "ADMIN",
+  // The artist studio itself: sign-in is public by nature, everything else is the artist's own.
+  "src/app/studio/actions.ts#requestStudioCodeAction": STUDIO_SIGN_IN,
+  "src/app/studio/actions.ts#verifyStudioCodeAction": STUDIO_SIGN_IN,
+  "src/app/studio/actions.ts#signOutStudioAction": { public: "Ends the caller's own studio session, if there is one; does nothing without one." },
+  "src/app/studio/actions.ts#signOutEverywhereStudioAction": "ARTIST",
+  "src/app/studio/actions.ts#submitProfileChangeAction": "ARTIST",
+  "src/app/studio/actions.ts#withdrawProfileChangeAction": "ARTIST",
+  "src/app/studio/actions.ts#acceptAgreementAction": "ARTIST",
   "src/app/adm/admin/(panel)/catalog/translate-actions.ts#translateCatalogTextAction": "ADMIN",
   // The same draft for an artist's bio, on the admin's artist form (19 Dec 2026).
   "src/app/adm/admin/(panel)/artists/translate-bio-actions.ts#translateArtistBioAction": "ADMIN",
@@ -725,7 +766,7 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-test("every server action is classified once: admin, admin-only legacy, nobody, or public with a reason", () => {
+test("every server action is classified once: admin, artist, admin-only legacy, nobody, or public with a reason", () => {
   const found = new Map<string, string>();
   for (const file of sourceFiles(path.join(ROOT, "src"))) {
     const source = fs.readFileSync(file, "utf8");
@@ -755,6 +796,15 @@ test("every server action is classified once: admin, admin-only legacy, nobody, 
       assert.ok(guardAt >= 0, `${key} must ask for the admin session`);
       const firstData = body.search(/\bprisma\.|\bformData\.get\(/);
       assert.ok(firstData === -1 || guardAt < firstData, `${key}: the admin check comes before anything is read`);
+      assert.equal(/\b(requireArtist|assertArtistApi|getArtistIdentity)\(/.test(body), false, `${key}: an admin action never accepts a studio session`);
+    } else if (rule === "ARTIST") {
+      // The studio's own check is the first statement, before the form is read; the artist's
+      // id comes from it, and the admin's check is never an alternative.
+      assert.ok(key.startsWith("src/app/studio/"), key);
+      assert.match(opening, /^\{\n(?:\s*\/\/[^\n]*\n)*\s*const artist = await requireArtist\(\);/, `${key}: requireArtist() must be the first statement`);
+      assert.equal(GUARD.test(body), false, `${key} must not use the admin check`);
+      assert.equal(/formData\.get\("(artistId|creatorId)"\)/.test(body), false, `${key} must not take an artist id from the form`);
+      assert.match(body, /artist\.creatorId/, `${key} must act on the signed-in artist's own id`);
     } else if (rule === "ADMIN_LEGACY") {
       assert.match(
         opening,
@@ -900,8 +950,14 @@ test("nothing in the site opens the gate, and no page a visitor can reach calls 
   const config = read("next.config.ts");
   assert.match(config, /source: "\/gallery", destination: "\/shop\/personal"/);
   assert.match(config, /source: "\/gallery\/:slug", destination: "\/shop\/personal"/);
-  assert.match(config, /source: "\/studio", destination: "\/custom"/);
-  assert.match(config, /source: "\/studio\/:path\*", destination: "\/custom"/);
+  // "/studio" is the invited artists' own area since stage A2: it is not redirected, it is
+  // never indexed, and the old Creator Studio pages it used to hold are gone.
+  assert.equal(/source: "\/(vi\/)?studio(\/:path\*)?", destination:/.test(config), false);
+  assert.match(config, /source: "\/studio\/:path\*",\s*headers: \[\{ key: "X-Robots-Tag", value: "noindex, nofollow" \}\]/);
+  assert.match(config, /source: "\/vi\/studio\/:path\*",\s*headers: \[\{ key: "X-Robots-Tag", value: "noindex, nofollow" \}\]/);
+  for (const page of ["src/app/studio/layout.tsx", "src/app/studio/page.tsx"]) {
+    assert.equal(/getSessionUser|verifyDeviceTrustToken|creator-studio/.test(read(page)), false, `${page} still holds the old Creator Studio`);
+  }
 
   // Events to the job runner are sent from three places only: the closed generate service,
   // the Stripe webhook (signature checked first), and two helpers nothing calls.

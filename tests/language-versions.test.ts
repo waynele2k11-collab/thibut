@@ -472,7 +472,9 @@ test("paused pages redirect under /vi as well, and stay in /vi", async () => {
   assert.equal(find("/vi/artists"), undefined);
   assert.equal(find("/vi/licensing")?.destination, "/vi/terms");
   assert.equal(find("/vi/cultural-guide")?.destination, "/vi/verses");
-  assert.equal(find("/vi/studio/:path*")?.destination, "/vi/custom");
+  // /studio is the invited artists' own area since stage A2: no rule sends it away.
+  assert.equal(find("/studio/:path*"), undefined);
+  assert.equal(find("/vi/studio/:path*"), undefined);
   assert.equal(rules.length % 2, 0);
   // Paused pages are sent away for now (temporary). The shop's own addresses moved for good
   // on 19 Dec 2026 (permanent): tests/shop-addresses.test.ts checks those one by one.

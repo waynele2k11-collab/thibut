@@ -742,6 +742,84 @@ export async function setArtistPicture(artistId: string, picture: { path: string
   return before?.pictureObjectKey ?? null;
 }
 
+// ---------------------------------------------------------------- the studio (stage A2)
+
+/** The profile text an approved change set writes (ProfileProposal in profileChange.ts). */
+export interface ApprovedProfileText {
+  displayName: string;
+  displayNameVi: string | null;
+  bio: string | null;
+  bioVi: string | null;
+  city: string | null;
+  country: string | null;
+  websiteUrl: string | null;
+  links: ArtistLink[];
+  styleIds: string[];
+  specialtyIds: string[];
+}
+
+/**
+ * Writes an approved profile change inside the caller's transaction: EXACTLY the text of the
+ * change set and, when one was proposed, the picture. Never the address word, never "shown
+ * on the site", never the hand-made confirmation, never the shop's own notes. Returns the
+ * picture file the profile had before when a new one replaced it. "no-style" (nothing is to
+ * be kept by the caller's transaction then) when none of the ticked styles is in the list.
+ */
+export async function writeApprovedProfile(
+  artistId: string,
+  text: ApprovedProfileText | null,
+  picture: { path: string; objectKey: string } | null,
+  tx: unknown
+): Promise<{ ok: true; replacedPictureKey: string | null } | { ok: false; reason: "no-style" }> {
+  if (text) {
+    const chosen = await existingArtListIds({ styleIds: text.styleIds, specialtyIds: text.specialtyIds }, tx);
+    if (chosen.styles.length === 0) return { ok: false, reason: "no-style" };
+    await (tx as typeof prisma).creatorProfile.update({
+      where: { id: artistId },
+      data: { displayName: text.displayName, bio: text.bio },
+    });
+    await details(tx).update({
+      where: { creatorId: artistId },
+      data: {
+        displayNameVi: text.displayNameVi,
+        bioVi: text.bioVi,
+        artStyles: legacyStyleCodes(chosen.styles),
+        country: text.country,
+        city: text.city,
+        websiteUrl: text.websiteUrl,
+        links: text.links,
+      },
+    });
+    await writeArtistListIds(
+      artistId,
+      { styleIds: chosen.styles.map((value) => value.id), specialtyIds: chosen.specialties.map((value) => value.id) },
+      tx
+    );
+  }
+  let replacedPictureKey: string | null = null;
+  if (picture) {
+    const before = (await details(tx).findUnique({ where: { creatorId: artistId }, select: { pictureObjectKey: true } })) as
+      | { pictureObjectKey: string | null }
+      | null;
+    replacedPictureKey = before?.pictureObjectKey ?? null;
+    await details(tx).update({ where: { creatorId: artistId }, data: { picturePath: picture.path, pictureObjectKey: picture.objectKey } });
+  }
+  return { ok: true, replacedPictureKey };
+}
+
+/**
+ * The agreement an artist accepted in the studio becomes their recorded confirmation when
+ * none is recorded yet (an applicant's own or the administrator's tick stays as it is: the
+ * first one on record is kept). Inside the caller's transaction.
+ */
+export async function recordConfirmationIfNone(artistId: string, at: Date, version: string, tx: unknown): Promise<void> {
+  const row = (await details(tx).findUnique({ where: { creatorId: artistId }, select: { handMadeAgreedAt: true } })) as
+    | { handMadeAgreedAt: Date | null }
+    | null;
+  if (!row || row.handMadeAgreedAt !== null) return;
+  await details(tx).update({ where: { creatorId: artistId }, data: { handMadeAgreedAt: at, handMadeAgreementVersion: version } });
+}
+
 // ---------------------------------------------------------------- a design's artist and proof
 
 export interface DesignProvenanceForAdmin {

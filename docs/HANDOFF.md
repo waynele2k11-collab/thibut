@@ -123,6 +123,73 @@ uses it.
 so on the admin dashboard and in the server log. That is intended. Roll that key and use test
 keys on the Mac.
 
+## Artist area, stage A2 (20 Dec 2026): studio sign-in, profile changes, agreement
+
+What it is: `PHASE2_PLAN.md`, section 15. Not yet independently reviewed: have it reviewed
+before inviting a real artist.
+
+**Your steps, in order**
+
+1. Make the studio's secret. In Terminal:
+
+   ```
+   openssl rand -hex 32
+   ```
+
+   Do not paste the result into a chat.
+2. In Vercel, Settings, Environment Variables, add `ARTIST_SESSION_SECRET` for
+   **Production** with that value. It must not be the same as any other secret.
+   Optional, for the Mac: add the same name with a different value to `.env.local`.
+3. Check the database, then apply the migration:
+
+   ```
+   cd ~/thibut
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+   npx prisma generate
+   ```
+
+   `migrate status` should show one migration waiting: `0025_artist_studio`.
+4. Push the branch, then merge it into `main`:
+
+   ```
+   git push origin feat/design-help
+   ```
+
+5. After Vercel finishes, redeploy once if you added the secret after the push.
+
+Either order is safe. Code before the migration: the studio says it is not open and admin
+names the migration. Migration before the code: nothing uses the new tables.
+
+**Invite the first artist**
+
+1. Admin, Artists: the page must show no "Artist studio:" note. A note names what is
+   missing (the secret, email, or the migration).
+2. Open the artist. In **Studio access**, check the address (filled in from their
+   application), choose the language, press **Invite to the studio**.
+3. The artist opens the link in the email, types their address, and types the code they
+   receive.
+
+**What to test** (use a second email address of your own on a test artist)
+
+- An address that was never invited gets the same answer and no email.
+- A wrong code five times: the right code then fails too. Ask for a new one.
+- Sign in, then press **Suspend studio access** in admin: the studio page signs out on the
+  next click.
+- Open `/adm/admin` in the artist's browser: it asks for the admin sign-in.
+- Send a profile change and a picture. The public page does not change.
+- Admin, Artists, **Profile changes**: correct, press Approve. The public page changes and
+  an email arrives. Send another and Decline it with a note.
+- Account: accept the agreement. The artist's admin page shows the version and date.
+- Open `/vi/studio`: the same in Vietnamese.
+
+**Emails this stage sends**: the invitation, the sign-in code, "your change is published",
+"about the profile change you sent". All need `RESEND_API_KEY`. A code is never shown in
+admin or in a log; if email is not set up, nobody can sign in, and admin says so.
+
+**Still open**: commission rule, payout minimum, holding period, and the tax treatment of
+paying artists in Vietnam (a tax professional). The agreement summary promises none of them.
+
 ## Artist area, stage A1 (20 Dec 2026): lists, filter, applications
 
 The plan for the whole artist area is in `PHASE2_PLAN.md`, section 13; what this stage
