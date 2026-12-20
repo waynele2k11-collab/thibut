@@ -160,7 +160,7 @@ export async function submitCustomRequest(
     // Tickets count only with the upload session of the form they were uploaded from.
     const session =
       allTickets.length > 0
-        ? openFormUploadSession(input.uploadSession, deps.ticketKey as Uint8Array, now)
+        ? openFormUploadSession(input.uploadSession, deps.ticketKey as Uint8Array, now, "request")
         : null;
     for (const [ticket, purpose, field] of allTickets) {
       const opened = openUploadTicket(ticket, deps.ticketKey as Uint8Array, now, purpose);

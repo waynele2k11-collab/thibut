@@ -114,7 +114,7 @@ export default async function PersonalizePage({ params }: Props) {
           }))}
           maxPhotos={PERSONALIZED_MAX_PHOTOS}
           uploadsAvailable={uploadsAvailable(uploadFileDeps())}
-          uploadSession={issueUploadSession()}
+          uploadSession={issueUploadSession("personalize")}
           // What this page shows and the customer ticks: sent back with the form.
           shownWording={{ locale, version: consentTextVersion(locale) }}
           customHref={`/custom/request?design=${encodeURIComponent(design.slug)}`}

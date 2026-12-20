@@ -56,12 +56,12 @@ import { VIETNAMESE_DESCRIPTION_MAX, VIETNAMESE_NAME_MAX } from "@/lib/catalog/v
 import { assignDesignArtistAction } from "@/app/adm/admin/(panel)/artists/actions";
 import {
   ARTIST_PROOF_MAX_BYTES,
-  ART_STYLES,
-  ART_STYLE_ADMIN_NAMES,
+  ARTIST_TEXT_TRANSLATE_NOTE,
   REPLACED_IMAGE_PROOF_REMINDER,
   SHOP_OWN_DESIGN_LABEL,
   type ArtistChoice,
 } from "@/lib/artists/artist";
+import { withArtListTick, type ArtListValue } from "@/lib/artists/artLists";
 
 const PRINT_FILE_MAX_BYTES = UPLOAD_SOURCE_MAX_BYTES;
 const DEFAULT_DPI = 300;
@@ -96,6 +96,8 @@ type Props =
        * they cannot be read: the form then makes one of the shop's own designs, as before.
        */
       artists: readonly ArtistChoice[];
+      /** The visible values of the two admin lists (Styles & specialties). */
+      artLists: { styles: readonly ArtListValue[]; specialties: readonly ArtListValue[] };
     }
   | {
       mode: "replace";
@@ -171,7 +173,9 @@ export function UploadDesignForm(props: Props) {
   // Who made it: "" is one of the shop's own designs. For an artist's work the art style and
   // a private proof picture go with it (step 2a-2 of docs/PHASE2_PLAN.md).
   const [artistId, setArtistId] = useState("");
-  const [artStyle, setArtStyle] = useState("");
+  // The styles (at least one) and specialties ticked for an artist's work.
+  const [styleIds, setStyleIds] = useState<string[]>([]);
+  const [specialtyIds, setSpecialtyIds] = useState<string[]>([]);
   const proofInput = useRef<HTMLInputElement>(null);
   // The sizes ticked by hand (a size not touched keeps its default) and how the artwork sits on each.
   const [ticked, setTicked] = useState<Record<string, boolean>>({});
@@ -242,7 +246,7 @@ export function UploadDesignForm(props: Props) {
       if (!productId) return setError("Choose the product this design is sold on.");
       if (wanted.length === 0) return setError("Tick at least one size to sell this design in.");
       if (artistId !== "") {
-        if (artStyle === "") return setError("Choose the art style of this artist’s work.");
+        if (styleIds.length === 0) return setError("Tick at least one style for this artist’s work.");
         const proof = proofInput.current?.files?.[0];
         if (publish && !proof) {
           return setError("An artist’s work is published only with its proof picture. Choose the proof picture, or untick “Publish now”.");
@@ -293,7 +297,7 @@ export function UploadDesignForm(props: Props) {
       let artistNote: string | null = null;
       if (props.mode === "create" && artistId !== "") {
         setBusy("Recording the artist…");
-        const assigned = await assignDesignArtistAction(designId, artistId, artStyle);
+        const assigned = await assignDesignArtistAction(designId, artistId, styleIds, specialtyIds);
         if (!assigned.ok) {
           artistProblem = `The artist was not recorded: ${assigned.message}`;
         } else {
@@ -355,7 +359,8 @@ export function UploadDesignForm(props: Props) {
       setTitleVi("");
       setDescriptionVi("");
       setArtistId("");
-      setArtStyle("");
+      setStyleIds([]);
+      setSpecialtyIds([]);
       if (proofInput.current) proofInput.current.value = "";
       setTicked({});
       setModes({});
@@ -408,24 +413,44 @@ export function UploadDesignForm(props: Props) {
               </div>
               {artistId !== "" && (
                 <>
-                  <div>
-                    <label htmlFor={`${id}-art-style`} className={ADMIN_LABEL}>
-                      Art style
-                    </label>
-                    <select
-                      id={`${id}-art-style`}
-                      value={artStyle}
-                      onChange={(event) => setArtStyle(event.target.value)}
-                      className={ADMIN_FIELD}
-                    >
-                      <option value="">Choose…</option>
-                      {ART_STYLES.map((style) => (
-                        <option key={style} value={style}>
-                          {ART_STYLE_ADMIN_NAMES[style]}
-                        </option>
+                  <fieldset className="md:col-span-2">
+                    <legend className={ADMIN_LABEL}>Styles of this work (at least one)</legend>
+                    <div className="flex flex-wrap gap-x-6">
+                      {props.artLists.styles.map((value) => (
+                        <label key={value.id} className="inline-flex items-start gap-2 min-h-11 font-body-md text-body-md text-on-surface">
+                          <input
+                            type="checkbox"
+                            checked={styleIds.includes(value.id)}
+                            onChange={(event) =>
+                              setStyleIds((now) => withArtListTick(now, value.id, event.target.checked))
+                            }
+                            className="mt-1"
+                          />
+                          {value.nameEn}
+                        </label>
                       ))}
-                    </select>
-                  </div>
+                    </div>
+                  </fieldset>
+                  {props.artLists.specialties.length > 0 && (
+                    <fieldset className="md:col-span-2">
+                      <legend className={ADMIN_LABEL}>Specialties of this work (optional)</legend>
+                      <div className="flex flex-wrap gap-x-6">
+                        {props.artLists.specialties.map((value) => (
+                          <label key={value.id} className="inline-flex items-start gap-2 min-h-11 font-body-md text-body-md text-on-surface">
+                            <input
+                              type="checkbox"
+                              checked={specialtyIds.includes(value.id)}
+                              onChange={(event) =>
+                                setSpecialtyIds((now) => withArtListTick(now, value.id, event.target.checked))
+                              }
+                              className="mt-1"
+                            />
+                            {value.nameEn}
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                  )}
                   <div className="md:col-span-2">
                     <label htmlFor={`${id}-proof`} className={ADMIN_LABEL}>
                       Proof picture (private)
@@ -440,7 +465,7 @@ export function UploadDesignForm(props: Props) {
                     <p className="font-body-md text-body-md text-on-surface-variant mt-1">
                       A photo of the original, or of the work in progress, sent by the artist. Kept privately as your
                       record that the work was made by hand; never shown on the site. Needed before the design can be
-                      published. The artwork, the proof and the artist’s words are never sent to an AI service.
+                      published. The artwork and the proof are never sent to an AI service.
                     </p>
                   </div>
                 </>
@@ -524,22 +549,19 @@ export function UploadDesignForm(props: Props) {
                   Shown on the Vietnamese pages (/vi). Left empty, those pages show the English text.
                 </p>
               </div>
-              {artistId === "" ? (
-                <TranslateToVietnamese
-                  className="md:col-span-2"
-                  owner={{ form: "new-design", artistId }}
-                  english={() => ({ title, description })}
-                  vietnamese={() => ({ title: titleVi, description: descriptionVi })}
-                  onDraft={(draft) => {
-                    setTitleVi(draft.title);
-                    setDescriptionVi(draft.description);
-                  }}
-                />
-              ) : (
-                // An artist's work: its words are never sent to an AI service.
-                <p className="md:col-span-2 font-body-md text-body-md text-on-surface-variant">
-                  This is an artist’s work, so “Translate to Vietnamese” is not offered: type the Vietnamese yourself.
-                </p>
+              <TranslateToVietnamese
+                className="md:col-span-2"
+                owner={{ form: "new-design", artistId }}
+                english={() => ({ title, description })}
+                vietnamese={() => ({ title: titleVi, description: descriptionVi })}
+                onDraft={(draft) => {
+                  setTitleVi(draft.title);
+                  setDescriptionVi(draft.description);
+                }}
+              />
+              {artistId !== "" && (
+                // An artist's work: the words may be drafted, the artwork and proof are never sent.
+                <p className="md:col-span-2 font-body-md text-body-md text-on-surface-variant">{ARTIST_TEXT_TRANSLATE_NOTE}</p>
               )}
             </>
           ) : (

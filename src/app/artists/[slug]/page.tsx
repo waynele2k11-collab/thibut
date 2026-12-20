@@ -10,9 +10,10 @@ import { localePath } from "@/i18n/locale";
 import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 import { artistBio, artistName, artistPlace, jsonLdText, personJsonLd } from "@/lib/artists/artist";
+import { artListName } from "@/lib/artists/artLists";
 import { loadArtistProfileBySlug } from "@/lib/artists/artistStore";
 import { listArtistDesigns } from "@/lib/catalog/keepsakeCatalog";
-import { ARTISTS_PATH, artistProfilePath } from "@/lib/shop-paths";
+import { ARTISTS_PATH, artistProfilePath, artistsSpecialtyPath, artistsStylePath } from "@/lib/shop-paths";
 
 /**
  * One artist's profile (step 2a-2 of docs/PHASE2_PLAN.md): the page the artist shares. It
@@ -87,12 +88,36 @@ export default async function ArtistProfilePage({ params }: Props) {
           <ArtistPortrait picturePath={artist.picturePath} name={name} sizes="(max-width: 768px) 100vw, 18rem" />
           <div className="flex flex-col gap-4">
             <div>
-              {artist.artStyles.length > 0 && (
-                <p className="font-label-caps text-label-caps uppercase text-secondary mb-2">
-                  {artist.artStyles.map((style) => a.styles[style]).join(" · ")}
-                </p>
+              {/* Each style and specialty leads to the Artists page filtered by it. */}
+              {artist.styles.length > 0 && (
+                <ul data-artist-styles aria-label={a.stylesLabel} className="flex flex-wrap gap-x-3 gap-y-1 mb-2">
+                  {artist.styles.map((value) => (
+                    <li key={value.id}>
+                      <Link
+                        href={artistsStylePath(value.slug)}
+                        className="font-label-caps text-label-caps uppercase text-secondary hover:underline"
+                      >
+                        {artListName(locale, value)}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
               )}
               <h1 className="font-headline-md text-headline-md text-primary">{name}</h1>
+              {artist.specialties.length > 0 && (
+                <ul data-artist-specialties aria-label={a.specialtiesLabel} className="flex flex-wrap gap-x-3 gap-y-1 mt-1">
+                  {artist.specialties.map((value) => (
+                    <li key={value.id}>
+                      <Link
+                        href={artistsSpecialtyPath(value.slug)}
+                        className="font-body-md text-body-md text-on-surface-variant hover:underline"
+                      >
+                        {artListName(locale, value)}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {place && (
                 <p className="font-body-md text-body-md text-on-surface-variant mt-1">{fill(a.basedIn, { place })}</p>
               )}

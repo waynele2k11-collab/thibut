@@ -404,7 +404,7 @@ test("the Personalized form, its action and the private link do their checking o
   const page = withoutComments(read("src/app/shop/design/[slug]/personalize/page.tsx"));
   assert.match(page, /if \(!offer\) notFound\(\);/);
   assert.match(page, /export const dynamic = "force-dynamic"/);
-  assert.match(page, /uploadSession=\{issueUploadSession\(\)\}/);
+  assert.match(page, /uploadSession=\{issueUploadSession\("personalize"\)\}/);
   const received = read("src/app/shop/design/[slug]/personalize/received/page.tsx");
   assert.match(received, /robots: \{ index: false, follow: false \}/);
   assert.match(received, /referrer: "no-referrer"/);

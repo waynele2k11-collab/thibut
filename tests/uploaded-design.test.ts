@@ -1214,7 +1214,7 @@ test("the admin page: upload form, sizes with the two choices, re-check, instruc
   const page = read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx");
   assert.match(page, /await requireAdmin\(\);/);
   assert.match(page, /New Buy Now design from an image/);
-  assert.match(page, /<UploadDesignForm\s+mode="create"\s+categories=\{uploadCategories\}\s+products=\{uploadProducts\}\s+materialAvailable=\{materials\.ok\}\s+vietnameseAvailable=\{stored\.ok\}\s+artists=\{provenanceRead\.ok \? artists : \[\]\}\s+\/>/);
+  assert.match(page, /<UploadDesignForm\s+mode="create"\s+categories=\{uploadCategories\}\s+products=\{uploadProducts\}\s+materialAvailable=\{materials\.ok\}\s+vietnameseAvailable=\{stored\.ok\}\s+artists=\{provenanceRead\.ok && listsRead\.ok \? artists : \[\]\}\s+artLists=\{\{[^}]+\}\}\s+\/>/);
   assert.match(page, /<UploadDesignForm\s+mode="replace"\s+designId=\{design\.id\}\s+sizes=\{uploadSizes\}\s+artistOwned=\{artistOf\(design\.creatorId\) !== null\}\s+\/>/);
   assert.match(page, /\{uploadsState === "missing"\s+\? UPLOAD_MIGRATION_TEXT/);
   assert.match(page, /<form action=\{saveUploadedDesignSizesFormAction\}/);

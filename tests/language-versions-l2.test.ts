@@ -1059,8 +1059,12 @@ test("the sitemap lists both addresses of each translated page, and English-only
     ["shopping", "categoryPath(division.slug, sub.slug)"],
     // Every design a shopper can open from a list (tests/shop-addresses.test.ts).
     ["shopping", "design.path"],
-    // The artists' pages, only for artists the shop shows (tests/artists.test.ts).
+    // The artists' pages: the list and the application form always, a filtered page while
+    // an artist is on it, and each shown artist (tests/artists.test.ts, tests/art-lists.test.ts).
     ["shopping", "ARTISTS_PATH"],
+    ["shopping", "ARTISTS_APPLY_PATH"],
+    ["shopping", "artistsStylePath(word)"],
+    ["shopping", "artistsSpecialtyPath(word)"],
     ["shopping", "artistProfilePath(artist.slug)"],
     ["shopping", "/how-it-works"],
     ["shopping", "VERSES_PATH"],

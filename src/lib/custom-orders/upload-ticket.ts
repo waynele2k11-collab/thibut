@@ -44,6 +44,14 @@ export function deriveUploadTicketKey(serverSecret: string): Buffer {
 
 const SESSION_ID = /^[0-9a-f]{32}$/;
 
+/** The forms that take uploads: the custom request, the Personalize form, the artist application. */
+export const UPLOAD_FORM_KINDS = ["request", "personalize", "application"] as const;
+export type UploadFormKind = (typeof UPLOAD_FORM_KINDS)[number];
+
+function isUploadFormKind(value: unknown): value is UploadFormKind {
+  return typeof value === "string" && (UPLOAD_FORM_KINDS as readonly string[]).includes(value);
+}
+
 /**
  * An upload session: issued when the form page is shown, sent with every upload and again
  * with the form. It ties each uploaded image to one visit, caps how many images that visit may
@@ -52,6 +60,13 @@ const SESSION_ID = /^[0-9a-f]{32}$/;
 export interface UploadSession {
   sessionId: string;
   expiresAt: number;
+  /**
+   * Which form the session was issued for. A form accepts only a session of its own kind, so
+   * an image uploaded from one form can never be sent with another (review of stage A1, L1).
+   * Absent on a session issued before the kinds existed: such a session lives two hours at
+   * most and still counts on the two forms that existed then (see openFormUploadSession).
+   */
+  form?: UploadFormKind;
   /**
    * Set on a session issued by a customer's private page for a replacement photo: the
    * request it belongs to and the hash of the link it was issued under. Such a session
@@ -78,10 +93,11 @@ export function newSwapUploadSession(now: Date, requestId: string, tokenHash: st
   };
 }
 
-export function newUploadSession(now: Date): UploadSession {
+export function newUploadSession(now: Date, form?: UploadFormKind): UploadSession {
   return {
     sessionId: crypto.randomBytes(16).toString("hex"),
     expiresAt: now.getTime() + UPLOAD_TICKET_TTL_MS,
+    ...(form ? { form } : {}),
   };
 }
 
@@ -93,7 +109,9 @@ export function sealUploadSession(session: UploadSession, key: Uint8Array): stri
     expiresAt: session.expiresAt,
     ...(session.swap
       ? { purpose: "swap", requestId: session.swap.requestId, tokenHash: session.swap.tokenHash }
-      : {}),
+      : session.form
+        ? { form: session.form }
+        : {}),
   };
   return sealSecret(Buffer.from(JSON.stringify(body), "utf8"), key);
 }
@@ -116,9 +134,14 @@ export function openUploadSession(sealed: unknown, key: Uint8Array, now: Date): 
   if (record.v !== 1 || record.kind !== "session") return null;
   if (typeof record.sessionId !== "string" || !SESSION_ID.test(record.sessionId)) return null;
   if (typeof record.expiresAt !== "number" || now.getTime() >= record.expiresAt) return null;
-  if (record.purpose === undefined) return { sessionId: record.sessionId, expiresAt: record.expiresAt };
+  if (record.purpose === undefined) {
+    // A form's session. A kind it does not know is refused, never read as "no kind".
+    if (record.form === undefined) return { sessionId: record.sessionId, expiresAt: record.expiresAt };
+    if (!isUploadFormKind(record.form)) return null;
+    return { sessionId: record.sessionId, expiresAt: record.expiresAt, form: record.form };
+  }
   // Anything other than a well-formed swap session is refused, not read as a form session.
-  if (record.purpose !== "swap") return null;
+  if (record.purpose !== "swap" || record.form !== undefined) return null;
   if (typeof record.requestId !== "string" || record.requestId.length === 0 || record.requestId.length > 100) {
     return null;
   }
@@ -130,10 +153,27 @@ export function openUploadSession(sealed: unknown, key: Uint8Array, now: Date): 
   };
 }
 
-/** A form's session: one issued for a replacement photo does not count on a form. */
-export function openFormUploadSession(sealed: unknown, key: Uint8Array, now: Date): UploadSession | null {
+/**
+ * A form's own session: one issued for a replacement photo does not count on a form, and a
+ * session issued for another form does not count on this one. So a ticket uploaded from the
+ * artist application can never be sent with a custom request, or the reverse.
+ *
+ * A session with no kind was issued before the kinds existed (a form left open across that
+ * deploy; it expires within two hours). It still counts on the custom request and Personalize
+ * forms, which shared sessions then, and never on the artist application, which is newer
+ * than the kinds. The server only ever issues sessions with a kind now, and a session cannot
+ * be made or altered by anyone else: it is sealed.
+ */
+export function openFormUploadSession(
+  sealed: unknown,
+  key: Uint8Array,
+  now: Date,
+  form: UploadFormKind
+): UploadSession | null {
   const session = openUploadSession(sealed, key, now);
-  return session && !session.swap ? session : null;
+  if (!session || session.swap) return null;
+  if (session.form === undefined) return form === "application" ? null : session;
+  return session.form === form ? session : null;
 }
 
 /**

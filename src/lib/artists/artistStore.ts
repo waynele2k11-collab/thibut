@@ -9,7 +9,6 @@ import {
   ArtistSchemaMissingError,
   DEFAULT_HAND_MADE_KIND,
   HAND_MADE_AGREEMENT_VERSION,
-  artStylesOf,
   artistLinksOf,
   artistUserData,
   handMadeKindOr,
@@ -27,6 +26,19 @@ import {
   type TranslateOwner,
 } from "./artist";
 import type { ArtistPictureRecord } from "./artistPicture";
+import { ART_LISTS_MIGRATION_TEXT, isArtListsMissing, legacyStyleCodes } from "./artLists";
+import {
+  countDesignStyles,
+  existingArtListIds,
+  loadArtistChoicesForShop,
+  loadArtistChoicesStrict,
+  loadDesignChoicesForShop,
+  readArtistListIds,
+  readDesignListIds,
+  writeArtistListIds,
+  writeDesignListIds,
+  type ArtListIds,
+} from "./artListStore";
 
 /**
  * The ArtistDetail and DesignProvenance tables (migrations 0021 and 0022), named by hand so this file
@@ -43,7 +55,6 @@ const PUBLIC_SELECT = {
   creatorId: true,
   displayNameVi: true,
   bioVi: true,
-  artStyles: true,
   country: true,
   city: true,
   websiteUrl: true,
@@ -186,17 +197,47 @@ function publicArtists(rows: unknown[]): PublicArtist[] {
     .filter((artist): artist is PublicArtist => artist !== null);
 }
 
+/**
+ * The same artists with their visible styles and specialties (the lists of migration 0023).
+ * Loosely, the lists' own read never throws: without them an artist simply has none.
+ * Strictly (a filtered Artists page, whose answer IS the styles), only missing lists give
+ * none; any other failure throws, so it is an error page and never "no artists" (review of
+ * stage A1, L9).
+ */
+async function withChoices(artists: PublicArtist[], strict = false): Promise<PublicArtist[]> {
+  if (artists.length === 0) return artists;
+  const ids = artists.map((artist) => artist.id);
+  const choices = strict ? await loadArtistChoicesStrict(ids) : await loadArtistChoicesForShop(ids);
+  return artists.map((artist) => {
+    const choice = choices.get(artist.id);
+    return choice ? { ...artist, styles: choice.styles, specialties: choice.specialties } : artist;
+  });
+}
+
+async function readVisibleArtists(strict = false): Promise<PublicArtist[]> {
+  const rows = await details().findMany({ where: VISIBLE_WHERE, select: PUBLIC_SELECT });
+  return withChoices(publicArtists(rows).sort((a, b) => a.name.localeCompare(b.name, "en")), strict);
+}
+
 /** Every artist the shop shows, by name. Empty when there is none or the read failed. */
 export function loadVisibleArtists(): Promise<PublicArtist[]> {
-  return shopRead<PublicArtist[]>([], async () => {
-    const rows = await details().findMany({ where: VISIBLE_WHERE, select: PUBLIC_SELECT });
-    return publicArtists(rows).sort((a, b) => a.name.localeCompare(b.name, "en"));
-  });
+  return shopRead<PublicArtist[]>([], () => readVisibleArtists());
+}
+
+/**
+ * Every artist the shop shows, for a page whose own address depends on the answer (a
+ * filtered Artists page): empty only when there is none (or the tables are not there). When
+ * the records (the artists, or which styles and specialties they have) could not be read it
+ * throws ArtistReadError, so the page is an error and never "not found" or "no artists".
+ */
+export function loadVisibleArtistsStrict(): Promise<PublicArtist[]> {
+  return shopRead<PublicArtist[]>([], () => readVisibleArtists(true), "throw");
 }
 
 async function readVisibleArtistBySlug(slug: string): Promise<PublicArtist | null> {
   const row = await details().findFirst({ where: { ...VISIBLE_WHERE, creator: { slug } }, select: PUBLIC_SELECT });
-  return row ? (publicArtists([row])[0] ?? null) : null;
+  if (!row) return null;
+  return (await withChoices(publicArtists([row])))[0] ?? null;
 }
 
 /**
@@ -272,14 +313,18 @@ export async function loadDesignBylines(
       select: PROVENANCE_PUBLIC_SELECT,
     })) as Array<Pick<ProvenanceRow, "designId" | "artStyle" | "handMadeKind">>;
     const markOf = new Map(marks.map((mark) => [mark.designId, mark]));
+    // Each work's visible styles and specialties; none when the lists cannot be read.
+    const choices = await loadDesignChoicesForShop(owned.map((design) => design.id));
     for (const design of owned) {
       const artist = artists.get(design.creatorId);
       if (!artist) continue;
       const mark = markOf.get(design.id);
+      const choice = choices.get(design.id);
       found.set(design.id, {
         artist: { id: artist.id, slug: artist.slug, name: artist.name, nameVi: artist.nameVi },
         handMadeKind: mark ? handMadeKindOr(mark.handMadeKind) : null,
-        artStyle: mark && isArtStyle(mark.artStyle) ? mark.artStyle : null,
+        styles: choice?.styles ?? [],
+        specialties: choice?.specialties ?? [],
       });
     }
     return found;
@@ -334,15 +379,25 @@ export async function loadArtistPictureRecord(path: string): Promise<ArtistPictu
 }
 
 /**
- * For the one AI action that takes text from a catalog form ("Translate to Vietnamese"):
- * whose work the form is about. "artist" when an artist is chosen in the upload form or the
- * design being edited is not one of the shop's own: nothing may be sent. "unknown" when the
- * design cannot be found or read: nothing is sent on a guess. Only "shop" lets a draft be
- * asked for. The form must say which it is (TranslateOwner); the action refuses a press
- * that does not.
+ * For "Translate to Vietnamese": what the form is about. "shop" for one of the shop's own
+ * designs, "artist" for an artist's design, a new design being uploaded for an artist, or an
+ * artist's bio. Both may be sent as a draft (an artist's text may be translated by the
+ * administrator's button press; the artwork never is). "unknown" when the design or the
+ * artist cannot be found or read: nothing is sent on a guess. The form must say which it is
+ * (TranslateOwner); the action refuses a press that does not.
  */
 export async function translateOwnerKind(owner: TranslateOwner): Promise<"shop" | "artist" | "unknown"> {
   if (owner.form === "new-design") return owner.artistId === "" ? "shop" : "artist";
+  if (owner.form === "artist-bio") {
+    // An artist being added has no row yet. One that is named must be an artist the admin manages.
+    if (owner.artistId === "") return "artist";
+    try {
+      const row = await details().findUnique({ where: { creatorId: owner.artistId }, select: { creatorId: true } });
+      return row === null ? "unknown" : "artist";
+    } catch {
+      return "unknown";
+    }
+  }
   try {
     const design = await prisma.design.findUnique({
       where: { id: owner.designId },
@@ -385,7 +440,9 @@ export interface AdminArtist {
   displayNameVi: string | null;
   bio: string | null;
   bioVi: string | null;
-  artStyles: ArtStyle[];
+  /** Ids of the artist's styles and specialties (hidden values included); empty without migration 0023. */
+  styleIds: string[];
+  specialtyIds: string[];
   country: string | null;
   city: string | null;
   websiteUrl: string | null;
@@ -398,7 +455,22 @@ export interface AdminArtist {
   payoutNote: string | null;
 }
 
-function toAdminArtist(row: AdminArtistRow): AdminArtist {
+/**
+ * An artist's list ids for admin. None only when the lists are not there (migration 0023
+ * missing; the form says so). Any other failure THROWS: an empty tick list drawn after a
+ * failed read would look like "nothing ticked", and saving it would silently drop the
+ * artist's styles and specialties (review of stage A1, L9).
+ */
+async function adminListIds(creatorIds: readonly string[]): Promise<Map<string, ArtListIds>> {
+  try {
+    return await readArtistListIds(creatorIds);
+  } catch (error: unknown) {
+    if (isArtListsMissing(error)) return new Map();
+    throw error;
+  }
+}
+
+function toAdminArtist(row: AdminArtistRow, ids?: ArtListIds): AdminArtist {
   return {
     id: row.creator.id,
     slug: row.creator.slug,
@@ -406,7 +478,8 @@ function toAdminArtist(row: AdminArtistRow): AdminArtist {
     displayNameVi: row.displayNameVi,
     bio: row.creator.bio,
     bioVi: row.bioVi,
-    artStyles: artStylesOf(row.artStyles),
+    styleIds: ids?.styleIds ?? [],
+    specialtyIds: ids?.specialtyIds ?? [],
     country: row.country,
     city: row.city,
     websiteUrl: row.websiteUrl,
@@ -428,10 +501,12 @@ export type AdminArtistsRead =
 /** Admin's read of every artist. Says when it failed, so a failure is never drawn as "none". */
 export async function loadArtistsForAdmin(): Promise<AdminArtistsRead> {
   try {
-    const rows = (await details().findMany({ select: ADMIN_SELECT })) as AdminArtistRow[];
+    const rows = ((await details().findMany({ select: ADMIN_SELECT })) as AdminArtistRow[]).filter(
+      (row) => row.creator.slug !== PLATFORM_CREATOR_SLUG
+    );
+    const ids = await adminListIds(rows.map((row) => row.creatorId));
     const artists = rows
-      .filter((row) => row.creator.slug !== PLATFORM_CREATOR_SLUG)
-      .map(toAdminArtist)
+      .map((row) => toAdminArtist(row, ids.get(row.creatorId)))
       .sort((a, b) => a.displayName.localeCompare(b.displayName, "en"));
     return { ok: true, artists };
   } catch (error: unknown) {
@@ -448,7 +523,22 @@ export async function loadArtistsForAdmin(): Promise<AdminArtistsRead> {
 export async function loadArtistForAdmin(artistId: string): Promise<AdminArtist | null> {
   const row = (await details().findUnique({ where: { creatorId: artistId }, select: ADMIN_SELECT })) as AdminArtistRow | null;
   if (!row || row.creator.slug === PLATFORM_CREATOR_SLUG) return null;
-  return toAdminArtist(row);
+  return toAdminArtist(row, (await adminListIds([artistId])).get(artistId));
+}
+
+/**
+ * The artist that was made from one application, if any: an artist's recorded confirmation
+ * carries the application's own confirmation time and wording version, which no other
+ * artist has. Used to finish an approval that stopped half way without making a second
+ * artist. Throws when the artists cannot be read.
+ */
+export async function findArtistByConfirmation(at: Date, version: string): Promise<{ id: string; name: string } | null> {
+  const row = (await details().findFirst({
+    where: { handMadeAgreedAt: at, handMadeAgreementVersion: version },
+    select: { creatorId: true, creator: { select: { displayName: true, slug: true } } },
+  })) as { creatorId: string; creator: { displayName: string; slug: string } } | null;
+  if (!row || row.creator.slug === PLATFORM_CREATOR_SLUG) return null;
+  return { id: row.creatorId, name: row.creator.displayName };
 }
 
 /**
@@ -487,13 +577,31 @@ function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
 }
 
-const SLUG_TAKEN = "Another artist or creator already has that address word. Change it and save again.";
+const LIST_MODELS = ["ArtStyleOption", "ArtSpecialtyOption", "ArtistStyle", "ArtistSpecialty", "DesignStyle", "DesignSpecialty"];
 
-function detailData(input: ArtistInput): ArtistDetailData {
+/**
+ * When a write failed because a migration is not applied: the sentence naming the right one
+ * (0023 for the style and specialty lists, 0021 and 0022 for the artist tables). Null for
+ * any other failure.
+ */
+export function missingMigrationText(error: unknown): string | null {
+  if (error instanceof Error && error.name === "ArtListsMissingError") return ART_LISTS_MIGRATION_TEXT;
+  if (!isArtistSchemaMissing(error) && !isArtListsMissing(error)) return null;
+  const meta = typeof error === "object" && error !== null ? (error as { meta?: { modelName?: unknown; table?: unknown } }).meta : undefined;
+  const named = `${typeof meta?.modelName === "string" ? meta.modelName : ""} ${typeof meta?.table === "string" ? meta.table : ""}`;
+  return LIST_MODELS.some((model) => named.includes(model)) ? ART_LISTS_MIGRATION_TEXT : ARTISTS_MIGRATION_TEXT;
+}
+
+const SLUG_TAKEN = "Another artist or creator already has that address word. Change it and save again.";
+const STYLE_NOT_IN_LIST =
+  "Tick at least one style. (If you did, the list of styles changed since this page was drawn: reload the page and tick again.)";
+
+/** The legacy codes go into migration 0021's column, so code older than the lists still reads them. */
+function detailData(input: ArtistInput, legacyStyles: ArtStyle[]): ArtistDetailData {
   return {
     displayNameVi: input.displayNameVi,
     bioVi: input.bioVi,
-    artStyles: input.artStyles,
+    artStyles: legacyStyles,
     country: input.country,
     city: input.city,
     websiteUrl: input.websiteUrl,
@@ -507,10 +615,23 @@ function detailData(input: ArtistInput): ArtistDetailData {
  * Adds an artist: a user record nobody can sign in with (artistUserData in artist.ts), a
  * CreatorProfile, and the ArtistDetail row, in one transaction. The artist starts hidden.
  */
-export async function createArtist(input: ArtistInput, now: Date = new Date()): Promise<ArtistWriteResult> {
+export async function createArtist(
+  input: ArtistInput,
+  now: Date = new Date(),
+  /**
+   * For an artist made from an application: the applicant's own confirmation (its date and
+   * the version of the wording they ticked) is recorded as the artist's.
+   */
+  confirmation?: { at: Date; version: string }
+): Promise<ArtistWriteResult> {
   try {
     const taken = await prisma.creatorProfile.findUnique({ where: { slug: input.slug }, select: { id: true } });
     if (taken) return { ok: false, message: SLUG_TAKEN };
+    // The ticked styles and specialties, checked against the lists as they are now.
+    const chosen = await existingArtListIds({ styleIds: input.styleIds, specialtyIds: input.specialtyIds });
+    if (chosen.styles.length === 0) return { ok: false, message: STYLE_NOT_IN_LIST };
+    const agreedAt = confirmation ? confirmation.at : input.handMadeAgreed ? now : null;
+    const agreedVersion = confirmation ? confirmation.version : input.handMadeAgreed ? HAND_MADE_AGREEMENT_VERSION : null;
     const artistId = await prisma.$transaction(async (tx) => {
       // No email, no phone, not ACTIVE, no role, no admin credential: not a sign-in.
       const user = await tx.user.create({ data: artistUserData(input.displayName), select: { id: true } });
@@ -521,18 +642,24 @@ export async function createArtist(input: ArtistInput, now: Date = new Date()): 
       await details(tx).create({
         data: {
           creatorId: creator.id,
-          ...detailData(input),
+          ...detailData(input, legacyStyleCodes(chosen.styles)),
           visible: false,
-          handMadeAgreedAt: input.handMadeAgreed ? now : null,
-          handMadeAgreementVersion: input.handMadeAgreed ? HAND_MADE_AGREEMENT_VERSION : null,
+          handMadeAgreedAt: agreedAt,
+          handMadeAgreementVersion: agreedVersion,
         },
       });
+      await writeArtistListIds(
+        creator.id,
+        { styleIds: chosen.styles.map((value) => value.id), specialtyIds: chosen.specialties.map((value) => value.id) },
+        tx
+      );
       return creator.id;
     });
     return { ok: true, artistId, slug: input.slug, hiddenDesigns: 0 };
   } catch (error: unknown) {
     if (isUniqueViolation(error)) return { ok: false, message: SLUG_TAKEN };
-    if (isArtistSchemaMissing(error)) return { ok: false, message: ARTISTS_MIGRATION_TEXT };
+    const missing = missingMigrationText(error);
+    if (missing) return { ok: false, message: missing };
     throw error;
   }
 }
@@ -559,6 +686,8 @@ export async function updateArtist(artistId: string, input: ArtistInput, now: Da
       const taken = await prisma.creatorProfile.findUnique({ where: { slug: input.slug }, select: { id: true } });
       if (taken && taken.id !== artistId) return { ok: false, message: SLUG_TAKEN };
     }
+    const chosen = await existingArtListIds({ styleIds: input.styleIds, specialtyIds: input.specialtyIds });
+    if (chosen.styles.length === 0) return { ok: false, message: STYLE_NOT_IN_LIST };
     const hiddenDesigns = await prisma.$transaction(async (tx) => {
       await tx.creatorProfile.update({
         where: { id: artistId },
@@ -567,7 +696,7 @@ export async function updateArtist(artistId: string, input: ArtistInput, now: Da
       await details(tx).update({
         where: { creatorId: artistId },
         data: {
-          ...detailData(input),
+          ...detailData(input, legacyStyleCodes(chosen.styles)),
           handMadeAgreedAt: input.handMadeAgreed ? (current.handMadeAgreedAt ?? now) : null,
           handMadeAgreementVersion: input.handMadeAgreed
             ? (current.handMadeAgreementVersion ?? HAND_MADE_AGREEMENT_VERSION)
@@ -575,6 +704,11 @@ export async function updateArtist(artistId: string, input: ArtistInput, now: Da
           ...(input.handMadeAgreed ? {} : { visible: false }),
         },
       });
+      await writeArtistListIds(
+        artistId,
+        { styleIds: chosen.styles.map((value) => value.id), specialtyIds: chosen.specialties.map((value) => value.id) },
+        tx
+      );
       if (input.handMadeAgreed) return 0;
       // No confirmation on record: nothing of this artist's stays in the shop.
       const hidden = await tx.design.updateMany({ where: { creatorId: artistId, ...ON_SALE_WHERE }, data: HIDDEN_DESIGN_DATA });
@@ -584,7 +718,8 @@ export async function updateArtist(artistId: string, input: ArtistInput, now: Da
     return { ok: true, artistId, slug: input.slug, hiddenDesigns };
   } catch (error: unknown) {
     if (isUniqueViolation(error)) return { ok: false, message: SLUG_TAKEN };
-    if (isArtistSchemaMissing(error)) return { ok: false, message: ARTISTS_MIGRATION_TEXT };
+    const missing = missingMigrationText(error);
+    if (missing) return { ok: false, message: missing };
     throw error;
   }
 }
@@ -610,7 +745,9 @@ export async function setArtistPicture(artistId: string, picture: { path: string
 // ---------------------------------------------------------------- a design's artist and proof
 
 export interface DesignProvenanceForAdmin {
-  artStyle: ArtStyle | null;
+  /** Ids of the work's styles and specialties (hidden values included); empty without migration 0023. */
+  styleIds: string[];
+  specialtyIds: string[];
   hasProof: boolean;
   proofUploadedAt: Date | null;
 }
@@ -628,12 +765,27 @@ export async function loadProvenanceForAdmin(designIds: readonly string[]): Prom
       where: { designId: { in: [...designIds] } },
       select: PROVENANCE_ADMIN_SELECT,
     })) as ProvenanceRow[];
+    let lists = new Map<string, ArtListIds>();
+    try {
+      lists = await readDesignListIds(designIds);
+    } catch (error: unknown) {
+      // Without migration 0023 a work shows no ticks. Any other failure is a failed read
+      // (below), never "nothing ticked": saving an empty tick list would drop them (L9).
+      if (!isArtListsMissing(error)) throw error;
+    }
     for (const row of found) {
       rows.set(row.designId, {
-        artStyle: isArtStyle(row.artStyle) ? row.artStyle : null,
+        styleIds: lists.get(row.designId)?.styleIds ?? [],
+        specialtyIds: lists.get(row.designId)?.specialtyIds ?? [],
         hasProof: Boolean(row.proofObjectKey),
         proofUploadedAt: row.proofUploadedAt,
       });
+    }
+    // A work can have styles before it has any other record here.
+    for (const [designId, ids] of lists) {
+      if (!rows.has(designId) && ids.styleIds.length + ids.specialtyIds.length > 0) {
+        rows.set(designId, { styleIds: ids.styleIds, specialtyIds: ids.specialtyIds, hasProof: false, proofUploadedAt: null });
+      }
     }
     return { ok: true, rows };
   } catch (error: unknown) {
@@ -658,12 +810,21 @@ export async function loadPublishFacts(designId: string, creatorId: string, plat
       details().findUnique({ where: { creatorId }, select: { handMadeAgreedAt: true } }) as Promise<{ handMadeAgreedAt: Date | null } | null>,
       provenance().findUnique({ where: { designId }, select: PROVENANCE_ADMIN_SELECT }) as Promise<ProvenanceRow | null>,
     ]);
+    // A style from the list (migration 0023). On a database that has 0021 without 0023 the
+    // old column is the record; any other failure of this read is "not ok" below.
+    let hasArtStyle: boolean;
+    try {
+      hasArtStyle = (await countDesignStyles(designId)) > 0;
+    } catch (error: unknown) {
+      if (!isArtListsMissing(error)) throw error;
+      hasArtStyle = isArtStyle(mark?.artStyle);
+    }
     return {
       ok: true,
       facts: {
         artistOwned: true,
         handMadeAgreed: Boolean(artist?.handMadeAgreedAt),
-        hasArtStyle: isArtStyle(mark?.artStyle),
+        hasArtStyle,
         hasProof: Boolean(mark?.proofObjectKey),
       },
     };
@@ -672,13 +833,34 @@ export async function loadPublishFacts(designId: string, creatorId: string, plat
   }
 }
 
-/** Records a design's art style (and that it is hand-made artwork, reproduced). Proof is kept. */
-export async function saveDesignArtStyle(designId: string, artStyle: ArtStyle): Promise<void> {
-  await provenance().upsert({
-    where: { designId },
-    create: { designId, artStyle, handMadeKind: DEFAULT_HAND_MADE_KIND },
-    update: { artStyle },
+export const DESIGN_NEEDS_A_STYLE =
+  "Tick at least one style for this work. (If you did, the list of styles changed since this page was drawn: reload the page and tick again.)";
+
+export type SaveDesignListsResult = { ok: true } | { ok: false; message: string };
+
+/**
+ * Records a work's styles and specialties (and that it is hand-made artwork, reproduced), in
+ * one transaction. The ids are checked against the lists as they are now; at least one
+ * style must remain. Migration 0021's column keeps receiving the first matching old code.
+ * Proof is kept. Throws when the tables cannot be written (the caller says so).
+ */
+export async function saveDesignLists(designId: string, ids: ArtListIds): Promise<SaveDesignListsResult> {
+  const chosen = await existingArtListIds(ids);
+  if (chosen.styles.length === 0) return { ok: false, message: DESIGN_NEEDS_A_STYLE };
+  const artStyle = legacyStyleCodes(chosen.styles)[0] ?? null;
+  await prisma.$transaction(async (tx) => {
+    await provenance(tx).upsert({
+      where: { designId },
+      create: { designId, artStyle, handMadeKind: DEFAULT_HAND_MADE_KIND },
+      update: { artStyle },
+    });
+    await writeDesignListIds(
+      designId,
+      { styleIds: chosen.styles.map((value) => value.id), specialtyIds: chosen.specialties.map((value) => value.id) },
+      tx
+    );
   });
+  return { ok: true };
 }
 
 /** Records a design's proof file. Returns the storage address it replaced, if any. */

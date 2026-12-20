@@ -123,6 +123,147 @@ uses it.
 so on the admin dashboard and in the server log. That is intended. Roll that key and use test
 keys on the Mac.
 
+## Artist area, stage A1 (20 Dec 2026): lists, filter, applications
+
+The plan for the whole artist area is in `PHASE2_PLAN.md`, section 13; what this stage
+built is in section 14. In short:
+
+- **Artists is always in the menu** (Shop, Artists, How It Works), and the footer has
+  "Apply as an artist".
+- **Two lists you manage**: Admin, Artists, **Styles & specialties**. They start as
+  calligraphy, painting, illustration and wall art, t-shirt design, logo and signage.
+- **The Artists page has a filter** by style and by specialty, with addresses such as
+  `/artists/style/calligraphy` and `/artists/specialty/t-shirt-design`.
+- **Artists can apply** at `/artists/apply` (and `/vi/artists/apply`).
+- **Admin, Artists, Applications**: read each application and its sample pictures, then
+  Approve, Decline or Mark as spam.
+
+**Rules the site now keeps**
+
+- An application is not an account. Approving it creates a **hidden** artist and no
+  sign-in. You still press "Show on the site" yourself.
+- The applicant's three ticks (drawn by hand with no AI; rights held and a non-exclusive
+  licence; automated translation checked by a person) are stored with their date and exact
+  wording. On approval they become the artist's recorded confirmation, so you do not tick
+  the box again. Keep the email exchange as your written record all the same.
+- Sample pictures are private. Only you, signed in to admin, can open them. They are never
+  shown on the site and never sent to an AI service.
+- A style or specialty that an artist or a work uses cannot be deleted. Hide it instead.
+  Its address word also stays, because the page may have been shared.
+- A work needs at least one style before it can be published. A specialty is optional.
+- Sample pictures are kept 30 days after you decide an application (approved or declined),
+  then removed: a few each time Admin, Artists, Applications is opened, and the rest when
+  you press "Delete expired files" in Custom Orders. "Remove the sample pictures" on the
+  application removes them sooner. Spam removes them at once.
+
+**Changed after the independent review (20 Dec 2026, same day)**
+
+- **A switch: "Accept artist applications".** Admin, Artists, Applications, at the top. Off:
+  `/artists/apply` says applications are not open and nothing sent to it is stored;
+  applications already received are untouched. Each environment (the live site, a preview,
+  your Mac) keeps its own position, with a history of changes. It is ON by default, and it
+  needs migration `0024_artist_application_switch` before it can be saved.
+- **The applicant hears from you when you approve.** Approve now sends a short email in the
+  applicant's language: the application was accepted, you will write again about the next
+  steps and how to sign in, nothing of theirs is published yet, and no sale is promised.
+  If email is not set up, the notice after approving tells you to write to them yourself
+  before pressing "Show on the site".
+- **The first confirmation email says "Hello," only.** It goes to whatever address was
+  typed in the form, which nobody has checked, so it no longer carries the typed name or
+  anything else the sender wrote.
+- **If an approval stops half way** (the page says "This approval did not finish"), press
+  **Finish approval** on the application. Do not add the artist by hand: the button uses the
+  artist that was already made and creates one only if there is none.
+- **Caps.** One network address: 3 an hour and now also 5 a day. One email address: 2 a
+  day. All together: 40 a day, not counting applications you marked as spam (so marking
+  junk as spam frees the room for real applicants).
+- **An uploaded picture belongs to one thing only.** A picture sent with an application
+  cannot also be sent with a custom request, or the reverse, and each form now accepts only
+  pictures uploaded from that same form. For customers nothing changes. A custom request or
+  Personalize form left open across the deploy still works; an application form does not
+  exist before this deploy.
+- **The rights sentence is the same promise in both languages**: "I will license it" /
+  "tôi sẽ cấp phép". Nobody had ticked the earlier wording.
+- **If the styles cannot be read for a moment**, the admin now says so and does not draw an
+  empty tick list (saving one would have removed an artist's styles), and a filtered
+  Artists page shows the error page, never "no artists".
+
+**To put it live, in this order** (`.env.local` is the live database; never use plain
+`npx prisma migrate …`, which reads the old unused one):
+
+```
+cd ~/thibut
+node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+```
+
+Read what it lists as not yet applied before going on:
+
+- If you have **not** yet applied the artist profiles: `0021_artist_profiles`,
+  `0022_artist_picture_file`, `0023_art_lists_and_applications` and
+  `0024_artist_application_switch` (four).
+- If you **have** applied 0021 and 0022: `0023_art_lists_and_applications` and
+  `0024_artist_application_switch` (two).
+- If you already applied 0023 as well: only `0024_artist_application_switch` (one).
+- Anything else in the list: stop and ask before running the next command.
+
+```
+node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+npx prisma generate
+git push origin feat/design-help
+```
+
+Then merge `feat/design-help` into `main` on GitHub as before, and let Vercel deploy.
+
+Migration 0023 only adds eight new tables, six starting values and copies of the styles
+already stored. Migration 0024 only adds two new tables (the switch and its history). Neither
+changes an existing table. Without 0024 applications are simply open and the switch cannot
+be saved. The site works if the code is deployed before
+the migration: it then shows no styles, the filter row is absent, `/artists/apply` says
+applications are not open yet, and the admin pages say which migration to apply.
+
+**After the deploy, check**
+
+1. The header shows Shop, Artists, How It Works, in English and under `/vi`.
+2. `/artists` opens and shows the "Apply as an artist" invitation.
+3. Admin, Artists, Styles & specialties lists three styles and three specialties.
+4. `/artists/apply` shows the form. Send one test application with one sample picture.
+5. Admin, Artists, Applications shows it, with the picture. Press "Mark as spam" to clear it.
+   The same page shows "Accept artist applications: On". Press "Stop accepting
+   applications", reload `/artists/apply` (it says applications are not open), then turn
+   it on again.
+6. `/artists/style/calligraphy` opens (it says nobody is listed yet until a shown artist
+   has that style); `/artists/style/nothing` is "not found".
+7. Open an existing artist in admin and check the ticked styles match what they had.
+
+**Settings** (names only; set them in Vercel, Production)
+
+| Name | Needed for | Without it |
+|---|---|---|
+| `RESEND_API_KEY` | The applicant's confirmation, acceptance and decline emails | No email is sent; applications are stored and the admin page says so. After approving, write to the applicant yourself |
+| `CUSTOM_ORDERS_NOTIFY_EMAIL` | Your notice that an application arrived | No notice; look in Admin, Artists, Applications |
+| `ANON_SESSION_SECRET` | Sample pictures (upload tickets) and the per-address cap | No picture upload (links only); in production the form refuses to send |
+| `BLOB_READ_WRITE_TOKEN` | Storing sample pictures | No picture upload; the form asks for links instead |
+
+These are the same four the custom request form already uses; nothing new is needed.
+
+**Known limits of this stage**
+
+- The form uses the same hidden anti-script field as the custom request form. A browser
+  add-on that fills hidden fields would make an application vanish without an error (the
+  sender sees "received"). This is the existing form's behaviour too.
+- Artists cannot sign in yet. That is stage A2.
+- The caps are counted and then the application is stored, so several sends in the very same
+  instant can go one or two over a cap. The limit on tries (20 an hour per address) bounds
+  it. Closing it fully would need a database lock around the one public write; it was left
+  out on purpose.
+- **Before online payments are switched on** (stage D), two older pieces of code need a
+  look: the earnings row written per paid item (`StripeWebhookService.ts`, noted earlier),
+  and the paused Studio's "creator artwork derivative" (`src/lib/ai/visual-provider.ts`),
+  the one older path that sends a design's picture to an image service. Today it is refused
+  for every catalog and artist design by the design's own policy, and
+  `tests/artist-work-no-ai.test.ts` pins that; when the Studio is revived or removed, wire
+  the artist guard (`artistWorkAiRefusal`) into it or delete it.
+
 ## Artist profiles (19 Dec 2026, step 2a-2 of the phase 2 plan)
 
 Thi Bút can now carry work by artists. You create each artist in admin; an artist has no
@@ -141,7 +282,7 @@ sign-in. Nothing changes on the site until you add an artist and switch them to 
 - **On the site:** `/artists` lists the artists you show; `/artists/<name>` is one artist's
   page (the address they share). An artist's design says "By <artist>", carries the mark
   "Hand-made artwork, reproduced", has an "About the artist" card and "More from <artist>".
-  The header and footer show "Artists" only while at least one artist is shown.
+  The header and footer always show "Artists" (changed in stage A1, 20 Dec).
 - **Search engines:** the artists' pages are in the sitemap, with structured data (a person
   and their work). No price, rating or review is claimed there.
 
@@ -166,14 +307,24 @@ sign-in. Nothing changes on the site until you add an artist and switch them to 
 - An artist's picture is public only while the artist is shown. It is kept as one file of
   its own (address `/artist-picture/<id>`), not among the catalog's pictures: see "Fixes
   after the review" below.
-- An artist's work and words are never sent to an AI service. "Translate to Vietnamese" is
-  not offered for an artist's design or bio: type the Vietnamese yourself. (The image
-  services of the keepsake editor take no catalog design and no picture at all.)
+- **An artist's artwork is never sent to an AI service** (the image files and the proof
+  pictures; the image services of the keepsake editor take no catalog design and no picture
+  at all). **An artist's text can be drafted** (your decision of 19 Dec, evening: Thi Bút
+  provides the translation for its artists): "Translate to Vietnamese" is offered for an
+  artist's design title and description, and for the artist's bio on the artist form. One
+  press sends only those words, never the name, the artwork or the proof, and fills a draft
+  you read before saving. Nothing is translated by itself. It needs `GEMINI_API_KEY` in
+  Vercel Production, like the Translate button on your own designs.
+- **Tell artists.** The invitation or the written agreement should say that Thi Bút may use
+  an automated translation tool on their titles, descriptions and bio, and that a person
+  reads the result before it is published.
+- **Wording.** The Vietnamese hand-made wording is "vẽ tay" (your choice, 19 Dec): the mark
+  reads "Tác phẩm vẽ tay, in lại theo đơn".
 - **In the upload form, choose "Made by" first.** It is now the first field. The server
   decides from it whether the title and description may be sent for a draft translation,
   so choose the artist before typing anything. If a design already had Vietnamese text
-  when you gave it to an artist, the notice reminds you to read that text again: it may
-  have been a draft made by "Translate to Vietnamese" before the design was an artist's.
+  when you gave it to an artist, the notice reminds you to read that text again and check
+  that it still suits the artist's work.
 - After **"Replace image"** on an artist's design, the form reminds you to store a new
   proof picture if the artwork itself changed.
 - "For your records only" on the artist's form (tax form on file, payout note) never
@@ -232,14 +383,16 @@ read and brought in line with the share rule before Stripe is switched on.
 **How to add your first artist**
 
 1. Admin, **Artists**, "Add an artist": name, Vietnamese spelling of the name, bio in both
-   languages (type both: no AI is used here), art styles, city and country, website and
+   languages (type both, or type the English and press "Translate to Vietnamese" for a
+   draft of the Vietnamese, then read it), art styles, city and country, website and
    other pages (full `https://` addresses), and tick the hand-made confirmation once you
    have it in writing. Press "Add artist (hidden)".
 2. On the artist's page, add their picture or seal ("Store picture").
 3. Admin, **Catalog, Buy Now**, "New Buy Now design from an image": **first** choose the
    artist under "Made by" (the first field), then the art style and the proof picture (a
    photo of the original or of the work in progress); then the title, category, artwork
-   and sizes. Type the Vietnamese title and description yourself. Leave "Publish now"
+   and sizes. Type the Vietnamese title and description, or press "Translate to Vietnamese"
+   for a draft and read it. Leave "Publish now"
    unticked the first time.
 4. Open the design in the list below, check it, and press "Publish".
 5. Back on the artist's page, press **"Show on the site"**. Open `thibut.com/artists` and

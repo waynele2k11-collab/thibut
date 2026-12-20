@@ -13,9 +13,22 @@
  *    published only with the confirmation, an art style and a private proof picture.
  *  - What a public page may know about an artist is PublicArtist, nothing more: the shop's
  *    own notes (tax form, payout) and a design's proof picture never leave admin.
- *  - An artist's files and words are never sent to an AI service (ARTIST_WORK_AI_REFUSAL).
+ *  - An artist's ARTWORK (image files, proof pictures) is never sent to an AI service
+ *    (ARTIST_WORK_AI_REFUSAL). An artist's TEXT (a design's title and description, and the
+ *    bio) may be sent to the "Translate to Vietnamese" draft by the administrator, one
+ *    button press at a time, as a draft he reads before saving: Thi Bút provides the
+ *    translation for its artists (founder's decision, 19 December 2026, evening). Nothing
+ *    is translated automatically, and the artist's name is never sent.
  */
 
+import { tickedArtListIds, type ArtListValue } from "./artLists";
+
+/**
+ * The three fixed style codes of migration 0021. Since stage A1 (migration 0023) styles are a
+ * list the administrator manages (src/lib/artists/artLists.ts); these codes are kept only
+ * for the two old columns, which still receive the matching code, and for reading a
+ * database that has 0021 without 0023.
+ */
 export const ART_STYLES = ["CALLIGRAPHY", "ART", "ILLUSTRATION"] as const;
 export type ArtStyle = (typeof ART_STYLES)[number];
 
@@ -85,7 +98,9 @@ export const RESERVED_ARTIST_SLUGS = [
   "admin",
   "artists",
   "style",
+  "specialty",
   "apply",
+  "received",
 ] as const;
 
 /**
@@ -176,7 +191,9 @@ export interface ArtistInput {
   slug: string;
   bio: string | null;
   bioVi: string | null;
-  artStyles: ArtStyle[];
+  /** Ids of the styles and specialties ticked in the form (the lists of migration 0023). */
+  styleIds: string[];
+  specialtyIds: string[];
   country: string | null;
   city: string | null;
   websiteUrl: string | null;
@@ -217,8 +234,9 @@ function refuse(message: string): ArtistInputResult {
 
 /**
  * What the admin's artist form sent, checked. `fields` is a plain object of the form's
- * values; `links` are "linkLabel1".."linkLabel5" with "linkUrl1".."linkUrl5"; styles are the
- * ticked "style_<CODE>" boxes. Nothing is guessed: anything out of range is refused with a
+ * values; `links` are "linkLabel1".."linkLabel5" with "linkUrl1".."linkUrl5"; styles and
+ * specialties are the ticked "style_<id>" and "specialty_<id>" boxes (whether each id is a
+ * value of its list is checked by the store, against the list itself). Nothing is guessed: anything out of range is refused with a
  * sentence that says what to change.
  */
 export function parseArtistInput(fields: Readonly<Record<string, unknown>>): ArtistInputResult {
@@ -242,8 +260,9 @@ export function parseArtistInput(fields: Readonly<Record<string, unknown>>): Art
   if (bio.length > ARTIST_BIO_MAX || bioVi.length > ARTIST_BIO_MAX) {
     return refuse(`Each bio must be ${ARTIST_BIO_MAX.toLocaleString("en-US")} characters or fewer.`);
   }
-  const artStyles = ART_STYLES.filter((style) => ticked(fields[`style_${style}`]));
-  if (artStyles.length === 0) return refuse("Tick at least one art style.");
+  const styleIds = tickedArtListIds(fields, "style");
+  const specialtyIds = tickedArtListIds(fields, "specialty");
+  if (styleIds.length === 0) return refuse("Tick at least one style.");
   const country = line(fields.country);
   const city = line(fields.city);
   if (country.length > ARTIST_PLACE_MAX || city.length > ARTIST_PLACE_MAX) {
@@ -279,7 +298,8 @@ export function parseArtistInput(fields: Readonly<Record<string, unknown>>): Art
       slug,
       bio: bio || null,
       bioVi: bioVi || null,
-      artStyles,
+      styleIds,
+      specialtyIds,
       country: country || null,
       city: city || null,
       websiteUrl,
@@ -354,7 +374,7 @@ export interface ArtistPublishFacts {
 export const PUBLISH_NEEDS_AGREEMENT =
   "This design belongs to an artist whose hand-made confirmation is not recorded. Open Artists, tick the confirmation for the artist, then publish.";
 export const PUBLISH_NEEDS_STYLE =
-  "This design belongs to an artist: choose its art style under “Artist and proof”, then publish.";
+  "This design belongs to an artist: tick at least one style for it under “Artist and proof”, then publish.";
 export const PUBLISH_NEEDS_PROOF =
   "This design belongs to an artist: upload the private proof picture (a photo of the original or of the work in progress) under “Artist and proof”, then publish.";
 export const PUBLISH_FACTS_UNREADABLE =
@@ -383,7 +403,7 @@ export const ASSIGN_NEEDS_UPLOADED_ARTWORK =
  * was chosen. Nothing is blocked; the admin is told (review L1).
  */
 export const ASSIGNED_WITH_EARLIER_VIETNAMESE =
-  "This design already had a Vietnamese title or description when the artist was chosen. If that text was drafted with “Translate to Vietnamese”, it was drafted before the design was an artist’s: read it again, and replace it with words you typed yourself or that the artist gave you.";
+  "This design already had a Vietnamese title or description when the artist was chosen. If that text was drafted with “Translate to Vietnamese”, it was drafted before the design was an artist’s: read it again and check that it still suits the artist’s work.";
 
 /** After "Replace image" on an artist's design: the stored proof may no longer match (review L7). */
 export const REPLACED_IMAGE_PROOF_REMINDER =
@@ -392,32 +412,44 @@ export const REPLACED_IMAGE_PROOF_REMINDER =
 // ---------------------------------------------------------------- AI
 
 /**
- * Founder's rule (19 December 2026): an artist's files and words are never sent to an AI
- * service. The image services of this site take no catalog design and no picture at all;
- * the one AI action that takes text from a catalog form ("Translate to Vietnamese") refuses
- * a design that belongs to an artist.
+ * Founder's rule (19 December 2026, as changed that evening): an artist's ARTWORK is never
+ * sent to an AI service. The image services of this site take no catalog design and no
+ * picture at all. An artist's TEXT may be sent to "Translate to Vietnamese" by the
+ * administrator, one press at a time, as a draft read before saving.
  */
 export const ARTIST_WORK_AI_REFUSAL =
-  "This design belongs to an artist. An artist’s work and words are never sent to an AI service: type the Vietnamese yourself.";
+  "This design belongs to an artist. An artist’s artwork and proof pictures are never sent to an AI service.";
+
+/** Said beside the Translate button on an artist's design or bio. */
+export const ARTIST_TEXT_TRANSLATE_NOTE =
+  "An artist’s work: only the words typed here are sent for the draft, never the artwork, the proof or the artist’s name. Read the draft before saving.";
 
 /**
- * What a catalog form must say about itself before "Translate to Vietnamese" sends anything
- * (review L1): the upload form says which artist is chosen ("" for the shop's own design),
- * a design's edit form says which design it edits. A press that does not say so (a page
- * drawn before this rule, a hand-made request) is refused and nothing is sent.
+ * What a form must say about itself before "Translate to Vietnamese" sends anything (review
+ * L1): the upload form says which artist is chosen ("" for the shop's own design), a
+ * design's edit form says which design it edits, and the artist form says which artist's
+ * bio it holds ("" for an artist being added). A press that does not say so (a page drawn
+ * before this rule, a hand-made request) is refused and nothing is sent, and so is one
+ * whose design or artist cannot be found or read.
  */
-export type TranslateOwner = { form: "new-design"; artistId: string } | { form: "design"; designId: string };
+export type TranslateOwner =
+  | { form: "new-design"; artistId: string }
+  | { form: "design"; designId: string }
+  | { form: "artist-bio"; artistId: string };
 
 export const TRANSLATE_OWNER_MISSING =
   "This page is out of date, so nothing was sent. Reload the page and press “Translate to Vietnamese” again.";
 export const TRANSLATE_OWNER_UNREADABLE =
-  "It could not be checked just now whether this design belongs to an artist, so nothing was sent. Reload the page and try again.";
+  "It could not be checked just now what this form is about, so nothing was sent. Reload the page and try again.";
 
 export function parseTranslateOwner(value: unknown): TranslateOwner | null {
   if (typeof value !== "object" || value === null) return null;
   const owner = value as { form?: unknown; artistId?: unknown; designId?: unknown };
   if (owner.form === "new-design" && typeof owner.artistId === "string" && owner.artistId.length <= 100) {
     return { form: "new-design", artistId: owner.artistId.trim() };
+  }
+  if (owner.form === "artist-bio" && typeof owner.artistId === "string" && owner.artistId.length <= 100) {
+    return { form: "artist-bio", artistId: owner.artistId.trim() };
   }
   if (owner.form === "design" && typeof owner.designId === "string") {
     const designId = owner.designId.trim();
@@ -426,7 +458,7 @@ export function parseTranslateOwner(value: unknown): TranslateOwner | null {
   return null;
 }
 
-/** The refusal for an AI action about a design, or null when it is one of the shop's own. */
+/** The refusal for an AI action that would take a design's picture, or null when it is one of the shop's own. */
 export function artistWorkAiRefusal(owner: { artistOwned: boolean }): string | null {
   return owner.artistOwned ? ARTIST_WORK_AI_REFUSAL : null;
 }
@@ -441,7 +473,12 @@ export interface PublicArtist {
   nameVi: string | null;
   bio: string | null;
   bioVi: string | null;
-  artStyles: ArtStyle[];
+  /**
+   * The artist's visible styles and specialties, in the lists' order (migration 0023). The
+   * store fills these in; both are empty when the lists are not there or cannot be read.
+   */
+  styles: ArtListValue[];
+  specialties: ArtListValue[];
   country: string | null;
   city: string | null;
   websiteUrl: string | null;
@@ -454,7 +491,6 @@ export const PUBLIC_ARTIST_COLUMNS = [
   "creatorId",
   "displayNameVi",
   "bioVi",
-  "artStyles",
   "country",
   "city",
   "websiteUrl",
@@ -471,7 +507,6 @@ export interface PublicArtistRow {
   creatorId: string;
   displayNameVi: string | null;
   bioVi: string | null;
-  artStyles: unknown;
   country: string | null;
   city: string | null;
   websiteUrl: string | null;
@@ -532,7 +567,9 @@ export function toPublicArtist(row: PublicArtistRow, platformSlug: string): Publ
     nameVi: line(row.displayNameVi) || null,
     bio: paragraph(row.creator.bio) || null,
     bioVi: paragraph(row.bioVi) || null,
-    artStyles: artStylesOf(row.artStyles),
+    // Filled in by the store from the lists (loadArtistChoicesForShop).
+    styles: [],
+    specialties: [],
     country: line(row.country) || null,
     city: line(row.city) || null,
     websiteUrl: safeHttpsUrl(row.websiteUrl),
@@ -564,7 +601,9 @@ export interface DesignByline {
   artist: { id: string; slug: string; name: string; nameVi: string | null };
   /** Null when the design has no provenance row: the byline is shown, the mark is not. */
   handMadeKind: HandMadeKind | null;
-  artStyle: ArtStyle | null;
+  /** The work's visible styles and specialties (migration 0023); empty when there are none. */
+  styles: ArtListValue[];
+  specialties: ArtListValue[];
 }
 
 // ---------------------------------------------------------------- structured data

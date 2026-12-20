@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { adminPath } from "@/lib/admin-path";
 import { ASSIGNED_WITH_EARLIER_VIETNAMESE, artistShowRefusal, parseArtistInput, unconfirmedArtistNotice } from "@/lib/artists/artist";
 import { assignDesignArtist } from "@/lib/artists/artistAdmin";
+import { tickedArtListIds } from "@/lib/artists/artLists";
 import { createArtist, loadArtistForAdmin, setArtistVisible, updateArtist } from "@/lib/artists/artistStore";
 import { RETURN_TO_FIELD, catalogReturnPath } from "@/lib/catalog/buyNow";
 import { requireAdmin } from "@/utils/admin/auth";
@@ -110,12 +111,17 @@ export type AssignArtistActionResult =
 
 /**
  * Called by the Buy Now upload form once the new design is stored: says which artist made
- * it and its art style, before the form asks for it to be published.
+ * it and its styles and specialties, before the form asks for it to be published.
  */
-export async function assignDesignArtistAction(designId: string, artistId: string, artStyle: string): Promise<AssignArtistActionResult> {
+export async function assignDesignArtistAction(
+  designId: string,
+  artistId: string,
+  styleIds: string[],
+  specialtyIds: string[]
+): Promise<AssignArtistActionResult> {
   await requireAdmin();
   try {
-    const result = await assignDesignArtist({ designId: String(designId ?? ""), artistId: String(artistId ?? ""), artStyle: String(artStyle ?? "") });
+    const result = await assignDesignArtist({ designId: String(designId ?? ""), artistId: String(artistId ?? ""), styleIds, specialtyIds });
     if (!result.ok) return { ok: false, message: result.message };
     revalidatePath("/", "layout");
     return { ok: true, artistOwned: result.artistOwned, note: result.hadVietnamese ? ASSIGNED_WITH_EARLIER_VIETNAMESE : null };
@@ -134,7 +140,8 @@ export async function assignDesignArtistFormAction(formData: FormData): Promise<
     result = await assignDesignArtist({
       designId: String(formData.get("designId") ?? ""),
       artistId: String(formData.get("artistId") ?? ""),
-      artStyle: String(formData.get("artStyle") ?? ""),
+      styleIds: tickedArtListIds(fieldsOf(formData), "style"),
+      specialtyIds: tickedArtListIds(fieldsOf(formData), "specialty"),
     });
   } catch (error: unknown) {
     console.error("[Artists] assign failed:", error instanceof Error ? error.name : "UnknownError");
@@ -145,7 +152,7 @@ export async function assignDesignArtistFormAction(formData: FormData): Promise<
     returnPath,
     "notice",
     result.artistOwned
-      ? `${result.title}: the artist and art style were saved.${result.hadVietnamese ? ` ${ASSIGNED_WITH_EARLIER_VIETNAMESE}` : ""}`
+      ? `${result.title}: the artist, styles and specialties were saved.${result.hadVietnamese ? ` ${ASSIGNED_WITH_EARLIER_VIETNAMESE}` : ""}`
       : `${result.title} is now one of the shop’s own designs.`
   );
 }

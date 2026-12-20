@@ -231,7 +231,8 @@ export default async function AdminCustomOrdersPage({
           These run only when you press them. The first sends one reminder to customers whose
           quote has waited past the reminder day, and closes requests past the closing day. The
           second deletes stored photos and designs of closed requests past their retention
-          date, and images from forms that were never sent, up to 200 at a time, and tells you
+          date, images from forms that were never sent, and the private sample pictures of
+          artist applications decided more than 30 days ago, up to 200 at a time, and tells you
           how many remain. Abandoned images are also cleared a few at a time by themselves,
           whenever an image is uploaded or this page is opened. A design the customer approved
           is kept until the retention date. Quotes, payments and the activity log are kept.

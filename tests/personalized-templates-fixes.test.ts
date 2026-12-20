@@ -591,14 +591,39 @@ test("PT-M4: a swap counts only with a session issued for this request under its
   const sealedSwap = sealUploadSession(swap, kit.key);
   assert.ok(sealedSwap.length <= 600);
   assert.deepEqual(openUploadSession(sealedSwap, kit.key, now)?.swap, { requestId: "req-1", tokenHash: "a".repeat(64) });
-  assert.equal(openFormUploadSession(sealedSwap, kit.key, now), null);
+  for (const form of ["request", "personalize", "application"] as const) {
+    assert.equal(openFormUploadSession(sealedSwap, kit.key, now, form), null, form);
+  }
   assert.ok(openSwapUploadSession(sealedSwap, kit.key, now, "req-1", "a".repeat(64)));
   assert.equal(openSwapUploadSession(sealedSwap, kit.key, now, "req-2", "a".repeat(64)), null);
   assert.equal(openSwapUploadSession(sealedSwap, kit.key, now, "req-1", "b".repeat(64)), null);
   assert.equal(openSwapUploadSession(sealedSwap, kit.key, new Date(swap.expiresAt), "req-1", "a".repeat(64)), null);
   const sealedForm = sealUploadSession(newUploadSession(now), kit.key);
-  assert.ok(openFormUploadSession(sealedForm, kit.key, now));
+  // A session with no form kind (issued before the kinds existed; two hours at most): still
+  // good on the two forms that shared sessions then, never on the artist application.
+  assert.ok(openFormUploadSession(sealedForm, kit.key, now, "request"));
+  assert.ok(openFormUploadSession(sealedForm, kit.key, now, "personalize"));
+  assert.equal(openFormUploadSession(sealedForm, kit.key, now, "application"), null);
   assert.equal(openSwapUploadSession(sealedForm, kit.key, now, "req-1", "a".repeat(64)), null);
+  // A session with a kind opens for its own form only (review of the artist area, stage A1,
+  // L1): a ticket uploaded from one form can never be sent with another.
+  for (const made of ["request", "personalize", "application"] as const) {
+    const sealedKind = sealUploadSession(newUploadSession(now, made), kit.key);
+    assert.ok(sealedKind.length <= 600);
+    assert.equal(openUploadSession(sealedKind, kit.key, now)?.form, made);
+    for (const asked of ["request", "personalize", "application"] as const) {
+      assert.equal(openFormUploadSession(sealedKind, kit.key, now, asked) !== null, asked === made, `${made} session on the ${asked} form`);
+    }
+    assert.equal(openSwapUploadSession(sealedKind, kit.key, now, "req-1", "a".repeat(64)), null);
+  }
+  // Each page issues its own kind, and each form asks for its own.
+  assert.match(read("src/app/custom/request/page.tsx"), /uploadSession=\{issueUploadSession\("request"\)\}/);
+  assert.match(read("src/app/shop/design/[slug]/personalize/page.tsx"), /uploadSession=\{issueUploadSession\("personalize"\)\}/);
+  assert.match(read("src/app/artists/apply/page.tsx"), /uploadSession=\{issueUploadSession\("application"\)\}/);
+  assert.match(read("src/lib/custom-orders/submit-request.ts"), /openFormUploadSession\(input\.uploadSession, deps\.ticketKey as Uint8Array, now, "request"\)/);
+  assert.match(read("src/lib/custom-orders/submit-personalized.ts"), /openFormUploadSession\(input\.uploadSession, deps\.ticketKey, now, "personalize"\)/);
+  assert.match(read("src/lib/artists/applicationSubmit.ts"), /openFormUploadSession\(input\.uploadSession, key, now, "application"\)/);
+  assert.match(read("src/lib/custom-orders/runtime.ts"), /export function issueUploadSession\(form: UploadFormKind\): string \{/);
   // Only the private page issues one
   const users = ["src/app/r/[token]/page.tsx", "src/app/shop/design/[slug]/personalize/page.tsx", "src/app/custom/request/page.tsx"].filter((file) =>
     /issueSwapUploadSession\(/.test(read(file))

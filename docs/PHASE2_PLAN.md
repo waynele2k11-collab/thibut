@@ -13,8 +13,17 @@ Thi Bút carries work by Vietnamese artists: **calligraphy, art and illustration
 - **One work, many sales.** The artist sends a digital file of the work. Thi Bút sells it as
   reproductions, as many times as it sells. The artist keeps the original and the copyright.
 - **Non-exclusive.** The artist can sell the same work elsewhere and can leave at any time.
-- **Artist work is never sent to an AI service.** The admin's AI buttons (design help,
-  translate) are switched off for artist designs.
+- **An artist's artwork is never sent to an AI service.** That means the image files and the
+  proof pictures; the image AI of design help cannot be used on artist work at all.
+- **Thi Bút provides the translation for its artists** (founder's decision, 19 Dec 2026,
+  evening). An artist's text (a design's title and description, and the artist's bio) may be
+  sent to "Translate to Vietnamese" by the admin, one button press at a time, as a draft the
+  founder reads before saving. Nothing is translated automatically, and the artist's name is
+  never sent. The agreement with the artist should say that an automated translation tool
+  may be used on their titles, descriptions and bio, checked by a person before publishing.
+- **Intended later flow (not built):** artists submit their own work; it waits in an approval
+  queue; Thi Bút provides the translation; the founder approves before anything is
+  published.
 - **Proof.** The claim "hand-made" has to be believable: each artist confirms it in the
   agreement, and sends a photo of the original or of the work in progress.
 
@@ -159,6 +168,7 @@ paused, not deleted.
 |---|---|---|
 | **2a-1** | Addresses under `/shop`, `/verses`, the menu, the sitemap | **Built**, 19 Dec 2026 (section 11) |
 | **2a-2** | Artist profiles, "By <artist>" on designs, the hand-made mark, structured data, the admin Artists section | **Built**, 19 Dec 2026 (section 12) |
+| **Artist area A1** | Style and specialty lists, the Artists filter, Artists always in the menu, the application form and the admin queue | **Built**, 20 Dec 2026 (sections 13 and 14) |
 | 2a-3 | Artwork filters (art style, artist, shape, artwork colour) and the verse picker on the Personalize form | Planned |
 | Partners | Landing pages per trade and the application form | Planned, right after 2a |
 | 2b | Pricing page, print products, media and size filters, order handling in admin | Planned; needs the choice of printer and sample costs |
@@ -167,8 +177,7 @@ paused, not deleted.
 **Later, not planned in detail:**
 
 - hand-made objects (home accessories, sculpture), which need stock and shipping;
-- artist sign-in, self-upload and automatic payouts, after a 60-day test with about three
-  artists;
+- automatic payouts (artist sign-in and self-upload are now planned: section 13);
 - limited editions;
 - a connection to the printer's system.
 
@@ -220,9 +229,11 @@ paused, not deleted.
 - **Publishing rule:** an artist's design needs the artist's hand-made confirmation, an art
   style and a proof picture. An artist is shown only with the confirmation (the database
   refuses it otherwise too).
-- **AI:** "Translate to Vietnamese" refuses an artist's design and is not offered for it or
-  for the artist's name and bio. The image services take no catalog design and no picture,
-  so there was nothing to refuse there; a test pins that.
+- **AI:** as first built, "Translate to Vietnamese" refused an artist's design and was not
+  offered for the bio. Changed the same evening by the founder's decision (section 1): the
+  draft is now offered for an artist's design title and description and for the artist's
+  bio, by button press, read before saving; never for the name. The image services take no
+  catalog design and no picture, so the artwork cannot be sent; a test pins that.
 
 **Learned in this step**
 
@@ -247,7 +258,8 @@ paused, not deleted.
 - Only artwork uploaded in Catalog, Buy Now can be given to an artist; a Studio sample or a
   seeded design cannot.
 - "Translate to Vietnamese" sends nothing unless the form says what it is about and that
-  is one of the shop's own designs; "Made by" is the first field of the upload form.
+  can be found (one of the shop's own designs, an artist's design, or an artist's bio);
+  "Made by" is the first field of the upload form.
 - The address word of a shown artist cannot be changed.
 - The artists list is not offered to search engines while it is empty; a profile page that
   cannot be read is an error, not "not found".
@@ -256,3 +268,158 @@ paused, not deleted.
   statement promises only that ("the artist keeps the rights to it").
 - Step 2c, before online payments are turned on: review the old code that writes a
   `CreatorEarning` row per paid item (`StripeWebhookService.ts`, around line 731).
+
+## 13. Artist area (decided 20 Dec 2026)
+
+Artists get an area of their own at `/studio`, separate from the admin and from the shop.
+It is built in stages; stage A1 is built and independently reviewed (section 14). Until stage A2 an artist still has no
+sign-in, and you manage everything for them in admin as before.
+
+**Who gets in**
+
+- By invitation or application only. An artist applies at `/artists/apply` (or you add them
+  yourself in admin). You approve each one.
+- An approved artist is activated by a link sent to their email address, and signs in with a
+  one-time code sent by email. No password. The artist sign-in is separate from the admin
+  sign-in: an artist can never open the admin.
+
+**What the artist area holds** (`/studio`)
+
+| Page | What it is for |
+|---|---|
+| Overview | What is waiting, what was sold, what is owed |
+| My works | Upload a work, its title and description, its styles and specialties; see each work's status |
+| Earnings | One row for each paid order line |
+| Payouts | What was paid, when, with a statement |
+| Profile | Name, bio, picture, links, styles and specialties |
+| Account | Email, agreement, payment details, tax form |
+
+**Works**
+
+- A work has a status: Draft, Submitted, Published, Changes requested, Declined.
+- Submitted works wait in an admin queue. Nothing is published without you.
+- Thi Bút provides the translation: you press "Translate to Vietnamese" on the title and
+  description, read the draft and save it. Only text is sent; **the artwork itself is never
+  sent to an AI service.**
+- An artist can withdraw a work, but cannot publish one.
+- Profile edits also wait for your approval before the public page changes.
+- The agreement is accepted inside the artist area, and the date and wording are recorded.
+
+**Money**
+
+- Earnings: one row for each paid order line, at a single commission rate. A row starts as
+  "pending" and becomes "payable" after a holding period. A refund reverses its row.
+- Payouts: made by hand, once a month, when the amount owed is above a minimum. Each payout
+  has a statement. Payment details and the tax form are stored encrypted.
+- **Still open, yours to decide:** the commission rule (the percentage, and of what), the
+  minimum payout, and the holding period.
+
+**The menu and the Artists page**
+
+- The top menu is Shop, Artists, How It Works. **Artists is always shown**, with or without
+  an artist to show; the page then invites artists to apply.
+- Two lists that you manage in admin describe artists and works:
+  - **Style**: calligraphy, painting, illustration to start.
+  - **Specialty**: wall art, t-shirt design, logo and signage to start.
+- Each value has an English name, a Vietnamese name, an address word, a place in the order,
+  and a hide switch.
+- An artist can have several styles and several specialties. A work can have several styles
+  (a t-shirt design can be an illustration with calligraphy) and one or more specialties.
+- The Artists page filters by both lists.
+
+**Stages**
+
+| Stage | What | State |
+|---|---|---|
+| **A1** | The two lists and their admin page, the Artists filter and its addresses, Artists always in the menu, the application form, the admin Applications queue | **Built**, 20 Dec 2026 (section 14) |
+| A2 | Artist accounts, sign-in by emailed code, the `/studio` shell, profile editing with approval, the agreement | Planned |
+| B | Works: upload, statuses, the admin approval queue | Planned |
+| C | The pricing page and print products | Planned; needs the choice of printer and sample costs |
+| D | Commission and earnings | Planned; needs the three open decisions above and the tax answers |
+| E | Payouts and statements | Planned |
+
+## 14. Stage A1 as built
+
+- **Data (migration `0023_art_lists_and_applications`: eight new tables, no existing table,
+  column or rule altered).** `ArtStyleOption` and `ArtSpecialtyOption` hold the two lists.
+  `ArtistStyle`, `ArtistSpecialty`, `DesignStyle` and `DesignSpecialty` say who has which
+  value. `ArtistApplication` and `ArtistApplicationImage` hold applications and their sample
+  pictures. The migration writes the six starting values and copies the styles already
+  stored for artists and works (CALLIGRAPHY to calligraphy, ART to painting, ILLUSTRATION
+  to illustration).
+- **The old style columns stay.** Migrations 0021 and 0022 are untouched, and the two old
+  columns keep their rule that only the three old codes may be stored. The code still writes
+  those codes there for the three starting styles and nothing for a style you add later. The
+  site reads the new tables only; when they are missing it shows no styles and goes on
+  working.
+- **Admin, Artists, Styles & specialties.** Add a value, rename it, set its address word,
+  move it up or down, hide it or show it again. A value that an artist or a work uses keeps
+  its address word and cannot be deleted; hide it instead.
+- **Ticks instead of one choice.** The artist form, the "Artist and proof" block of a design
+  and the Buy Now upload form now tick several styles and specialties. A work needs at least
+  one style before it can be published; a specialty is optional.
+- **The Artists page.** `/artists` shows a filter row with counts. `/artists/style/<word>`
+  and `/artists/specialty/<word>` (each also under `/vi`) show the artists with that value.
+  A value is offered only when a shown artist has it. An unknown or hidden word is "not
+  found". The words `style`, `specialty`, `apply` and `received` can never be an artist's
+  address word. Each page has its own title, description, canonical address and language
+  links; a filtered page with nobody on it is kept out of search engines.
+- **An artist's page and a work's page** name the styles and specialties.
+- **The menu.** The header is Shop, Artists, How It Works, and the footer has Artists and
+  "Apply as an artist", always. Neither asks the database anything for it.
+- **The application form**, `/artists/apply` (also under `/vi`): name, email, city and
+  country, styles and specialties, a short introduction, a website and up to five links
+  (https only), up to five sample pictures, and three boxes that must all be ticked. It says
+  that it is an application and not an account, that you reply by email, and that no sale is
+  promised. It uses the custom request form's own protections (hidden field for scripts,
+  rate limits, sealed upload tickets, the wording's version) and its private photo storage.
+  Caps: three an hour and five a day from one network address, two a day for one email
+  address, forty a day in all (spam not counted in the forty).
+- **Emails.** The applicant gets a confirmation in the language of the form they filled in
+  (it carries nothing they typed), and an acceptance or a decline email when you decide.
+  You get a notice in English that says only that an application arrived. Without the mail
+  key nothing is sent and the application is stored all the same.
+- **Admin, Artists, Applications.** New ones first. One application shows everything sent
+  and the sample pictures (private, admin only). Approve creates a **hidden** artist with
+  the applicant's details and records the applicant's own confirmation with its date and
+  wording; no sign-in is created and nothing becomes public. Decline writes to the applicant
+  in their language, with your note if you typed one. Mark as spam sends nothing and removes
+  the pictures.
+- **No AI.** Nothing an applicant typed or uploaded is sent to an AI service.
+- **Sitemap:** `/artists` and `/artists/apply` always, a filtered page while an artist is on
+  it, each with its `/vi` twin.
+
+### Reviewed, and fixed after the review (20 Dec 2026)
+
+An independent review of stage A1 found nothing serious. These were fixed the same day
+(the letters are the review's):
+
+- **M1.** The first confirmation email greets with "Hello," only. It goes to an address
+  nobody has checked, so it carries nothing the sender typed.
+- **L1.** An uploaded picture belongs to one thing. The custom request now refuses a picture
+  that is already attached to something else, and each form accepts only pictures uploaded
+  from that same form (the upload session says which form it is for).
+- **L2.** One network address may store 5 applications a day (and 3 an hour). Applications
+  marked as spam no longer count toward the day's total of 40; they still count against the
+  address and the email that sent them.
+- **L3.** Once the artist exists an approval is never put back to waiting. A stop half way
+  is completed with "Finish approval", which never makes a second artist.
+- **L4.** "Accept artist applications": an on/off switch in Admin, Artists, Applications,
+  per environment, with a history (migration `0024_artist_application_switch`, two new
+  tables). On by default.
+- **L5.** Sample pictures are removed 30 days after any decision, by "Delete expired files"
+  and a few at a time when Applications is opened.
+- **L6, L7.** Wording: the "try again tomorrow" sentence in Vietnamese; the rights sentence
+  is the same conditional grant in both languages (a new wording version).
+- **L8.** Approving sends the applicant a short acceptance email in their language (next
+  steps and sign-in to follow; nothing published yet; no sale promised).
+- **L9.** A failed read of the styles is shown as a failure, never as "nothing ticked" in
+  admin or "no artists" on a filtered page.
+- **N1.** `tests/artist-work-no-ai.test.ts` pins what every AI entry point can be given, so
+  a new one that could take an artist's picture fails the tests until the guard is wired in.
+  It also records the one older path that sends a design's picture (the paused Studio's
+  artwork derivative), which the design's policy refuses for every catalog and artist design.
+
+Left as it is, on purpose: the caps are counted and then the application is stored, so sends
+in the very same instant can go slightly over a cap.
+

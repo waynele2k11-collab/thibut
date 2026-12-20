@@ -24,12 +24,30 @@ export const ARTISTS_PATH = "/artists";
 export const PARTNERS_PATH = "/business-partners";
 
 /**
- * An artist's profile (step 2a-2 of docs/PHASE2_PLAN.md). The header and footer offer
- * "Artists" only while at least one artist is shown: anyArtistVisible in
- * src/lib/artists/artistStore.ts, which answers "no" whenever it cannot tell.
+ * An artist's profile (step 2a-2 of docs/PHASE2_PLAN.md). The header and footer always
+ * offer "Artists" (founder's decision, 20 December 2026): with no artist to show yet, the
+ * page invites artists to apply.
  */
 export function artistProfilePath(artistSlug: string): string {
   return `${ARTISTS_PATH}/${artistSlug}`;
+}
+
+/**
+ * Pages directly under /artists that are not an artist's profile (stage A1 of the artist
+ * area). No artist's address word can be one of these (RESERVED_ARTIST_SLUGS in
+ * src/lib/artists/artist.ts).
+ */
+export const ARTISTS_APPLY_PATH = `${ARTISTS_PATH}/apply`;
+export const ARTISTS_APPLY_RECEIVED_PATH = `${ARTISTS_APPLY_PATH}/received`;
+
+/** The Artists page for one style: /artists/style/<word>. */
+export function artistsStylePath(word: string): string {
+  return `${ARTISTS_PATH}/style/${word}`;
+}
+
+/** The Artists page for one specialty: /artists/specialty/<word>. */
+export function artistsSpecialtyPath(word: string): string {
+  return `${ARTISTS_PATH}/specialty/${word}`;
 }
 
 /**

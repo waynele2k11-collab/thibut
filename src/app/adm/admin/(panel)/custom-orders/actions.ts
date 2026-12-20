@@ -3,6 +3,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { adminPath } from "@/lib/admin-path";
+import { deleteExpiredApplicationImages } from "@/lib/artists/applicationAdmin";
 import { DEPOSIT_PERCENT_MAX, DEPOSIT_PERCENT_MIN } from "@/lib/custom-orders/deposit";
 import { ADMIN_LINK_COOKIE, ADMIN_LINK_COOKIE_TTL_MS } from "@/lib/custom-orders/admin-notice";
 import { adminLinkKey, signAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
@@ -290,12 +291,19 @@ export async function deleteExpiredFilesAction() {
   result.files += temp.deleted;
   result.failed += temp.failed;
   if (temp.remaining) result.remaining += 1;
+  // Sample pictures of artist applications decided more than 30 days ago (review of stage
+  // A1, L5). Never throws.
+  const samples = await deleteExpiredApplicationImages();
+  result.failed += samples.failed;
+  result.remaining += samples.remaining;
   // Notes of upscales older than 90 days (ids and sizes only; no file).
   await pruneOldUpscaleNotes();
   finish(
     QUEUE_PATH,
     result.failed > 0 ? "error" : "notice",
-    `${result.files} files of ${result.requests} closed requests deleted, and ${result.orphans} images from forms that were never sent${result.failed > 0 ? `; ${result.failed} could not be deleted and will be tried again` : ""}. Remaining: ${result.remaining}${result.remaining > 0 ? ". Press again to continue" : ""}.`
+    `${result.files} files of ${result.requests} closed requests deleted, and ${result.orphans} images from forms that were never sent${
+      samples.deleted > 0 ? `; ${samples.deleted} sample pictures of artist applications decided more than 30 days ago removed` : ""
+    }${result.failed > 0 ? `; ${result.failed} could not be deleted and will be tried again` : ""}. Remaining: ${result.remaining}${result.remaining > 0 ? ". Press again to continue" : ""}.`
   );
 }
 

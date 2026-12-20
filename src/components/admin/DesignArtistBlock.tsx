@@ -7,20 +7,21 @@ import { ADMIN_BUTTON, ADMIN_FIELD, ADMIN_LABEL } from "@/components/admin/Admin
 import { AdminPictureUpload } from "@/components/admin/AdminPictureUpload";
 import {
   ARTIST_PROOF_MAX_BYTES,
-  ART_STYLES,
-  ART_STYLE_ADMIN_NAMES,
   SHOP_OWN_DESIGN_LABEL,
   artistPublishRefusal,
-  type ArtStyle,
   type ArtistChoice,
 } from "@/lib/artists/artist";
+import type { ArtListRow } from "@/lib/artists/artLists";
+import { ArtListTicks } from "@/components/admin/ArtListTicks";
 import { RETURN_TO_BUY_NOW, RETURN_TO_FIELD } from "@/lib/catalog/buyNow";
 
 export function DesignArtistBlock({
   designId,
   artists,
   ownerArtistId,
-  artStyle,
+  lists,
+  styleIds,
+  specialtyIds,
   hasProof,
   proofUploadedAt,
   buyNow,
@@ -30,7 +31,11 @@ export function DesignArtistBlock({
   artists: readonly ArtistChoice[];
   /** Null when the design is one of the shop's own. */
   ownerArtistId: string | null;
-  artStyle: ArtStyle | null;
+  /** The two admin lists (Styles & specialties), hidden values included. */
+  lists: { styles: readonly ArtListRow[]; specialties: readonly ArtListRow[] };
+  /** What the work has ticked now. */
+  styleIds: readonly string[];
+  specialtyIds: readonly string[];
   hasProof: boolean;
   proofUploadedAt: Date | null;
   buyNow: boolean;
@@ -45,7 +50,7 @@ export function DesignArtistBlock({
   const missing = artistPublishRefusal({
     artistOwned: ownerArtistId !== null,
     handMadeAgreed: owner?.handMadeAgreed ?? false,
-    hasArtStyle: artStyle !== null,
+    hasArtStyle: styleIds.length > 0,
     hasProof,
   });
   if (!assignable && ownerArtistId === null) {
@@ -63,7 +68,7 @@ export function DesignArtistBlock({
   return (
     <section data-artist-block className="rounded border border-outline-variant px-4 py-4 space-y-4">
       <h2 className="font-label-caps text-label-caps uppercase text-on-surface-variant">Artist and proof</h2>
-      <form action={assignDesignArtistFormAction} className="grid grid-cols-1 md:grid-cols-[1fr_14rem_auto] gap-3 items-end">
+      <form action={assignDesignArtistFormAction} className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3 items-end">
         <input type="hidden" name="designId" value={designId} />
         {buyNow && <input type="hidden" name={RETURN_TO_FIELD} value={RETURN_TO_BUY_NOW} />}
         <div>
@@ -80,22 +85,23 @@ export function DesignArtistBlock({
             ))}
           </select>
         </div>
-        <div>
-          <label htmlFor={`art-style-${designId}`} className={ADMIN_LABEL}>
-            Art style (for an artist’s work)
-          </label>
-          <select id={`art-style-${designId}`} name="artStyle" defaultValue={artStyle ?? ""} className={ADMIN_FIELD}>
-            <option value="">Choose…</option>
-            {ART_STYLES.map((style) => (
-              <option key={style} value={style}>
-                {ART_STYLE_ADMIN_NAMES[style]}
-              </option>
-            ))}
-          </select>
-        </div>
         <button type="submit" className={ADMIN_BUTTON}>
           Save artist
         </button>
+        <ArtListTicks
+          className="md:col-span-2"
+          legend="Styles of this work (for an artist’s work; at least one)"
+          prefix="style"
+          values={lists.styles}
+          chosen={styleIds}
+        />
+        <ArtListTicks
+          className="md:col-span-2"
+          legend="Specialties of this work (optional)"
+          prefix="specialty"
+          values={lists.specialties}
+          chosen={specialtyIds}
+        />
       </form>
       {ownerArtistId === null ? (
         <p className="font-body-md text-body-md text-on-surface-variant">
@@ -105,8 +111,8 @@ export function DesignArtistBlock({
         <>
           <p className="font-body-md text-body-md text-on-surface-variant">
             An artist’s work: its page says who made it and shows the hand-made mark while the artist is shown. An
-            artist’s picture and words are never sent to an AI service, so “Translate to Vietnamese” is not offered for
-            this design.
+            artist’s artwork and proof are never sent to an AI service. The title and description can be drafted with
+            “Translate to Vietnamese”; read the draft before saving.
           </p>
           <div className="space-y-2">
             <p className="font-body-md text-body-md text-on-surface">

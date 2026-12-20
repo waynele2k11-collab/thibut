@@ -32,6 +32,7 @@ import {
   ARTIST_SHOW_NEEDS_AGREEMENT,
   ARTIST_USER_STATUS,
   ARTIST_WORK_AI_REFUSAL,
+  ARTIST_TEXT_TRANSLATE_NOTE,
   ART_STYLES,
   HAND_MADE_AGREEMENT_SENTENCE,
   HAND_MADE_KINDS,
@@ -125,9 +126,23 @@ interface FakeProvenance {
   proofMimeType: string | null;
   proofUploadedAt: Date | null;
 }
+interface FakeOption {
+  id: string;
+  slug: string;
+  nameEn: string;
+  nameVi: string;
+  sortOrder: number;
+  hidden: boolean;
+}
+type JoinName = "artistStyle" | "artistSpecialty" | "designStyle" | "designSpecialty";
 interface FakeWorld {
   /** "ok", or how every artist read fails. */
   mode: "ok" | "no-model" | "no-table" | "down";
+  /** The style and specialty lists of migration 0023: "missing" is a database without it. */
+  lists: "ok" | "missing";
+  styleOptions: FakeOption[];
+  specialtyOptions: FakeOption[];
+  joins: Record<JoinName, Array<Record<string, string>>>;
   artists: FakeArtist[];
   provenance: FakeProvenance[];
   designs: FakeDesign[];
@@ -138,7 +153,31 @@ interface FakeWorld {
   reads: number;
 }
 
-const world: FakeWorld = { mode: "ok", artists: [], provenance: [], designs: [], selects: [], reads: 0, writes: [] };
+/** The lists as migration 0023 seeds them. */
+const seededStyles = (): FakeOption[] => [
+  { id: "style-calligraphy", slug: "calligraphy", nameEn: "Calligraphy", nameVi: "Thư pháp", sortOrder: 10, hidden: false },
+  { id: "style-painting", slug: "painting", nameEn: "Painting", nameVi: "Tranh", sortOrder: 20, hidden: false },
+  { id: "style-illustration", slug: "illustration", nameEn: "Illustration", nameVi: "Minh họa", sortOrder: 30, hidden: false },
+];
+const seededSpecialties = (): FakeOption[] => [
+  { id: "specialty-wall-art", slug: "wall-art", nameEn: "Wall art", nameVi: "Tranh treo tường", sortOrder: 10, hidden: false },
+  { id: "specialty-t-shirt-design", slug: "t-shirt-design", nameEn: "T-shirt design", nameVi: "Thiết kế áo thun", sortOrder: 20, hidden: false },
+];
+const noJoins = (): FakeWorld["joins"] => ({ artistStyle: [], artistSpecialty: [], designStyle: [], designSpecialty: [] });
+const freshWorld = () => ({
+  mode: "ok" as const,
+  lists: "ok" as const,
+  styleOptions: seededStyles(),
+  specialtyOptions: seededSpecialties(),
+  joins: noJoins(),
+  artists: [],
+  provenance: [],
+  designs: [],
+  selects: [],
+  reads: 0,
+  writes: [],
+});
+const world: FakeWorld = freshWorld();
 (globalThis as unknown as { __artistWorld: FakeWorld }).__artistWorld = world;
 
 function pick(row: Record<string, unknown>, select: Record<string, unknown>): Record<string, unknown> {
@@ -205,7 +244,71 @@ const designProvenance = {
     return (await designProvenance.findMany({ where: { designId: { in: [args.where.designId] } }, select: args.select }))[0] ?? null;
   },
 };
+/** One list table of migration 0023 (ArtStyleOption or ArtSpecialtyOption). */
+function optionTable(rows: () => FakeOption[]) {
+  return {
+    async findMany() {
+      if (world.mode === "down") fail();
+      return [...rows()].sort((a, b) => a.sortOrder - b.sortOrder || a.nameEn.localeCompare(b.nameEn));
+    },
+    async findUnique(args: { where: { id: string } }) {
+      return rows().find((row) => row.id === args.where.id) ?? null;
+    },
+  };
+}
+/** One join table of migration 0023: who (an artist or a design) has which value. */
+function joinTable(name: JoinName) {
+  const hit = (row: Record<string, string>, where: Record<string, unknown>) =>
+    Object.entries(where).every(([key, wanted]) =>
+      typeof wanted === "string" ? row[key] === wanted : ((wanted as { in?: string[] }).in ?? []).includes(row[key]!)
+    );
+  return {
+    async findMany(args: { where: Record<string, unknown> }) {
+      if (world.mode === "down") fail();
+      return world.joins[name].filter((row) => hit(row, args.where));
+    },
+    async count(args: { where: Record<string, unknown> }) {
+      if (world.mode === "down") fail();
+      return world.joins[name].filter((row) => hit(row, args.where)).length;
+    },
+    async deleteMany(args: { where: Record<string, unknown> }) {
+      world.joins[name] = world.joins[name].filter((row) => !hit(row, args.where));
+      world.writes.push(`${name}.deleteMany`);
+    },
+    async createMany(args: { data: Array<Record<string, string>> }) {
+      world.joins[name].push(...args.data);
+      world.writes.push(`${name}.createMany:${args.data.length}`);
+    },
+  };
+}
+const listTables = {
+  artStyleOption: optionTable(() => world.styleOptions),
+  artSpecialtyOption: optionTable(() => world.specialtyOptions),
+  artistStyle: joinTable("artistStyle"),
+  artistSpecialty: joinTable("artistSpecialty"),
+  designStyle: joinTable("designStyle"),
+  designSpecialty: joinTable("designSpecialty"),
+};
+const listTable = <K extends keyof typeof listTables>(name: K) => (world.lists === "missing" ? undefined : listTables[name]);
 (globalThis as unknown as { __artistDb: unknown }).__artistDb = {
+  get artStyleOption() {
+    return listTable("artStyleOption");
+  },
+  get artSpecialtyOption() {
+    return listTable("artSpecialtyOption");
+  },
+  get artistStyle() {
+    return listTable("artistStyle");
+  },
+  get artistSpecialty() {
+    return listTable("artistSpecialty");
+  },
+  get designStyle() {
+    return listTable("designStyle");
+  },
+  get designSpecialty() {
+    return listTable("designSpecialty");
+  },
   get artistDetail() {
     return world.mode === "no-model" ? undefined : artistDetail;
   },
@@ -245,11 +348,12 @@ const designProvenance = {
   // One transaction: the callback gets this same stand-in, and a failure inside it puts
   // every row back, as the database would.
   async $transaction<T>(run: (tx: unknown) => Promise<T>): Promise<T> {
-    const before = JSON.stringify({ artists: world.artists, designs: world.designs });
+    const before = JSON.stringify({ artists: world.artists, designs: world.designs, joins: world.joins });
     try {
       return await run((globalThis as unknown as { __artistDb: unknown }).__artistDb);
     } catch (error: unknown) {
-      const kept = JSON.parse(before, (key, value) => (key === "handMadeAgreedAt" && typeof value === "string" ? new Date(value) : value)) as Pick<FakeWorld, "artists" | "designs">;
+      const kept = JSON.parse(before, (key, value) => (key === "handMadeAgreedAt" && typeof value === "string" ? new Date(value) : value)) as Pick<FakeWorld, "artists" | "designs" | "joins">;
+      world.joins = kept.joins;
       world.artists = kept.artists;
       world.designs = kept.designs;
       throw error;
@@ -309,11 +413,12 @@ function artist(over: Partial<FakeArtist> = {}): FakeArtist {
 async function store() {
   const loaded = await import("@/lib/artists/artistStore");
   loaded.resetArtistReadsForTests();
+  (await import("@/lib/artists/artListStore")).resetArtListReadsForTests();
   return loaded;
 }
 
 function reset(over: Partial<FakeWorld> = {}): void {
-  Object.assign(world, { mode: "ok", artists: [], provenance: [], designs: [], selects: [], reads: 0, writes: [] }, over);
+  Object.assign(world, freshWorld(), over);
 }
 
 // ── The address word ─────────────────────────────────────────────────────────────────────────
@@ -346,8 +451,11 @@ test("the artist form: plain text within limits, https links only, at least one 
     slug: "",
     bio: "Line one.\r\n\u0007Line two.",
     bioVi: "",
-    style_CALLIGRAPHY: "on",
-    style_ART: "on",
+    "style_style-calligraphy": "on",
+    "style_style-painting": "on",
+    "style_not an id!": "on",
+    "specialty_specialty-wall-art": "on",
+    "specialty_specialty-t-shirt-design": "",
     country: "Vietnam",
     city: "Huế",
     websiteUrl: "https://example.com/duc",
@@ -363,7 +471,8 @@ test("the artist form: plain text within limits, https links only, at least one 
     slug: "nguyen-van-duc",
     bio: "Line one.\nLine two.",
     bioVi: null,
-    artStyles: ["CALLIGRAPHY", "ART"],
+    styleIds: ["style-calligraphy", "style-painting"],
+    specialtyIds: ["specialty-wall-art"],
     country: "Vietnam",
     city: "Huế",
     websiteUrl: "https://example.com/duc",
@@ -372,7 +481,7 @@ test("the artist form: plain text within limits, https links only, at least one 
     taxFormOnFile: false,
     payoutNote: "Bank transfer",
   });
-  const base = { displayName: "Nguyen Van Duc", style_ART: "on" };
+  const base = { displayName: "Nguyen Van Duc", "style_style-painting": "on" };
   const refused = (fields: Record<string, unknown>, pattern: RegExp) => {
     const result = parseArtistInput({ ...base, ...fields });
     assert.equal(result.ok, false, JSON.stringify(fields));
@@ -384,7 +493,7 @@ test("the artist form: plain text within limits, https links only, at least one 
   refused({ slug: "Bad Word" }, /address word/);
   refused({ displayName: "詩筆" }, /address word/);
   refused({ bio: "x".repeat(2001) }, /bio must be/);
-  refused({ style_ART: undefined }, /at least one art style/);
+  refused({ "style_style-painting": undefined }, /Tick at least one style\./);
   refused({ websiteUrl: "http://example.com" }, /https:\/\//);
   refused({ websiteUrl: "javascript:alert(1)" }, /https:\/\//);
   refused({ linkLabel1: "Site", linkUrl1: "ftp://example.com" }, /Link 1/);
@@ -421,7 +530,7 @@ function publicRow(over: Partial<FakeArtist> = {}): PublicArtistRow {
 test("the public view: hidden, unconfirmed and platform rows are no artist; the shop's own notes are never in it", () => {
   const shown = toPublicArtist(publicRow(), PLATFORM_CREATOR_SLUG);
   assert.ok(shown);
-  assert.deepEqual(Object.keys(shown).sort(), ["artStyles", "bio", "bioVi", "city", "country", "id", "links", "name", "nameVi", "picturePath", "slug", "websiteUrl"]);
+  assert.deepEqual(Object.keys(shown).sort(), ["bio", "bioVi", "city", "country", "id", "links", "name", "nameVi", "picturePath", "slug", "specialties", "styles", "websiteUrl"]);
   assert.equal(JSON.stringify(shown).includes("private"), false, "the payout note is not in the public view");
   assert.equal(toPublicArtist(publicRow({ visible: false }), PLATFORM_CREATOR_SLUG), null);
   assert.equal(toPublicArtist(publicRow({ handMadeAgreedAt: null }), PLATFORM_CREATOR_SLUG), null);
@@ -468,7 +577,29 @@ test("the shop's reads, run: only shown artists, by slug or all; a hidden artist
       { designId: "d1", artStyle: "CALLIGRAPHY", handMadeKind: "HAND_ARTWORK_REPRODUCED", proofObjectKey: "x", proofMimeType: "image/webp", proofUploadedAt: AGREED },
       { designId: "d4", artStyle: "nonsense", handMadeKind: "nonsense", proofObjectKey: null, proofMimeType: null, proofUploadedAt: null },
     ],
+    // One style is hidden in admin: it is on no public page, though the artist still has it.
+    styleOptions: seededStyles().map((row) => (row.id === "style-illustration" ? { ...row, hidden: true } : row)),
+    joins: {
+      ...noJoins(),
+      artistStyle: [
+        { creatorId: "artist-1", styleId: "style-painting" },
+        { creatorId: "artist-1", styleId: "style-calligraphy" },
+        { creatorId: "artist-1", styleId: "style-illustration" },
+        { creatorId: "artist-2", styleId: "style-calligraphy" },
+      ],
+      artistSpecialty: [{ creatorId: "artist-1", specialtyId: "specialty-wall-art" }],
+      designStyle: [{ designId: "d1", styleId: "style-calligraphy" }],
+      designSpecialty: [{ designId: "d1", specialtyId: "specialty-t-shirt-design" }],
+    },
   });
+  const CALLIGRAPHY = { id: "style-calligraphy", slug: "calligraphy", nameEn: "Calligraphy", nameVi: "Thư pháp" };
+  const PAINTING = { id: "style-painting", slug: "painting", nameEn: "Painting", nameVi: "Tranh" };
+  const WALL_ART = { id: "specialty-wall-art", slug: "wall-art", nameEn: "Wall art", nameVi: "Tranh treo tường" };
+  const T_SHIRT = { id: "specialty-t-shirt-design", slug: "t-shirt-design", nameEn: "T-shirt design", nameVi: "Thiết kế áo thun" };
+  // An artist's styles and specialties: the visible ones, in the list's own order.
+  const [listed] = await s.loadVisibleArtists();
+  assert.deepEqual([listed?.styles, listed?.specialties], [[CALLIGRAPHY, PAINTING], [WALL_ART]]);
+  assert.deepEqual((await s.loadVisibleArtistsStrict()).map((a) => a.styles.map((style) => style.slug)), [["calligraphy", "painting"]]);
   assert.deepEqual((await s.loadVisibleArtists()).map((a) => a.slug), ["nguyen-van-duc"]);
   assert.equal((await s.loadVisibleArtistBySlug("nguyen-van-duc"))?.name, "Nguyen Van Duc");
   assert.equal(await s.loadVisibleArtistBySlug("tran-thu"), null, "hidden");
@@ -484,8 +615,8 @@ test("the shop's reads, run: only shown artists, by slug or all; a hidden artist
     { id: "d5", creatorId: "platform" },
   ]);
   assert.deepEqual([...bylines.keys()].sort(), ["d1", "d2", "d4"]);
-  assert.deepEqual(bylines.get("d1"), { artist: { id: "artist-1", slug: "nguyen-van-duc", name: "Nguyen Van Duc", nameVi: "Nguyễn Văn Đức" }, handMadeKind: "HAND_ARTWORK_REPRODUCED", artStyle: "CALLIGRAPHY" });
-  assert.deepEqual([bylines.get("d2")?.handMadeKind, bylines.get("d4")?.handMadeKind, bylines.get("d4")?.artStyle], [null, null, null], "no mark without a well-formed record");
+  assert.deepEqual(bylines.get("d1"), { artist: { id: "artist-1", slug: "nguyen-van-duc", name: "Nguyen Van Duc", nameVi: "Nguyễn Văn Đức" }, handMadeKind: "HAND_ARTWORK_REPRODUCED", styles: [CALLIGRAPHY], specialties: [T_SHIRT] });
+  assert.deepEqual([bylines.get("d2")?.handMadeKind, bylines.get("d4")?.handMadeKind, bylines.get("d4")?.styles], [null, null, []], "no mark without a well-formed record");
   // The profile page's own read gives the same answers when the records can be read.
   assert.equal((await s.loadArtistProfileBySlug("nguyen-van-duc"))?.name, "Nguyen Van Duc");
   assert.equal(await s.loadArtistProfileBySlug("tran-thu"), null, "hidden");
@@ -572,11 +703,13 @@ test("the menu's question, run: asked at most once a minute, and 'no' whenever i
   const before = world.reads;
   assert.equal((await quiet.loadDesignBylines([{ id: "d1", creatorId: "artist-1" }])).size, 0);
   assert.equal(world.reads, before);
+  // The menus do not ask it any more: Artists is always shown (founder, 20 December 2026),
+  // with or without an artist to show (tests/art-lists.test.ts).
   const header = withoutComments(read("src/components/layout/Header.tsx"));
-  assert.match(header, /\.\.\.\(showArtists \? \[\{ href: ARTISTS_PATH, label: t\.header\.artists \}\] : \[\]\),/);
+  assert.match(header, /\{ href: SHOP_PATH, label: t\.header\.shop \},\s+\{ href: ARTISTS_PATH, label: t\.header\.artists \},\s+\{ href: "\/how-it-works", label: t\.header\.howItWorks \},/);
   const footer = withoutComments(read("src/components/layout/Footer.tsx"));
-  assert.match(footer, /\.\.\.\(showArtists \? \[\{ label: t\.footer\.artists, href: ARTISTS_PATH \}\] : \[\]\),/);
-  assert.match(footer, /anyArtistVisible\(\),/);
+  assert.match(footer, /\{ label: t\.footer\.artists, href: ARTISTS_PATH \},\s+\{ label: t\.footer\.artistApply, href: ARTISTS_APPLY_PATH \},/);
+  for (const menu of [header, footer]) assert.equal(/anyArtistVisible|showArtists/.test(menu), false);
 });
 
 // ── The artist's user record ─────────────────────────────────────────────────────────────────
@@ -630,7 +763,10 @@ test("showing and publishing: an artist needs the hand-made confirmation; their 
     provenance: [
       { designId: "d1", artStyle: "ART", handMadeKind: "HAND_ARTWORK_REPRODUCED", proofObjectKey: "k", proofMimeType: "image/webp", proofUploadedAt: AGREED },
       { designId: "d2", artStyle: "ART", handMadeKind: "HAND_ARTWORK_REPRODUCED", proofObjectKey: null, proofMimeType: null, proofUploadedAt: null },
+      { designId: "d3", artStyle: "ART", handMadeKind: "HAND_ARTWORK_REPRODUCED", proofObjectKey: null, proofMimeType: null, proofUploadedAt: null },
     ],
+    // A work's styles are the rows of migration 0023 (d3 has none, whatever its old column says).
+    joins: { ...noJoins(), designStyle: [{ designId: "d1", styleId: "style-painting" }, { designId: "d2", styleId: "style-painting" }] },
   });
   const before = world.reads;
   assert.deepEqual(await s.loadPublishFacts("d9", "platform", "platform"), { ok: true, facts: { artistOwned: false, handMadeAgreed: true, hasArtStyle: true, hasProof: true } });
@@ -661,7 +797,7 @@ test("showing and publishing: an artist needs the hand-made confirmation; their 
   const kindGate = assign.indexOf("if (design.imageKind !== ARTWORK_IMAGE_KIND) return { ok: false, message: ASSIGN_NEEDS_UPLOADED_ARTWORK };");
   assert.ok(kindGate > 0, "the kind is checked");
   assert.ok(kindGate > assign.indexOf("if (toShop) {"), "a design can always go back to being the shop's own");
-  for (const later of ["await isManagedArtist(input.artistId)", "await saveDesignArtStyle(", "data: { creatorId: input.artistId }"]) {
+  for (const later of ["await isManagedArtist(input.artistId)", "await saveDesignLists(", "data: { creatorId: input.artistId }"]) {
     assert.ok(kindGate < assign.indexOf(later), later);
   }
   assert.match(assign, /select: \{ id: true, title: true, creatorId: true, status: true, visibility: true, imageKind: true \},/);
@@ -674,7 +810,9 @@ test("showing and publishing: an artist needs the hand-made confirmation; their 
   assert.match(actions, /if \(show\) \{\s+const refusal = artistShowRefusal\(\{ handMadeAgreed: artist\.handMadeAgreedAt !== null \}\);\s+if \(refusal\) back\(here, "error", refusal\);\s+\}\s+await setArtistVisible\(artistId, show\);/);
   const storeSource = withoutComments(read("src/lib/artists/artistStore.ts"));
   assert.match(storeSource, /\.\.\.\(input\.handMadeAgreed \? \{\} : \{ visible: false \}\),/);
-  assert.match(storeSource, /visible: false,\s+handMadeAgreedAt: input\.handMadeAgreed \? now : null,/, "a new artist starts hidden");
+  assert.match(storeSource, /visible: false,\s+handMadeAgreedAt: agreedAt,/, "a new artist starts hidden");
+  // The date is now, by the admin's tick, or the applicant's own confirmation on approval (stage A1).
+  assert.match(storeSource, /const agreedAt = confirmation \? confirmation\.at : input\.handMadeAgreed \? now : null;/);
   // The database refuses a shown artist without the confirmation, whatever the code does.
   assert.match(read("prisma/migrations/0021_artist_profiles/migration.sql"), /CHECK \("visible" = false OR "handMadeAgreedAt" IS NOT NULL\)/);
 });
@@ -682,7 +820,7 @@ test("showing and publishing: an artist needs the hand-made confirmation; their 
 test("the confirmation, run: unticking it hides the artist and every design of theirs on sale, in one transaction (review M1)", async () => {
   const s = await store();
   const form = (over: Record<string, unknown> = {}) => {
-    const parsed = parseArtistInput({ displayName: "Nguyen Van Duc", slug: "nguyen-van-duc", style_CALLIGRAPHY: "on", handMadeAgreed: "on", ...over });
+    const parsed = parseArtistInput({ displayName: "Nguyen Van Duc", slug: "nguyen-van-duc", "style_style-calligraphy": "on", handMadeAgreed: "on", ...over });
     assert.ok(parsed.ok);
     return parsed.input;
   };
@@ -702,7 +840,7 @@ test("the confirmation, run: unticking it hides the artist and every design of t
   reset({ artists: [artist(), artist({ creatorId: "artist-2", slug: "tran-thu", displayName: "Tran Thu" })], designs: designs() });
   const kept = await s.updateArtist("artist-1", form(), new Date("2027-01-05T00:00:00Z"));
   assert.deepEqual(kept, { ok: true, artistId: "artist-1", slug: "nguyen-van-duc", hiddenDesigns: 0 });
-  assert.deepEqual(world.writes, ["creatorProfile.update:artist-1", "artistDetail.update:artist-1"]);
+  assert.deepEqual(world.writes, ["creatorProfile.update:artist-1", "artistDetail.update:artist-1", "artistStyle.deleteMany", "artistStyle.createMany:1", "artistSpecialty.deleteMany"]);
   assert.equal(world.artists[0]!.handMadeAgreedAt?.toISOString(), AGREED.toISOString());
   assert.equal(world.artists[0]!.visible, true);
   assert.deepEqual(["d1", "d2", "d3"].map(state), ["PUBLISHED/PUBLIC", "PUBLISHED/PUBLIC", "PAUSED/PRIVATE"]);
@@ -712,7 +850,7 @@ test("the confirmation, run: unticking it hides the artist and every design of t
   reset({ artists: [artist(), artist({ creatorId: "artist-2", slug: "tran-thu", displayName: "Tran Thu" })], designs: designs() });
   const cleared = await s.updateArtist("artist-1", form({ handMadeAgreed: "" }));
   assert.deepEqual(cleared, { ok: true, artistId: "artist-1", slug: "nguyen-van-duc", hiddenDesigns: 2 });
-  assert.deepEqual(world.writes, ["creatorProfile.update:artist-1", "artistDetail.update:artist-1", "design.updateMany:artist-1:2"]);
+  assert.deepEqual(world.writes, ["creatorProfile.update:artist-1", "artistDetail.update:artist-1", "artistStyle.deleteMany", "artistStyle.createMany:1", "artistSpecialty.deleteMany", "design.updateMany:artist-1:2"]);
   assert.deepEqual([world.artists[0]!.visible, world.artists[0]!.handMadeAgreedAt, world.artists[0]!.handMadeAgreementVersion], [false, null, null]);
   assert.deepEqual(["d1", "d2", "d3", "d4", "d5"].map(state), ["PAUSED/PRIVATE", "PAUSED/PRIVATE", "PAUSED/PRIVATE", "PUBLISHED/PUBLIC", "PUBLISHED/PUBLIC"]);
   assert.equal(world.artists[1]!.visible, true);
@@ -740,7 +878,7 @@ test("the confirmation, run: unticking it hides the artist and every design of t
 
   // The wiring: one place clears the confirmation, inside the transaction, with the hidden state Hide uses.
   const code = withoutComments(read("src/lib/artists/artistStore.ts"));
-  assert.equal((code.match(/handMadeAgreedAt: (?:input\.handMadeAgreed \? [^:]+: )?null/g) ?? []).length, 2, "create (no designs yet) and update");
+  assert.equal((code.match(/handMadeAgreedAt: (?:input\.handMadeAgreed \? [^:]+: )?null/g) ?? []).length, 1, "the update only; a new artist has no design yet");
   const update = code.slice(code.indexOf("export async function updateArtist"), code.indexOf("export async function setArtistVisible"));
   assert.match(update, /const hiddenDesigns = await prisma\.\$transaction\(async \(tx\) => \{/);
   assert.match(update, /if \(input\.handMadeAgreed\) return 0;\s+const hidden = await tx\.design\.updateMany\(\{ where: \{ creatorId: artistId, \.\.\.ON_SALE_WHERE \}, data: HIDDEN_DESIGN_DATA \}\);\s+return hidden\.count;/);
@@ -758,7 +896,7 @@ test("the confirmation, run: unticking it hides the artist and every design of t
 test("the address word, run: it cannot be changed while the artist is shown (review L6)", async () => {
   const s = await store();
   const form = (slug: string) => {
-    const parsed = parseArtistInput({ displayName: "Nguyen Van Duc", slug, style_CALLIGRAPHY: "on", handMadeAgreed: "on" });
+    const parsed = parseArtistInput({ displayName: "Nguyen Van Duc", slug, "style_style-calligraphy": "on", handMadeAgreed: "on" });
     assert.ok(parsed.ok);
     return parsed.input;
   };
@@ -785,14 +923,16 @@ test("the address word, run: it cannot be changed while the artist is shown (rev
 
 // ── AI ───────────────────────────────────────────────────────────────────────────────────────
 
-test("AI: an artist's work and words are never sent; the one text action refuses, and no image service takes a design or a picture", async () => {
+test("AI: an artist's artwork is never sent and no image service takes a design or a picture; the artist's text may be drafted by the admin's button press, and nothing is sent on a guess", async () => {
   assert.equal(artistWorkAiRefusal({ artistOwned: true }), ARTIST_WORK_AI_REFUSAL);
   assert.equal(artistWorkAiRefusal({ artistOwned: false }), null);
   // What a form must say about itself. Anything else is no statement at all (review L1).
   assert.deepEqual(parseTranslateOwner({ form: "new-design", artistId: "" }), { form: "new-design", artistId: "" });
   assert.deepEqual(parseTranslateOwner({ form: "new-design", artistId: " artist-1 " }), { form: "new-design", artistId: "artist-1" });
   assert.deepEqual(parseTranslateOwner({ form: "design", designId: " d-own " }), { form: "design", designId: "d-own" });
-  for (const none of [undefined, null, {}, "new-design", { designId: "d-own" }, { artistId: "" }, { form: "design" }, { form: "design", designId: "" }, { form: "design", designId: "  " }, { form: "new-design" }, { form: "new-design", artistId: 5 }, { form: "other", designId: "d" }, { form: "design", designId: "x".repeat(101) }]) {
+  assert.deepEqual(parseTranslateOwner({ form: "artist-bio", artistId: " artist-1 " }), { form: "artist-bio", artistId: "artist-1" });
+  assert.deepEqual(parseTranslateOwner({ form: "artist-bio", artistId: "" }), { form: "artist-bio", artistId: "" }, "an artist being added");
+  for (const none of [undefined, null, {}, "new-design", { designId: "d-own" }, { artistId: "" }, { form: "design" }, { form: "design", designId: "" }, { form: "design", designId: "  " }, { form: "new-design" }, { form: "new-design", artistId: 5 }, { form: "other", designId: "d" }, { form: "design", designId: "x".repeat(101) }, { form: "artist-bio" }, { form: "artist-bio", artistId: 5 }, { form: "artist-bio", artistId: "x".repeat(101) }]) {
     assert.equal(parseTranslateOwner(none), null, JSON.stringify(none));
   }
   // Run: whose work a form is about.
@@ -803,22 +943,30 @@ test("AI: an artist's work and words are never sent; the one text action refuses
   assert.equal(await s.translateOwnerKind({ form: "design", designId: "d-own" }), "shop");
   assert.equal(await s.translateOwnerKind({ form: "design", designId: "d-art" }), "artist");
   assert.equal(await s.translateOwnerKind({ form: "design", designId: "nobody" }), "unknown", "a design that cannot be found is not taken for the shop's own");
+  // An artist's bio: an artist being added, or one the admin manages; never a guess.
+  world.artists = [artist()];
+  assert.equal(await s.translateOwnerKind({ form: "artist-bio", artistId: "" }), "artist");
+  assert.equal(await s.translateOwnerKind({ form: "artist-bio", artistId: world.artists[0]!.creatorId }), "artist");
+  assert.equal(await s.translateOwnerKind({ form: "artist-bio", artistId: "nobody" }), "unknown", "an artist that cannot be found: nothing is sent");
   world.mode = "down";
   assert.equal(await s.translateOwnerKind({ form: "design", designId: "d-own" }), "unknown", "when it cannot tell, nothing is sent");
+  assert.equal(await s.translateOwnerKind({ form: "artist-bio", artistId: world.artists[0]!.creatorId }), "unknown");
 
   // "Translate to Vietnamese": after the admin check, and before anything is sent, the form's
-  // statement is required, and only "the shop's own" lets the press through.
+  // statement is required and what it names must be found. The shop's own design and an
+  // artist's design both get a draft (founder's decision, 19 December 2026, evening: Thi Bút
+  // provides the translation for its artists); "unknown" sends nothing.
   const action = withoutComments(read("src/app/adm/admin/(panel)/catalog/translate-actions.ts"));
   const order = [
     "await requireAdmin()",
     "const stated = parseTranslateOwner(owner);",
-    "if (!stated) return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_MISSING };",
+    "if (!stated || stated.form === \"artist-bio\") return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_MISSING };",
     "const kind = await translateOwnerKind(stated);",
-    "if (kind === \"artist\") return { ok: false, code: \"refused\", message: ARTIST_WORK_AI_REFUSAL };",
-    "if (kind !== \"shop\") return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_UNREADABLE };",
+    "if (kind === \"unknown\") return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_UNREADABLE };",
     "translateCatalogText(translateDeps()",
   ].map((needle) => action.indexOf(needle));
   assert.ok(order.every((at, index) => at > 0 && (index === 0 || order[index - 1]! < at)), JSON.stringify(order));
+  assert.equal(/ARTIST_WORK_AI_REFUSAL/.test(action), false, "an artist's title and description are no longer refused");
   assert.match(action, /input: \{ title: string; description: string \},\s+owner: unknown\s+\): Promise<TranslateResult>/, "the statement is not optional");
   assert.equal(/owner|stated|kind/.test(action.slice(action.indexOf("const fields ="))), false, "the owner is never passed on");
   assert.match(TRANSLATE_OWNER_MISSING, /nothing was sent\. Reload the page/);
@@ -842,15 +990,38 @@ test("AI: an artist's work and words are never sent; the one text action refuses
   assert.match(artistActions, /result\.hadVietnamese \? ` \$\{ASSIGNED_WITH_EARLIER_VIETNAMESE\}` : ""/);
   assert.match(upload, /\.\.\.\(artistNote \? \[artistNote\] : \[\]\),/);
   assert.match(ASSIGNED_WITH_EARLIER_VIETNAMESE, /drafted before the design was an artist’s/);
-  // The button is not drawn for an artist's design, in either catalog form.
+  // The button is drawn for an artist's design too, in both catalog forms, with a note that
+  // only the words are sent; "Made by" still comes first (above).
   const screen = read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx");
-  assert.match(screen, /\{artistOwned \? \(\s+<p[^>]*>\s+This design belongs to an artist, so “Translate to Vietnamese” is not offered/);
+  assert.equal(/is not offered/.test(screen) || /is not offered/.test(upload), false);
+  assert.match(screen, /\{artistOwned && \(\s+<p[^>]*>\{ARTIST_TEXT_TRANSLATE_NOTE\}<\/p>\s+\)\}/);
   assert.match(screen, /artistOwned=\{artistOf\(design\.creatorId\) !== null\}/);
   assert.match(screen, /owner=\{design \? \{ form: "design", designId: design\.id \} : \{ form: "new-design", artistId: "" \}\}/);
-  assert.match(upload, /\{artistId === "" \? \(\s+<TranslateToVietnamese/);
-  // The artist's own name and bio: typed by hand; the form has no such button and names no AI module.
-  for (const file of ["src/components/admin/ArtistFormFields.tsx", "src/app/adm/admin/(panel)/artists/page.tsx", "src/app/adm/admin/(panel)/artists/[id]/page.tsx", "src/app/adm/admin/(panel)/artists/actions.ts", "src/components/admin/DesignArtistBlock.tsx", "src/components/admin/AdminPictureUpload.tsx"]) {
-    assert.equal(/TranslateToVietnamese|translateCatalogText|design-help|genai|openai|fal\b/i.test(withoutComments(read(file))), false, file);
+  assert.match(upload, /\{artistId !== "" && \(\s+\/\/[^\n]*\n\s+<p[^>]*>\{ARTIST_TEXT_TRANSLATE_NOTE\}<\/p>\s+\)\}/);
+  assert.match(ARTIST_TEXT_TRANSLATE_NOTE, /only the words typed here are sent for the draft, never the artwork, the proof or the artist’s name/);
+  assert.match(ARTIST_WORK_AI_REFUSAL, /artwork and proof pictures are never sent to an AI service/);
+  // The artist's bio: its own action, which requires the artist form's statement and an
+  // artist that can be found, and sends the bio alone (tests/buy-now-tab.test.ts runs it).
+  const bioAction = withoutComments(read("src/app/adm/admin/(panel)/artists/translate-bio-actions.ts"));
+  const bioOrder = [
+    "await requireAdmin()",
+    "const stated = parseTranslateOwner(owner);",
+    "if (!stated || stated.form !== \"artist-bio\") return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_MISSING };",
+    "const kind = await translateOwnerKind(stated);",
+    "if (kind !== \"artist\") return { ok: false, code: \"refused\", message: TRANSLATE_OWNER_UNREADABLE };",
+    "translateBioText(translateDeps()",
+  ].map((needle) => bioAction.indexOf(needle));
+  assert.ok(bioOrder.every((at, index) => at > 0 && (index === 0 || bioOrder[index - 1]! < at)), JSON.stringify(bioOrder));
+  assert.equal(/owner|stated|kind/.test(bioAction.slice(bioAction.indexOf("const fields ="))), false, "the owner is never passed on");
+  // The artist form: the bio button and nothing else of AI. The name has no button, and the
+  // button reads only the two bio fields.
+  const fields = read("src/components/admin/ArtistFormFields.tsx");
+  assert.match(fields, /<TranslateBioToVietnamese\s+className="md:col-span-2"\s+artistId=\{artist\?\.id \?\? ""\}\s+ids=\{\{ bio: id\("bio"\), bioVi: id\("bioVi"\) \}\}\s+\/>/);
+  assert.equal((fields.match(/<TranslateBioToVietnamese/g) ?? []).length, 1);
+  assert.equal(/TranslateToVietnamese\b|translateCatalogText|design-help|genai|openai|fal\b/i.test(withoutComments(fields).replace(/TranslateBioToVietnamese/g, "")), false);
+  // The other artist screens, and the picture and proof uploads, name no AI module at all.
+  for (const file of ["src/app/adm/admin/(panel)/artists/page.tsx", "src/app/adm/admin/(panel)/artists/[id]/page.tsx", "src/app/adm/admin/(panel)/artists/actions.ts", "src/components/admin/DesignArtistBlock.tsx", "src/components/admin/AdminPictureUpload.tsx", "src/app/api/admin/artists/[id]/picture/route.ts", "src/app/api/admin/catalog/designs/[id]/proof/route.ts", "src/lib/artists/artistPicture.ts"]) {
+    assert.equal(/Translate(Bio)?ToVietnamese|translateCatalogText|translateBioText|design-help|genai|openai|fal\b/i.test(withoutComments(read(file))), false, file);
   }
   // Nothing in the artist code reaches an AI module, and no AI module reaches the artist's files.
   for (const file of listFiles("src/lib/artists")) {
@@ -1132,11 +1303,13 @@ test("pages: the list and the profile show shown artists only; an unknown or hid
   // Plain text only: the bio is never set as markup.
   assert.equal((profile.match(/dangerouslySetInnerHTML/g) ?? []).length, 1);
   assert.match(profile, /dangerouslySetInnerHTML=\{\{ __html: jsonLdText\(data\) \}\}/);
-  const list = withoutComments(read("src/app/artists/page.tsx"));
-  assert.match(list, /const artists = await loadVisibleArtists\(\);/);
-  // With no artist to show the list only says "soon": search engines are asked not to list it (review L5).
-  assert.match(list, /const shown = await anyArtistVisible\(\);/);
-  assert.match(list, /\.\.\.\(shown \? \{\} : \{ robots: \{ index: false, follow: true \} \}\),/);
+  // The list and its filtered addresses are one view (stage A1; tests/art-lists.test.ts).
+  assert.match(withoutComments(read("src/app/artists/page.tsx")), /return <ArtistsIndexView filter=\{\{ kind: "all" \}\} \/>;/);
+  const list = withoutComments(read("src/app/artists/ArtistsIndex.tsx"));
+  assert.match(list, /const \[all, lists\] = await Promise\.all\(\[loadVisibleArtists\(\), loadArtListsForShop\(\)\]\);/);
+  // The menu always offers the list, and with no artist yet it invites artists to apply, so
+  // it is listed by search engines; a filtered address with nobody under it is not.
+  assert.match(list, /\.\.\.\(shown\.length === 0 \? \{ robots: \{ index: false, follow: true \} \} : \{\}\),/);
   assert.match(list, /alternates: sectionAlternates\("shopping", requestLocale, ARTISTS_PATH\),/);
   for (const page of [profile, list]) {
     assert.equal(/loadArtistsForAdmin|loadArtistForAdmin|payoutNote|taxFormOnFile|proof/i.test(page), false, "no admin read on a public page");
@@ -1157,7 +1330,7 @@ test("pages: the list and the profile show shown artists only; an unknown or hid
   // The sitemap: shown artists only, and the list page only while there is one.
   const sitemap = read("src/app/sitemap.ts");
   assert.match(sitemap, /const artists = \(await loadVisibleArtists\(\)\)\.filter\(\(artist\) => isValidArtistSlug\(artist\.slug\)\);/);
-  assert.match(sitemap, /\.\.\.\(artists\.length > 0 \? inBothLanguages\('shopping', ARTISTS_PATH, 'weekly', 0\.7\) : \[\]\),/);
+  assert.match(sitemap, /\.\.\.inBothLanguages\('shopping', ARTISTS_PATH, 'weekly', 0\.7\),\s+\.\.\.inBothLanguages\('shopping', ARTISTS_APPLY_PATH, 'monthly', 0\.5\),/, "always listed, as the menu always links to it");
   assert.match(sitemap, /\.\.\.artists\.flatMap\(\(artist\) => inBothLanguages\('shopping', artistProfilePath\(artist\.slug\), 'weekly', 0\.7\)\),/);
 });
 
@@ -1223,16 +1396,15 @@ test("words: every artist sentence exists in both languages with the same blanks
   for (const sentence of sentences(vi.artists)) assert.equal(/quý khách/i.test(sentence), false, sentence);
   assert.equal(en.footer.artists, "Artists");
   assert.equal(vi.footer.artists, "Nghệ sĩ");
-  for (const style of ART_STYLES) {
-    assert.ok(en.artists.styles[style]);
-    assert.ok(vi.artists.styles[style]);
-  }
+  // The names of styles and specialties are the admin's own lists now (migration 0023), not sentences here.
+  assert.equal("styles" in en.artists || "styles" in vi.artists, false);
+  assert.equal(vi.footer.artistApply, "Đăng ký làm nghệ sĩ");
   assert.equal(en.artists.handMadeMark, "Hand-made artwork, reproduced");
-  assert.equal(vi.artists.handMadeMark, "Tác phẩm làm bằng tay, in lại theo đơn");
+  assert.equal(vi.artists.handMadeMark, "Tác phẩm vẽ tay, in lại theo đơn");
   // The hand-made statement promises what the founder decided, in both languages: made by
   // hand by the artist, not generated by AI, reproduced to order.
   assert.match(en.artists.handMadeStatement, /made by hand by \{name\}\. Nothing here was generated by AI\./);
-  assert.match(vi.artists.handMadeStatement, /do chính \{name\} làm bằng tay\. Không có tác phẩm nào do AI tạo ra\./);
+  assert.match(vi.artists.handMadeStatement, /do chính \{name\} vẽ tay\. Không có tác phẩm nào do AI tạo ra\./);
 });
 
 // ── Schema and admin wiring ──────────────────────────────────────────────────────────────────
@@ -1274,9 +1446,9 @@ test("migrations 0021 and 0022: two new tables and one column on one of them, no
   // table 0021 created; no existing table is touched, nothing is dropped, rewritten or filled.
   const later = read("prisma/migrations/0022_artist_picture_file/migration.sql").replace(/^--.*$/gm, "");
   assert.deepEqual(later.split(";").map((part) => part.trim()).filter(Boolean), ['ALTER TABLE "ArtistDetail" ADD COLUMN "pictureObjectKey" TEXT']);
-  // They are the two newest migrations, and the earlier ones are untouched by this step.
+  // They come right before the lists of stage A1 (0023, tests/art-lists.test.ts), which leaves them as they are.
   const migrations = fs.readdirSync(path.join(REPO_ROOT, "prisma/migrations")).filter((name) => /^\d{4}_/.test(name)).sort();
-  assert.deepEqual(migrations.slice(-2), ["0021_artist_profiles", "0022_artist_picture_file"]);
+  assert.deepEqual(migrations.slice(21, 24), ["0021_artist_profiles", "0022_artist_picture_file", "0023_art_lists_and_applications"]);
   assert.match(ARTISTS_MIGRATION_TEXT, /apply migrations 0021 and 0022/);
   const schema = read("prisma/schema.prisma");
   const model = (name: string) => schema.slice(schema.indexOf(`model ${name} {`), schema.indexOf("\n}", schema.indexOf(`model ${name} {`)));
@@ -1321,13 +1493,13 @@ test("admin: Artists is in the sidebar, every page and action asks for the admin
   const screen = read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx");
   assert.match(screen, /OR: \[\{ creator: \{ slug: PLATFORM_CREATOR_SLUG \} \}, \.\.\.\(artistIds\.length > 0 \? \[\{ creatorId: \{ in: artistIds \} \}\] : \[\]\)\],/);
   assert.match(screen, /<DesignArtistBlock\s+designId=\{design\.id\}/);
-  assert.match(screen, /artists=\{provenanceRead\.ok \? artists : \[\]\}/);
+  assert.match(screen, /artists=\{provenanceRead\.ok && listsRead\.ok \? artists : \[\]\}/);
   const block = read("src/components/admin/DesignArtistBlock.tsx");
   assert.match(block, /<form action=\{assignDesignArtistFormAction\}/);
   assert.match(block, /endpoint=\{`\/api\/admin\/catalog\/designs\/\$\{designId\}\/proof`\}/);
   // The upload form: the artist and art style, then the proof, then (only if both went in) publishing.
   const form = withoutComments(read("src/components/admin/UploadDesignForm.tsx"));
-  const order = ["await assignDesignArtistAction(designId, artistId, artStyle)", "await sendProof(designId, proof)", "publish: publish && artistProblem === null"].map((needle) => form.indexOf(needle));
+  const order = ["await assignDesignArtistAction(designId, artistId, styleIds, specialtyIds)", "await sendProof(designId, proof)", "publish: publish && artistProblem === null"].map((needle) => form.indexOf(needle));
   assert.ok(order.every((at) => at > 0) && order[0]! < order[1]! && order[1]! < order[2]!, JSON.stringify(order));
   assert.match(form, /if \(publish && !proof\) \{/);
 });
