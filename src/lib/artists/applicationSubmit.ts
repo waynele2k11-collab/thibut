@@ -12,6 +12,7 @@ import { MAX_UPLOAD_TOTAL_BYTES } from "../custom-orders/upload-rules";
 import type { ArtLists } from "./artLists";
 import {
   APPLICATION_UPLOAD_PURPOSE,
+  MAX_APPLICATIONS_PER_ADDRESS_PER_DAY,
   MAX_APPLICATIONS_PER_ADDRESS_PER_HOUR,
   MAX_APPLICATIONS_PER_DAY,
   MAX_APPLICATIONS_PER_EMAIL_PER_DAY,
@@ -55,8 +56,11 @@ export interface NewApplication {
 }
 
 export interface ApplicationStorePort {
+  /** Applications stored since then, leaving out the ones the administrator marked as spam. */
   countSince(since: Date): Promise<number>;
+  /** Applications one network address stored since then, spam included. */
   countForClientSince(clientHash: string, since: Date): Promise<number>;
+  /** Applications naming one email stored since then, spam included. */
   countForEmailSince(email: string, since: Date): Promise<number>;
   /**
    * Stores the application and claims its uploaded pictures, in one transaction. "file-reused"
@@ -66,8 +70,11 @@ export interface ApplicationStorePort {
 }
 
 export interface ApplicationNotifierPort {
-  /** The applicant's confirmation and the founder's notice. Never throws. */
-  received(notice: { email: string; name: string; locale: ApplicationLocale }): Promise<{ emailedApplicant: boolean }>;
+  /**
+   * The applicant's confirmation and the founder's notice. Never throws. It is handed the
+   * address and the language only: the confirmation carries nothing the sender typed.
+   */
+  received(notice: { email: string; locale: ApplicationLocale }): Promise<{ emailedApplicant: boolean }>;
 }
 
 export interface SubmitApplicationDeps {
@@ -111,7 +118,7 @@ function fail(errors: ApplicationErrors, formError: string): SubmitApplicationRe
 function openTickets(input: ApplicationInput, key: Uint8Array | null, now: Date): UploadTicketPayload[] | null {
   if (input.tickets.length === 0) return [];
   if (!key) return null;
-  const session = openFormUploadSession(input.uploadSession, key, now);
+  const session = openFormUploadSession(input.uploadSession, key, now, "application");
   if (!session) return null;
   const opened: UploadTicketPayload[] = [];
   for (const ticket of input.tickets) {
@@ -142,11 +149,19 @@ export async function submitArtistApplication(
 
   // The form is complete and valid. Only now do the caps apply, and they count applications
   // that were really stored. A count that cannot be made throws: nothing is saved.
+  //
+  // Each cap is counted and then the application is written: sends that arrive at the very
+  // same moment can each pass a count before any of them is stored, so a burst can go a
+  // little over a cap. That is accepted (the loose limit on tries bounds it); closing it
+  // would take a lock around the one public write.
+  const dayAgo = new Date(now.getTime() - DAY_MS);
   if (context.clientHash) {
     const fromAddress = await deps.store.countForClientSince(context.clientHash, new Date(now.getTime() - HOUR_MS));
     if (fromAddress >= MAX_APPLICATIONS_PER_ADDRESS_PER_HOUR) return fail({}, words.errTooMany);
+    // One address cannot use up the day's total by itself.
+    const fromAddressToday = await deps.store.countForClientSince(context.clientHash, dayAgo);
+    if (fromAddressToday >= MAX_APPLICATIONS_PER_ADDRESS_PER_DAY) return fail({}, words.errRefused);
   }
-  const dayAgo = new Date(now.getTime() - DAY_MS);
   if ((await deps.store.countForEmailSince(input.email, dayAgo)) >= MAX_APPLICATIONS_PER_EMAIL_PER_DAY) {
     return fail({}, words.errRefused);
   }
@@ -185,6 +200,6 @@ export async function submitArtistApplication(
   if (!created.ok) return fail({ samples: words.errSamples }, words.errCheck);
 
   // After the application is safely stored, and never part of that write.
-  const sent = await deps.notifier.received({ email: input.email, name: input.name, locale: context.consent.locale });
+  const sent = await deps.notifier.received({ email: input.email, locale: context.consent.locale });
   return { ok: true, applicationId, emailedApplicant: sent.emailedApplicant };
 }

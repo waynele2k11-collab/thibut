@@ -33,8 +33,15 @@ export const APPLICATION_DECLINE_NOTE_MAX = 600;
  * Caps on applications actually stored, counted in the database after the whole form has
  * passed validation. If the database cannot be asked the count throws and nothing is saved:
  * the caps fail closed. The refusals say nothing about the address or the email.
+ *
+ * One network address may store 3 in an hour and 5 in a day, so a single address can never
+ * use up the day's total by itself (review of stage A1, L2). An application the
+ * administrator marked as spam still counts against the address and the email that sent it,
+ * and no longer counts toward the day's total: marking spam gives the room back to real
+ * applicants and gives the sender nothing.
  */
 export const MAX_APPLICATIONS_PER_ADDRESS_PER_HOUR = 3;
+export const MAX_APPLICATIONS_PER_ADDRESS_PER_DAY = 5;
 export const MAX_APPLICATIONS_PER_EMAIL_PER_DAY = 2;
 export const MAX_APPLICATIONS_PER_DAY = 40;
 
@@ -243,6 +250,19 @@ export function parseApplication(raw: RawApplication, lists: ArtLists, words: Ap
 export const APPLICATION_UPLOAD_PURPOSE = "PHOTO" as const;
 /** The private folder that service keeps photos in. Only this folder is ever read for an application. */
 export const APPLICATION_SAMPLE_FOLDER = "custom-request-photos";
+
+/**
+ * How long the private sample pictures of a decided application are kept (approved, declined
+ * or spam alike): they were sent to be looked at once. After that they are removed by the
+ * admin's "Delete expired files" press and, a few at a time, whenever Admin, Artists,
+ * Applications is opened (review of stage A1, L5).
+ */
+export const APPLICATION_SAMPLE_RETENTION_DAYS = 30;
+
+/** The first moment a decided application's sample pictures may be removed. */
+export function applicationSamplesRemovedAfter(decidedAt: Date): Date {
+  return new Date(decidedAt.getTime() + APPLICATION_SAMPLE_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+}
 
 /** What the admin is told when an application's wording was the applicant's own confirmation. */
 export function applicantConfirmationVersion(consentVersion: string): string {

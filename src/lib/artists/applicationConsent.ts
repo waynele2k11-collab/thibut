@@ -38,8 +38,11 @@ export function applicationConsentHash(locale: ApplicationLocale): string {
  * with it) or the repository at the commit that recorded it.
  */
 export const APPLICATION_CONSENT_RECORD: Record<ApplicationLocale, { date: string; hash: string }> = {
-  en: { date: "2026-12-20", hash: "05fc0816f0c850a8" },
-  vi: { date: "2026-12-20", hash: "9b6c270ffcd57d6a" },
+  // 20 December 2026, after the review of stage A1 (L7): the rights sentence is the same
+  // conditional grant in both languages ("I will license" / "tôi sẽ cấp phép"). The first
+  // wording of that day (en …05fc0816f0c850a8, vi …9b6c270ffcd57d6a) was never shown to anyone.
+  en: { date: "2026-12-20", hash: "94da7fdd6830914e" },
+  vi: { date: "2026-12-20", hash: "8035379cf16b9bbd" },
 };
 
 /** "vi@2026-12-20#3fa9…": the wording of one language, as recorded above. */

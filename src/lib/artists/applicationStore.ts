@@ -90,7 +90,10 @@ function isUniqueViolation(error: unknown): boolean {
 /** The public form's store: the caps' counts, and the one write. */
 export const prismaApplicationStore: ApplicationStorePort = {
   async countSince(since) {
-    return applications().count({ where: { createdAt: { gte: since } } });
+    // The day's total leaves out what the administrator marked as spam: junk that was dealt
+    // with does not keep real applicants out. The per-address and per-email counts below
+    // still include it, so the sender gains nothing.
+    return applications().count({ where: { createdAt: { gte: since }, status: { not: "SPAM" } } });
   },
   async countForClientSince(clientHash, since) {
     return applications().count({ where: { clientHash, createdAt: { gte: since } } });
@@ -299,9 +302,45 @@ export async function reopenApplication(id: string, from: Exclude<ApplicationSta
   await applications().updateMany({ where: { id, status: from }, data: { status: "NEW", decidedAt: null, updatedAt: new Date() } });
 }
 
-/** Writes down which artist an approved application became. */
-export async function recordApprovedArtist(id: string, creatorId: string): Promise<void> {
-  await applications().updateMany({ where: { id }, data: { approvedCreatorId: creatorId, updatedAt: new Date() } });
+/**
+ * Writes down which artist an approved application became. True when it was written: only
+ * an approved application that names no artist yet takes one, so it is written once.
+ */
+export async function recordApprovedArtist(id: string, creatorId: string): Promise<boolean> {
+  const changed = await applications().updateMany({
+    where: { id, status: "APPROVED", approvedCreatorId: null },
+    data: { approvedCreatorId: creatorId, updatedAt: new Date() },
+  });
+  return changed.count === 1;
+}
+
+/**
+ * Decided applications (approved, declined or spam) whose decision is older than `before`
+ * and which still have a stored sample picture: the oldest first.
+ */
+export async function listApplicationsWithExpiredImages(before: Date, limit: number): Promise<string[]> {
+  const rows = (await applications().findMany({
+    where: {
+      status: { in: ["APPROVED", "DECLINED", "SPAM"] },
+      decidedAt: { lt: before },
+      images: { some: { deletedAt: null } },
+    },
+    orderBy: [{ decidedAt: "asc" }],
+    select: { id: true },
+    take: limit,
+  })) as Array<{ id: string }>;
+  return rows.map((row) => row.id);
+}
+
+/** How many such applications there are. */
+export async function countApplicationsWithExpiredImages(before: Date): Promise<number> {
+  return applications().count({
+    where: {
+      status: { in: ["APPROVED", "DECLINED", "SPAM"] },
+      decidedAt: { lt: before },
+      images: { some: { deletedAt: null } },
+    },
+  });
 }
 
 /** Where one picture of one application is stored, for the admin route. Null when gone or unknown. */

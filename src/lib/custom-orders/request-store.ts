@@ -97,9 +97,18 @@ type UploadClaimArgs = {
   data: { claimedAt: Date };
 };
 
+/** The two tables the request and its claim are written to, inside one transaction. */
+type RequestWriteTx = Pick<CustomOrdersDb, "designRequest" | "designRequestUpload">;
+
+/**
+ * Thrown inside the transaction when an uploaded image of this request is already attached to
+ * something else (another request, or an artist's application): nothing of the request is kept.
+ */
+class FileReusedError extends Error {}
+
 interface CustomOrdersDb {
-  /** The array form: every statement commits, or none does. */
-  $transaction<A, B>(operations: [PromiseLike<A>, PromiseLike<B>]): Promise<[A, B]>;
+  /** The interactive form: every statement commits, or (when the function throws) none does. */
+  $transaction<T>(run: (tx: RequestWriteTx) => Promise<T>): Promise<T>;
   designRequestUpload: {
     count(args: { where: UploadWhere }): Promise<number>;
     aggregate(args: {
@@ -403,15 +412,22 @@ export const prismaCustomRequestStore: CustomRequestStore = {
         return { ok: true, id: created.id };
       }
       // The request and the "claimed" mark on its uploads commit together, or not at all.
-      const [created] = await db().$transaction([
-        db().designRequest.create(args),
-        db().designRequestUpload.updateMany({
+      // Every image must be claimed by this very write: one that is already claimed belongs
+      // to something else (a request, or an artist's application, which keeps its files in a
+      // table of its own and so is not caught by this table's unique index). Then nothing of
+      // this request is stored (review of stage A1, L1).
+      const created = await db().$transaction(async (tx) => {
+        const row = await tx.designRequest.create(args);
+        const claimed = await tx.designRequestUpload.updateMany({
           where: { objectKey: { in: record.files.map((file) => file.objectKey) }, claimedAt: null },
           data: { claimedAt: record.createdAt },
-        }),
-      ]);
+        });
+        if (claimed.count !== record.files.length) throw new FileReusedError();
+        return row;
+      });
       return { ok: true, id: created.id };
     } catch (error: unknown) {
+      if (error instanceof FileReusedError) return { ok: false, reason: "file-reused" };
       if (isUniqueViolation(error)) {
         // Prisma names the columns (or the index) of the constraint that refused the row.
         const target = JSON.stringify((error as { meta?: { target?: unknown } }).meta?.target ?? "");

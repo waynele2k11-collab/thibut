@@ -272,7 +272,7 @@ paused, not deleted.
 ## 13. Artist area (decided 20 Dec 2026)
 
 Artists get an area of their own at `/studio`, separate from the admin and from the shop.
-It is built in stages; stage A1 is built (section 14). Until stage A2 an artist still has no
+It is built in stages; stage A1 is built and independently reviewed (section 14). Until stage A2 an artist still has no
 sign-in, and you manage everything for them in admin as before.
 
 **Who gets in**
@@ -373,9 +373,10 @@ sign-in, and you manage everything for them in admin as before.
   that it is an application and not an account, that you reply by email, and that no sale is
   promised. It uses the custom request form's own protections (hidden field for scripts,
   rate limits, sealed upload tickets, the wording's version) and its private photo storage.
-  Caps: three an hour from one network address, two a day for one email address, forty a
-  day in all.
-- **Emails.** The applicant gets a confirmation in the language of the form they filled in.
+  Caps: three an hour and five a day from one network address, two a day for one email
+  address, forty a day in all (spam not counted in the forty).
+- **Emails.** The applicant gets a confirmation in the language of the form they filled in
+  (it carries nothing they typed), and an acceptance or a decline email when you decide.
   You get a notice in English that says only that an application arrived. Without the mail
   key nothing is sent and the application is stored all the same.
 - **Admin, Artists, Applications.** New ones first. One application shows everything sent
@@ -387,3 +388,38 @@ sign-in, and you manage everything for them in admin as before.
 - **No AI.** Nothing an applicant typed or uploaded is sent to an AI service.
 - **Sitemap:** `/artists` and `/artists/apply` always, a filtered page while an artist is on
   it, each with its `/vi` twin.
+
+### Reviewed, and fixed after the review (20 Dec 2026)
+
+An independent review of stage A1 found nothing serious. These were fixed the same day
+(the letters are the review's):
+
+- **M1.** The first confirmation email greets with "Hello," only. It goes to an address
+  nobody has checked, so it carries nothing the sender typed.
+- **L1.** An uploaded picture belongs to one thing. The custom request now refuses a picture
+  that is already attached to something else, and each form accepts only pictures uploaded
+  from that same form (the upload session says which form it is for).
+- **L2.** One network address may store 5 applications a day (and 3 an hour). Applications
+  marked as spam no longer count toward the day's total of 40; they still count against the
+  address and the email that sent them.
+- **L3.** Once the artist exists an approval is never put back to waiting. A stop half way
+  is completed with "Finish approval", which never makes a second artist.
+- **L4.** "Accept artist applications": an on/off switch in Admin, Artists, Applications,
+  per environment, with a history (migration `0024_artist_application_switch`, two new
+  tables). On by default.
+- **L5.** Sample pictures are removed 30 days after any decision, by "Delete expired files"
+  and a few at a time when Applications is opened.
+- **L6, L7.** Wording: the "try again tomorrow" sentence in Vietnamese; the rights sentence
+  is the same conditional grant in both languages (a new wording version).
+- **L8.** Approving sends the applicant a short acceptance email in their language (next
+  steps and sign-in to follow; nothing published yet; no sale promised).
+- **L9.** A failed read of the styles is shown as a failure, never as "nothing ticked" in
+  admin or "no artists" on a filtered page.
+- **N1.** `tests/artist-work-no-ai.test.ts` pins what every AI entry point can be given, so
+  a new one that could take an artist's picture fails the tests until the guard is wired in.
+  It also records the one older path that sends a design's picture (the paused Studio's
+  artwork derivative), which the design's policy refuses for every catalog and artist design.
+
+Left as it is, on purpose: the caps are counted and then the application is stored, so sends
+in the very same instant can go slightly over a cap.
+

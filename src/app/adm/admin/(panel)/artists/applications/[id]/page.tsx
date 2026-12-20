@@ -3,7 +3,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AdminNotice, ADMIN_BUTTON, ADMIN_LABEL } from "@/components/admin/AdminNotice";
 import { adminPath } from "@/lib/admin-path";
-import { APPLICATION_DECLINE_NOTE_MAX } from "@/lib/artists/application";
+import {
+  APPLICATION_DECLINE_NOTE_MAX,
+  APPLICATION_SAMPLE_RETENTION_DAYS,
+  applicationSamplesRemovedAfter,
+} from "@/lib/artists/application";
+import { applicationEmailConfigured } from "@/lib/artists/applicationEmails";
 import { loadApplicationForAdmin, type AdminApplication } from "@/lib/artists/applicationStore";
 import { ART_LISTS_MIGRATION_TEXT, chosenFrom, isArtListsMissing } from "@/lib/artists/artLists";
 import { loadArtListsForAdmin } from "@/lib/artists/artListStore";
@@ -13,6 +18,7 @@ import {
   approveApplicationFormAction,
   declineApplicationFormAction,
   deleteApplicationImagesFormAction,
+  finishApprovalFormAction,
   markApplicationSpamFormAction,
 } from "../actions";
 
@@ -74,6 +80,9 @@ export default async function AdminArtistApplicationPage({
   const waiting = application.status === "NEW";
   const pictures = application.images.filter((image) => !image.deleted);
   const place = [application.city, application.country].filter(Boolean).join(", ");
+  // Approved, but the artist it became was never written down: the approval stopped half way.
+  const unfinished = application.status === "APPROVED" && !application.approvedCreatorId;
+  const removedAfter = application.decidedAt ? applicationSamplesRemovedAfter(application.decidedAt) : null;
 
   return (
     <div className="space-y-6">
@@ -100,6 +109,23 @@ export default async function AdminArtistApplicationPage({
         )}
       </div>
       <AdminNotice notice={notice} error={error} />
+
+      {unfinished && (
+        <section className="rounded-lg border border-error bg-error-container text-on-error-container px-6 py-6 space-y-3">
+          <h2 className="font-headline-sm text-headline-sm">This approval did not finish</h2>
+          <p className="font-body-md text-body-md">
+            The application is approved, but it does not say which artist it became. Do not add the artist by hand.
+            “Finish approval” looks for the artist this application already made and uses it; it makes one only if
+            there is none. The applicant is told by email when it finishes.
+          </p>
+          <form action={finishApprovalFormAction}>
+            <input type="hidden" name="applicationId" value={application.id} />
+            <button type="submit" className={ADMIN_BUTTON}>
+              Finish approval
+            </button>
+          </form>
+        </section>
+      )}
 
       <section className="bg-surface-container-lowest border border-surface-variant rounded-lg px-6 py-6 space-y-4">
         <h2 className="font-headline-sm text-headline-sm text-on-background">What they sent</h2>
@@ -147,7 +173,12 @@ export default async function AdminArtistApplicationPage({
         </h2>
         <p className="font-body-md text-body-md text-on-surface-variant">
           Stored privately. Only you can open them, through this page. They are never shown on the site and never sent
-          to an AI service.
+          to an AI service.{" "}
+          {removedAfter
+            ? pictures.length > 0
+              ? `They are removed ${APPLICATION_SAMPLE_RETENTION_DAYS} days after the decision: on or after ${removedAfter.toISOString().slice(0, 10)}, the next time Applications is opened or “Delete expired files” is pressed in Custom Orders.`
+              : ""
+            : `Once you decide this application they are kept ${APPLICATION_SAMPLE_RETENTION_DAYS} more days, then removed.`}
         </p>
         {pictures.length === 0 ? (
           <p className="font-body-md text-body-md text-on-surface">No sample picture is stored.</p>
@@ -207,9 +238,13 @@ export default async function AdminArtistApplicationPage({
               Approve (creates a hidden artist)
             </button>
             <p className="font-body-md text-body-md text-on-surface-variant">
-              Creates the artist with these details, hidden, and takes you to the artist’s page. No sign-in is created,
-              no email is sent and nothing becomes public. There you can add a picture, type the other language or draft
-              it with “Translate to Vietnamese”, and press “Show on the site” when ready.
+              Creates the artist with these details, hidden, and takes you to the artist’s page. No sign-in is created
+              and nothing becomes public. The applicant gets a short email in their language (
+              {application.locale === "vi" ? "Vietnamese" : "English"}) saying the application was accepted, that you
+              will be in touch about the next steps and how to sign in, and that nothing is published yet
+              {applicationEmailConfigured() ? "" : " (email is not set up on this server, so write to them yourself)"}.
+              On the artist’s page you can add a picture, type the other language or draft it with “Translate to
+              Vietnamese”, and press “Show on the site” when ready.
             </p>
           </form>
           <form action={declineApplicationFormAction} className="space-y-2">

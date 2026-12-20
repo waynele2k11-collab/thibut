@@ -2526,3 +2526,26 @@ model ArtistApplicationImage {
 
   @@index([applicationId])
 }
+
+/// "Accept artist applications" (migration 0024): on or off for the public form at
+/// /artists/apply, one row per environment (production, preview, development). No row, or no
+/// table, means open.
+model ArtistApplicationSettings {
+  environment String   @id
+  open        Boolean  @default(true)
+  /// The admin who last changed it. Not a foreign key: the record stays.
+  updatedBy   String?
+  updatedAt   DateTime @default(now()) @updatedAt
+}
+
+/// Every change of that switch: who, where, from what to what.
+model ArtistApplicationSettingsChange {
+  id          String   @id @default(uuid())
+  environment String
+  fromOpen    Boolean
+  toOpen      Boolean
+  adminId     String
+  createdAt   DateTime @default(now())
+
+  @@index([environment, createdAt])
+}

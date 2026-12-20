@@ -230,6 +230,25 @@ export function loadArtistChoicesForShop(creatorIds: readonly string[]): Promise
   });
 }
 
+/**
+ * The same, strictly, for a page whose own address depends on the answer (a filtered Artists
+ * page): no choices only when the lists are not there (migration 0023 missing). Any other
+ * failure throws, so a moment's trouble is never drawn as "no artist has this style" (review
+ * of stage A1, L9).
+ */
+export async function loadArtistChoicesStrict(creatorIds: readonly string[]): Promise<Map<string, ArtListChoice>> {
+  const none = new Map<string, ArtListChoice>();
+  if (creatorIds.length === 0) return none;
+  try {
+    const lists = visibleLists(await readArtListRows());
+    const ids = await readArtistListIds(creatorIds);
+    return new Map(creatorIds.map((id) => [id, choiceOf(lists, ids.get(id))]));
+  } catch (error: unknown) {
+    if (isArtListsMissing(error)) return none;
+    throw error;
+  }
+}
+
 /** The visible styles and specialties of each design, for the shop's pages. Never throws. */
 export function loadDesignChoicesForShop(designIds: readonly string[]): Promise<Map<string, ArtListChoice>> {
   const none = new Map<string, ArtListChoice>();

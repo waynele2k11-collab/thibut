@@ -654,6 +654,8 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/adm/admin/(panel)/artists/applications/actions.ts#declineApplicationFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/applications/actions.ts#markApplicationSpamFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/applications/actions.ts#deleteApplicationImagesFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/applications/actions.ts#finishApprovalFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/applications/actions.ts#setApplicationsOpenFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/styles/actions.ts#createArtListValueFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/styles/actions.ts#updateArtListValueFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/styles/actions.ts#setArtListValueHiddenFormAction": "ADMIN",

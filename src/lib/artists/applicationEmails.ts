@@ -8,6 +8,12 @@ import "server-only";
  * language of the wording they ticked; the founder's notice is English and carries no detail
  * of the applicant (it says only that an application arrived). Nothing the applicant typed
  * is put into a subject or a log. No email here carries a link.
+ *
+ * The "received" email goes to an address nobody has checked yet (whoever filled in the form
+ * typed it), so it carries NOTHING the sender typed, not even their name: it could otherwise
+ * deliver a stranger's words from Thi Bút's own address (review of stage A1, M1). The
+ * "approved" and "declined" emails are sent by the administrator after reading the
+ * application, and greet the applicant by name.
  */
 import { Resend } from "resend";
 import { fill, getDictionary } from "@/i18n/dictionaries";
@@ -19,7 +25,7 @@ import type { ApplicationNotifierPort } from "./applicationSubmit";
 const FROM = "Thi Bút <hello@thibut.com>";
 const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]{2,}$/;
 
-export type ApplicantEmailKind = "received" | "declined";
+export type ApplicantEmailKind = "received" | "declined" | "approved";
 
 export const FOUNDER_APPLICATION_SUBJECT = "A new artist application arrived";
 
@@ -53,11 +59,17 @@ export function applicantEmailParts(
 ): EmailParts {
   const t = getDictionary(locale).artistEmails;
   const typed = note?.trim() ?? "";
+  const words = {
+    received: { subject: t.receivedSubject, heading: t.receivedHeading, body: t.receivedBody },
+    declined: { subject: t.declinedSubject, heading: t.declinedHeading, body: t.declinedBody },
+    approved: { subject: t.approvedSubject, heading: t.approvedHeading, body: t.approvedBody },
+  }[kind];
   return {
-    subject: kind === "received" ? t.receivedSubject : t.declinedSubject,
-    heading: kind === "received" ? t.receivedHeading : t.declinedHeading,
-    greeting: name ? fill(t.greetingNamed, { name }) : t.greeting,
-    body: kind === "received" ? t.receivedBody : t.declinedBody,
+    subject: words.subject,
+    heading: words.heading,
+    // Never the typed name in the "received" email: its address is unchecked (see above).
+    greeting: kind !== "received" && name ? fill(t.greetingNamed, { name }) : t.greeting,
+    body: words.body,
     noteIntro: kind === "declined" && typed ? t.declinedNoteIntro : null,
     note: kind === "declined" && typed ? typed : null,
     // The shop's name, never translated.
@@ -159,7 +171,7 @@ async function sendFounder(): Promise<boolean> {
 /** The form's notifier: the applicant's confirmation and the founder's notice. Never throws. */
 export const applicationNotifier: ApplicationNotifierPort = {
   async received(notice) {
-    const emailedApplicant = await sendApplicant("received", notice);
+    const emailedApplicant = await sendApplicant("received", { email: notice.email, name: null, locale: notice.locale });
     await sendFounder();
     return { emailedApplicant };
   },
@@ -173,4 +185,17 @@ export function sendApplicationDeclined(notice: {
   note: string | null;
 }): Promise<boolean> {
   return sendApplicant("declined", notice);
+}
+
+/**
+ * Tells an applicant, in their language, that the application was accepted: Thi Bút will be
+ * in touch about the next steps and how to sign in, and nothing is published yet. No promise
+ * about sales or dates. Never throws.
+ */
+export function sendApplicationApproved(notice: {
+  email: string;
+  name: string | null;
+  locale: ApplicationLocale;
+}): Promise<boolean> {
+  return sendApplicant("approved", notice);
 }

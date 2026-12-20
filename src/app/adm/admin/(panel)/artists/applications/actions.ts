@@ -7,9 +7,12 @@ import {
   approveApplication,
   declineApplication,
   deleteApplicationImages,
+  finishApproval,
   markApplicationSpam,
   type ApplicationActionResult,
 } from "@/lib/artists/applicationAdmin";
+import { APPLICATION_SWITCH_MIGRATION_TEXT } from "@/lib/artists/applicationSwitch";
+import { applicationsEnvironment, applicationsSwitch } from "@/lib/artists/applicationSwitchRuntime";
 import { requireAdmin } from "@/utils/admin/auth";
 
 /**
@@ -76,4 +79,37 @@ export async function deleteApplicationImagesFormAction(formData: FormData): Pro
   const id = idOf(formData);
   const result = await run(id, "remove pictures", () => deleteApplicationImages(id));
   back(`${LIST}/${encodeURIComponent(id)}`, "notice", result.message);
+}
+
+/**
+ * "Finish approval": for an application that is approved but names no artist yet (the
+ * approval stopped half way). Uses the artist if one was made, and makes one only if not.
+ */
+export async function finishApprovalFormAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const id = idOf(formData);
+  const result = await run(id, "finish approval", () => finishApproval(id));
+  back(result.artistId ? `/artists/${encodeURIComponent(result.artistId)}` : `${LIST}/${encodeURIComponent(id)}`, "notice", result.message);
+}
+
+/**
+ * "Accept artist applications": on or off, for the environment this server is (each has its
+ * own stored position; migration 0024). Off closes the public form at /artists/apply: the
+ * page says applications are not open and the form's action refuses.
+ */
+export async function setApplicationsOpenFormAction(formData: FormData): Promise<void> {
+  const admin = await requireAdmin();
+  const wanted = formData.get("open");
+  if (wanted !== "yes" && wanted !== "no") back(LIST, "error", "Choose whether applications are accepted.");
+  const open = wanted === "yes";
+  const environment = applicationsEnvironment();
+  const saved = await applicationsSwitch().save(environment, open, admin.id);
+  if (!saved) back(LIST, "error", APPLICATION_SWITCH_MIGRATION_TEXT);
+  back(
+    LIST,
+    "notice",
+    open
+      ? `Artist applications are accepted again in ${environment}.`
+      : `Artist applications are no longer accepted in ${environment}. The form at /artists/apply says it is not open, and nothing sent to it is stored. Applications already received are untouched.`
+  );
 }

@@ -7,6 +7,7 @@ import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 import { applicationConsentVersion } from "@/lib/artists/applicationConsent";
 import { artListName, type ArtLists } from "@/lib/artists/artLists";
+import { applicationsAccepted } from "@/lib/artists/applicationSwitchRuntime";
 import { loadArtListsStrict } from "@/lib/artists/artListStore";
 import { issueUploadSession, uploadFileDeps } from "@/lib/custom-orders/runtime";
 import { uploadsAvailable } from "@/lib/custom-orders/upload-file";
@@ -43,7 +44,9 @@ export default async function ArtistApplyPage() {
   } catch {
     lists = null;
   }
-  const open = lists !== null && lists.styles.length > 0;
+  // And the administrator's switch (Admin, Artists, Applications): off means not open. The
+  // action asks the same again when the form is sent.
+  const open = lists !== null && lists.styles.length > 0 && (await applicationsAccepted());
 
   return (
     <main className="min-h-screen bg-background text-on-background">
@@ -74,7 +77,7 @@ export default async function ArtistApplyPage() {
             styles={lists.styles.map((value) => ({ id: value.id, name: artListName(locale, value) }))}
             specialties={lists.specialties.map((value) => ({ id: value.id, name: artListName(locale, value) }))}
             uploadsAvailable={uploadsAvailable(uploadFileDeps())}
-            uploadSession={issueUploadSession()}
+            uploadSession={issueUploadSession("application")}
             // What this page shows and the applicant ticks: sent back with the form.
             shownWording={{ locale, version: applicationConsentVersion(locale) }}
           />

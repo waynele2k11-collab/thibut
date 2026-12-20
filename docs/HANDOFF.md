@@ -151,8 +151,42 @@ built is in section 14. In short:
 - A style or specialty that an artist or a work uses cannot be deleted. Hide it instead.
   Its address word also stays, because the page may have been shared.
 - A work needs at least one style before it can be published. A specialty is optional.
-- A declined application keeps its sample pictures until you press "Remove the sample
-  pictures". Spam removes them at once.
+- Sample pictures are kept 30 days after you decide an application (approved or declined),
+  then removed: a few each time Admin, Artists, Applications is opened, and the rest when
+  you press "Delete expired files" in Custom Orders. "Remove the sample pictures" on the
+  application removes them sooner. Spam removes them at once.
+
+**Changed after the independent review (20 Dec 2026, same day)**
+
+- **A switch: "Accept artist applications".** Admin, Artists, Applications, at the top. Off:
+  `/artists/apply` says applications are not open and nothing sent to it is stored;
+  applications already received are untouched. Each environment (the live site, a preview,
+  your Mac) keeps its own position, with a history of changes. It is ON by default, and it
+  needs migration `0024_artist_application_switch` before it can be saved.
+- **The applicant hears from you when you approve.** Approve now sends a short email in the
+  applicant's language: the application was accepted, you will write again about the next
+  steps and how to sign in, nothing of theirs is published yet, and no sale is promised.
+  If email is not set up, the notice after approving tells you to write to them yourself
+  before pressing "Show on the site".
+- **The first confirmation email says "Hello," only.** It goes to whatever address was
+  typed in the form, which nobody has checked, so it no longer carries the typed name or
+  anything else the sender wrote.
+- **If an approval stops half way** (the page says "This approval did not finish"), press
+  **Finish approval** on the application. Do not add the artist by hand: the button uses the
+  artist that was already made and creates one only if there is none.
+- **Caps.** One network address: 3 an hour and now also 5 a day. One email address: 2 a
+  day. All together: 40 a day, not counting applications you marked as spam (so marking
+  junk as spam frees the room for real applicants).
+- **An uploaded picture belongs to one thing only.** A picture sent with an application
+  cannot also be sent with a custom request, or the reverse, and each form now accepts only
+  pictures uploaded from that same form. For customers nothing changes. A custom request or
+  Personalize form left open across the deploy still works; an application form does not
+  exist before this deploy.
+- **The rights sentence is the same promise in both languages**: "I will license it" /
+  "tôi sẽ cấp phép". Nobody had ticked the earlier wording.
+- **If the styles cannot be read for a moment**, the admin now says so and does not draw an
+  empty tick list (saving one would have removed an artist's styles), and a filtered
+  Artists page shows the error page, never "no artists".
 
 **To put it live, in this order** (`.env.local` is the live database; never use plain
 `npx prisma migrate …`, which reads the old unused one):
@@ -165,8 +199,11 @@ node --env-file=.env.local node_modules/prisma/build/index.js migrate status
 Read what it lists as not yet applied before going on:
 
 - If you have **not** yet applied the artist profiles: `0021_artist_profiles`,
-  `0022_artist_picture_file` and `0023_art_lists_and_applications` (three).
-- If you **have**: only `0023_art_lists_and_applications` (one).
+  `0022_artist_picture_file`, `0023_art_lists_and_applications` and
+  `0024_artist_application_switch` (four).
+- If you **have** applied 0021 and 0022: `0023_art_lists_and_applications` and
+  `0024_artist_application_switch` (two).
+- If you already applied 0023 as well: only `0024_artist_application_switch` (one).
 - Anything else in the list: stop and ask before running the next command.
 
 ```
@@ -178,7 +215,9 @@ git push origin feat/design-help
 Then merge `feat/design-help` into `main` on GitHub as before, and let Vercel deploy.
 
 Migration 0023 only adds eight new tables, six starting values and copies of the styles
-already stored. It changes no existing table. The site works if the code is deployed before
+already stored. Migration 0024 only adds two new tables (the switch and its history). Neither
+changes an existing table. Without 0024 applications are simply open and the switch cannot
+be saved. The site works if the code is deployed before
 the migration: it then shows no styles, the filter row is absent, `/artists/apply` says
 applications are not open yet, and the admin pages say which migration to apply.
 
@@ -189,6 +228,9 @@ applications are not open yet, and the admin pages say which migration to apply.
 3. Admin, Artists, Styles & specialties lists three styles and three specialties.
 4. `/artists/apply` shows the form. Send one test application with one sample picture.
 5. Admin, Artists, Applications shows it, with the picture. Press "Mark as spam" to clear it.
+   The same page shows "Accept artist applications: On". Press "Stop accepting
+   applications", reload `/artists/apply` (it says applications are not open), then turn
+   it on again.
 6. `/artists/style/calligraphy` opens (it says nobody is listed yet until a shown artist
    has that style); `/artists/style/nothing` is "not found".
 7. Open an existing artist in admin and check the ticked styles match what they had.
@@ -197,7 +239,7 @@ applications are not open yet, and the admin pages say which migration to apply.
 
 | Name | Needed for | Without it |
 |---|---|---|
-| `RESEND_API_KEY` | The applicant's confirmation and decline emails | No email is sent; applications are stored and the admin page says so |
+| `RESEND_API_KEY` | The applicant's confirmation, acceptance and decline emails | No email is sent; applications are stored and the admin page says so. After approving, write to the applicant yourself |
 | `CUSTOM_ORDERS_NOTIFY_EMAIL` | Your notice that an application arrived | No notice; look in Admin, Artists, Applications |
 | `ANON_SESSION_SECRET` | Sample pictures (upload tickets) and the per-address cap | No picture upload (links only); in production the form refuses to send |
 | `BLOB_READ_WRITE_TOKEN` | Storing sample pictures | No picture upload; the form asks for links instead |
@@ -210,6 +252,17 @@ These are the same four the custom request form already uses; nothing new is nee
   add-on that fills hidden fields would make an application vanish without an error (the
   sender sees "received"). This is the existing form's behaviour too.
 - Artists cannot sign in yet. That is stage A2.
+- The caps are counted and then the application is stored, so several sends in the very same
+  instant can go one or two over a cap. The limit on tries (20 an hour per address) bounds
+  it. Closing it fully would need a database lock around the one public write; it was left
+  out on purpose.
+- **Before online payments are switched on** (stage D), two older pieces of code need a
+  look: the earnings row written per paid item (`StripeWebhookService.ts`, noted earlier),
+  and the paused Studio's "creator artwork derivative" (`src/lib/ai/visual-provider.ts`),
+  the one older path that sends a design's picture to an image service. Today it is refused
+  for every catalog and artist design by the design's own policy, and
+  `tests/artist-work-no-ai.test.ts` pins that; when the Studio is revived or removed, wire
+  the artist guard (`artistWorkAiRefusal`) into it or delete it.
 
 ## Artist profiles (19 Dec 2026, step 2a-2 of the phase 2 plan)
 

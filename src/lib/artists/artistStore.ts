@@ -31,6 +31,7 @@ import {
   countDesignStyles,
   existingArtListIds,
   loadArtistChoicesForShop,
+  loadArtistChoicesStrict,
   loadDesignChoicesForShop,
   readArtistListIds,
   readDesignListIds,
@@ -198,35 +199,39 @@ function publicArtists(rows: unknown[]): PublicArtist[] {
 
 /**
  * The same artists with their visible styles and specialties (the lists of migration 0023).
- * The lists' own read never throws: without them an artist simply has none.
+ * Loosely, the lists' own read never throws: without them an artist simply has none.
+ * Strictly (a filtered Artists page, whose answer IS the styles), only missing lists give
+ * none; any other failure throws, so it is an error page and never "no artists" (review of
+ * stage A1, L9).
  */
-async function withChoices(artists: PublicArtist[]): Promise<PublicArtist[]> {
+async function withChoices(artists: PublicArtist[], strict = false): Promise<PublicArtist[]> {
   if (artists.length === 0) return artists;
-  const choices = await loadArtistChoicesForShop(artists.map((artist) => artist.id));
+  const ids = artists.map((artist) => artist.id);
+  const choices = strict ? await loadArtistChoicesStrict(ids) : await loadArtistChoicesForShop(ids);
   return artists.map((artist) => {
     const choice = choices.get(artist.id);
     return choice ? { ...artist, styles: choice.styles, specialties: choice.specialties } : artist;
   });
 }
 
-async function readVisibleArtists(): Promise<PublicArtist[]> {
+async function readVisibleArtists(strict = false): Promise<PublicArtist[]> {
   const rows = await details().findMany({ where: VISIBLE_WHERE, select: PUBLIC_SELECT });
-  return withChoices(publicArtists(rows).sort((a, b) => a.name.localeCompare(b.name, "en")));
+  return withChoices(publicArtists(rows).sort((a, b) => a.name.localeCompare(b.name, "en")), strict);
 }
 
 /** Every artist the shop shows, by name. Empty when there is none or the read failed. */
 export function loadVisibleArtists(): Promise<PublicArtist[]> {
-  return shopRead<PublicArtist[]>([], readVisibleArtists);
+  return shopRead<PublicArtist[]>([], () => readVisibleArtists());
 }
 
 /**
  * Every artist the shop shows, for a page whose own address depends on the answer (a
  * filtered Artists page): empty only when there is none (or the tables are not there). When
- * the records could not be read it throws ArtistReadError, so the page is an error and never
- * "not found".
+ * the records (the artists, or which styles and specialties they have) could not be read it
+ * throws ArtistReadError, so the page is an error and never "not found" or "no artists".
  */
 export function loadVisibleArtistsStrict(): Promise<PublicArtist[]> {
-  return shopRead<PublicArtist[]>([], readVisibleArtists, "throw");
+  return shopRead<PublicArtist[]>([], () => readVisibleArtists(true), "throw");
 }
 
 async function readVisibleArtistBySlug(slug: string): Promise<PublicArtist | null> {
@@ -450,12 +455,18 @@ export interface AdminArtist {
   payoutNote: string | null;
 }
 
-/** An artist's list ids for admin, or none when the lists are not there or cannot be read. */
+/**
+ * An artist's list ids for admin. None only when the lists are not there (migration 0023
+ * missing; the form says so). Any other failure THROWS: an empty tick list drawn after a
+ * failed read would look like "nothing ticked", and saving it would silently drop the
+ * artist's styles and specialties (review of stage A1, L9).
+ */
 async function adminListIds(creatorIds: readonly string[]): Promise<Map<string, ArtListIds>> {
   try {
     return await readArtistListIds(creatorIds);
-  } catch {
-    return new Map();
+  } catch (error: unknown) {
+    if (isArtListsMissing(error)) return new Map();
+    throw error;
   }
 }
 
@@ -513,6 +524,21 @@ export async function loadArtistForAdmin(artistId: string): Promise<AdminArtist 
   const row = (await details().findUnique({ where: { creatorId: artistId }, select: ADMIN_SELECT })) as AdminArtistRow | null;
   if (!row || row.creator.slug === PLATFORM_CREATOR_SLUG) return null;
   return toAdminArtist(row, (await adminListIds([artistId])).get(artistId));
+}
+
+/**
+ * The artist that was made from one application, if any: an artist's recorded confirmation
+ * carries the application's own confirmation time and wording version, which no other
+ * artist has. Used to finish an approval that stopped half way without making a second
+ * artist. Throws when the artists cannot be read.
+ */
+export async function findArtistByConfirmation(at: Date, version: string): Promise<{ id: string; name: string } | null> {
+  const row = (await details().findFirst({
+    where: { handMadeAgreedAt: at, handMadeAgreementVersion: version },
+    select: { creatorId: true, creator: { select: { displayName: true, slug: true } } },
+  })) as { creatorId: string; creator: { displayName: string; slug: string } } | null;
+  if (!row || row.creator.slug === PLATFORM_CREATOR_SLUG) return null;
+  return { id: row.creatorId, name: row.creator.displayName };
 }
 
 /**
@@ -742,8 +768,10 @@ export async function loadProvenanceForAdmin(designIds: readonly string[]): Prom
     let lists = new Map<string, ArtListIds>();
     try {
       lists = await readDesignListIds(designIds);
-    } catch {
-      // Without migration 0023 (or when the lists cannot be read) a work shows no ticks.
+    } catch (error: unknown) {
+      // Without migration 0023 a work shows no ticks. Any other failure is a failed read
+      // (below), never "nothing ticked": saving an empty tick list would drop them (L9).
+      if (!isArtListsMissing(error)) throw error;
     }
     for (const row of found) {
       rows.set(row.designId, {

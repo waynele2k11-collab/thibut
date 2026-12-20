@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AdminNotice } from "@/components/admin/AdminNotice";
+import { AdminNotice, ADMIN_BUTTON } from "@/components/admin/AdminNotice";
 import { adminPath } from "@/lib/admin-path";
 import { loadApplicationsForAdmin } from "@/lib/artists/applicationStore";
-import type { ApplicationStatus } from "@/lib/artists/application";
+import { APPLICATION_SAMPLE_RETENTION_DAYS, type ApplicationStatus } from "@/lib/artists/application";
+import { deleteExpiredApplicationImages } from "@/lib/artists/applicationAdmin";
 import { applicationEmailConfigured } from "@/lib/artists/applicationEmails";
+import { applicationsEnvironment, applicationsSwitch } from "@/lib/artists/applicationSwitchRuntime";
+import { PAYMENTS_ENVIRONMENT_LABELS } from "@/lib/payments/online-payments";
 import { requireAdmin } from "@/utils/admin/auth";
+import { setApplicationsOpenFormAction } from "./actions";
 
 export const metadata: Metadata = { title: "Artist applications", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
@@ -30,6 +34,12 @@ export default async function AdminArtistApplicationsPage({
   // Each page checks access itself; the layout is not a security boundary.
   await requireAdmin();
   const { notice, error } = await searchParams;
+  // A few old sample pictures are cleared whenever this page is opened: pictures of
+  // applications decided more than 30 days ago. Bounded, and it never fails the page.
+  await deleteExpiredApplicationImages(new Date(), 5);
+  const environment = applicationsEnvironment();
+  const accepting = await applicationsSwitch().load(environment);
+  const changes = await applicationsSwitch().recentChanges(environment, 5);
   const read = await loadApplicationsForAdmin();
   const waiting = read.ok ? read.applications.filter((one) => one.status === "NEW").length : 0;
 
@@ -47,12 +57,58 @@ export default async function AdminArtistApplicationsPage({
         </p>
         {!applicationEmailConfigured() && (
           <p className="font-body-md text-body-md text-on-surface mt-2">
-            Email is not set up on this server (no mail key), so applicants get no confirmation and no decline email.
-            Applications are stored all the same.
+            Email is not set up on this server (no mail key), so applicants get no confirmation, no acceptance email
+            and no decline email. Applications are stored all the same; after you approve one, write to the applicant
+            yourself before you show them on the site.
           </p>
         )}
       </div>
       <AdminNotice notice={notice} error={error} />
+
+      <section className="bg-surface-container-lowest border border-surface-variant rounded-lg px-6 py-6 space-y-3">
+        <h2 className="font-headline-sm text-headline-sm text-on-background">
+          Accept artist applications: {accepting.open ? "On" : "Off"}
+        </h2>
+        <p className="font-body-md text-body-md text-on-surface-variant">
+          {accepting.open
+            ? "The form at thibut.com/artists/apply is open."
+            : "The form at thibut.com/artists/apply says applications are not open, and nothing sent to it is stored."}{" "}
+          This is the switch for {PAYMENTS_ENVIRONMENT_LABELS[environment]}; each environment keeps its own. Turn it off
+          during a wave of junk, or while you are away. Applications already received are never touched.
+        </p>
+        {accepting.problem === "not-migrated" && (
+          <p className="font-body-md text-body-md text-on-surface">
+            The switch cannot be saved yet: database migration 0024 (artist application switch) is not applied. Until
+            it is, applications are open.
+          </p>
+        )}
+        {accepting.problem === "read-failed" && (
+          <p role="alert" className="font-body-md text-body-md text-on-surface">
+            The switch could not be read just now, so the form is closed for the moment. Reload this page.
+          </p>
+        )}
+        <form action={setApplicationsOpenFormAction}>
+          <input type="hidden" name="open" value={accepting.open ? "no" : "yes"} />
+          <button type="submit" className={ADMIN_BUTTON}>
+            {accepting.open ? "Stop accepting applications" : "Accept applications again"}
+          </button>
+        </form>
+        {changes.length > 0 && (
+          <ul className="font-body-md text-body-md text-on-surface-variant">
+            {changes.map((change) => (
+              <li key={change.createdAt.toISOString()}>
+                {change.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC: switched{" "}
+                {change.toOpen ? "on" : "off"}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="font-body-md text-body-md text-on-surface-variant">
+          Sample pictures are private and are removed {APPLICATION_SAMPLE_RETENTION_DAYS} days after you decide an
+          application: a few each time this page is opened, and the rest when you press “Delete expired files” in
+          Custom Orders.
+        </p>
+      </section>
 
       {!read.ok ? (
         <p role="alert" className="rounded border border-error bg-error-container text-on-error-container px-4 py-3 font-body-md text-body-md">

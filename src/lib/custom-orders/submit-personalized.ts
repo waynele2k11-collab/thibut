@@ -106,7 +106,7 @@ export async function submitPersonalizedRequest(
   if (!deps.ticketKey) {
     fieldErrors.photoTickets = text.PERSONALIZE_UPLOAD_OFF;
   } else {
-    const session = openFormUploadSession(input.uploadSession, deps.ticketKey, now);
+    const session = openFormUploadSession(input.uploadSession, deps.ticketKey, now, "personalize");
     for (const ticket of input.photoTickets) {
       const opened = openUploadTicket(ticket, deps.ticketKey, now, "PHOTO");
       if (!opened || !session || opened.sessionId !== session.sessionId) {

@@ -414,6 +414,51 @@ test("a database without migration 0023, run: the shop goes on with no lists and
   assert.match(withoutComments(read("src/lib/artists/artistStore.ts")), /isArtListsMissing\(error\)/);
 });
 
+test("a failed read is never 'nothing ticked', run: a filtered Artists page is an error, and admin shows the failure instead of an empty tick list (review L9)", async () => {
+  const s = await store();
+  reset();
+  world.joins.artistStyle.push({ creatorId: "artist-1", styleId: "style-calligraphy" });
+  world.joins.artistSpecialty.push({ creatorId: "artist-1", specialtyId: "specialty-wall-art" });
+  // Readable: the strict read gives the same answer as the loose one.
+  const strict = await s.loadArtistChoicesStrict(["artist-1", "artist-2"]);
+  assert.deepEqual(strict.get("artist-1"), { styles: [CALLIGRAPHY], specialties: [WALL_ART] });
+  assert.deepEqual(strict.get("artist-2"), { styles: [], specialties: [] });
+  assert.deepEqual(await s.loadArtistChoicesForShop(["artist-1"]), new Map([["artist-1", { styles: [CALLIGRAPHY], specialties: [WALL_ART] }]]));
+  assert.deepEqual([...(await s.loadArtistChoicesStrict([])).keys()], []);
+  // The lists are not there (migration 0023): no choices, for both.
+  for (const mode of ["no-model", "no-table"] as const) {
+    reset({ mode });
+    const fresh = await store();
+    assert.deepEqual([...(await fresh.loadArtistChoicesStrict(["artist-1"])).keys()], [], mode);
+  }
+  // A moment's trouble: the loose read shows none (a card without tags), the strict one
+  // throws, so the page whose answer IS the styles is an error and never "no artists".
+  reset({ mode: "down" });
+  const down = await store();
+  assert.deepEqual([...(await down.loadArtistChoicesForShop(["artist-1"])).keys()], []);
+  await assert.rejects(down.loadArtistChoicesStrict(["artist-1"]), (error: unknown) => !isArtListsMissing(error));
+  await assert.rejects(down.readArtistListIds(["artist-1"]));
+
+  // The artists' store: the filtered page reads strictly; admin's tick lists are either the
+  // real ticks, "no lists" (migration missing), or a failed read, never a silent empty list.
+  const artists = withoutComments(read("src/lib/artists/artistStore.ts"));
+  assert.match(artists, /const choices = strict \? await loadArtistChoicesStrict\(ids\) : await loadArtistChoicesForShop\(ids\);/);
+  assert.match(artists, /return shopRead<PublicArtist\[\]>\(\[\], \(\) => readVisibleArtists\(true\), "throw"\);/);
+  assert.match(artists, /return shopRead<PublicArtist\[\]>\(\[\], \(\) => readVisibleArtists\(\)\);/);
+  const adminIds = artists.slice(artists.indexOf("async function adminListIds("), artists.indexOf("function toAdminArtist("));
+  assert.match(adminIds, /\} catch \(error: unknown\) \{\s+if \(isArtListsMissing\(error\)\) return new Map\(\);\s+throw error;\s+\}/);
+  const provenance = artists.slice(artists.indexOf("export async function loadProvenanceForAdmin("), artists.indexOf("export type PublishFactsRead"));
+  assert.match(provenance, /lists = await readDesignListIds\(designIds\);\s+\} catch \(error: unknown\) \{\s+if \(!isArtListsMissing\(error\)\) throw error;\s+\}/);
+  assert.match(provenance, /return \{ ok: false, missing: isArtistSchemaMissing\(error\) \};/);
+  // The pages draw a tick list only from a read that succeeded.
+  const artistPage = read("src/app/adm/admin/(panel)/artists/[id]/page.tsx");
+  assert.match(artistPage, /artist = await loadArtistForAdmin\(id\);\s+\} catch \(problem: unknown\) \{\s+return \(/);
+  assert.match(artistPage, /"The artist could not be read just now\. Reload this page\."/);
+  const screen = read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx");
+  assert.match(screen, /\{artistsRead\.ok && provenanceRead\.ok && listsRead\.ok \? \(/);
+  assert.match(read("src/app/artists/ArtistsIndex.tsx"), /const all = await loadVisibleArtistsStrict\(\);/);
+});
+
 // ── Migration 0023 and the admin wiring ──────────────────────────────────────────────────────
 
 test("migration 0023: eight new tables, seeds and a carry-over; no existing table, column or CHECK is touched; it matches the schema", () => {
@@ -453,7 +498,8 @@ test("migration 0023: eight new tables, seeds and a carry-over; no existing tabl
   assert.match(sql, /CHECK \("locale" IN \('en', 'vi'\)\)/);
   // It is the newest migration.
   const migrations = fs.readdirSync(path.join(REPO_ROOT, "prisma/migrations")).filter((name) => /^\d{4}_/.test(name)).sort();
-  assert.equal(migrations.at(-1), "0023_art_lists_and_applications");
+  // 0024 (the applications switch, tests/artist-applications.test.ts) came after it.
+  assert.deepEqual(migrations.slice(migrations.indexOf("0023_art_lists_and_applications")), ["0023_art_lists_and_applications", "0024_artist_application_switch"]);
 
   // Every column the SQL creates is in the model, and the other way round.
   const schema = read("prisma/schema.prisma");

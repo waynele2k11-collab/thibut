@@ -15,6 +15,7 @@ import {
 import { applicationConsentSentences, applicationConsentVersion } from "@/lib/artists/applicationConsent";
 import { applicationNotifier } from "@/lib/artists/applicationEmails";
 import { prismaApplicationStore } from "@/lib/artists/applicationStore";
+import { applicationsAccepted } from "@/lib/artists/applicationSwitchRuntime";
 import { submitArtistApplication } from "@/lib/artists/applicationSubmit";
 import type { ArtLists } from "@/lib/artists/artLists";
 import { loadArtListsStrict } from "@/lib/artists/artListStore";
@@ -78,6 +79,10 @@ export async function submitArtistApplicationAction(
   if (honeypotTripped(formData)) {
     redirect(received);
   }
+
+  // The administrator's switch (Admin, Artists, Applications; migration 0024). Off: nothing
+  // is read further and nothing is stored, whatever page the form was sent from.
+  if (!(await applicationsAccepted())) return refuse(t.closed);
 
   // Which wording was this applicant shown? The form says (two hidden fields the server wrote
   // when it drew the page) and the server checks it against what it would draw now. On any

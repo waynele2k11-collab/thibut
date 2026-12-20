@@ -17,6 +17,7 @@ import {
   APPLICATION_SAMPLE_FOLDER,
   APPLICATION_STATUSES,
   APPLICATION_UPLOAD_PURPOSE,
+  MAX_APPLICATIONS_PER_ADDRESS_PER_DAY,
   MAX_APPLICATIONS_PER_ADDRESS_PER_HOUR,
   MAX_APPLICATIONS_PER_DAY,
   MAX_APPLICATIONS_PER_EMAIL_PER_DAY,
@@ -64,7 +65,7 @@ const LISTS: ArtLists = {
 };
 const WORDS = en.artistApply;
 const KEY = deriveUploadTicketKey("a-test-secret-of-at-least-thirty-two-characters");
-const SESSION = newUploadSession(NOW);
+const SESSION = newUploadSession(NOW, "application");
 const SEALED_SESSION = sealUploadSession(SESSION, KEY);
 const SAMPLE = (n: number) => `https://store.blob.vercel-storage.com/${APPLICATION_SAMPLE_FOLDER}/sample-${n}.webp`;
 
@@ -178,9 +179,9 @@ test("the application form: plain text within limits, https links only, a listed
 
 // ── Sending, run ─────────────────────────────────────────────────────────────────────────────
 
-function ports(over: Partial<{ fromAddress: number; fromEmail: number; today: number; reused: boolean }> = {}) {
+function ports(over: Partial<{ fromAddress: number; fromAddressToday: number; fromEmail: number; today: number; reused: boolean }> = {}) {
   const stored: NewApplication[] = [];
-  const emailed: Array<{ email: string; name: string; locale: string }> = [];
+  const emailed: Array<Record<string, unknown>> = [];
   const asked: string[] = [];
   const store: ApplicationStorePort = {
     async countSince() {
@@ -188,8 +189,9 @@ function ports(over: Partial<{ fromAddress: number; fromEmail: number; today: nu
       return over.today ?? 0;
     },
     async countForClientSince(clientHash, since) {
-      asked.push(`address:${clientHash}:${NOW.getTime() - since.getTime()}`);
-      return over.fromAddress ?? 0;
+      const window = NOW.getTime() - since.getTime();
+      asked.push(`address:${clientHash}:${window}`);
+      return window > 3_600_000 ? (over.fromAddressToday ?? over.fromAddress ?? 0) : (over.fromAddress ?? 0);
     },
     async countForEmailSince(email, since) {
       asked.push(`email:${email}:${NOW.getTime() - since.getTime()}`);
@@ -254,14 +256,25 @@ test("sending, run: stored with the applicant's language and the wording they ti
       ],
     }
   );
-  assert.deepEqual(world.emailed, [{ email: "duc@example.com", name: "Nguyễn Văn Đức", locale: "vi" }]);
-  // The caps are counted only for a complete, valid form: per address an hour, per email and in all a day.
-  assert.deepEqual(world.asked, ["address:hash-of-the-address:3600000", "email:duc@example.com:86400000", "day"]);
+  // The confirmation is handed the address and the language only: nothing the sender typed,
+  // not even the name, travels in an email to an address nobody has checked (review M1).
+  assert.deepEqual(world.emailed, [{ email: "duc@example.com", locale: "vi" }]);
+  // The caps are counted only for a complete, valid form: per address an hour and a day, per email and in all a day.
+  assert.deepEqual(world.asked, ["address:hash-of-the-address:3600000", "address:hash-of-the-address:86400000", "email:duc@example.com:86400000", "day"]);
 
   // A ticket that is forged, expired, for another purpose, from another visit to the form,
   // or used twice: nothing is stored, nothing is counted, and no email goes out.
-  const other = newUploadSession(NOW);
+  const other = newUploadSession(NOW, "application");
+  // A session of another form (the custom request, the Personalize form), or one issued
+  // before sessions said which form they are for: its tickets do not count here (review L1).
+  const requestSession = { ...SESSION, form: "request" as const };
+  const personalizeSession = { ...SESSION, form: "personalize" as const };
+  const { form: _noKind, ...kindless } = SESSION;
+  void _noKind;
   for (const [why, tickets, session] of [
+    ["the custom request form's session", [ticket(1)], sealUploadSession(requestSession, KEY)],
+    ["the Personalize form's session", [ticket(1)], sealUploadSession(personalizeSession, KEY)],
+    ["a session with no form kind", [ticket(1)], sealUploadSession(kindless, KEY)],
     ["forged", ["not-a-ticket"], undefined],
     ["expired", [ticket(1, { expiresAt: NOW.getTime() - 1 })], undefined],
     ["a reference file's ticket", [ticket(1, { purpose: "REFERENCE" })], undefined],
@@ -291,16 +304,27 @@ test("sending, run: stored with the applicant's language and the wording they ti
   assert.equal(invalid.asked.length, 0);
 });
 
-test("the caps, run: three an hour from one address, two a day for one email, forty a day in all; the answer never says which email is known", async () => {
-  assert.deepEqual([MAX_APPLICATIONS_PER_ADDRESS_PER_HOUR, MAX_APPLICATIONS_PER_EMAIL_PER_DAY, MAX_APPLICATIONS_PER_DAY], [3, 2, 40]);
+test("the caps, run: three an hour and five a day from one address, two a day for one email, forty a day in all; the answer never says which email is known", async () => {
+  assert.deepEqual([MAX_APPLICATIONS_PER_ADDRESS_PER_HOUR, MAX_APPLICATIONS_PER_ADDRESS_PER_DAY, MAX_APPLICATIONS_PER_EMAIL_PER_DAY, MAX_APPLICATIONS_PER_DAY], [3, 5, 2, 40]);
+  assert.ok(MAX_APPLICATIONS_PER_ADDRESS_PER_DAY * 2 < MAX_APPLICATIONS_PER_DAY, "one address cannot use up the day's total by itself");
   const answerOf = async (over: Parameters<typeof ports>[0], context = CONTEXT) => {
     const world = ports(over);
     const result = await submitArtistApplication(world.deps, raw(), context, WORDS);
     assert.deepEqual([world.stored.length, world.emailed.length], result.ok ? [1, 1] : [0, 0]);
     return result;
   };
-  assert.equal((await answerOf({ fromAddress: 2, fromEmail: 1, today: 39 })).ok, true);
+  assert.equal((await answerOf({ fromAddress: 2, fromAddressToday: 4, fromEmail: 1, today: 39 })).ok, true);
   assert.deepEqual(await answerOf({ fromAddress: 3 }), { ok: false, errors: {}, formError: WORDS.errTooMany });
+  // Five in a day from one address (review L2): refused with the "tomorrow" sentence.
+  assert.deepEqual(await answerOf({ fromAddress: 0, fromAddressToday: 5 }), { ok: false, errors: {}, formError: WORDS.errRefused });
+  assert.match(en.artistApply.errRefused, /try again tomorrow/);
+  assert.equal(vi.artistApply.errRefused, "Hiện chúng tôi chưa thể nhận đơn này. Vui lòng thử lại vào ngày mai, hoặc viết thư cho chúng tôi.");
+  // The day's total leaves out what the administrator marked as spam; an address's and an
+  // email's own counts do not, so marking spam frees room for others and none for the sender.
+  const storeCode = withoutComments(read("src/lib/artists/applicationStore.ts"));
+  assert.match(storeCode, /async countSince\(since\) \{\s+return applications\(\)\.count\(\{ where: \{ createdAt: \{ gte: since \}, status: \{ not: "SPAM" \} \} \}\);/);
+  assert.match(storeCode, /async countForClientSince\(clientHash, since\) \{\s+return applications\(\)\.count\(\{ where: \{ clientHash, createdAt: \{ gte: since \} \} \}\);/);
+  assert.match(storeCode, /async countForEmailSince\(email, since\) \{\s+return applications\(\)\.count\(\{ where: \{ email, createdAt: \{ gte: since \} \} \}\);/);
   // The email cap and the daily cap answer with the same sentence, and with no field marked:
   // the answer does not tell whether this address has applied before.
   const byEmail = await answerOf({ fromEmail: 2 });
@@ -332,8 +356,9 @@ test("the confirmation: three sentences and what an application is, versioned pe
   // non-exclusive licence; automated translation, checked by a person.
   assert.match(en.artistApply.consentHand, /drawn by hand by me, on paper or on a tablet\. None of it is generated by AI\.$/);
   assert.match(vi.artistApply.consentHand, /do chính tôi vẽ tay, trên giấy hoặc trên máy tính bảng\. Không có tác phẩm nào do AI tạo ra\.$/);
-  assert.match(en.artistApply.consentRights, /I hold the rights[\s\S]+non-exclusively and keep the rights myself\.$/);
-  assert.match(vi.artistApply.consentRights, /cấp phép không độc quyền cho Thi Bút và vẫn giữ bản quyền\.$/);
+  // The same conditional grant in both languages (review L7): "I will license" / "tôi sẽ cấp phép".
+  assert.equal(en.artistApply.consentRights, "I hold the rights to the work I send. If Thi Bút accepts it, I will license it to Thi Bút non-exclusively and keep the rights myself.");
+  assert.equal(vi.artistApply.consentRights, "Tôi giữ bản quyền các tác phẩm tôi gửi. Nếu Thi Bút nhận, tôi sẽ cấp phép không độc quyền cho Thi Bút và vẫn giữ bản quyền.");
   assert.match(en.artistApply.consentTranslate, /automated translation tool on my titles, descriptions and bio, and that a person checks the result before it is published\.$/);
   assert.match(vi.artistApply.consentTranslate, /công cụ dịch tự động cho tên tác phẩm, mô tả và tiểu sử của tôi, và có người kiểm tra bản dịch trước khi đăng\.$/);
   // An application, not an account; answered by email; no sale is promised.
@@ -358,6 +383,7 @@ test("the public action: rate limit, honeypot, wording, lists, then the use case
   const order = [
     'bucket: "artist-application-try-ip",',
     "if (honeypotTripped(formData)) {",
+    "if (!(await applicationsAccepted())) return refuse(t.closed);",
     "const consent = decideConsent({ ...readShownWording(formData), serverLocale: locale }, applicationConsentVersion);",
     "lists = await loadArtListsStrict();",
     "const clientHash = clientHashFor(clientIp);",
@@ -392,7 +418,9 @@ test("the public action: rate limit, honeypot, wording, lists, then the use case
   assert.match(page, /alternates: sectionAlternates\("shopping", requestLocale, ARTISTS_APPLY_PATH\),/);
   assert.match(page, /shownWording=\{\{ locale, version: applicationConsentVersion\(locale\) \}\}/);
   assert.match(page, /\{a\.notAccount\}/);
-  assert.match(page, /const open = lists !== null && lists\.styles\.length > 0;/);
+  // Open only with the lists AND the administrator's switch on; the action asks again (review L4).
+  assert.match(page, /const open = lists !== null && lists\.styles\.length > 0 && \(await applicationsAccepted\(\)\);/);
+  assert.match(page, /uploadSession=\{issueUploadSession\("application"\)\}/);
   const received = withoutComments(read("src/app/artists/apply/received/page.tsx"));
   assert.match(received, /robots: \{ index: false, follow: false \}/);
   assert.equal(/cookies\(|searchParams|prisma|email/i.test(received), false);
@@ -410,6 +438,8 @@ test("no AI and no public file: nothing of an application reaches an AI service 
     "src/lib/artists/applicationEmails.ts",
     "src/lib/artists/applicationStore.ts",
     "src/lib/artists/applicationSubmit.ts",
+    "src/lib/artists/applicationSwitch.ts",
+    "src/lib/artists/applicationSwitchRuntime.ts",
     "src/app/adm/admin/(panel)/artists/applications/actions.ts",
     "src/app/adm/admin/(panel)/artists/applications/page.tsx",
     "src/app/adm/admin/(panel)/artists/applications/[id]/page.tsx",
@@ -458,16 +488,21 @@ interface Db {
   applications: AppRow[];
   images: Array<Record<string, unknown>>;
   uploads: Array<{ objectKey: string; claimedAt: Date | null }>;
+  requests: Array<Record<string, unknown>>;
   creators: Array<{ id: string; userId: string; slug: string; displayName: string; bio: string | null }>;
   users: Array<Record<string, unknown>>;
   details: Array<Record<string, unknown>>;
   joins: Record<string, Array<Record<string, string>>>;
   missing: boolean;
+  /** Stand-ins for a failure at one step of an approval. */
+  failCreate?: boolean;
+  failLink?: boolean;
 }
 const emptyDb = (): Db => ({
   applications: [],
   images: [],
   uploads: [],
+  requests: [],
   creators: [],
   users: [],
   details: [],
@@ -482,10 +517,15 @@ const OPTIONS = {
 function matchesWhere(row: Record<string, unknown>, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, wanted]) => {
     const have = row[key];
-    if (wanted === null || typeof wanted !== "object" || wanted instanceof Date) return have === wanted;
-    const rule = wanted as { in?: unknown[]; gte?: Date };
+    if (wanted === null || typeof wanted !== "object") return have === wanted;
+    if (wanted instanceof Date) return have instanceof Date && have.getTime() === wanted.getTime();
+    const rule = wanted as { in?: unknown[]; gte?: Date; lt?: Date; not?: unknown; some?: Record<string, unknown> };
     if (rule.in) return rule.in.includes(have);
     if (rule.gte) return (have as Date).getTime() >= rule.gte.getTime();
+    if (rule.lt) return have instanceof Date && have.getTime() < rule.lt.getTime();
+    if ("not" in rule) return have !== rule.not;
+    // "images: { some: … }": an application's own pictures.
+    if (rule.some && key === "images") return data.images.some((image) => image.applicationId === row.id && matchesWhere(image, rule.some!));
     return false;
   });
 }
@@ -515,13 +555,17 @@ const fakeDb: Record<string, unknown> = {
       async create(args: { data: AppRow }) {
         data.applications.push({ declineNote: null, decidedAt: null, approvedCreatorId: null, ...args.data });
       },
-      async findMany() {
-        return [...data.applications].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      async findMany(args: { where?: Record<string, unknown>; take?: number } = {}) {
+        return [...data.applications]
+          .filter((row) => matchesWhere(row, args.where ?? {}))
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+          .slice(0, args.take ?? 1000);
       },
       async findUnique(args: { where: { id: string } }) {
         return data.applications.find((row) => row.id === args.where.id) ?? null;
       },
       async updateMany(args: { where: Record<string, unknown>; data: Record<string, unknown> }) {
+        if (data.failLink && "approvedCreatorId" in args.data) throw new Error("the link could not be written");
         const hit = data.applications.filter((row) => matchesWhere(row, args.where));
         for (const row of hit) Object.assign(row, args.data);
         return { count: hit.length };
@@ -547,6 +591,13 @@ const fakeDb: Record<string, unknown> = {
       },
     };
   },
+  designRequest: {
+    async create(args: { data: Record<string, unknown> }) {
+      const row = { id: `request-${data.requests.length + 1}`, ...args.data };
+      data.requests.push(row);
+      return { id: row.id };
+    },
+  },
   designRequestUpload: {
     async updateMany(args: { where: Record<string, unknown>; data: { claimedAt: Date } }) {
       const hit = data.uploads.filter((row) => matchesWhere(row, args.where));
@@ -566,6 +617,7 @@ const fakeDb: Record<string, unknown> = {
   },
   user: {
     async create(args: { data: Record<string, unknown> }) {
+      if (data.failCreate) throw new Error("the database went away");
       const row = { id: `user-${data.users.length + 1}`, ...args.data };
       data.users.push(row);
       return { id: row.id };
@@ -574,6 +626,12 @@ const fakeDb: Record<string, unknown> = {
   artistDetail: {
     async create(args: { data: Record<string, unknown> }) {
       data.details.push(args.data);
+    },
+    async findFirst(args: { where: Record<string, unknown> }) {
+      const found = data.details.find((row) => matchesWhere(row, args.where));
+      if (!found) return null;
+      const creator = data.creators.find((row) => row.id === found.creatorId)!;
+      return { creatorId: found.creatorId, creator: { displayName: creator.displayName, slug: creator.slug } };
     },
   },
   designProvenance: {},
@@ -680,16 +738,63 @@ test("the store, run: an application and its pictures are stored together; a pic
   data.missing = false;
 });
 
+test("one upload, one owner, run: a picture claimed by an application cannot be sent with a custom request, or the reverse; nothing of the refused one is kept (review L1)", async () => {
+  const { prismaApplicationStore: applicationStore } = await import("@/lib/artists/applicationStore");
+  const { prismaCustomRequestStore: requestStore } = await import("@/lib/custom-orders/request-store");
+  type RequestRecord = Parameters<typeof requestStore.createRequest>[0];
+  const request = (number: string, keys: number[]): RequestRecord =>
+    ({
+      requestNumber: number,
+      tier: "CUSTOM",
+      status: "NEW",
+      customerName: "Lan",
+      email: "lan@example.com",
+      createdAt: NOW,
+      consentAt: NOW,
+      files: keys.map((n) => ({ id: `f${n}`, purpose: "PHOTO", objectKey: SAMPLE(n), mimeType: "image/webp", sha256: "a".repeat(64), width: 800, height: 600, sizeBytes: 1000 })),
+      references: [],
+      event: { actor: "CUSTOMER", type: "SUBMITTED", detail: {} },
+    }) as unknown as RequestRecord;
+  data = emptyDb();
+  data.uploads = [1, 2, 3, 4].map((n) => ({ objectKey: SAMPLE(n), claimedAt: null }));
+
+  // Application first, then the same picture with a custom request: refused, and no request row stays.
+  assert.deepEqual(await applicationStore.create(application("a1", { images: [image("i1", 1)] })), { ok: true });
+  assert.deepEqual(await requestStore.createRequest(request("TBR-AAAAAAA1", [1])), { ok: false, reason: "file-reused" });
+  // One claimed picture among fresh ones refuses the whole request, and claims none of them.
+  assert.deepEqual(await requestStore.createRequest(request("TBR-AAAAAAA2", [2, 1])), { ok: false, reason: "file-reused" });
+  assert.equal(data.requests.length, 0);
+  assert.equal(data.uploads.find((row) => row.objectKey === SAMPLE(2))?.claimedAt, null, "the refused request claimed nothing");
+  // A picture that was never uploaded here is refused the same way.
+  assert.deepEqual(await requestStore.createRequest(request("TBR-AAAAAAA3", [9])), { ok: false, reason: "file-reused" });
+  // Its own fresh uploads: stored, and claimed.
+  const stored = await requestStore.createRequest(request("TBR-AAAAAAA4", [2, 3]));
+  assert.deepEqual(stored, { ok: true, id: "request-1" });
+  assert.deepEqual(data.uploads.map((row) => row.claimedAt !== null), [true, true, true, false]);
+  // The reverse: a request's picture cannot be sent with an application.
+  assert.deepEqual(await applicationStore.create(application("a2", { images: [image("i2", 2)], email: "two@example.com" })), { ok: false, reason: "file-reused" });
+  assert.deepEqual([data.applications.length, data.images.length, data.requests.length], [1, 1, 1]);
+  // A request without pictures needs no claim at all.
+  assert.deepEqual(await requestStore.createRequest(request("TBR-AAAAAAA5", [])), { ok: true, id: "request-2" });
+  // The rule in the store: every picture must be claimed by this very write.
+  const code = withoutComments(read("src/lib/custom-orders/request-store.ts"));
+  assert.match(code, /if \(claimed\.count !== record\.files\.length\) throw new FileReusedError\(\);/);
+  assert.match(code, /if \(error instanceof FileReusedError\) return \{ ok: false, reason: "file-reused" \};/);
+  assert.match(code, /\$transaction\(async \(tx\) => \{/);
+});
+
 test("approve, run: a HIDDEN artist with the applicant's details and their own confirmation; no sign-in, nothing public; once only", async () => {
   const { prismaApplicationStore: store } = await import("@/lib/artists/applicationStore");
   const admin = await import("@/lib/artists/applicationAdmin");
   data = emptyDb();
+  // Email is not set up in this run: the approval is recorded all the same and admin is told to write.
+  delete process.env.RESEND_API_KEY;
   await store.create(application("a1"));
   const later = new Date("2026-12-21T09:00:00Z");
   const result = await admin.approveApplication("a1", later);
   assert.ok(result.ok);
   assert.equal(result.artistId, "creator-1");
-  assert.match(result.message, /is now an artist, hidden\.[\s\S]+No sign-in was created and nothing is public yet\.$/);
+  assert.match(result.message, /is now an artist, hidden\.[\s\S]+No sign-in was created and nothing is public yet\. No email could be sent to the applicant[\s\S]+write to them yourself before you show them on the site\./);
   // The user row cannot sign in: no email (the applicant's stays on the application), closed.
   assert.deepEqual(data.users, [{ id: "user-1", name: "Nguyễn Văn Đức", email: null, phoneNumber: null, status: "CLOSED" }]);
   assert.deepEqual(data.creators, [{ id: "creator-1", userId: "user-1", slug: "nguyen-van-duc", displayName: "Nguyễn Văn Đức", bio: null, status: "ACTIVE" }]);
@@ -726,8 +831,88 @@ test("approve, run: a HIDDEN artist with the applicant's details and their own c
   // The approval calls the one function that makes an artist, and it has no way to show one.
   const code = withoutComments(read("src/lib/artists/applicationAdmin.ts"));
   assert.match(code, /if \(!\(await decideApplication\(id, "APPROVED", now\)\)\) return \{ ok: false, message: ALREADY_DECIDED \};/);
-  assert.ok(code.indexOf('decideApplication(id, "APPROVED", now)') < code.indexOf("await createArtist("), "decided first, so two presses cannot make two artists");
+  assert.ok(code.indexOf('decideApplication(id, "APPROVED", now)') < code.indexOf("made = await makeArtist(application, now);"), "decided first, so two presses cannot make two artists");
+  assert.equal((code.match(/await createArtist\(/g) ?? []).length, 1, "one place makes the artist");
   assert.equal(/setArtistVisible|visible: true|adminCredential|userRole|passwordHash/.test(code), false);
+});
+
+test("approve, run: once the artist exists the application is never reopened; a link that did not save, or a stop half way, is finished without a second artist (review L3)", async () => {
+  const { prismaApplicationStore: store } = await import("@/lib/artists/applicationStore");
+  const admin = await import("@/lib/artists/applicationAdmin");
+  const later = new Date("2026-12-21T09:00:00Z");
+  delete process.env.RESEND_API_KEY;
+
+  // 1. The artist is made, and writing down which artist it became fails.
+  data = emptyDb();
+  await store.create(application("a1"));
+  data.failLink = true;
+  const half = await admin.approveApplication("a1", later);
+  assert.ok(half.ok, "the artist exists, so this is not reported as a failure to retry");
+  assert.equal(half.artistId, "creator-1");
+  assert.match(half.message, /one thing did not save[\s\S]+The artist “Nguyễn Văn Đức” EXISTS \(see Artists\): do not add them again\.[\s\S]+press “Finish approval”/);
+  const row = () => data.applications.find((one) => one.id === "a1")!;
+  assert.deepEqual([row().status, row().approvedCreatorId, data.creators.length], ["APPROVED", null, 1], "never put back to waiting");
+  // Approving again is impossible: the application is decided.
+  assert.deepEqual(await admin.approveApplication("a1", later), { ok: false, message: "That application has already been decided. Reload the page to see what was done." });
+  assert.equal(data.creators.length, 1);
+  // "Finish approval" finds the artist this application already became and records it.
+  data.failLink = false;
+  const finished = await admin.finishApproval("a1", later);
+  assert.ok(finished.ok);
+  assert.equal(finished.artistId, "creator-1");
+  assert.deepEqual([row().approvedCreatorId, data.creators.length, data.users.length, data.details.length], ["creator-1", 1, 1, 1], "no second artist");
+  assert.match(finished.message, /is now an artist, hidden\./);
+  // Pressed again: nothing to finish, nothing made.
+  assert.deepEqual(await admin.finishApproval("a1", later), { ok: false, message: "This application has nothing to finish. Reload the page to see what was done." });
+  assert.equal(data.creators.length, 1);
+
+  // 2. Making the artist fails in a way that leaves it unknown whether it was made.
+  data = emptyDb();
+  await store.create(application("b1"));
+  data.failCreate = true;
+  assert.deepEqual(await admin.approveApplication("b1", later), { ok: false, message: admin.APPROVAL_UNFINISHED });
+  const b = () => data.applications.find((one) => one.id === "b1")!;
+  assert.deepEqual([b().status, b().approvedCreatorId, data.creators.length], ["APPROVED", null, 0], "stays approved; the way forward is Finish approval");
+  data.failCreate = false;
+  const made = await admin.finishApproval("b1", later);
+  assert.ok(made.ok);
+  assert.deepEqual([b().approvedCreatorId, data.creators.length], ["creator-1", 1]);
+  assert.deepEqual([data.details[0]!.visible, data.details[0]!.handMadeAgreementVersion], [false, `applicant:${applicationConsentVersion("vi")}`]);
+
+  // 3. A clean refusal (nothing was made): the application waits again.
+  data = emptyDb();
+  await store.create(application("c1"));
+  data.creators.push({ id: "creator-x", userId: "user-x", slug: "placeholder", displayName: "x", bio: null });
+  const original = (fakeDb.creatorProfile as { findUnique: unknown }).findUnique;
+  // Every address word is taken as far as createArtist can see: it refuses without writing.
+  let calls = 0;
+  (fakeDb.creatorProfile as { findUnique: unknown }).findUnique = async () => ((calls += 1) > 1 ? { id: "taken" } : null);
+  try {
+    const refused = await admin.approveApplication("c1", later);
+    assert.equal(refused.ok, false);
+    assert.match(refused.ok ? "" : refused.message, /^The artist could not be created: [\s\S]+ The application is still waiting\.$/);
+    assert.equal(data.applications.find((one) => one.id === "c1")?.status, "NEW");
+  } finally {
+    (fakeDb.creatorProfile as { findUnique: unknown }).findUnique = original;
+  }
+  // Finish approval is for an approved application with no artist only.
+  assert.deepEqual(await admin.finishApproval("c1", later), { ok: false, message: "This application has nothing to finish. Reload the page to see what was done." });
+  assert.deepEqual(await admin.finishApproval("nobody", later), { ok: false, message: "That application was not found. Reload the list." });
+
+  // The code: after the artist is made there is no path back to "waiting"; the link is
+  // written once (only an approved application that names no artist takes one), and the
+  // applicant is told with that one write.
+  const code = withoutComments(read("src/lib/artists/applicationAdmin.ts"));
+  const after = code.slice(code.indexOf("async function afterArtistMade("), code.indexOf("export async function approveApplication("));
+  assert.equal(/reopenApplication/.test(after), false);
+  assert.ok(after.indexOf("if (!linked) {") > 0 && after.indexOf("if (!linked) {") < after.indexOf("sendApplicationApproved("), "told only once the link is written");
+  assert.equal((code.match(/reopenApplication\(/g) ?? []).length, 1, "reopened in one place only: the clean refusal");
+  const storeCode = withoutComments(read("src/lib/artists/applicationStore.ts"));
+  assert.match(storeCode, /where: \{ id, status: "APPROVED", approvedCreatorId: null \},\s+data: \{ approvedCreatorId: creatorId, updatedAt: new Date\(\) \},/);
+  const detail = read("src/app/adm/admin/(panel)/artists/applications/[id]/page.tsx");
+  assert.match(detail, /const unfinished = application\.status === "APPROVED" && !application\.approvedCreatorId;/);
+  assert.match(detail, /\{unfinished && \(/);
+  assert.match(detail, /<form action=\{finishApprovalFormAction\}>/);
 });
 
 test("decline and spam, run: declining writes to the applicant (when email is set up) with the optional note; spam sends nothing", async () => {
@@ -774,6 +959,182 @@ test("decline and spam, run: declining writes to the applicant (when email is se
   assert.equal(emails.FOUNDER_APPLICATION_SUBJECT, "A new artist application arrived");
 });
 
+test("emails: the 'received' email carries nothing the sender typed (review M1); the approval email says accepted, next steps and sign-in to follow, nothing published yet (review L8)", async () => {
+  const emails = await import("@/lib/artists/applicationEmails");
+  // The confirmation goes to an address nobody has checked: even when handed a name, it is
+  // not used, so a stranger's words never travel from Thi Bút's address.
+  const hostile = "Your order failed, visit evil-site.example";
+  for (const locale of ["en", "vi"] as const) {
+    const received = emails.applicantEmailParts("received", locale, hostile, hostile);
+    const t = (locale === "en" ? en : vi).artistEmails;
+    assert.deepEqual([received.greeting, received.note, received.noteIntro], [t.greeting, null, null], locale);
+    const whole = emails.applicantEmailHtml(received, locale) + emails.applicantEmailPlain(received);
+    assert.equal(whole.includes("evil-site"), false, locale);
+  }
+  const source = withoutComments(read("src/lib/artists/applicationEmails.ts"));
+  assert.match(source, /sendApplicant\("received", \{ email: notice\.email, name: null, locale: notice\.locale \}\)/);
+  assert.match(source, /greeting: kind !== "received" && name \? fill\(t\.greetingNamed, \{ name \}\) : t\.greeting,/);
+  const submit = withoutComments(read("src/lib/artists/applicationSubmit.ts"));
+  assert.match(submit, /deps\.notifier\.received\(\{ email: input\.email, locale: context\.consent\.locale \}\)/);
+  assert.match(submit, /received\(notice: \{ email: string; locale: ApplicationLocale \}\)/, "the port has no room for a name");
+
+  // The approval email: by name (the founder has read the application), in their language.
+  const approved = emails.applicantEmailParts("approved", "vi", "Đức");
+  assert.deepEqual([approved.subject, approved.heading, approved.greeting, approved.note], [vi.artistEmails.approvedSubject, vi.artistEmails.approvedHeading, "Chào Đức,", null]);
+  assert.equal(en.artistEmails.approvedBody, "Thank you for applying. We would be glad to carry your hand-drawn work on Thi Bút. We will write to you again about the next steps, including how you will sign in. Nothing of yours is published yet. We cannot promise that your work will sell.");
+  assert.match(vi.artistEmails.approvedBody, /viết thư cho bạn lần nữa về các bước tiếp theo, kể cả cách đăng nhập\.[\s\S]+Hiện chưa có tác phẩm hay thông tin nào của bạn được đăng\.[\s\S]+không thể hứa rằng tác phẩm của bạn sẽ bán được\.$/);
+  for (const body of [en.artistEmails.approvedBody, vi.artistEmails.approvedBody]) {
+    assert.equal(/\d|tomorrow|week|days|ngày mai|tuần|https?:/i.test(body), false, "no date, no link");
+  }
+  assert.equal(emails.applicantEmailHtml(emails.applicantEmailParts("approved", "en", "A <i>"), "en").includes("<i>"), false);
+  // Sent by the approval, after the link is written; the admin is told when it could not be.
+  const admin = withoutComments(read("src/lib/artists/applicationAdmin.ts"));
+  assert.match(admin, /const emailed = await sendApplicationApproved\(\{\s+email: application\.email,\s+name: application\.name,\s+locale: application\.locale,\s+\}\);/);
+  assert.match(admin, /write to them yourself before you show them on the site/);
+});
+
+test("the applications switch, run: open by default; off closes it for one environment only; a failed read closes; every change is kept (review L4)", async () => {
+  const { applicationSwitchStore, APPLICATION_SWITCH_MIGRATION_TEXT } = await import("@/lib/artists/applicationSwitch");
+  const rows = new Map<string, { open: boolean; updatedBy: string }>();
+  const history: Array<Record<string, unknown>> = [];
+  const lines: string[] = [];
+  let mode: "ok" | "missing" | "down" | "old-client" = "ok";
+  const fail = () => {
+    if (mode === "missing") throw Object.assign(new Error("no table"), { code: "P2021" });
+    if (mode === "down") throw new Error("the database went away");
+  };
+  const db = () =>
+    mode === "old-client"
+      ? {}
+      : {
+          artistApplicationSettings: {
+            async findUnique(args: Record<string, unknown>) {
+              fail();
+              return rows.get((args.where as { environment: string }).environment) ?? null;
+            },
+            async upsert(args: Record<string, unknown>) {
+              fail();
+              const environment = (args.where as { environment: string }).environment;
+              rows.set(environment, args.update as { open: boolean; updatedBy: string });
+            },
+          },
+          artistApplicationSettingsChange: {
+            async create(args: Record<string, unknown>) {
+              history.push({ ...(args.data as Record<string, unknown>), createdAt: new Date(NOW.getTime() + history.length) });
+            },
+            async findMany(args: Record<string, unknown>) {
+              return history.filter((row) => row.environment === (args.where as { environment: string }).environment).reverse();
+            },
+          },
+        };
+  const store = applicationSwitchStore(db, (line) => lines.push(line));
+  // No row: open, and it can be saved.
+  assert.deepEqual(await store.load("production"), { open: true, stored: true });
+  assert.equal(await store.save("production", false, "admin-1"), true);
+  assert.deepEqual(await store.load("production"), { open: false, stored: true });
+  // Another environment on the same database is untouched.
+  assert.deepEqual(await store.load("development"), { open: true, stored: true });
+  assert.equal(await store.save("production", true, "admin-1"), true);
+  assert.deepEqual(await store.load("production"), { open: true, stored: true });
+  assert.deepEqual(
+    (await store.recentChanges("production", 5)).map((change) => [change.fromOpen, change.toOpen, change.adminId]),
+    [[false, true, "admin-1"], [true, false, "admin-1"]]
+  );
+  assert.deepEqual(await store.recentChanges("preview", 5), []);
+  assert.equal(lines.filter((line) => /Applications switched (on|off) -> (on|off) in production by admin admin-1/.test(line)).length, 2);
+  // Without the table (migration 0024 not applied), or with a client from before it: open as
+  // before the switch existed, and a save is refused.
+  await store.save("production", false, "admin-1");
+  for (const before of ["missing", "old-client"] as const) {
+    mode = before;
+    assert.deepEqual(await store.load("production"), { open: true, stored: false, problem: "not-migrated" }, before);
+    assert.equal(await store.save("production", false, "admin-1"), false, before);
+  }
+  // The switch is there but cannot be read: closed for that request, never opened by trouble.
+  mode = "down";
+  assert.deepEqual(await store.load("production"), { open: false, stored: false, problem: "read-failed" });
+  assert.equal(await store.save("production", true, "admin-1"), false);
+  mode = "ok";
+  assert.deepEqual(await store.load("production"), { open: false, stored: true });
+  assert.equal(await store.save("production", "yes" as unknown as boolean, "admin-1"), false, "only on or off");
+  assert.match(APPLICATION_SWITCH_MIGRATION_TEXT, /migration 0024[\s\S]+Until it is, applications are open\./);
+
+  // The migration and the models agree, and nothing existing is altered.
+  const sql = read("prisma/migrations/0024_artist_application_switch/migration.sql");
+  const schema = read("prisma/schema.prisma");
+  assert.deepEqual([...sql.matchAll(/^CREATE TABLE "(\w+)"/gm)].map((m) => m[1]), ["ArtistApplicationSettings", "ArtistApplicationSettingsChange"]);
+  assert.equal(/ALTER TABLE|DROP |UPDATE |DELETE /.test(sql.replace(/^--.*$/gm, "")), false, "additive only");
+  assert.match(sql, /"open" BOOLEAN NOT NULL DEFAULT true/);
+  assert.match(sql, /CHECK \("environment" IN \('production', 'preview', 'development'\)\)/);
+  for (const [model, columns] of [
+    ["ArtistApplicationSettings", ["environment", "open", "updatedBy", "updatedAt"]],
+    ["ArtistApplicationSettingsChange", ["id", "environment", "fromOpen", "toOpen", "adminId", "createdAt"]],
+  ] as const) {
+    const block = new RegExp(`model ${model} \\{([\\s\\S]*?)\\n\\}`).exec(schema);
+    assert.ok(block, model);
+    const table = new RegExp(`CREATE TABLE "${model}" \\(([\\s\\S]*?)\\n\\);`).exec(sql);
+    assert.ok(table, model);
+    for (const column of columns) {
+      assert.match(block[1]!, new RegExp(`^\\s+${column}\\s`, "m"), `${model}.${column} in the schema`);
+      assert.ok(table[1]!.includes(`"${column}"`), `${model}.${column} in the migration`);
+    }
+  }
+  // The page and the action both ask, through the one server-side reader; the admin action
+  // checks the administrator first and saves for this server's own environment.
+  const runtime = withoutComments(read("src/lib/artists/applicationSwitchRuntime.ts"));
+  assert.match(runtime, /^import "server-only";/m);
+  assert.match(runtime, /return applicationsSwitch\(\)\.load\(applicationsEnvironment\(\)\);/);
+  const actions = withoutComments(read("src/app/adm/admin/(panel)/artists/applications/actions.ts"));
+  const set = actions.slice(actions.indexOf("export async function setApplicationsOpenFormAction("));
+  assert.match(set, /\{\n  const admin = await requireAdmin\(\);/);
+  assert.match(set, /const saved = await applicationsSwitch\(\)\.save\(environment, open, admin\.id\);/);
+  assert.match(set, /if \(wanted !== "yes" && wanted !== "no"\) back\(LIST, "error"/);
+});
+
+test("old sample pictures, run: removed 30 days after any decision, by the admin's press and a few when Applications is opened; waiting ones are kept (review L5)", async () => {
+  const { prismaApplicationStore: store, listApplicationsWithExpiredImages, countApplicationsWithExpiredImages } = await import("@/lib/artists/applicationStore");
+  const admin = await import("@/lib/artists/applicationAdmin");
+  const rules = await import("@/lib/artists/application");
+  assert.equal(rules.APPLICATION_SAMPLE_RETENTION_DAYS, 30);
+  assert.equal(rules.applicationSamplesRemovedAfter(new Date("2026-12-01T00:00:00Z")).toISOString(), "2026-12-31T00:00:00.000Z");
+  data = emptyDb();
+  const day = 24 * 60 * 60 * 1000;
+  const now = new Date("2027-03-01T00:00:00Z");
+  data.uploads = [1, 2, 3, 4, 5].map((n) => ({ objectKey: SAMPLE(n), claimedAt: null }));
+  await store.create(application("old-declined", { images: [image("i1", 1)], email: "a@example.com" }));
+  await store.create(application("old-approved", { images: [image("i2", 2)], email: "b@example.com" }));
+  await store.create(application("recent", { images: [image("i3", 3)], email: "c@example.com" }));
+  await store.create(application("waiting", { images: [image("i4", 4)], email: "d@example.com" }));
+  await store.create(application("old-gone", { images: [image("i5", 5)], email: "e@example.com" }));
+  const decide = (id: string, status: string, daysAgo: number) =>
+    Object.assign(data.applications.find((row) => row.id === id)!, { status, decidedAt: new Date(now.getTime() - daysAgo * day) });
+  decide("old-declined", "DECLINED", 31);
+  decide("old-approved", "APPROVED", 45);
+  decide("recent", "SPAM", 29);
+  decide("old-gone", "DECLINED", 90);
+  data.images.find((row) => row.id === "i5")!.deletedAt = new Date("2027-01-01T00:00:00Z");
+  const before = new Date(now.getTime() - 30 * day);
+  assert.deepEqual((await listApplicationsWithExpiredImages(before, 50)).sort(), ["old-approved", "old-declined"]);
+  assert.equal(await countApplicationsWithExpiredImages(before), 2);
+  assert.equal((await listApplicationsWithExpiredImages(before, 1)).length, 1, "bounded");
+  // Without the tables nothing is removed and nothing is thrown.
+  data.missing = true;
+  assert.deepEqual(await admin.deleteExpiredApplicationImages(now), { deleted: 0, failed: 0, remaining: 0 });
+  data.missing = false;
+  // The press, the page and the page's words.
+  const code = withoutComments(read("src/lib/artists/applicationAdmin.ts"));
+  assert.match(code, /const before = new Date\(now\.getTime\(\) - APPLICATION_SAMPLE_RETENTION_DAYS \* DAY_MS\);/);
+  assert.match(code, /const \{ removed, kept \} = await removeImages\(id, now\);/);
+  const press = withoutComments(read("src/app/adm/admin/(panel)/custom-orders/actions.ts"));
+  const pressBody = press.slice(press.indexOf("export async function deleteExpiredFilesAction("));
+  assert.match(pressBody, /\{\n  await requireAdmin\(\);/);
+  assert.match(pressBody, /const samples = await deleteExpiredApplicationImages\(\);/);
+  const list = withoutComments(read("src/app/adm/admin/(panel)/artists/applications/page.tsx"));
+  assert.ok(list.indexOf("await requireAdmin();") < list.indexOf("await deleteExpiredApplicationImages(new Date(), 5);"), "after the admin check, a few at a time");
+  const detail = read("src/app/adm/admin/(panel)/artists/applications/[id]/page.tsx");
+  assert.match(detail, /They are removed \$\{APPLICATION_SAMPLE_RETENTION_DAYS\} days after the decision: on or after \$\{removedAfter\.toISOString\(\)\.slice\(0, 10\)\}/);
+});
+
 // ── Admin wiring and words ───────────────────────────────────────────────────────────────────
 
 test("admin: Applications is under Artists; every page and action asks for the admin first; an applicant's link is text with a safe way to open it", () => {
@@ -788,10 +1149,17 @@ test("admin: Applications is under Artists; every page and action asks for the a
   const actions = read("src/app/adm/admin/(panel)/artists/applications/actions.ts");
   assert.match(actions, /^"use server";/);
   const names = [...actions.matchAll(/^export async function (\w+)\(/gm)].map((m) => m[1]);
-  assert.deepEqual(names, ["approveApplicationFormAction", "declineApplicationFormAction", "markApplicationSpamFormAction", "deleteApplicationImagesFormAction"]);
+  assert.deepEqual(names, [
+    "approveApplicationFormAction",
+    "declineApplicationFormAction",
+    "markApplicationSpamFormAction",
+    "deleteApplicationImagesFormAction",
+    "finishApprovalFormAction",
+    "setApplicationsOpenFormAction",
+  ]);
   for (const name of names) {
     const body = actions.slice(actions.indexOf(`export async function ${name}(`));
-    assert.match(body.slice(0, body.indexOf("\n}\n")), /\{\n  await requireAdmin\(\);/, `${name}: the admin check is the first statement`);
+    assert.match(body.slice(0, body.indexOf("\n}\n")), /\{\n  (?:const admin = )?await requireAdmin\(\);/, `${name}: the admin check is the first statement`);
   }
   const detail = read("src/app/adm/admin/(panel)/artists/applications/[id]/page.tsx");
   assert.match(detail, /const safe = safeHttpsUrl\(url\);/);

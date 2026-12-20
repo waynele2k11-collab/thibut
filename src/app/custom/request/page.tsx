@@ -159,7 +159,7 @@ export default async function CustomRequestPage({
           startOccasionSlug={start.occasion}
           maxReferences={settings.maxReferences}
           uploadsAvailable={uploadsAvailable(uploadFileDeps())}
-          uploadSession={issueUploadSession()}
+          uploadSession={issueUploadSession("request")}
           // What this page shows and the customer ticks: sent back with the form.
           shownWording={{ locale, version: consentTextVersion(locale) }}
           // Chosen from what will really happen: deposits must be switched on AND payments set up.

@@ -229,7 +229,7 @@ export const vi: Dictionary = {
     consentHand:
       "Mọi tác phẩm tôi gửi đều do chính tôi vẽ tay, trên giấy hoặc trên máy tính bảng. Không có tác phẩm nào do AI tạo ra.",
     consentRights:
-      "Tôi giữ bản quyền các tác phẩm tôi gửi. Nếu Thi Bút nhận, tôi cấp phép không độc quyền cho Thi Bút và vẫn giữ bản quyền.",
+      "Tôi giữ bản quyền các tác phẩm tôi gửi. Nếu Thi Bút nhận, tôi sẽ cấp phép không độc quyền cho Thi Bút và vẫn giữ bản quyền.",
     consentTranslate:
       "Tôi đồng ý để Thi Bút dùng công cụ dịch tự động cho tên tác phẩm, mô tả và tiểu sử của tôi, và có người kiểm tra bản dịch trước khi đăng.",
     submit: "Gửi đơn đăng ký",
@@ -249,7 +249,7 @@ export const vi: Dictionary = {
     errCheck: "Vui lòng xem lại các ô được đánh dấu rồi gửi lại.",
     errNotSaved: "Chưa lưu được đơn của bạn. Vui lòng thử lại sau vài phút.",
     errTooMany: "Bạn đã thử quá nhiều lần. Vui lòng thử lại sau.",
-    errRefused: "Hiện chúng tôi chưa nhận được đơn này. Vui lòng thử lại vào ngày mai, hoặc viết thư cho chúng tôi.",
+    errRefused: "Hiện chúng tôi chưa thể nhận đơn này. Vui lòng thử lại vào ngày mai, hoặc viết thư cho chúng tôi.",
     receivedMetaTitle: "Đã nhận đơn đăng ký — ThiBút",
     receivedTitle: "Cảm ơn bạn. Chúng tôi đã nhận được đơn.",
     receivedBody:
@@ -268,6 +268,10 @@ export const vi: Dictionary = {
     declinedBody:
       "Cảm ơn bạn đã đăng ký với Thi Bút và cho chúng tôi xem tác phẩm của bạn. Hiện chúng tôi chưa thể nhận đơn của bạn. Bạn luôn có thể đăng ký lại sau này.",
     declinedNoteIntro: "Đôi lời từ chúng tôi:",
+    approvedSubject: "Đơn đăng ký của bạn tại Thi Bút đã được chấp nhận",
+    approvedHeading: "Đơn của bạn đã được chấp nhận",
+    approvedBody:
+      "Cảm ơn bạn đã đăng ký. Chúng tôi rất vui được giới thiệu tác phẩm vẽ tay của bạn trên Thi Bút. Chúng tôi sẽ viết thư cho bạn lần nữa về các bước tiếp theo, kể cả cách đăng nhập. Hiện chưa có tác phẩm hay thông tin nào của bạn được đăng. Chúng tôi không thể hứa rằng tác phẩm của bạn sẽ bán được.",
   },
   collection: {
     categoriesHeading: "Danh mục",

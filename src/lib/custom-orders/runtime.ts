@@ -33,6 +33,7 @@ import {
   newSwapUploadSession,
   newUploadSession,
   sealUploadSession,
+  type UploadFormKind,
 } from "./upload-ticket";
 
 /** Folder names in private storage. Fixed here; never taken from a request. */
@@ -249,10 +250,13 @@ export function uploadFileDeps(): UploadFileDeps {
   };
 }
 
-/** A fresh sealed upload session for one showing of the form, or "" when uploads are off. */
-export function issueUploadSession(): string {
+/**
+ * A fresh sealed upload session for one showing of one form, or "" when uploads are off. The
+ * session says which form it is for, and only that form accepts it.
+ */
+export function issueUploadSession(form: UploadFormKind): string {
   const key = uploadTicketKey();
-  return key ? sealUploadSession(newUploadSession(new Date()), key) : "";
+  return key ? sealUploadSession(newUploadSession(new Date(), form), key) : "";
 }
 
 /**
