@@ -4,20 +4,27 @@ import { notFound } from "next/navigation";
 import { AdminNotice, ADMIN_BUTTON } from "@/components/admin/AdminNotice";
 import { AdminPictureUpload } from "@/components/admin/AdminPictureUpload";
 import { ArtistFormFields } from "@/components/admin/ArtistFormFields";
+import { StudioAccessBlock } from "@/components/admin/StudioAccessBlock";
 import { adminPath } from "@/lib/admin-path";
 import {
   ARTISTS_MIGRATION_TEXT,
   ARTIST_PICTURE_MAX_BYTES,
   ARTIST_SHOW_NEEDS_AGREEMENT,
+  CONFIRMATION_SOURCE_TEXT,
+  confirmationSource,
   isArtistSchemaMissing,
 } from "@/lib/artists/artist";
-import { loadArtistForAdmin, type AdminArtist } from "@/lib/artists/artistStore";
+import { loadArtistForAdmin, loadConfirmationWithdrawal, type AdminArtist } from "@/lib/artists/artistStore";
 import { loadArtListsForAdmin } from "@/lib/artists/artListStore";
+import { isStudioConfigured } from "@/lib/artists/studio";
+import { studioEmailConfigured } from "@/lib/artists/studioEmails";
+import { applicationContactFor, loadStudioAccessForAdmin } from "@/lib/artists/studioStore";
 import { BUY_NOW_TAB_PATH } from "@/lib/catalog/buyNow";
 import prisma from "@/lib/prisma";
 import { artistProfilePath } from "@/lib/shop-paths";
 import { requireAdmin } from "@/utils/admin/auth";
 import { setArtistVisibleFormAction, updateArtistFormAction } from "../actions";
+import { clearStudioSignInLockFormAction, inviteArtistToStudioFormAction, suspendStudioAccessFormAction } from "../studio-actions";
 
 export const metadata: Metadata = { title: "Artist", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
@@ -51,7 +58,15 @@ export default async function AdminArtistPage({
     orderBy: { createdAt: "desc" },
     select: { id: true, title: true, status: true, visibility: true },
   });
+  // The artist's sign-in to the studio (stage A2), and the address of their approved application.
+  const studioRead = await loadStudioAccessForAdmin(artist.id, new Date());
+  const studioPrefill = await applicationContactFor(artist.id);
   const agreed = artist.handMadeAgreedAt !== null;
+  // Whether the administrator took the confirmation back on purpose, and what the artist has
+  // accepted in the studio since: a studio acceptance does not restore a withdrawn confirmation.
+  const withdrawal = await loadConfirmationWithdrawal(artist.id).catch(() => null);
+  const studioAgreement = studioRead.ok ? studioRead.agreement : null;
+  const day = (at: Date): string => at.toISOString().slice(0, 10);
   // The one stored file, at its own address; an administrator also sees a hidden artist's.
   const thumb = artist.picturePath;
 
@@ -96,6 +111,20 @@ export default async function AdminArtistPage({
       </section>
 
       <section className="bg-surface-container-lowest border border-surface-variant rounded-lg px-6 py-6 space-y-4">
+        <h2 className="font-headline-sm text-headline-sm text-on-background">Studio access</h2>
+        <StudioAccessBlock
+          artistId={artist.id}
+          read={studioRead}
+          prefill={studioPrefill}
+          secretReady={isStudioConfigured()}
+          emailReady={studioEmailConfigured()}
+          inviteAction={inviteArtistToStudioFormAction}
+          suspendAction={suspendStudioAccessFormAction}
+          clearLockAction={clearStudioSignInLockFormAction}
+        />
+      </section>
+
+      <section className="bg-surface-container-lowest border border-surface-variant rounded-lg px-6 py-6 space-y-4">
         <h2 className="font-headline-sm text-headline-sm text-on-background">Picture or seal</h2>
         {thumb ? (
           <picture className="contents">
@@ -128,6 +157,18 @@ export default async function AdminArtistPage({
         ) : (
           <form action={updateArtistFormAction} className="space-y-4">
             <input type="hidden" name="artistId" value={artist.id} />
+            <p className="font-body-md text-body-md text-on-surface">
+              Hand-made confirmation:{" "}
+              {artist.handMadeAgreedAt
+                ? `on record since ${day(artist.handMadeAgreedAt)}, ${CONFIRMATION_SOURCE_TEXT[confirmationSource(artist.handMadeAgreementVersion)]}.`
+                : withdrawal
+                  ? `withdrawn by you on ${day(withdrawal.withdrawnAt)}${
+                      studioAgreement && studioAgreement.acceptedAt.getTime() > withdrawal.withdrawnAt.getTime()
+                        ? `; the artist has since accepted version ${studioAgreement.version} on ${day(studioAgreement.acceptedAt)}`
+                        : ""
+                    }. The artist accepting the agreement in the studio does not restore it: tick the box below and save when you are satisfied.`
+                  : "not on record yet."}
+            </p>
             <ArtistFormFields artist={artist} idPrefix="artist" lists={listsRead} />
             <button type="submit" className={ADMIN_BUTTON}>
               Save

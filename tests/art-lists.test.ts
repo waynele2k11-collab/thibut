@@ -498,8 +498,13 @@ test("migration 0023: eight new tables, seeds and a carry-over; no existing tabl
   assert.match(sql, /CHECK \("locale" IN \('en', 'vi'\)\)/);
   // It is the newest migration.
   const migrations = fs.readdirSync(path.join(REPO_ROOT, "prisma/migrations")).filter((name) => /^\d{4}_/.test(name)).sort();
-  // 0024 (the applications switch, tests/artist-applications.test.ts) came after it.
-  assert.deepEqual(migrations.slice(migrations.indexOf("0023_art_lists_and_applications")), ["0023_art_lists_and_applications", "0024_artist_application_switch"]);
+  // 0024 (the applications switch, tests/artist-applications.test.ts) and 0025 (the artist
+  // studio, tests/artist-studio.test.ts) came after it.
+  assert.deepEqual(migrations.slice(migrations.indexOf("0023_art_lists_and_applications")), [
+    "0023_art_lists_and_applications",
+    "0024_artist_application_switch",
+    "0025_artist_studio",
+  ]);
 
   // Every column the SQL creates is in the model, and the other way round.
   const schema = read("prisma/schema.prisma");

@@ -7,6 +7,9 @@ import { loadArtistsForAdmin } from "@/lib/artists/artistStore";
 import { countNewApplications } from "@/lib/artists/applicationStore";
 import { chosenFrom } from "@/lib/artists/artLists";
 import { loadArtListsForAdmin } from "@/lib/artists/artListStore";
+import { STUDIO_EMAIL_MISSING_TEXT, STUDIO_MIGRATION_TEXT, STUDIO_SECRET_MISSING_TEXT, isStudioConfigured } from "@/lib/artists/studio";
+import { studioEmailConfigured } from "@/lib/artists/studioEmails";
+import { countPendingProfileChanges, studioTablesState } from "@/lib/artists/studioStore";
 import prisma from "@/lib/prisma";
 import { requireAdmin } from "@/utils/admin/auth";
 import { createArtistFormAction } from "./actions";
@@ -16,7 +19,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * Admin, Artists (step 2a-2 of docs/PHASE2_PLAN.md): the artists whose hand-made work the
- * shop reproduces. The founder creates and edits each profile; artists have no sign-in.
+ * shop reproduces. The founder creates and edits each profile; an invited artist signs in to the studio
+ * (stage A2) and proposes changes that wait under Profile changes.
  */
 export default async function AdminArtistsPage({
   searchParams,
@@ -30,6 +34,13 @@ export default async function AdminArtistsPage({
   // The two lists of migration 0023, and how many applications wait to be looked at.
   const listsRead = await loadArtListsForAdmin();
   const newApplications = await countNewApplications();
+  // The artist studio (stage A2): what waits, and what is missing before anyone can be invited.
+  const waitingChanges = await countPendingProfileChanges();
+  const studioNotes = [
+    (await studioTablesState()) === "missing" ? STUDIO_MIGRATION_TEXT : null,
+    isStudioConfigured() ? null : STUDIO_SECRET_MISSING_TEXT,
+    studioEmailConfigured() ? null : STUDIO_EMAIL_MISSING_TEXT,
+  ].filter((note): note is string => note !== null);
   const counts = new Map<string, { all: number; published: number }>();
   if (read.ok && read.artists.length > 0) {
     const designs = await prisma.design.findMany({
@@ -49,12 +60,15 @@ export default async function AdminArtistsPage({
       <div>
         <h1 className="font-headline-md text-headline-md text-on-background mb-2">Artists</h1>
         <p className="font-body-md text-body-md text-on-surface-variant">
-          The artists whose hand-made work the shop reproduces. You create and edit each profile; an artist has no
-          sign-in. A new artist starts hidden. To list a work, upload it in Catalog, Buy Now and choose the artist there.
+          The artists whose hand-made work the shop reproduces. You create and edit each profile. An artist you invite can sign in to the studio and propose
+          profile changes, which wait for your approval under Profile changes. A new artist starts hidden. To list a work, upload it in Catalog, Buy Now and choose the artist there.
         </p>
         <p className="font-body-md text-body-md text-on-surface mt-3 flex flex-wrap gap-x-6 gap-y-2">
           <Link href={adminPath("/artists/applications")} className="text-secondary underline">
             Applications{newApplications === null ? "" : newApplications === 0 ? " (none new)" : ` (${newApplications} new)`}
+          </Link>
+          <Link href={adminPath("/artists/profile-changes")} className="text-secondary underline">
+            Profile changes{waitingChanges === null ? "" : waitingChanges === 0 ? " (none waiting)" : ` (${waitingChanges} waiting)`}
           </Link>
           <Link href={adminPath("/artists/styles")} className="text-secondary underline">
             Styles &amp; specialties
@@ -62,6 +76,11 @@ export default async function AdminArtistsPage({
         </p>
       </div>
       <AdminNotice notice={notice} error={error} />
+      {studioNotes.map((note) => (
+        <p key={note} role="status" className="rounded border border-outline-variant bg-surface-container px-4 py-3 font-body-md text-body-md text-on-surface">
+          Artist studio: {note}
+        </p>
+      ))}
       {!listsRead.ok && (
         <p role="alert" className="rounded border border-error bg-error-container text-on-error-container px-4 py-3 font-body-md text-body-md">
           {listsRead.message}

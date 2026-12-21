@@ -562,7 +562,11 @@ test("translate, wiring: admin first, the two fields only, the design-help key, 
   const BIO_ACTION = "src/app/adm/admin/(panel)/artists/translate-bio-actions.ts";
   assert.deepEqual(callers(/\btranslateBioText\(/), [BIO_ACTION, "src/lib/design-help/translate.ts"]);
   assert.deepEqual(callers(/\btranslateArtistBioAction\(/), [BIO_ACTION, "src/components/admin/TranslateBioToVietnamese.tsx"]);
-  assert.deepEqual(callers(/<TranslateBioToVietnamese\b/), ["src/components/admin/ArtistFormFields.tsx"]);
+  // And, since stage A2, beside the bio an artist proposed from the studio (Profile changes).
+  assert.deepEqual(callers(/<TranslateBioToVietnamese\b/), [
+    "src/app/adm/admin/(panel)/artists/profile-changes/[id]/page.tsx",
+    "src/components/admin/ArtistFormFields.tsx",
+  ]);
   const bioAction = read(BIO_ACTION);
   assert.match(bioAction, /^"use server";/);
   const bioBody = withoutComments(bioAction);

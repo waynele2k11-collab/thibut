@@ -48,9 +48,8 @@ const nextConfig: NextConfig = {
       { source: "/create/:path*", destination: "/custom", permanent: false },
       { source: "/gallery", destination: "/shop/personal", permanent: false },
       { source: "/gallery/:slug", destination: "/shop/personal", permanent: false },
-      // The Creator Studio is paused and there are no creator accounts.
-      { source: "/studio", destination: "/custom", permanent: false },
-      { source: "/studio/:path*", destination: "/custom", permanent: false },
+      // "/studio" is no longer here: since stage A2 of the artist area (docs/PHASE2_PLAN.md)
+      // it is the invited artists' own area (src/app/studio), with its own sign-in.
       // Pages that only feed the paused Studio.
       ...[
         "/vietnamese-thu-phap",
@@ -81,6 +80,15 @@ const nextConfig: NextConfig = {
       // that file is public.) Must match ADMIN_BASE_PATH in src/lib/admin-path.ts.
       {
         source: "/adm/admin/:path*",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
+      // The artist studio is a signed-in area: never indexed, in either language.
+      {
+        source: "/studio/:path*",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
+      {
+        source: "/vi/studio/:path*",
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
       },
       {

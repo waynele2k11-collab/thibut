@@ -391,6 +391,14 @@ model CreatorProfile {
   artistSpecialties ArtistSpecialty[]
   /// Applications that were approved into this artist (migration 0023).
   approvedApplications ArtistApplication[]
+  /// The artist studio (migration 0025): who may sign in, their codes and sessions, the
+  /// profile changes they proposed and the agreement they accepted.
+  studioAccess       ArtistStudioAccess?
+  studioSignInCodes  ArtistSignInCode[]
+  studioSessions     ArtistSession[]
+  profileChanges     ArtistProfileChange[]
+  agreementAcceptances ArtistAgreementAcceptance[]
+  confirmationWithdrawal ArtistConfirmationWithdrawal?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -2548,4 +2556,131 @@ model ArtistApplicationSettingsChange {
   createdAt   DateTime @default(now())
 
   @@index([environment, createdAt])
+}
+
+/// The artist studio (migration 0025; stage A2 of docs/PHASE2_PLAN.md). Who may sign in to
+/// /studio: one row per artist the administrator invited. The studio never signs anyone in
+/// through the User table: an artist's User row stays without an email, CLOSED and without a
+/// role, exactly as migration 0021 made it.
+model ArtistStudioAccess {
+  creatorId       String         @id
+  creator         CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  /// Lower case. The address the one-time code is sent to.
+  email           String         @unique
+  /// "ACTIVE" | "SUSPENDED"
+  status          String         @default("ACTIVE")
+  /// "en" | "vi": the language the artist is written to in
+  locale          String         @default("en")
+  /// The admin who invited them. Not a foreign key: the record stays.
+  invitedBy       String?
+  invitedAt       DateTime       @default(now())
+  invitationsSent Int            @default(0)
+  suspendedAt     DateTime?
+  lastSignInAt    DateTime?
+  /// Sign-in is paused until then: three codes were used up by wrong tries within a day
+  signInLockedUntil   DateTime?
+  signInLockedAt      DateTime?
+  /// When the administrator last cleared such a pause
+  signInLockClearedAt DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @default(now()) @updatedAt
+}
+
+/// A one-time sign-in code. Only a keyed hash (HMAC-SHA256, key derived from
+/// ARTIST_SESSION_SECRET) is stored; the code itself goes by email and nowhere else.
+model ArtistSignInCode {
+  id            String         @id @default(uuid())
+  creatorId     String
+  creator       CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  codeHash      String
+  failedTries   Int            @default(0)
+  expiresAt     DateTime
+  usedAt        DateTime?
+  invalidatedAt DateTime?
+  createdAt     DateTime       @default(now())
+
+  @@index([creatorId, createdAt])
+}
+
+/// Every request for a code and every try of one, for the caps counted in the database.
+/// Keyed hashes only: never an email address, a network address or a code.
+model ArtistSignInAttempt {
+  id         String   @id @default(uuid())
+  /// "REQUEST" | "VERIFY"
+  kind       String
+  emailHash  String
+  clientHash String?
+  createdAt  DateTime @default(now())
+
+  @@index([kind, emailHash, createdAt])
+  @@index([kind, clientHash, createdAt])
+  @@index([createdAt])
+}
+
+/// A studio session. The cookie holds a random token; only its keyed hash is stored.
+model ArtistSession {
+  id         String         @id @default(uuid())
+  creatorId  String
+  creator    CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  tokenHash  String         @unique
+  /// 30 days after sign-in, whatever happens
+  expiresAt  DateTime
+  /// A session unused for 7 days is over
+  lastSeenAt DateTime       @default(now())
+  revokedAt  DateTime?
+  createdAt  DateTime       @default(now())
+
+  @@index([creatorId])
+}
+
+/// A change an artist proposed to their own profile. Not public until the administrator
+/// approves it. At most one "PENDING" row per artist (a partial unique index in the SQL).
+model ArtistProfileChange {
+  id               String         @id @default(uuid())
+  creatorId        String
+  creator          CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  /// "PENDING" | "APPROVED" | "DECLINED" | "WITHDRAWN"
+  status           String         @default("PENDING")
+  /// The proposed profile text (see ProfileProposal in src/lib/artists/profileChange.ts), or
+  /// null when only a picture is proposed
+  proposed         Json?
+  /// A proposed picture, in the private artist-picture folder. Server only.
+  pictureObjectKey String?
+  declineNote      String?
+  /// Goes up by one with every write; a decision lands only on the revision that was reviewed
+  revision         Int            @default(1)
+  decidedBy        String?
+  decidedAt        DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @default(now()) @updatedAt
+
+  @@index([status, createdAt])
+  @@index([creatorId])
+}
+
+/// The administrator took an artist's hand-made confirmation back (unticked it in admin).
+/// While a row stands, a studio acceptance does not restore the confirmation.
+model ArtistConfirmationWithdrawal {
+  creatorId   String         @id
+  creator     CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  /// The admin who unticked the box. Not a foreign key: the record stays.
+  withdrawnBy String?
+  withdrawnAt DateTime       @default(now())
+}
+
+/// The agreement an artist accepted in the studio: which wording, when, in which session.
+model ArtistAgreementAcceptance {
+  id         String         @id @default(uuid())
+  creatorId  String
+  creator    CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  version    String
+  /// "en" | "vi"
+  locale     String
+  /// The sentences as they were shown
+  sentences  Json           @default("[]")
+  /// The studio session it was accepted in. Not a foreign key: the record stays.
+  sessionId  String?
+  acceptedAt DateTime       @default(now())
+
+  @@index([creatorId, acceptedAt])
 }

@@ -1188,7 +1188,15 @@ test("an artist's picture, run: one WebP file in its own folder, recorded on the
   // Where the file is kept is read by the server-only store and written by the admin's
   // upload: no page, component or other module names the column.
   const everything = [...listFiles("src/app"), ...listFiles("src/lib"), ...listFiles("src/components")];
-  assert.deepEqual(everything.filter((file) => /pictureObjectKey/.test(withoutComments(read(file)))).sort(), ["src/lib/artists/artist.ts", "src/lib/artists/artistStore.ts"]);
+  // Since stage A2 a picture an artist proposes waits on a change set: the studio's server-only
+  // modules name that column too. Still no page, component or route.
+  assert.deepEqual(everything.filter((file) => /pictureObjectKey/.test(withoutComments(read(file)))).sort(), [
+    "src/lib/artists/artist.ts",
+    "src/lib/artists/artistStore.ts",
+    "src/lib/artists/profileChange.ts",
+    "src/lib/artists/studioRuntime.ts",
+    "src/lib/artists/studioStore.ts",
+  ]);
 });
 
 test("an artist's picture, sent: to the public only while the artist is shown; a hidden one to an administrator only", async () => {
@@ -1487,7 +1495,7 @@ test("admin: Artists is in the sidebar, every page and action asks for the admin
   assert.deepEqual(names, ["createArtistFormAction", "updateArtistFormAction", "setArtistVisibleFormAction", "assignDesignArtistAction", "assignDesignArtistFormAction"]);
   for (const name of names) {
     const body = actions.slice(actions.indexOf(`export async function ${name}(`));
-    assert.match(body.slice(0, body.indexOf("\n}\n")), /\{\n  await requireAdmin\(\);/, `${name}: the admin check is the first statement`);
+    assert.match(body.slice(0, body.indexOf("\n}\n")), /\{\n  (?:const admin = )?await requireAdmin\(\);/, `${name}: the admin check is the first statement`);
   }
   // The catalog: the artist's designs are listed with the shop's own, each with its block.
   const screen = read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx");

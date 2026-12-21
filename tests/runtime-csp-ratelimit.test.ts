@@ -561,8 +561,10 @@ test("R-100, R-101 & R-302: dynamic nonce layout, self-hosted DESIGN.md fonts, s
     "utf8"
   );
   assert.ok(createLayoutSrc.includes("studioBrushFontVariables"));
-  assert.ok(studioLayoutSrc.includes("studioBrushFontVariables"));
-  assert.ok(studioLayoutSrc.includes("verifyDeviceTrustToken"));
+  // /studio is the artist studio since stage A2: it loads no brush fonts and has nothing to
+  // do with the old device-trust cookie.
+  assert.equal(studioLayoutSrc.includes("studioBrushFontVariables"), false);
+  assert.equal(studioLayoutSrc.includes("verifyDeviceTrustToken"), false);
 
   // 4. Test POST /api/csp-report: validates payload, strips tokens/queries, logs concise warning, returns 204
   const loggedWarnings: string[] = [];
