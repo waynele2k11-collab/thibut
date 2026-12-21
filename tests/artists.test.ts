@@ -1495,7 +1495,7 @@ test("admin: Artists is in the sidebar, every page and action asks for the admin
   assert.deepEqual(names, ["createArtistFormAction", "updateArtistFormAction", "setArtistVisibleFormAction", "assignDesignArtistAction", "assignDesignArtistFormAction"]);
   for (const name of names) {
     const body = actions.slice(actions.indexOf(`export async function ${name}(`));
-    assert.match(body.slice(0, body.indexOf("\n}\n")), /\{\n  await requireAdmin\(\);/, `${name}: the admin check is the first statement`);
+    assert.match(body.slice(0, body.indexOf("\n}\n")), /\{\n  (?:const admin = )?await requireAdmin\(\);/, `${name}: the admin check is the first statement`);
   }
   // The catalog: the artist's designs are listed with the shop's own, each with its block.
   const screen = read("src/app/adm/admin/(panel)/catalog/DesignsScreen.tsx");

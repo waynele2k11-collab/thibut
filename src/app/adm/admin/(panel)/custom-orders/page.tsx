@@ -235,7 +235,8 @@ export default async function AdminCustomOrdersPage({
           artist applications decided more than 30 days ago, up to 200 at a time, and tells you
           how many remain. Abandoned images are also cleared a few at a time by themselves,
           whenever an image is uploaded or this page is opened. A design the customer approved
-          is kept until the retention date. Quotes, payments and the activity log are kept.
+          is kept until the retention date. Quotes, payments and the activity log are kept. The
+          same press clears old records of artist studio sign-ins (no files, no addresses).
         </p>
         <div className="flex flex-wrap gap-3">
           <form action={closeExpiredAction}>

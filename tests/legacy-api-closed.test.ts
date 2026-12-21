@@ -695,6 +695,7 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/adm/admin/(panel)/artists/actions.ts#assignDesignArtistFormAction": "ADMIN",
   // The artist studio's switches and the "Profile changes" queue (stage A2).
   "src/app/adm/admin/(panel)/artists/studio-actions.ts#inviteArtistToStudioFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/studio-actions.ts#clearStudioSignInLockFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/studio-actions.ts#suspendStudioAccessFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/studio-actions.ts#approveProfileChangeFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/studio-actions.ts#declineProfileChangeFormAction": "ADMIN",

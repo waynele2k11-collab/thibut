@@ -122,6 +122,13 @@ interface ArtistDb {
     create(args: { data: ArtistDetailData & { creatorId: string } }): Promise<unknown>;
     update(args: { where: { creatorId: string }; data: Partial<ArtistDetailData> }): Promise<unknown>;
   };
+  /** Migration 0025: that the administrator took an artist's hand-made confirmation back. */
+  artistConfirmationWithdrawal?: {
+    count(args: { where: { creatorId: string } }): Promise<number>;
+    findUnique(args: { where: { creatorId: string }; select: Record<string, unknown> }): Promise<unknown>;
+    upsert(args: { where: { creatorId: string }; create: Record<string, unknown>; update: Record<string, unknown> }): Promise<unknown>;
+    deleteMany(args: { where: { creatorId: string } }): Promise<{ count: number }>;
+  };
   designProvenance?: {
     findMany(args: { where: { designId: { in: string[] } }; select: Record<string, unknown> }): Promise<unknown[]>;
     findUnique(args: { where: { designId: string }; select: Record<string, unknown> }): Promise<unknown>;
@@ -138,6 +145,52 @@ function details(client: unknown = prisma): NonNullable<ArtistDb["artistDetail"]
   // A client generated before the model existed: the same as "the table is not there".
   if (!found) throw new ArtistSchemaMissingError("artistDetail");
   return found;
+}
+
+function withdrawals(client: unknown = prisma): NonNullable<ArtistDb["artistConfirmationWithdrawal"]> {
+  const found = (client as ArtistDb).artistConfirmationWithdrawal;
+  if (!found) throw new ArtistSchemaMissingError("artistConfirmationWithdrawal");
+  return found;
+}
+
+/**
+ * Whether a withdrawal of the confirmation can be written down here (the table is part of
+ * migration 0025, the artist studio). Asked BEFORE a transaction, never inside one: a missing
+ * table inside a transaction would undo the whole save. False only for "0025 is not applied";
+ * any other failure is thrown.
+ */
+async function withdrawalsReady(): Promise<boolean> {
+  try {
+    await withdrawals().count({ where: { creatorId: "" } });
+    return true;
+  } catch (error: unknown) {
+    if (isArtistSchemaMissing(error)) return false;
+    throw error;
+  }
+}
+
+export interface ConfirmationWithdrawal {
+  withdrawnAt: Date;
+  /** The administrator who unticked the box, when that was recorded. */
+  withdrawnBy: string | null;
+}
+
+/**
+ * The administrator's standing withdrawal of an artist's hand-made confirmation, or null
+ * (none, or the studio's migration is not applied). While one stands, an artist accepting the
+ * agreement in the studio does not bring the confirmation back: the administrator ticks the
+ * box again (review of stage A2, L3).
+ */
+export async function loadConfirmationWithdrawal(artistId: string): Promise<ConfirmationWithdrawal | null> {
+  try {
+    const row = (await withdrawals().findUnique({ where: { creatorId: artistId }, select: { withdrawnAt: true, withdrawnBy: true } })) as
+      | { withdrawnAt: Date; withdrawnBy: string | null }
+      | null;
+    return row ? { withdrawnAt: new Date(row.withdrawnAt), withdrawnBy: row.withdrawnBy ?? null } : null;
+  } catch (error: unknown) {
+    if (isArtistSchemaMissing(error)) return null;
+    throw error;
+  }
 }
 
 function provenance(client: unknown = prisma): NonNullable<ArtistDb["designProvenance"]> {
@@ -676,11 +729,23 @@ const ON_SALE_WHERE = { OR: [{ status: "PUBLISHED" as const }, { visibility: "PU
  * hand, one at a time, once the confirmation is back.
  *
  * The address word of a shown artist is not changed (review L6): the artist has shared it.
+ *
+ * Unticking a confirmation that was on record is written down as the administrator's
+ * withdrawal (who and when), and ticking the box again removes that record (review of stage
+ * A2, L3): while it stands, the artist's own acceptance in the studio does not restore it.
  */
-export async function updateArtist(artistId: string, input: ArtistInput, now: Date = new Date()): Promise<ArtistWriteResult> {
+export async function updateArtist(
+  artistId: string,
+  input: ArtistInput,
+  now: Date = new Date(),
+  adminId: string | null = null
+): Promise<ArtistWriteResult> {
   try {
     const current = await loadArtistForAdmin(artistId);
     if (!current) return { ok: false, message: "Artist not found." };
+    const withdrawing = !input.handMadeAgreed && current.handMadeAgreedAt !== null;
+    // Asked outside the transaction: without migration 0025 there is no studio, so nothing to guard.
+    const recordWithdrawal = withdrawing || input.handMadeAgreed ? await withdrawalsReady() : false;
     if (input.slug !== current.slug) {
       if (current.visible) return { ok: false, message: ARTIST_SLUG_LOCKED_WHILE_SHOWN };
       const taken = await prisma.creatorProfile.findUnique({ where: { slug: input.slug }, select: { id: true } });
@@ -709,6 +774,18 @@ export async function updateArtist(artistId: string, input: ArtistInput, now: Da
         { styleIds: chosen.styles.map((value) => value.id), specialtyIds: chosen.specialties.map((value) => value.id) },
         tx
       );
+      if (recordWithdrawal) {
+        if (withdrawing) {
+          // The first withdrawal on record is kept: who took the confirmation back, and when.
+          await withdrawals(tx).upsert({
+            where: { creatorId: artistId },
+            create: { creatorId: artistId, withdrawnBy: adminId, withdrawnAt: now },
+            update: {},
+          });
+        } else if (input.handMadeAgreed) {
+          await withdrawals(tx).deleteMany({ where: { creatorId: artistId } });
+        }
+      }
       if (input.handMadeAgreed) return 0;
       // No confirmation on record: nothing of this artist's stays in the shop.
       const hidden = await tx.design.updateMany({ where: { creatorId: artistId, ...ON_SALE_WHERE }, data: HIDDEN_DESIGN_DATA });

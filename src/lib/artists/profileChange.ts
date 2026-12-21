@@ -13,6 +13,7 @@
  * The same limits as the admin's own artist form (artist.ts): plain text, https links only.
  * Nothing here is sent to an AI service.
  */
+import crypto from "node:crypto";
 import { checkUploadCandidate } from "../custom-orders/upload-rules";
 import { objectKeyInFolder } from "../catalog/catalogImages";
 import {
@@ -201,9 +202,33 @@ export interface StoredProfileChange {
   /** Where a proposed picture is kept. Never sent to anyone. */
   pictureObjectKey: string | null;
   declineNote: string | null;
+  /** Goes up by one with every write to the row: what a review is held to. */
+  revision: number;
   createdAt: Date;
   updatedAt: Date;
 }
+
+/**
+ * What the administrator's review page was showing, as one short value the page carries in
+ * its forms: the change set's id, its revision, when it was last written, its proposed text
+ * and (as part of the hash only) which picture file it proposes. "Approve" and "Decline"
+ * must be sent with the value of the change set as it is at that moment; when the artist
+ * replaced the text or the picture in between, the values differ and nothing is decided
+ * (review of stage A2, M2). The value shows nothing of where a file is kept.
+ */
+export function profileChangeVersion(change: Pick<StoredProfileChange, "id" | "revision" | "updatedAt" | "proposed" | "pictureObjectKey">): string {
+  const text = JSON.stringify([
+    change.id,
+    change.revision,
+    change.updatedAt.getTime(),
+    change.pictureObjectKey ?? "",
+    JSON.stringify(change.proposed ?? null),
+  ]);
+  return crypto.createHash("sha256").update(text).digest("hex").slice(0, 40);
+}
+
+/** The name of the hidden field both review forms carry. */
+export const CHANGE_VERSION_FIELD = "reviewed";
 
 /** True when the change set proposes a picture. Pages ask this; they never see where the file is kept. */
 export function hasProposedPicture(change: Pick<StoredProfileChange, "pictureObjectKey">): boolean {
@@ -219,7 +244,18 @@ export interface ApprovedProfile {
   picture: { path: string; objectKey: string } | null;
   adminId: string;
   at: Date;
+  /** The row as the administrator reviewed it: the write lands only on exactly that row. */
+  reviewed: ReviewedChange;
 }
+
+/** What identifies the state of a change set that was reviewed. */
+export interface ReviewedChange {
+  revision: number;
+  pictureObjectKey: string | null;
+}
+
+/** Why a decision could not be written: decided or withdrawn meanwhile, or replaced by the artist since it was read. */
+export type DecisionRefusal = "not-pending" | "changed";
 
 /** Everything the use cases need from the database. Every method throws when it cannot answer. */
 export interface ProfileChangeStore {
@@ -235,13 +271,20 @@ export interface ProfileChangeStore {
   /** Withdraws the artist's waiting change set; returns its picture file, or null when there was none waiting. */
   withdrawPending(creatorId: string, at: Date): Promise<{ pictureObjectKey: string | null } | null>;
   /**
-   * In one transaction: the change set, still waiting, becomes APPROVED and its fields are
-   * written to the profile. "not-pending" when it was decided or withdrawn meanwhile (nothing
-   * is written then). Returns the picture file the profile had before, if it was replaced.
+   * In one transaction: the change set, still waiting AND still exactly as reviewed, becomes
+   * APPROVED and its fields are written to the profile. "not-pending" when it was decided or
+   * withdrawn meanwhile, "changed" when the artist replaced it after it was read (nothing is
+   * written in either case). Returns the picture file the profile had before, if it was replaced.
    */
-  applyApproved(approved: ApprovedProfile): Promise<{ ok: true; replacedPictureKey: string | null } | { ok: false; reason: "not-pending" | "no-style" }>;
-  /** The change set, still waiting, becomes DECLINED; returns it, or null when it was not waiting. */
-  decline(decision: { changeId: string; note: string | null; adminId: string; at: Date }): Promise<StoredProfileChange | null>;
+  applyApproved(approved: ApprovedProfile): Promise<{ ok: true; replacedPictureKey: string | null } | { ok: false; reason: DecisionRefusal | "no-style" }>;
+  /** The change set, still waiting and still exactly as reviewed, becomes DECLINED. */
+  decline(decision: {
+    changeId: string;
+    note: string | null;
+    adminId: string;
+    at: Date;
+    reviewed: ReviewedChange;
+  }): Promise<{ ok: true } | { ok: false; reason: DecisionRefusal }>;
 }
 
 export interface ProfilePictureFiles {
@@ -346,7 +389,15 @@ export type AdminProfileDecision =
   | { ok: false; message: string };
 
 export const CHANGE_NOT_WAITING =
-  "This change is no longer waiting: the artist replaced or withdrew it, or it was already decided. Open Profile changes again.";
+  "This change is no longer waiting: the artist withdrew it, or it was already decided. Open Profile changes again.";
+export const CHANGE_REPLACED_SINCE_REVIEW =
+  "The artist changed this proposal after this page was opened, so nothing was decided and nothing on the profile changed. Reload this page, look at the proposal again, then decide.";
+
+/** Null when the value a review form sent is the change set's value right now. */
+function reviewRefusal(change: StoredProfileChange | null, sent: unknown): string | null {
+  if (!change || change.status !== "PENDING") return CHANGE_NOT_WAITING;
+  return typeof sent === "string" && sent === profileChangeVersion(change) ? null : CHANGE_REPLACED_SINCE_REVIEW;
+}
 export const PROFILE_DECLINE_NOTE_MAX = 600;
 
 /**
@@ -357,10 +408,11 @@ export const PROFILE_DECLINE_NOTE_MAX = 600;
  */
 export async function approveProfileChange(
   deps: ProfileChangeDeps,
-  input: { changeId: string; fields: Readonly<Record<string, unknown>>; adminId: string }
+  input: { changeId: string; fields: Readonly<Record<string, unknown>>; adminId: string; reviewed: unknown }
 ): Promise<AdminProfileDecision> {
   const change = await deps.store.loadById(input.changeId);
-  if (!change || change.status !== "PENDING") return { ok: false, message: CHANGE_NOT_WAITING };
+  const refusal = reviewRefusal(change, input.reviewed);
+  if (!change || refusal) return { ok: false, message: refusal ?? CHANGE_NOT_WAITING };
   let proposal: ProfileProposal | null = null;
   if (proposalOf(change.proposed)) {
     const parsed = parseProfileProposal(input.fields, ADMIN_PROPOSAL_WORDS);
@@ -383,9 +435,20 @@ export async function approveProfileChange(
     picture,
     adminId: input.adminId,
     at: deps.now(),
+    // The picture written is the one on the row that was read here, and the write lands only
+    // if the row is still that row.
+    reviewed: { revision: change.revision, pictureObjectKey: change.pictureObjectKey },
   });
   if (!applied.ok) {
-    return { ok: false, message: applied.reason === "no-style" ? "Tick at least one style that is in the list, then approve." : CHANGE_NOT_WAITING };
+    return {
+      ok: false,
+      message:
+        applied.reason === "no-style"
+          ? "Tick at least one style that is in the list, then approve."
+          : applied.reason === "changed"
+            ? CHANGE_REPLACED_SINCE_REVIEW
+            : CHANGE_NOT_WAITING,
+    };
   }
   if (picture && applied.replacedPictureKey !== picture.objectKey) await removeQuietly(deps.files, applied.replacedPictureKey);
   return { ok: true, creatorId: change.creatorId, message: "Approved. The artist’s profile now shows the change." };
@@ -394,14 +457,24 @@ export async function approveProfileChange(
 /** "Decline", with an optional note for the artist. The proposed picture file is removed. */
 export async function declineProfileChange(
   deps: ProfileChangeDeps,
-  input: { changeId: string; note: unknown; adminId: string }
+  input: { changeId: string; note: unknown; adminId: string; reviewed: unknown }
 ): Promise<(AdminProfileDecision & { note?: string | null })> {
   const note = plainParagraph(input.note);
   if (note.length > PROFILE_DECLINE_NOTE_MAX) {
     return { ok: false, message: `The note must be ${PROFILE_DECLINE_NOTE_MAX} characters or fewer.` };
   }
-  const declined = await deps.store.decline({ changeId: input.changeId, note: note || null, adminId: input.adminId, at: deps.now() });
-  if (!declined) return { ok: false, message: CHANGE_NOT_WAITING };
-  await removeQuietly(deps.files, declined.pictureObjectKey);
-  return { ok: true, creatorId: declined.creatorId, note: note || null, message: "Declined. Nothing on the artist’s profile changed." };
+  const change = await deps.store.loadById(input.changeId);
+  const refusal = reviewRefusal(change, input.reviewed);
+  if (!change || refusal) return { ok: false, message: refusal ?? CHANGE_NOT_WAITING };
+  const declined = await deps.store.decline({
+    changeId: change.id,
+    note: note || null,
+    adminId: input.adminId,
+    at: deps.now(),
+    reviewed: { revision: change.revision, pictureObjectKey: change.pictureObjectKey },
+  });
+  if (!declined.ok) return { ok: false, message: declined.reason === "changed" ? CHANGE_REPLACED_SINCE_REVIEW : CHANGE_NOT_WAITING };
+  // The file that is removed is the one on the row that was declined.
+  await removeQuietly(deps.files, change.pictureObjectKey);
+  return { ok: true, creatorId: change.creatorId, note: note || null, message: "Declined. Nothing on the artist’s profile changed." };
 }

@@ -398,6 +398,7 @@ model CreatorProfile {
   studioSessions     ArtistSession[]
   profileChanges     ArtistProfileChange[]
   agreementAcceptances ArtistAgreementAcceptance[]
+  confirmationWithdrawal ArtistConfirmationWithdrawal?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -2576,6 +2577,11 @@ model ArtistStudioAccess {
   invitationsSent Int            @default(0)
   suspendedAt     DateTime?
   lastSignInAt    DateTime?
+  /// Sign-in is paused until then: three codes were used up by wrong tries within a day
+  signInLockedUntil   DateTime?
+  signInLockedAt      DateTime?
+  /// When the administrator last cleared such a pause
+  signInLockClearedAt DateTime?
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @default(now()) @updatedAt
 }
@@ -2608,6 +2614,7 @@ model ArtistSignInAttempt {
 
   @@index([kind, emailHash, createdAt])
   @@index([kind, clientHash, createdAt])
+  @@index([createdAt])
 }
 
 /// A studio session. The cookie holds a random token; only its keyed hash is stored.
@@ -2640,6 +2647,8 @@ model ArtistProfileChange {
   /// A proposed picture, in the private artist-picture folder. Server only.
   pictureObjectKey String?
   declineNote      String?
+  /// Goes up by one with every write; a decision lands only on the revision that was reviewed
+  revision         Int            @default(1)
   decidedBy        String?
   decidedAt        DateTime?
   createdAt        DateTime       @default(now())
@@ -2647,6 +2656,16 @@ model ArtistProfileChange {
 
   @@index([status, createdAt])
   @@index([creatorId])
+}
+
+/// The administrator took an artist's hand-made confirmation back (unticked it in admin).
+/// While a row stands, a studio acceptance does not restore the confirmation.
+model ArtistConfirmationWithdrawal {
+  creatorId   String         @id
+  creator     CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  /// The admin who unticked the box. Not a foreign key: the record stays.
+  withdrawnBy String?
+  withdrawnAt DateTime       @default(now())
 }
 
 /// The agreement an artist accepted in the studio: which wording, when, in which session.

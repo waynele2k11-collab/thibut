@@ -12,14 +12,17 @@ import path from "node:path";
 import { en } from "@/i18n/en";
 import { vi } from "@/i18n/vi";
 import { adminPendingCookieName, adminSessionCookieName } from "@/lib/auth/admin-cookies";
-import { ARTIST_PICTURE_FOLDER as PICTURE_FOLDER_NAME, ARTIST_PICTURE_MAX_BYTES, artistUserData } from "@/lib/artists/artist";
+import { ARTIST_PICTURE_FOLDER as PICTURE_FOLDER_NAME, ARTIST_PICTURE_MAX_BYTES, artistUserData, confirmationSource } from "@/lib/artists/artist";
 import {
   ADMIN_PROPOSAL_WORDS,
   CHANGE_NOT_WAITING,
+  CHANGE_REPLACED_SINCE_REVIEW,
+  CHANGE_VERSION_FIELD,
   PROFILE_PROPOSAL_KEYS,
   approveProfileChange,
   declineProfileChange,
   parseProfileProposal,
+  profileChangeVersion,
   proposalFields,
   proposalOf,
   proposeProfilePicture,
@@ -37,8 +40,15 @@ import {
   CODE_REQUESTS_PER_EMAIL_PER_HOUR,
   CODE_TRIES_PER_EMAIL_PER_HOUR,
   OTHER_SECRET_ENVS,
+  SIGN_IN_ATTEMPT_KEEP_MS,
   SIGN_IN_CODE_MAX_WRONG_TRIES,
+  SIGN_IN_CODE_REISSUE_WAIT_MS,
   SIGN_IN_CODE_TTL_MS,
+  SIGN_IN_DEAD_ROW_KEEP_MS,
+  SIGN_IN_LOCK_DEAD_CODES,
+  SIGN_IN_LOCK_MS,
+  SIGN_IN_REQUEST_FLOOR_MS,
+  SIGN_IN_VERIFY_FLOOR_MS,
   STUDIO_MIGRATION_TEXT,
   STUDIO_SECRET_ENV,
   STUDIO_SECRET_MISSING_TEXT,
@@ -53,6 +63,7 @@ import {
   newSessionToken,
   newSignInCode,
   normaliseStudioEmail,
+  otherSecretEnvNames,
   sentFromThisSite,
   studioSecret,
   studioSessionCookieClearing,
@@ -70,6 +81,8 @@ import {
 import {
   INVITE_EMAIL_IN_USE,
   INVITE_EMAIL_INVALID,
+  cleanUpSignInRows,
+  clearStudioSignInLock,
   inviteArtistToStudio,
   requestSignInCode,
   resolveStudioSession,
@@ -81,7 +94,7 @@ import {
   type StudioAdminDeps,
   type StudioAdminStore,
 } from "@/lib/artists/studioAuth";
-import { studioEmailHtml, studioEmailParts, studioEmailPlain } from "@/lib/artists/studioEmails";
+import { STUDIO_LOCK_NOTICE_SUBJECT, studioEmailHtml, studioEmailParts, studioEmailPlain, studioLockNoticeText } from "@/lib/artists/studioEmails";
 import { textFields } from "@/lib/artists/studioForms";
 import { ANON_SESSION_COOKIE, DEVICE_TRUST_COOKIE } from "@/lib/security/tokens";
 
@@ -106,9 +119,16 @@ interface SessionRow extends StoredStudioSession {
   tokenHash: string;
 }
 
-function world(start: Date = T0) {
+/**
+ * `latencyMs` gives every store call a random wait before it runs, as a real database has.
+ * What a call then does is one uninterrupted step, which is what the real store's single
+ * statements (and its one serialised transaction) are. So calls that are sent together
+ * interleave between steps, exactly where a real race happens.
+ */
+function world(start: Date = T0, options: { latencyMs?: number } = {}) {
   let now = start.getTime();
   let ids = 0;
+  const latency = options.latencyMs ?? 0;
   const access = new Map<string, StudioAccess>();
   const users = new Set<string>(["founder@thibut.com"]);
   const artists = new Set<string>(["artist-a", "artist-b"]);
@@ -117,61 +137,96 @@ function world(start: Date = T0) {
   const attempts: Array<{ kind: string; emailHash: string; clientHash: string | null; at: Date }> = [];
   const invitations: Array<{ to: string; locale: string }> = [];
   const lastSignIn = new Map<string, Date>();
+  /** Every store call by name, in the order it ran. */
+  const calls: string[] = [];
   let broken = false;
-  const guard = () => {
+  const step = async (name: string) => {
+    if (latency > 0) await new Promise((resolve) => setTimeout(resolve, Math.random() * latency));
+    calls.push(name);
     if (broken) throw new Error("database is down");
   };
   const store: StudioAdminStore = {
     async findAccessByEmail(email) {
-      guard();
+      await step("findAccessByEmail");
       return [...access.values()].find((row) => row.email === email) ?? null;
     },
     async findAccessByCreator(creatorId) {
-      guard();
+      await step("findAccessByCreator");
       return access.get(creatorId) ?? null;
     },
+    async recordAttempt(attempt) {
+      await step("recordAttempt");
+      attempts.push(attempt);
+    },
     async countAttemptsByEmail(kind, emailHash, since) {
-      guard();
+      await step("countAttemptsByEmail");
       return attempts.filter((row) => row.kind === kind && row.emailHash === emailHash && row.at >= since).length;
     },
     async countAttemptsByClient(kind, clientHash, since) {
-      guard();
+      await step("countAttemptsByClient");
       return attempts.filter((row) => row.kind === kind && row.clientHash === clientHash && row.at >= since).length;
     },
-    async recordAttempt(attempt) {
-      guard();
-      attempts.push(attempt);
-    },
-    async replaceCode(creatorId, code) {
-      guard();
+    async issueCode(creatorId, code, notIfIssuedAfter) {
+      await step("issueCode");
+      if (access.get(creatorId)?.status !== "ACTIVE") return false;
+      const recent = codes.some(
+        (row) =>
+          row.creatorId === creatorId &&
+          !row.usedAt &&
+          !row.invalidatedAt &&
+          row.failedTries < SIGN_IN_CODE_MAX_WRONG_TRIES &&
+          row.createdAt > notIfIssuedAfter &&
+          row.expiresAt > code.createdAt
+      );
+      if (recent) return false;
       for (const row of codes) if (row.creatorId === creatorId && !row.usedAt && !row.invalidatedAt) row.invalidatedAt = code.createdAt;
       codes.push({ ...code, creatorId, failedTries: 0, usedAt: null, invalidatedAt: null });
+      return true;
     },
     async liveCode(creatorId) {
-      guard();
+      await step("liveCode");
       const live = codes.filter((row) => row.creatorId === creatorId && !row.usedAt && !row.invalidatedAt);
-      return live[live.length - 1] ?? null;
+      const newest = live[live.length - 1];
+      // A copy, as a database read is: what the caller holds does not change under it.
+      return newest ? { id: newest.id, codeHash: newest.codeHash, failedTries: newest.failedTries, expiresAt: newest.expiresAt } : null;
     },
-    async addWrongTry(codeId) {
-      const row = codes.find((code) => code.id === codeId)!;
+    async reserveTry(codeId, at) {
+      await step("reserveTry");
+      const row = codes.find((code) => code.id === codeId);
+      if (!row || row.usedAt || row.invalidatedAt || row.failedTries >= SIGN_IN_CODE_MAX_WRONG_TRIES || row.expiresAt <= at) return false;
       row.failedTries += 1;
-      return row.failedTries;
+      return true;
     },
     async useCode(codeId, at) {
+      await step("useCode");
       const row = codes.find((code) => code.id === codeId);
       if (!row || row.usedAt || row.invalidatedAt) return false;
       row.usedAt = at;
       return true;
     },
     async killCodes(creatorId, at) {
+      await step("killCodes");
       for (const row of codes) if (row.creatorId === creatorId && !row.usedAt && !row.invalidatedAt) row.invalidatedAt = at;
     },
+    async countCodesKilledByTries(creatorId, since) {
+      await step("countCodesKilledByTries");
+      return codes.filter(
+        (row) => row.creatorId === creatorId && !row.usedAt && row.failedTries >= SIGN_IN_CODE_MAX_WRONG_TRIES && row.createdAt >= since
+      ).length;
+    },
+    async lockSignIn(creatorId, until, at) {
+      await step("lockSignIn");
+      const row = access.get(creatorId);
+      if (!row || (row.lockedUntil && row.lockedUntil > at)) return false;
+      access.set(creatorId, { ...row, lockedUntil: until });
+      return true;
+    },
     async createSession(session) {
-      guard();
+      await step("createSession");
       sessions.push({ ...session, lastSeenAt: session.createdAt, revokedAt: null });
     },
     async findSession(tokenHash) {
-      guard();
+      await step("findSession");
       return sessions.find((row) => row.tokenHash === tokenHash) ?? null;
     },
     async touchSession(sessionId, at) {
@@ -190,6 +245,24 @@ function world(start: Date = T0) {
     async noteSignIn(creatorId, at) {
       lastSignIn.set(creatorId, at);
     },
+    async deleteOldSignInRows(cut) {
+      await step("deleteOldSignInRows");
+      const take = <T,>(rows: T[], old: (row: T) => boolean): number => {
+        let gone = 0;
+        for (let index = rows.length - 1; index >= 0 && gone < cut.limit; index -= 1) {
+          if (old(rows[index])) {
+            rows.splice(index, 1);
+            gone += 1;
+          }
+        }
+        return gone;
+      };
+      return {
+        attempts: take(attempts, (row) => row.at < cut.attemptsBefore),
+        codes: take(codes, (row) => row.createdAt < cut.deadBefore),
+        sessions: take(sessions, (row) => (row.revokedAt !== null && row.revokedAt < cut.deadBefore) || row.expiresAt < cut.deadBefore),
+      };
+    },
     async artistExists(creatorId) {
       return artists.has(creatorId);
     },
@@ -197,12 +270,20 @@ function world(start: Date = T0) {
       return users.has(email) || [...access.values()].some((row) => row.email === email && row.creatorId !== exceptCreatorId);
     },
     async saveAccess(row) {
-      access.set(row.creatorId, { creatorId: row.creatorId, email: row.email, status: "ACTIVE", locale: row.locale });
+      const before = access.get(row.creatorId);
+      const kept = before && (before.lockedUntil || before.lockClearedAt) ? { lockedUntil: before.lockedUntil, lockClearedAt: before.lockClearedAt } : {};
+      access.set(row.creatorId, { creatorId: row.creatorId, email: row.email, status: "ACTIVE", locale: row.locale, ...kept });
     },
     async suspendAccess(creatorId) {
       const row = access.get(creatorId);
       if (!row) return false;
       access.set(creatorId, { ...row, status: "SUSPENDED" });
+      return true;
+    },
+    async clearSignInLock(creatorId, at) {
+      const row = access.get(creatorId);
+      if (!row || !row.lockedUntil) return false;
+      access.set(creatorId, { ...row, lockedUntil: null, lockClearedAt: at });
       return true;
     },
   };
@@ -234,6 +315,7 @@ function world(start: Date = T0) {
     invitations,
     lastSignIn,
     made,
+    calls,
     advance: (ms: number) => void (now += ms),
     breakDatabase: (value: boolean) => void (broken = value),
   };
@@ -266,6 +348,18 @@ test("the studio's secret: its own optional variable, never a short, example or 
     assert.equal(studioSecret({ ARTIST_SESSION_SECRET: SECRET, [name]: SECRET }), null, name);
     assert.equal(studioSecret({ ARTIST_SESSION_SECRET: SECRET, [name]: `${SECRET}-other` }), SECRET, name);
   }
+  // Nor with ANY other variable whose name says it holds a secret, a key or a token (review
+  // of stage A2, L6); a variable that is not one may hold anything.
+  for (const name of ["STRIPE_WEBHOOK_SECRET", "INNGEST_SIGNING_KEY", "RESEND_API_KEY", "BLOB_READ_WRITE_TOKEN", "STRIPE_SECRET_KEY", "some_other_token"]) {
+    assert.equal(studioSecret({ ARTIST_SESSION_SECRET: SECRET, [name]: ` ${SECRET} ` }), null, name);
+    assert.equal(studioSecret({ ARTIST_SESSION_SECRET: SECRET, [name]: `${SECRET}-other` }), SECRET, name);
+  }
+  assert.equal(studioSecret({ ARTIST_SESSION_SECRET: SECRET, NEXT_PUBLIC_APP_URL: SECRET }), SECRET);
+  // Names only, never values, and never the studio's own.
+  const names = otherSecretEnvNames({ ARTIST_SESSION_SECRET: SECRET, RESEND_API_KEY: "k", EMPTY_KEY: "  ", NODE_ENV: "test" });
+  assert.deepEqual(names, ["RESEND_API_KEY"]);
+  assert.match(STUDIO_SECRET_MISSING_TEXT, /the same as another secret, key or token/);
+  assert.equal(STUDIO_SECRET_MISSING_TEXT.includes(SECRET), false);
   // Each purpose has its own key, and none is the secret itself.
   const keys = (["sign-in-code", "session-token", "email-hash", "client-hash"] as const).map((purpose) => deriveStudioKey(SECRET, purpose).toString("hex"));
   assert.equal(new Set(keys).size, 4);
@@ -332,7 +426,7 @@ test("same-origin: a request must name this site as its origin", () => {
   assert.equal(sentFromThisSite(from({ origin: "https://thibut.com" })), false);
   // Every studio action that changes something asks it, and so does the picture route.
   const actions = read("src/app/studio/actions.ts");
-  for (const name of ["requestStudioCodeAction", "verifyStudioCodeAction", "signOutEverywhereStudioAction", "submitProfileChangeAction", "withdrawProfileChangeAction", "acceptAgreementAction"]) {
+  for (const name of ["requestStudioCodeAction", "verifyStudioCodeAction", "signOutStudioAction", "signOutEverywhereStudioAction", "submitProfileChangeAction", "withdrawProfileChangeAction", "acceptAgreementAction"]) {
     const body = actions.slice(actions.indexOf(`export async function ${name}(`));
     assert.match(body.slice(0, body.indexOf("\nexport async function ", 10) === -1 ? undefined : body.indexOf("\nexport async function ", 10)), /actionSentFromThisSite\(\)/, name);
   }
@@ -394,6 +488,8 @@ test("asking is capped per email and per network address, and fails closed when 
   for (let round = 0; round < CODE_REQUESTS_PER_EMAIL_PER_HOUR; round += 1) {
     const result = await requestSignInCode(w.deps, { email: "lan@example.com", clientIp: `198.51.100.${round}` });
     assert.ok(result.deliver, `request ${round + 1}`);
+    // More than a minute apart, so each is given a new code (see the next test for less).
+    w.advance(SIGN_IN_CODE_REISSUE_WAIT_MS + 1000);
   }
   const over = await requestSignInCode(w.deps, { email: "lan@example.com", clientIp: "198.51.100.99" });
   assert.deepEqual(over, { closed: false, deliver: null });
@@ -474,8 +570,10 @@ test("trying is capped per email even across new codes, and fails closed when th
   let lastCode = "";
   for (let round = 0; round < CODE_TRIES_PER_EMAIL_PER_HOUR; round += 1) {
     if (round % 4 === 0) {
+      w.advance(SIGN_IN_CODE_REISSUE_WAIT_MS + 1000);
       const asked = await requestSignInCode(w.deps, { email: "lan@example.com", clientIp: `198.51.100.${round}` });
-      lastCode = asked.deliver?.code ?? lastCode;
+      assert.ok(asked.deliver, `a new code in round ${round}`);
+      lastCode = asked.deliver!.code;
     }
     await verifySignInCode(w.deps, { email: "lan@example.com", code: lastCode === "000000" ? "111111" : "000000", clientIp: `198.51.100.${round}` });
   }
@@ -801,6 +899,7 @@ function changeWorld() {
   let ids = 0;
   let now = T0.getTime();
   let failing = false;
+  let betweenReadAndWrite: (() => void) | null = null;
   const pendingOf = (creatorId: string) => changes.find((row) => row.creatorId === creatorId && row.status === "PENDING") ?? null;
   const make = (creatorId: string, at: Date): StoredProfileChange => {
     const row: StoredProfileChange = {
@@ -810,6 +909,7 @@ function changeWorld() {
       proposed: null,
       pictureObjectKey: null,
       declineNote: null,
+      revision: 0,
       createdAt: at,
       updatedAt: at,
     };
@@ -821,7 +921,9 @@ function changeWorld() {
       return pendingOf(creatorId);
     },
     async loadById(changeId) {
-      return changes.find((row) => row.id === changeId) ?? null;
+      // A copy, as a database gives: what is read does not change when the row does.
+      const row = changes.find((change) => change.id === changeId);
+      return row ? { ...row } : null;
     },
     async visibleListIds(ids) {
       if (failing) throw new Error("down");
@@ -830,6 +932,7 @@ function changeWorld() {
     async savePendingText(creatorId, proposal, at) {
       const row = pendingOf(creatorId) ?? make(creatorId, at);
       row.proposed = JSON.parse(JSON.stringify(proposal));
+      row.revision += 1;
       row.updatedAt = at;
     },
     async savePendingPicture(creatorId, objectKey, at) {
@@ -837,6 +940,7 @@ function changeWorld() {
       const row = pendingOf(creatorId) ?? make(creatorId, at);
       const before = row.pictureObjectKey;
       row.pictureObjectKey = objectKey;
+      row.revision += 1;
       row.updatedAt = at;
       return before;
     },
@@ -844,22 +948,33 @@ function changeWorld() {
       const row = pendingOf(creatorId);
       if (!row) return null;
       row.status = "WITHDRAWN";
+      row.revision += 1;
       return { pictureObjectKey: row.pictureObjectKey };
     },
+    // As the real store: the write lands only on the row that was reviewed (same revision,
+    // same proposed picture), in one step.
     async applyApproved(approved) {
       const row = changes.find((change) => change.id === approved.changeId);
       if (!row || row.status !== "PENDING") return { ok: false, reason: "not-pending" };
+      if (row.revision !== approved.reviewed.revision || row.pictureObjectKey !== approved.reviewed.pictureObjectKey) {
+        return { ok: false, reason: "changed" };
+      }
       if (approved.proposal && !approved.proposal.styleIds.includes(STYLE)) return { ok: false, reason: "no-style" };
       row.status = "APPROVED";
+      row.revision += 1;
       applied.push(approved);
       return { ok: true, replacedPictureKey: approved.picture ? `${ARTIST_PICTURE_FOLDER}/old.webp` : null };
     },
     async decline(decision) {
       const row = changes.find((change) => change.id === decision.changeId);
-      if (!row || row.status !== "PENDING") return null;
+      if (!row || row.status !== "PENDING") return { ok: false, reason: "not-pending" };
+      if (row.revision !== decision.reviewed.revision || row.pictureObjectKey !== decision.reviewed.pictureObjectKey) {
+        return { ok: false, reason: "changed" };
+      }
       row.status = "DECLINED";
+      row.revision += 1;
       row.declineNote = decision.note;
-      return row;
+      return { ok: true };
     },
   };
   const deps: ProfileChangeDeps = {
@@ -876,11 +991,30 @@ function changeWorld() {
       async remove(objectKey) {
         removed.push(objectKey);
       },
-      newId: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      newId: () => {
+        // Runs between the use case's read of the change set and its write: the moment a race happens.
+        const hook = betweenReadAndWrite;
+        betweenReadAndWrite = null;
+        hook?.();
+        return "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      },
     },
     now: () => new Date(now),
   };
-  return { deps, changes, applied, removed, stored, advance: (ms: number) => void (now += ms), fail: (value: boolean) => void (failing = value) };
+  /** What the administrator's page was showing for a change set when it was drawn. */
+  const reviewedOf = (changeId: string): string => profileChangeVersion(changes.find((row) => row.id === changeId)!);
+  return {
+    deps,
+    changes,
+    applied,
+    removed,
+    stored,
+    reviewedOf,
+    advance: (ms: number) => void (now += ms),
+    fail: (value: boolean) => void (failing = value),
+    /** Runs once, after the next approval has read the change set and before it writes. */
+    duringNextApproval: (hook: () => void) => void (betweenReadAndWrite = hook),
+  };
 }
 
 test("a profile change: one waiting set per artist, only the allowed fields, only the artist's own", async () => {
@@ -947,9 +1081,9 @@ test("withdrawing: the artist's own waiting set only; its proposed picture file 
   assert.deepEqual(await withdrawProfileChange(w.deps, "artist-a", WORDS), { ok: true });
   assert.equal(w.changes.filter((row) => row.status === "WITHDRAWN").length, 1);
   // A withdrawn set can no longer be approved or declined.
-  const gone = await approveProfileChange(w.deps, { changeId: "change-1", fields: FORM, adminId: "admin-1" });
+  const gone = await approveProfileChange(w.deps, { changeId: "change-1", fields: FORM, adminId: "admin-1", reviewed: w.reviewedOf("change-1") });
   assert.deepEqual(gone, { ok: false, message: CHANGE_NOT_WAITING });
-  assert.deepEqual(await declineProfileChange(w.deps, { changeId: "change-1", note: "", adminId: "admin-1" }), { ok: false, message: CHANGE_NOT_WAITING });
+  assert.deepEqual(await declineProfileChange(w.deps, { changeId: "change-1", note: "", adminId: "admin-1", reviewed: w.reviewedOf("change-1") }), { ok: false, message: CHANGE_NOT_WAITING });
   assert.equal(w.applied.length, 0);
 });
 
@@ -1009,7 +1143,8 @@ test("approving writes exactly the proposed fields (as corrected), once; declini
   const stored = proposalOf(w.changes[0].proposed)!;
   // The administrator corrects the Vietnamese bio; everything else is the proposal.
   const corrected = { ...proposalFields(stored), bioVi: "Tôi vẽ những đầm sen.", slug: "other", visible: "1", payoutNote: "x" };
-  const approved = await approveProfileChange(w.deps, { changeId: "change-1", fields: corrected, adminId: "admin-1" });
+  const reviewed = w.reviewedOf("change-1");
+  const approved = await approveProfileChange(w.deps, { changeId: "change-1", fields: corrected, adminId: "admin-1", reviewed });
   assert.equal(approved.ok, true);
   assert.equal(approved.ok && approved.creatorId, "artist-a");
   assert.equal(w.applied.length, 1);
@@ -1022,7 +1157,7 @@ test("approving writes exactly the proposed fields (as corrected), once; declini
   assert.deepEqual(written.picture, { path: "/artist-picture/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", objectKey: `${ARTIST_PICTURE_FOLDER}/file-1.webp` });
   assert.deepEqual(w.removed, [`${ARTIST_PICTURE_FOLDER}/old.webp`]);
   // Twice is once.
-  assert.deepEqual(await approveProfileChange(w.deps, { changeId: "change-1", fields: corrected, adminId: "admin-1" }), { ok: false, message: CHANGE_NOT_WAITING });
+  assert.deepEqual(await approveProfileChange(w.deps, { changeId: "change-1", fields: corrected, adminId: "admin-1", reviewed }), { ok: false, message: CHANGE_NOT_WAITING });
   assert.equal(w.applied.length, 1);
 
   // The store's write names the profile's columns one by one: never the address word, the
@@ -1035,23 +1170,23 @@ test("approving writes exactly the proposed fields (as corrected), once; declini
   // A bad correction is refused in the administrator's words, and nothing is written.
   const v = changeWorld();
   await submitProfileChange(v.deps, "artist-a", FORM, WORDS);
-  const bad = await approveProfileChange(v.deps, { changeId: "change-1", fields: { ...FORM, websiteUrl: "http://x" }, adminId: "admin-1" });
+  const bad = await approveProfileChange(v.deps, { changeId: "change-1", fields: { ...FORM, websiteUrl: "http://x" }, adminId: "admin-1", reviewed: v.reviewedOf("change-1") });
   assert.deepEqual(bad, { ok: false, message: ADMIN_PROPOSAL_WORDS.errWebsite });
   assert.equal(v.applied.length, 0);
   assert.equal(v.changes[0].status, "PENDING");
   // Declining: a note for the artist, the proposed picture removed, the profile untouched.
   await proposeProfilePicture(v.deps, "artist-a", PNG, WORDS);
-  const declined = await declineProfileChange(v.deps, { changeId: "change-1", note: "  Please send the bio again.  ", adminId: "admin-1" });
+  const declined = await declineProfileChange(v.deps, { changeId: "change-1", note: "  Please send the bio again.  ", adminId: "admin-1", reviewed: v.reviewedOf("change-1") });
   assert.equal(declined.ok, true);
   assert.equal(declined.ok && declined.note, "Please send the bio again.");
   assert.equal(v.changes[0].status, "DECLINED");
   assert.equal(v.applied.length, 0);
   assert.deepEqual(v.removed, [`${ARTIST_PICTURE_FOLDER}/file-1.webp`]);
-  assert.equal((await declineProfileChange(v.deps, { changeId: "change-1", note: "x".repeat(601), adminId: "admin-1" })).ok, false);
+  assert.equal((await declineProfileChange(v.deps, { changeId: "change-1", note: "x".repeat(601), adminId: "admin-1", reviewed: v.reviewedOf("change-1") })).ok, false);
   // A picture-only set is approved without touching any text.
   const p = changeWorld();
   await proposeProfilePicture(p.deps, "artist-a", PNG, WORDS);
-  assert.equal((await approveProfileChange(p.deps, { changeId: "change-1", fields: { displayName: "Hacked" }, adminId: "admin-1" })).ok, true);
+  assert.equal((await approveProfileChange(p.deps, { changeId: "change-1", fields: { displayName: "Hacked" }, adminId: "admin-1", reviewed: p.reviewedOf("change-1") })).ok, true);
   assert.equal(p.applied[0].proposal, null);
 });
 
@@ -1153,9 +1288,17 @@ test("emails: the code is only in the body, says where and when it was asked for
 
 // ── Data ─────────────────────────────────────────────────────────────────────
 
-test("migration 0025: six new tables only, and the hand-typed names match the schema", () => {
+test("migration 0025: seven new tables only, and the hand-typed names match the schema", () => {
   const sql = read("prisma/migrations/0025_artist_studio/migration.sql");
-  const tables = ["ArtistStudioAccess", "ArtistSignInCode", "ArtistSignInAttempt", "ArtistSession", "ArtistProfileChange", "ArtistAgreementAcceptance"];
+  const tables = [
+    "ArtistStudioAccess",
+    "ArtistSignInCode",
+    "ArtistSignInAttempt",
+    "ArtistSession",
+    "ArtistProfileChange",
+    "ArtistAgreementAcceptance",
+    "ArtistConfirmationWithdrawal",
+  ];
   assert.deepEqual([...sql.matchAll(/CREATE TABLE "(\w+)"/g)].map((match) => match[1]), tables);
   // Additive: nothing existing is altered, dropped, renamed or filled.
   for (const match of sql.matchAll(/ALTER TABLE "(\w+)"/g)) assert.ok(tables.includes(match[1]), `the migration alters ${match[1]}`);
@@ -1245,4 +1388,448 @@ test("studio words: the same keys and marks in both languages, 'bạn', and admi
   for (const file of [...STUDIO_FILES, "src/app/adm/admin/(panel)/artists/studio-actions.ts", "src/app/api/admin/artists/profile-changes/[id]/picture/route.ts"]) {
     assert.equal(/design-help|genai|gemini|openai|fal\.|translate/i.test(withoutComments(read(file))), false, `${file} reaches an AI service`);
   }
+});
+
+// ── After the independent review of stage A2 ─────────────────────────────────
+//
+// These run the real use cases against the store above WITH latency, so that requests sent
+// together interleave between store calls, which is where the reviewer's race was.
+
+const LAN = "lan@example.com";
+const wrongOf = (code: string): string => (code === "000000" ? "111111" : "000000");
+const HOUR = 60 * MINUTE;
+
+test("M1 under load: 300 wrong guesses sent together get at most five comparisons and never sign in", async (t) => {
+  const w = world(T0, { latencyMs: 5 });
+  const code = (await requestSignInCode(w.deps, { email: LAN, clientIp: "203.0.113.5" })).deliver!.code;
+  w.calls.length = 0;
+  const results = await Promise.all(
+    Array.from({ length: 300 }, (_, index) =>
+      verifySignInCode(w.deps, { email: LAN, code: wrongOf(code), clientIp: `198.51.${index % 250}.${1 + (index % 200)}` })
+    )
+  );
+  for (const result of results) assert.equal(result.ok, false);
+  // A try is TAKEN before it is compared: the count on the code is the number of comparisons.
+  const compared = w.codes[0].failedTries;
+  const pastTheCount = w.calls.filter((name) => name === "findAccessByEmail").length;
+  t.diagnostic(`300 parallel wrong guesses: ${compared} compared, ${pastTheCount} got past the hourly count`);
+  assert.ok(compared <= SIGN_IN_CODE_MAX_WRONG_TRIES, `${compared} guesses were compared`);
+  assert.ok(pastTheCount <= CODE_TRIES_PER_EMAIL_PER_HOUR, `${pastTheCount} tries got past the per-email cap`);
+  assert.equal(w.attempts.filter((row) => row.kind === "VERIFY").length, 300, "every try is written down, also the refused ones");
+  assert.equal(w.sessions.length, 0);
+  // The same number spread over a quarter of a second, so that some answers are back before
+  // others start: the caps bite exactly, they are never passed.
+  const spread = world(T0, { latencyMs: 5 });
+  const spreadCode = (await requestSignInCode(spread.deps, { email: LAN, clientIp: "203.0.113.5" })).deliver!.code;
+  spread.calls.length = 0;
+  await Promise.all(
+    Array.from({ length: 300 }, async (_, index) => {
+      await new Promise((resolve) => setTimeout(resolve, index * 0.8));
+      return verifySignInCode(spread.deps, { email: LAN, code: wrongOf(spreadCode), clientIp: `198.51.${index % 250}.${1 + (index % 200)}` });
+    })
+  );
+  const spreadCompared = spread.codes[0].failedTries;
+  const spreadPast = spread.calls.filter((name) => name === "findAccessByEmail").length;
+  t.diagnostic(`300 wrong guesses over 240 ms: ${spreadCompared} compared, ${spreadPast} got past the hourly count`);
+  assert.ok(spreadCompared >= 1 && spreadCompared <= SIGN_IN_CODE_MAX_WRONG_TRIES, `${spreadCompared} guesses were compared`);
+  assert.ok(spreadPast >= 1 && spreadPast <= CODE_TRIES_PER_EMAIL_PER_HOUR, `${spreadPast} tries got past the per-email cap`);
+  assert.equal(spread.sessions.length, 0);
+  // The same guesses one after the other use up exactly the five tries, no more.
+  const serial = world();
+  const serialCode = (await requestSignInCode(serial.deps, { email: LAN, clientIp: "203.0.113.5" })).deliver!.code;
+  for (let round = 0; round < 12; round += 1) await verifySignInCode(serial.deps, { email: LAN, code: wrongOf(serialCode), clientIp: `198.51.100.${round}` });
+  assert.equal(serial.codes[0].failedTries, SIGN_IN_CODE_MAX_WRONG_TRIES);
+  assert.deepEqual(await verifySignInCode(serial.deps, { email: LAN, code: serialCode, clientIp: "203.0.113.5" }), { ok: false, closed: false });
+  // The real store takes the try in ONE statement that also checks a try is left.
+  const store = read("src/lib/artists/studioStore.ts");
+  const reserve = store.slice(store.indexOf("async reserveTry("), store.indexOf("async useCode("));
+  assert.match(reserve, /updateMany\(\{\s*where: \{\s*id: codeId,\s*usedAt: null,\s*invalidatedAt: null,\s*failedTries: \{ lt: SIGN_IN_CODE_MAX_WRONG_TRIES \},\s*expiresAt: \{ gt: now \},\s*\},\s*data: \{ failedTries: \{ increment: 1 \} \},/);
+  assert.match(reserve, /return reserved\.count === 1;/);
+  // And the use case compares only after that statement answered yes.
+  const auth = read("src/lib/artists/studioAuth.ts");
+  const verify = auth.slice(auth.indexOf("export async function verifySignInCode("), auth.indexOf("async function pauseAfterDeadCodes("));
+  assert.ok(verify.indexOf("store.reserveTry(") < verify.indexOf("sameDigest("), "a try is reserved before the comparison");
+  assert.match(verify, /if \(!access \|\| !live \|\| !reserved\) return failed;/);
+  assert.equal(/addWrongTry|replaceCode/.test(auth + store), false, "the old read-then-write calls are gone");
+});
+
+test("M1 under load: 100 requests for a code sent together send at most one email, and the caps hold", async (t) => {
+  const w = world(T0, { latencyMs: 5 });
+  const results = await Promise.all(
+    Array.from({ length: 100 }, (_, index) => requestSignInCode(w.deps, { email: LAN, clientIp: `198.51.${index}.7` }))
+  );
+  const emails = results.filter((result) => result.deliver).length;
+  const pastTheCount = w.calls.filter((name) => name === "findAccessByEmail").length;
+  t.diagnostic(`100 parallel requests: ${emails} code emails, ${pastTheCount} got past the hourly count`);
+  for (const result of results) assert.equal(result.closed, false);
+  assert.ok(pastTheCount <= CODE_REQUESTS_PER_EMAIL_PER_HOUR, `${pastTheCount} requests got past the per-email cap`);
+  assert.ok(emails <= 1, `${emails} code emails were made`);
+  assert.equal(w.codes.length, emails);
+  assert.equal(w.codes.filter((row) => !row.invalidatedAt && !row.usedAt).length, emails, "the one code that was sent is the one that works");
+  // Spread over a short while: exactly one email, and at most the cap gets as far as the artist's row.
+  const spread = world(T0, { latencyMs: 5 });
+  const spreadResults = await Promise.all(
+    Array.from({ length: 100 }, async (_, index) => {
+      await new Promise((resolve) => setTimeout(resolve, index * 2));
+      return requestSignInCode(spread.deps, { email: LAN, clientIp: `198.51.${index}.7` });
+    })
+  );
+  const spreadEmails = spreadResults.filter((result) => result.deliver).length;
+  const spreadPast = spread.calls.filter((name) => name === "findAccessByEmail").length;
+  t.diagnostic(`100 requests over 200 ms: ${spreadEmails} code emails, ${spreadPast} got past the hourly count`);
+  assert.equal(spreadEmails, 1);
+  assert.ok(spreadPast >= 1 && spreadPast <= CODE_REQUESTS_PER_EMAIL_PER_HOUR, `${spreadPast} requests got past the per-email cap`);
+  assert.equal(spread.codes.length, 1);
+  assert.equal((await verifySignInCode(spread.deps, { email: LAN, code: spreadResults.find((result) => result.deliver)!.deliver!.code, clientIp: "203.0.113.5" })).ok, true, "and that one code signs in");
+  // One network address asking about many addresses: at most its own cap gets past the count.
+  const v = world(T0, { latencyMs: 5 });
+  await Promise.all(Array.from({ length: 60 }, (_, index) => requestSignInCode(v.deps, { email: `guess${index}@example.com`, clientIp: "192.0.2.7" })));
+  assert.ok(v.calls.filter((name) => name === "findAccessByEmail").length <= CODE_REQUESTS_PER_ADDRESS_PER_HOUR);
+  // The use case writes the request down BEFORE it counts, and counts with itself included.
+  const auth = read("src/lib/artists/studioAuth.ts");
+  const cap = auth.slice(auth.indexOf("async function overCap("), auth.indexOf("// ---------------------------------------------------------------- asking for a code"));
+  assert.ok(cap.indexOf("store.recordAttempt(") < cap.indexOf("store.countAttemptsByEmail("), "written first, counted second");
+  assert.match(cap, /return fromEmail > caps\.perEmail \|\| fromClient > caps\.perClient;/);
+  // The real store decides "a new code or not" inside one transaction that first takes the artist's row.
+  const store = read("src/lib/artists/studioStore.ts");
+  const issue = store.slice(store.indexOf("async issueCode("), store.indexOf("async liveCode("));
+  assert.match(issue, /return prisma\.\$transaction\(async \(tx\) => \{/);
+  assert.ok(issue.indexOf('table("artistStudioAccess", tx).updateMany(') < issue.indexOf('table("artistSignInCode", tx).findFirst('), "the artist's row is taken before the recent code is looked for");
+  assert.match(issue, /if \(recent\) return false;/);
+});
+
+test("M1 under load: the right code sent many times together signs in exactly once", async () => {
+  // Twelve at once (under the hour's cap of fifteen tries): exactly one session.
+  const w = world(T0, { latencyMs: 5 });
+  const code = (await requestSignInCode(w.deps, { email: LAN, clientIp: "203.0.113.5" })).deliver!.code;
+  const results = await Promise.all(Array.from({ length: 12 }, () => verifySignInCode(w.deps, { email: LAN, code, clientIp: "203.0.113.5" })));
+  assert.equal(results.filter((result) => result.ok).length, 1);
+  assert.equal(w.sessions.length, 1);
+  assert.ok(w.codes[0].usedAt, "the code is used");
+  // Twenty at once is more than the hour allows for one address: never more than one session.
+  const v = world(T0, { latencyMs: 5 });
+  const second = (await requestSignInCode(v.deps, { email: LAN, clientIp: "203.0.113.5" })).deliver!.code;
+  const many = await Promise.all(Array.from({ length: 20 }, () => verifySignInCode(v.deps, { email: LAN, code: second, clientIp: "203.0.113.5" })));
+  assert.ok(many.filter((result) => result.ok).length <= 1);
+  assert.equal(v.sessions.length, many.filter((result) => result.ok).length);
+});
+
+test("M3: a request over the cap, or within a minute of a live code, changes nothing and sends nothing", async () => {
+  const w = world();
+  const first = (await requestSignInCode(w.deps, { email: LAN, clientIp: "203.0.113.5" })).deliver!.code;
+  // Someone asks again 30 seconds later: no new code, no email, and the first code still works.
+  w.advance(30_000);
+  assert.deepEqual(await requestSignInCode(w.deps, { email: LAN, clientIp: "198.51.100.1" }), { closed: false, deliver: null });
+  assert.equal(w.codes.length, 1);
+  assert.equal(w.codes[0].invalidatedAt, null, "the live code was not killed");
+  assert.equal((await verifySignInCode(w.deps, { email: LAN, code: first, clientIp: "203.0.113.5" })).ok, true);
+  assert.equal(SIGN_IN_CODE_REISSUE_WAIT_MS, 60_000);
+
+  // Five accepted requests in the hour, each more than a minute apart; the last code is live.
+  const v = world();
+  let live = "";
+  for (let round = 0; round < CODE_REQUESTS_PER_EMAIL_PER_HOUR; round += 1) {
+    v.advance(SIGN_IN_CODE_REISSUE_WAIT_MS + 1000);
+    live = (await requestSignInCode(v.deps, { email: LAN, clientIp: `198.51.100.${round}` })).deliver!.code;
+  }
+  // The cap is reached. Any number of further requests is refused WITHOUT killing the live code.
+  v.advance(2 * MINUTE);
+  for (let round = 0; round < 20; round += 1) {
+    assert.equal((await requestSignInCode(v.deps, { email: LAN, clientIp: `192.0.2.${round}` })).deliver, null);
+  }
+  assert.equal(v.codes.length, CODE_REQUESTS_PER_EMAIL_PER_HOUR);
+  assert.equal(v.codes[v.codes.length - 1].invalidatedAt, null);
+  assert.equal((await verifySignInCode(v.deps, { email: LAN, code: live, clientIp: "203.0.113.5" })).ok, true);
+  // A code that was used up by wrong tries does not hold back a new one.
+  const u = world();
+  const burned = (await requestSignInCode(u.deps, { email: LAN, clientIp: "203.0.113.5" })).deliver!.code;
+  for (let round = 0; round < SIGN_IN_CODE_MAX_WRONG_TRIES; round += 1) await verifySignInCode(u.deps, { email: LAN, code: wrongOf(burned), clientIp: "203.0.113.5" });
+  u.advance(5_000);
+  assert.ok((await requestSignInCode(u.deps, { email: LAN, clientIp: "203.0.113.5" })).deliver, "a new code right away");
+});
+
+test("L1: a known and an unknown address cost the same store calls, and both answers wait the same floor", async () => {
+  const callsFor = async (email: string, prepare?: (w: World) => Promise<void>): Promise<string[]> => {
+    const w = world();
+    await prepare?.(w);
+    w.calls.length = 0;
+    assert.deepEqual(await verifySignInCode(w.deps, { email, code: "123456", clientIp: "203.0.113.5" }), { ok: false, closed: false });
+    return w.calls.slice(0, 6);
+  };
+  const expected = ["recordAttempt", "countAttemptsByEmail", "countAttemptsByClient", "findAccessByEmail", "liveCode", "reserveTry"];
+  // An address nobody has, an artist without a code, an artist with a live code (wrong guess),
+  // and a suspended artist: the same six calls in the same order.
+  assert.deepEqual(await callsFor("nobody@example.com"), expected);
+  assert.deepEqual(await callsFor(LAN), expected);
+  assert.deepEqual(
+    await callsFor(LAN, async (w) => {
+      const code = (await requestSignInCode(w.deps, { email: LAN, clientIp: "203.0.113.9" })).deliver!.code;
+      assert.notEqual(code, "123456");
+    }),
+    expected
+  );
+  assert.deepEqual(
+    await callsFor("suspended@example.com", async (w) => {
+      w.access.set("artist-b", { creatorId: "artist-b", email: "suspended@example.com", status: "SUSPENDED", locale: "en" });
+    }),
+    expected
+  );
+  // The action waits the same floor before it answers, whatever the answer is.
+  assert.equal(SIGN_IN_VERIFY_FLOOR_MS, SIGN_IN_REQUEST_FLOOR_MS);
+  const actions = read("src/app/studio/actions.ts");
+  const body = actions.slice(actions.indexOf("export async function verifyStudioCodeAction("), actions.indexOf("export async function signOutStudioAction("));
+  assert.match(body, /^[^\n]*\n  const started = Date\.now\(\);/);
+  const floorAt = body.indexOf("await waitUntilFloor(started, SIGN_IN_VERIFY_FLOOR_MS);");
+  assert.ok(floorAt > body.indexOf("await verifySignInCode("), "the floor comes after the work");
+  assert.ok(floorAt < body.indexOf("if (!result.ok) return"), "and before any answer about the code");
+  assert.ok(floorAt < body.indexOf("await setStudioSessionCookie("), "also before a sign-in");
+});
+
+test("L2: three codes used up by wrong tries pause that artist's sign-in for a day; the administrator is told once and can clear it", async () => {
+  const burn = async (w: World, tries: number = SIGN_IN_CODE_MAX_WRONG_TRIES) => {
+    w.advance(SIGN_IN_CODE_REISSUE_WAIT_MS + 1000);
+    const asked = await requestSignInCode(w.deps, { email: LAN, clientIp: "203.0.113.5" });
+    assert.ok(asked.deliver, "a code was made");
+    const results = [];
+    for (let round = 0; round < tries; round += 1) {
+      results.push(await verifySignInCode(w.deps, { email: LAN, code: wrongOf(asked.deliver!.code), clientIp: `198.51.100.${round}` }));
+    }
+    return { code: asked.deliver!.code, results };
+  };
+  const w = world();
+  w.access.set("artist-b", { creatorId: "artist-b", email: "minh@example.com", status: "ACTIVE", locale: "en" });
+  const first = await burn(w);
+  const second = await burn(w);
+  for (const result of [...first.results, ...second.results]) assert.deepEqual(result, { ok: false, closed: false }, "no pause after one or two used-up codes");
+  const third = await burn(w);
+  // Only the try that used up the third code carries the notice; every answer is still "failed".
+  const notices = third.results.filter((result) => !result.ok && result.lock);
+  assert.equal(notices.length, 1);
+  const last = third.results[third.results.length - 1];
+  assert.equal(SIGN_IN_LOCK_DEAD_CODES, 3);
+  assert.deepEqual(last, { ok: false, closed: false, lock: { creatorId: "artist-a", until: new Date(w.deps.now().getTime() + SIGN_IN_LOCK_MS) } });
+  assert.equal(SIGN_IN_LOCK_MS, DAY);
+  // Paused: no code is sent (the answer is the usual one) and nothing signs in.
+  w.advance(2 * MINUTE);
+  assert.deepEqual(await requestSignInCode(w.deps, { email: LAN, clientIp: "203.0.113.5" }), { closed: false, deliver: null });
+  assert.deepEqual(await verifySignInCode(w.deps, { email: LAN, code: third.code, clientIp: "203.0.113.5" }), { ok: false, closed: false });
+  // Another artist is not affected.
+  assert.ok((await requestSignInCode(w.deps, { email: "minh@example.com", clientIp: "203.0.113.80" })).deliver);
+  // "Clear lock": admin's own switch. Afterwards the used-up codes are not counted again.
+  assert.deepEqual(await clearStudioSignInLock(w.deps, "artist-b"), { ok: false, message: "This artist’s sign-in is not paused." });
+  const cleared = await clearStudioSignInLock(w.deps, "artist-a");
+  assert.equal(cleared.ok, true);
+  assert.equal(w.access.get("artist-a")!.lockedUntil, null);
+  w.advance(61 * MINUTE);
+  const again = await requestSignInCode(w.deps, { email: LAN, clientIp: "203.0.113.5" });
+  assert.ok(again.deliver, "the artist can ask again");
+  assert.deepEqual(await verifySignInCode(w.deps, { email: LAN, code: wrongOf(again.deliver!.code), clientIp: "203.0.113.5" }), { ok: false, closed: false }, "one mistake does not pause again");
+  assert.equal((await verifySignInCode(w.deps, { email: LAN, code: again.deliver!.code, clientIp: "203.0.113.5" })).ok, true);
+
+  // Without the administrator, the pause ends by itself after a day.
+  const v = world();
+  await burn(v);
+  await burn(v);
+  await burn(v);
+  assert.ok(v.access.get("artist-a")!.lockedUntil);
+  v.advance(SIGN_IN_LOCK_MS - 10 * MINUTE);
+  assert.equal((await requestSignInCode(v.deps, { email: LAN, clientIp: "203.0.113.5" })).deliver, null);
+  v.advance(11 * MINUTE + HOUR);
+  const later = await requestSignInCode(v.deps, { email: LAN, clientIp: "203.0.113.5" });
+  assert.ok(later.deliver);
+  assert.equal((await verifySignInCode(v.deps, { email: LAN, code: later.deliver!.code, clientIp: "203.0.113.5" })).ok, true);
+
+  // The five last wrong tries sent together still set ONE pause and give ONE notice.
+  const p = world(T0, { latencyMs: 5 });
+  await burn(p);
+  await burn(p);
+  p.advance(SIGN_IN_CODE_REISSUE_WAIT_MS + 1000);
+  const final = (await requestSignInCode(p.deps, { email: LAN, clientIp: "203.0.113.5" })).deliver!.code;
+  const together = await Promise.all(
+    Array.from({ length: SIGN_IN_CODE_MAX_WRONG_TRIES }, (_, index) => verifySignInCode(p.deps, { email: LAN, code: wrongOf(final), clientIp: `198.51.100.${index}` }))
+  );
+  assert.equal(together.filter((result) => !result.ok && result.lock).length, 1);
+  // An address change (a new invitation) starts clean.
+  assert.equal((await inviteArtistToStudio(p.deps, { artistId: "artist-a", email: "lan.new@example.com", locale: "vi", adminId: "admin-1" })).ok, true);
+  assert.equal(p.access.get("artist-a")!.lockedUntil, null);
+
+  // The notice to the administrator: English, the artist's name, how to clear it, and no code or address.
+  const lines = studioLockNoticeText("Nguyễn Lan", new Date("2026-12-21T10:05:00.000Z")).join(" ");
+  assert.match(STUDIO_LOCK_NOTICE_SUBJECT, /sign-in was paused/);
+  assert.match(lines, /Nguyễn Lan/);
+  assert.match(lines, /2026-12-21 10:05 UTC/);
+  assert.match(lines, /Clear lock/);
+  assert.equal(/\b\d{6}\b|@/.test(lines), false);
+  assert.match(studioLockNoticeText(null, T0).join(" "), /for one artist/);
+  const actions = read("src/app/studio/actions.ts");
+  assert.match(actions, /if \(!result\.ok && result\.lock\) \{[\s\S]*?after\(async \(\) => \{[\s\S]*?await sendStudioLockNotice\(\{ artistName: artist\?\.displayName \?\? null, until: paused\.until \}\);/);
+  // Admin: the block shows the pause and the button; the action is the administrator's.
+  const block = read("src/components/admin/StudioAccessBlock.tsx");
+  assert.match(block, /\{access\?\.lockedUntil && \(/);
+  assert.match(block, /Clear lock/);
+  const adminActions = read("src/app/adm/admin/(panel)/artists/studio-actions.ts");
+  const clear = adminActions.slice(adminActions.indexOf("export async function clearStudioSignInLockFormAction("));
+  assert.match(clear, /^[^\n]*\{\n  await requireAdmin\(\);/);
+  // The real store sets the pause in one statement, only when none is running.
+  const store = read("src/lib/artists/studioStore.ts");
+  const lock = store.slice(store.indexOf("async lockSignIn("), store.indexOf("async createSession("));
+  assert.match(lock, /where: \{ creatorId, OR: \[\{ signInLockedUntil: null \}, \{ signInLockedUntil: \{ lte: at \} \}\] \},/);
+  assert.match(lock, /return locked\.count === 1;/);
+});
+
+test("L4: old sign-in rows are deleted a bounded batch at a time, and only the old ones", async () => {
+  const w = world();
+  const ago = (ms: number) => new Date(T0.getTime() - ms);
+  const attempt = (at: Date) => ({ kind: "REQUEST", emailHash: "h", clientHash: null, at });
+  w.attempts.push(attempt(ago(SIGN_IN_ATTEMPT_KEEP_MS + MINUTE)), attempt(ago(SIGN_IN_ATTEMPT_KEEP_MS - MINUTE)), attempt(ago(0)));
+  const code = (createdAt: Date): CodeRow => ({ id: `c-${createdAt.getTime()}`, creatorId: "artist-a", codeHash: "x", failedTries: 0, expiresAt: new Date(createdAt.getTime() + SIGN_IN_CODE_TTL_MS), usedAt: null, invalidatedAt: null, createdAt });
+  w.codes.push(code(ago(SIGN_IN_DEAD_ROW_KEEP_MS + DAY)), code(ago(SIGN_IN_DEAD_ROW_KEEP_MS - DAY)));
+  const session = (id: string, expiresAt: Date, revokedAt: Date | null): SessionRow => ({ id, creatorId: "artist-a", tokenHash: id, createdAt: ago(40 * DAY), lastSeenAt: ago(40 * DAY), expiresAt, revokedAt });
+  w.sessions.push(
+    session("revoked-long-ago", ago(-DAY), ago(SIGN_IN_DEAD_ROW_KEEP_MS + DAY)),
+    session("expired-long-ago", ago(SIGN_IN_DEAD_ROW_KEEP_MS + DAY), null),
+    session("revoked-yesterday", ago(-DAY), ago(DAY)),
+    session("expired-last-week", ago(7 * DAY), null),
+    session("open", ago(-DAY), null)
+  );
+  assert.equal(SIGN_IN_ATTEMPT_KEEP_MS, 48 * HOUR);
+  assert.equal(SIGN_IN_DEAD_ROW_KEEP_MS, 30 * DAY);
+  assert.deepEqual(await cleanUpSignInRows(w.deps), { attempts: 1, codes: 1, sessions: 2 });
+  assert.equal(w.attempts.length, 2);
+  assert.equal(w.codes.length, 1);
+  assert.deepEqual(w.sessions.map((row) => row.id).sort(), ["expired-last-week", "open", "revoked-yesterday"]);
+  assert.deepEqual(await cleanUpSignInRows(w.deps), { attempts: 0, codes: 0, sessions: 0 }, "a second run finds nothing");
+  // Bounded: never more than the batch asked for.
+  for (let index = 0; index < 5; index += 1) w.attempts.push(attempt(ago(SIGN_IN_ATTEMPT_KEEP_MS + HOUR)));
+  assert.equal((await cleanUpSignInRows(w.deps, 2)).attempts, 2);
+  assert.equal((await cleanUpSignInRows(w.deps, 0)).attempts, 1, "a batch is at least one row");
+  // Never throws.
+  w.breakDatabase(true);
+  assert.deepEqual(await cleanUpSignInRows(w.deps), { attempts: 0, codes: 0, sessions: 0 });
+  // The real store reads at most `limit` ids and deletes those ids, per kind.
+  const store = read("src/lib/artists/studioStore.ts");
+  const sweep = store.slice(store.indexOf("async deleteOldSignInRows("), store.indexOf("async artistExists("));
+  assert.match(sweep, /findMany\(\{ where, take: cut\.limit, select: \{ id: true \} \}\)/);
+  assert.match(sweep, /deleteMany\(\{ where: \{ id: \{ in: rows\.map\(\(row\) => String\(row\.id\)\) \} \} \}\)/);
+  assert.equal(/deleteMany\(\{ where: \{ (createdAt|revokedAt|expiresAt)/.test(sweep), false, "never a delete by date without a bound");
+  // It runs after a request for a code has been answered, and on the administrator's press.
+  const actions = read("src/app/studio/actions.ts");
+  assert.match(actions, /after\(async \(\) => \{\s*await cleanUpSignInRows\(studioAuthDeps\(\)\);\s*\}\);/);
+  const press = read("src/app/adm/admin/(panel)/custom-orders/actions.ts");
+  const pressBody = press.slice(press.indexOf("export async function deleteExpiredFilesAction("));
+  assert.ok(pressBody.indexOf("await requireAdmin();") < pressBody.indexOf("await cleanUpSignInRows("));
+});
+
+test("L3: a confirmation the administrator took back is not restored by the artist accepting in the studio", () => {
+  assert.equal(confirmationSource("applicant:artist-apply:vi@2026-12-20#abc"), "applicant");
+  assert.equal(confirmationSource("artist:studio:vi@2026-12-20#abc"), "studio");
+  assert.equal(confirmationSource("2026-12-19.2"), "admin");
+  assert.equal(confirmationSource(null), "admin");
+  // Unticking a confirmation that was on record writes the withdrawal down (who, when) in the
+  // same transaction; ticking again removes it. Whether it can be written is asked BEFORE the
+  // transaction, so a database without migration 0025 still saves the artist.
+  const artistStore = read("src/lib/artists/artistStore.ts");
+  const update = artistStore.slice(artistStore.indexOf("export async function updateArtist("), artistStore.indexOf("/** Shows or hides an artist."));
+  assert.match(update, /const withdrawing = !input\.handMadeAgreed && current\.handMadeAgreedAt !== null;/);
+  assert.ok(update.indexOf("await withdrawalsReady()") < update.indexOf("prisma.$transaction("), "asked before the transaction");
+  assert.match(update, /await withdrawals\(tx\)\.upsert\(\{\s*where: \{ creatorId: artistId \},\s*create: \{ creatorId: artistId, withdrawnBy: adminId, withdrawnAt: now \},\s*update: \{\},/);
+  assert.match(update, /\} else if \(input\.handMadeAgreed\) \{\s*await withdrawals\(tx\)\.deleteMany\(\{ where: \{ creatorId: artistId \} \}\);/);
+  const ready = artistStore.slice(artistStore.indexOf("async function withdrawalsReady("), artistStore.indexOf("export interface ConfirmationWithdrawal"));
+  assert.match(ready, /if \(isArtistSchemaMissing\(error\)\) return false;\s*throw error;/);
+  assert.match(read("src/app/adm/admin/(panel)/artists/actions.ts"), /result = await updateArtist\(artistId, parsed\.input, new Date\(\), admin\.id\);/);
+  // The studio's acceptance is always recorded, and fills the confirmation only when no withdrawal stands.
+  const store = read("src/lib/artists/studioStore.ts");
+  const record = store.slice(store.indexOf("export async function recordAgreement("), store.indexOf("// ---------------------------------------------------------------- profile changes"));
+  const acceptedAt = record.indexOf('table("artistAgreementAcceptance", tx).create(');
+  const askedAt = record.indexOf('table("artistConfirmationWithdrawal", tx).findUnique(');
+  const filledAt = record.indexOf("await recordConfirmationIfNone(");
+  assert.ok(acceptedAt > 0 && acceptedAt < askedAt && askedAt < filledAt);
+  assert.match(record.slice(askedAt, filledAt), /if \(withdrawn\) return;/);
+  // Admin says who recorded a confirmation, and when one was withdrawn and what the artist accepted since.
+  const page = read("src/app/adm/admin/(panel)/artists/[id]/page.tsx");
+  assert.match(page, /CONFIRMATION_SOURCE_TEXT\[confirmationSource\(artist\.handMadeAgreementVersion\)\]/);
+  assert.match(page, /withdrawn by you on \$\{day\(withdrawal\.withdrawnAt\)\}/);
+  assert.match(page, /the artist has since accepted version \$\{studioAgreement\.version\} on \$\{day\(studioAgreement\.acceptedAt\)\}/);
+  assert.match(read("prisma/migrations/0025_artist_studio/migration.sql"), /CREATE TABLE "ArtistConfirmationWithdrawal" \(\s*"creatorId" TEXT NOT NULL,\s*"withdrawnBy" TEXT,\s*"withdrawnAt" TIMESTAMP\(3\) NOT NULL DEFAULT CURRENT_TIMESTAMP,/);
+});
+
+test("M2: only the proposal the administrator was shown is ever approved or declined", async () => {
+  // The artist swaps the picture AFTER the page was drawn and BEFORE the press.
+  const w = changeWorld();
+  await submitProfileChange(w.deps, "artist-a", FORM, WORDS);
+  await proposeProfilePicture(w.deps, "artist-a", PNG, WORDS);
+  const shown = w.reviewedOf("change-1");
+  const fields = proposalFields(proposalOf(w.changes[0].proposed)!);
+  w.advance(MINUTE);
+  await proposeProfilePicture(w.deps, "artist-a", PNG, WORDS);
+  assert.equal(w.changes[0].pictureObjectKey, `${ARTIST_PICTURE_FOLDER}/file-2.webp`);
+  assert.deepEqual(await approveProfileChange(w.deps, { changeId: "change-1", fields, adminId: "admin-1", reviewed: shown }), { ok: false, message: CHANGE_REPLACED_SINCE_REVIEW });
+  assert.deepEqual(await declineProfileChange(w.deps, { changeId: "change-1", note: "", adminId: "admin-1", reviewed: shown }), { ok: false, message: CHANGE_REPLACED_SINCE_REVIEW });
+  assert.equal(w.applied.length, 0);
+  assert.equal(w.changes[0].status, "PENDING", "the change still waits");
+  for (const missing of [undefined, null, "", 7, `${shown}x`]) {
+    assert.equal((await approveProfileChange(w.deps, { changeId: "change-1", fields, adminId: "admin-1", reviewed: missing })).ok, false, "a press that does not say what was reviewed decides nothing");
+  }
+  // After a reload the page shows the new picture, and that one is approved.
+  const approved = await approveProfileChange(w.deps, { changeId: "change-1", fields, adminId: "admin-1", reviewed: w.reviewedOf("change-1") });
+  assert.equal(approved.ok, true);
+  assert.equal(w.applied[0].picture!.objectKey, `${ARTIST_PICTURE_FOLDER}/file-2.webp`);
+
+  // The artist swaps the picture DURING the approval: after the change set was read, before it is written.
+  const v = changeWorld();
+  await proposeProfilePicture(v.deps, "artist-a", PNG, WORDS);
+  v.duringNextApproval(() => {
+    v.changes[0].pictureObjectKey = `${ARTIST_PICTURE_FOLDER}/never-seen.webp`;
+    v.changes[0].revision += 1;
+  });
+  assert.deepEqual(await approveProfileChange(v.deps, { changeId: "change-1", fields: {}, adminId: "admin-1", reviewed: v.reviewedOf("change-1") }), { ok: false, message: CHANGE_REPLACED_SINCE_REVIEW });
+  assert.equal(v.applied.length, 0, "the unseen picture was not published");
+  assert.equal(v.changes[0].status, "PENDING");
+
+  // A picture added to a text-only change after the page was drawn: refused the same way.
+  const u = changeWorld();
+  await submitProfileChange(u.deps, "artist-a", FORM, WORDS);
+  const textOnly = u.reviewedOf("change-1");
+  await proposeProfilePicture(u.deps, "artist-a", PNG, WORDS);
+  assert.equal((await approveProfileChange(u.deps, { changeId: "change-1", fields: proposalFields(proposalOf(u.changes[0].proposed)!), adminId: "admin-1", reviewed: textOnly })).ok, false);
+  // New text, same picture: refused too (the corrected form started from the old text).
+  const x = changeWorld();
+  await submitProfileChange(x.deps, "artist-a", FORM, WORDS);
+  const oldText = x.reviewedOf("change-1");
+  await submitProfileChange(x.deps, "artist-a", { ...FORM, bio: "Another bio." }, WORDS);
+  assert.notEqual(x.reviewedOf("change-1"), oldText);
+  assert.equal((await approveProfileChange(x.deps, { changeId: "change-1", fields: FORM, adminId: "admin-1", reviewed: oldText })).ok, false);
+  // Unchanged since it was shown: applied, with exactly the picture that was shown.
+  const y = changeWorld();
+  await proposeProfilePicture(y.deps, "artist-a", PNG, WORDS);
+  assert.equal((await approveProfileChange(y.deps, { changeId: "change-1", fields: {}, adminId: "admin-1", reviewed: y.reviewedOf("change-1") })).ok, true);
+  assert.deepEqual(y.applied[0].reviewed, { revision: 1, pictureObjectKey: `${ARTIST_PICTURE_FOLDER}/file-1.webp` });
+  assert.equal(y.applied[0].picture!.objectKey, `${ARTIST_PICTURE_FOLDER}/file-1.webp`);
+
+  // The value the page carries says nothing of where a file is kept, and follows every part of the row.
+  const base = { id: "c", revision: 3, updatedAt: T0, proposed: { displayName: "Lan" }, pictureObjectKey: "local-private://artist-pictures/a.webp" };
+  const value = profileChangeVersion(base);
+  assert.match(value, /^[0-9a-f]{40}$/);
+  for (const other of [{ ...base, revision: 4 }, { ...base, updatedAt: new Date(T0.getTime() + 1) }, { ...base, pictureObjectKey: null }, { ...base, proposed: { displayName: "Lan " } }, { ...base, id: "d" }]) {
+    assert.notEqual(profileChangeVersion(other), value);
+  }
+  // Both review forms send it, and the admin actions hand it to the use cases.
+  const page = read("src/app/adm/admin/(panel)/artists/profile-changes/[id]/page.tsx");
+  assert.equal(page.split("<input type=\"hidden\" name={CHANGE_VERSION_FIELD} value={reviewed} />").length, 3, "in the approve form and in the decline form");
+  assert.match(page, /const reviewed = profileChangeVersion\(change\);/);
+  assert.equal(CHANGE_VERSION_FIELD, "reviewed");
+  const adminActions = read("src/app/adm/admin/(panel)/artists/studio-actions.ts");
+  assert.equal(adminActions.split("reviewed: formData.get(CHANGE_VERSION_FIELD),").length, 3);
+  // The real store writes a decision only on the row as reviewed, inside the transaction, and
+  // every write of the artist's raises the revision.
+  const store = read("src/lib/artists/studioStore.ts");
+  const apply = store.slice(store.indexOf("async applyApproved("), store.indexOf("async decline("));
+  assert.match(apply, /status: "PENDING",\s*revision: approved\.reviewed\.revision,\s*pictureObjectKey: approved\.reviewed\.pictureObjectKey,/);
+  assert.ok(apply.indexOf("prisma.$transaction(") < apply.indexOf("revision: approved.reviewed.revision"));
+  const decline = store.slice(store.indexOf("async decline("), store.indexOf("/** Which ids of an administrator"));
+  assert.match(decline, /status: "PENDING",\s*revision: decision\.reviewed\.revision,\s*pictureObjectKey: decision\.reviewed\.pictureObjectKey,/);
+  const write = store.slice(store.indexOf("async function writePending("), store.indexOf("export const prismaProfileChangeStore"));
+  assert.match(write, /where: \{ id: before\.id, creatorId, status: "PENDING", revision: before\.revision \},\s*data: \{ \.\.\.data, revision: \{ increment: 1 \}, updatedAt: at \},/);
+  const withdraw = store.slice(store.indexOf("async withdrawPending("), store.indexOf("async applyApproved("));
+  assert.match(withdraw, /revision: waiting\.revision \},/);
 });

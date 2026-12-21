@@ -10,6 +10,7 @@ import { sectionLocale } from "@/i18n/release";
 import { submitProfileChange, withdrawProfileChange } from "@/lib/artists/profileChange";
 import {
   SIGN_IN_REQUEST_FLOOR_MS,
+  SIGN_IN_VERIFY_FLOOR_MS,
   STUDIO_ACCOUNT_PATH,
   STUDIO_PATH,
   STUDIO_PROFILE_PATH,
@@ -17,8 +18,8 @@ import {
   normaliseStudioEmail,
 } from "@/lib/artists/studio";
 import { agreementSentences, agreementShown, agreementVersion } from "@/lib/artists/studioAgreement";
-import { requestSignInCode, verifySignInCode } from "@/lib/artists/studioAuth";
-import { sendStudioCode } from "@/lib/artists/studioEmails";
+import { cleanUpSignInRows, requestSignInCode, verifySignInCode } from "@/lib/artists/studioAuth";
+import { sendStudioCode, sendStudioLockNotice } from "@/lib/artists/studioEmails";
 import {
   AGREEMENT_TICK_FIELD,
   AGREEMENT_VERSION_FIELD,
@@ -33,6 +34,7 @@ import {
   clearStudioSessionCookie,
   currentStudioToken,
   getArtistIdentity,
+  loadStudioArtist,
   requireArtist,
   setStudioSessionCookie,
   studioAuthDeps,
@@ -60,6 +62,12 @@ async function studioWords() {
   const siteLocale = await actionLocale();
   const locale = sectionLocale("shopping", siteLocale);
   return { siteLocale, locale, t: getDictionary(locale).studio };
+}
+
+/** Waits until `floorMs` have passed since `started`, so how long an answer took says nothing. */
+async function waitUntilFloor(started: number, floorMs: number): Promise<void> {
+  const wait = floorMs - (Date.now() - started);
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
 }
 
 function typedEmail(formData: FormData): string {
@@ -90,13 +98,21 @@ export async function requestStudioCodeAction(_previous: StudioSignInState, form
       await sendStudioCode(delivery);
     });
   }
+  // Housekeeping after the answer, a bounded batch: old requests, tries, codes and sessions.
+  after(async () => {
+    await cleanUpSignInRows(studioAuthDeps());
+  });
   const wait = SIGN_IN_REQUEST_FLOOR_MS - (Date.now() - started);
   if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
   return { step: "code", email: shown, notice: t.codeSent, error: null };
 }
 
-/** "Sign in" with the code. One answer for every failure. */
+/**
+ * "Sign in" with the code. One answer for every failure, and every answer (right, wrong,
+ * unknown address, cap reached) takes at least the same time.
+ */
 export async function verifyStudioCodeAction(_previous: StudioSignInState, formData: FormData): Promise<StudioSignInState> {
+  const started = Date.now();
   const { siteLocale, t } = await studioWords();
   const email = normaliseStudioEmail(typedEmail(formData)) ?? "";
   const failed: StudioSignInState = { step: "code", email, notice: null, error: t.codeFailed };
@@ -115,6 +131,16 @@ export async function verifyStudioCodeAction(_previous: StudioSignInState, formD
     clientIp,
     currentToken: await currentStudioToken(),
   });
+  if (!result.ok && result.lock) {
+    // Three codes were used up by wrong tries: the artist's sign-in is paused, and the
+    // administrator is told once, after the answer has gone out. No address and no code.
+    const paused = result.lock;
+    after(async () => {
+      const artist = await loadStudioArtist(paused.creatorId).catch(() => null);
+      await sendStudioLockNotice({ artistName: artist?.displayName ?? null, until: paused.until });
+    });
+  }
+  await waitUntilFloor(started, SIGN_IN_VERIFY_FLOOR_MS);
   if (!result.ok) return result.closed ? { step: "email", email: "", notice: null, error: t.closed } : failed;
   await setStudioSessionCookie(result.token);
   redirect(localePath(siteLocale, STUDIO_PATH));
@@ -123,13 +149,16 @@ export async function verifyStudioCodeAction(_previous: StudioSignInState, formD
 /** "Sign out": ends this browser's studio session, if it has one. */
 export async function signOutStudioAction(): Promise<void> {
   const { siteLocale } = await studioWords();
+  const signIn = localePath(siteLocale, STUDIO_SIGN_IN_PATH);
+  // Only a page of this site may sign anyone out (the same check as every other studio action).
+  if (!(await actionSentFromThisSite())) redirect(signIn);
   const identity = await getArtistIdentity();
   if (identity.status === "signed-in") {
     const deps = studioAuthDeps();
     await deps.store.revokeSession(identity.sessionId, identity.creatorId, deps.now()).catch(() => undefined);
   }
   await clearStudioSessionCookie();
-  redirect(localePath(siteLocale, STUDIO_SIGN_IN_PATH));
+  redirect(signIn);
 }
 
 /** "Sign out everywhere": ends every studio session of the signed-in artist. */

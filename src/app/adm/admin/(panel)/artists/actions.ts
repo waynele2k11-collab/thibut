@@ -53,14 +53,14 @@ export async function createArtistFormAction(formData: FormData): Promise<void> 
 
 /** "Save" on an artist's page. */
 export async function updateArtistFormAction(formData: FormData): Promise<void> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const artistId = String(formData.get("artistId") ?? "");
   const here = `${ARTISTS_ADMIN_PATH}/${encodeURIComponent(artistId)}`;
   const parsed = parseArtistInput(fieldsOf(formData));
   if (!parsed.ok) back(here, "error", parsed.message);
   let result: Awaited<ReturnType<typeof updateArtist>>;
   try {
-    result = await updateArtist(artistId, parsed.input);
+    result = await updateArtist(artistId, parsed.input, new Date(), admin.id);
   } catch (error: unknown) {
     console.error("[Artists] save failed:", error instanceof Error ? error.name : "UnknownError");
     back(here, "error", "The artist could not be saved. Nothing was changed. Try again.");

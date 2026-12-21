@@ -359,6 +359,25 @@ export function unconfirmedArtistNotice(hiddenDesigns: number): string {
   return `Saved. The hand-made confirmation is not ticked, so this artist is hidden. ${designs} No design of theirs can be published until the confirmation is ticked again; a design hidden here is published again by hand, one at a time.`;
 }
 
+/** Who recorded an artist's hand-made confirmation, read from the version it was recorded with. */
+export type ConfirmationSource = "applicant" | "studio" | "admin";
+
+/**
+ * "applicant:…" was ticked by the artist on their application, "artist:…" was accepted by
+ * the artist in the studio, and anything else was ticked by the administrator in admin.
+ */
+export function confirmationSource(version: string | null | undefined): ConfirmationSource {
+  if (typeof version === "string" && version.startsWith("applicant:")) return "applicant";
+  if (typeof version === "string" && version.startsWith("artist:")) return "studio";
+  return "admin";
+}
+
+export const CONFIRMATION_SOURCE_TEXT: Record<ConfirmationSource, string> = {
+  applicant: "ticked by the artist on their application",
+  studio: "accepted by the artist in the studio",
+  admin: "ticked by you in admin",
+};
+
 export const ARTIST_SHOW_NEEDS_AGREEMENT =
   "This artist cannot be shown yet: tick the hand-made confirmation and save first.";
 

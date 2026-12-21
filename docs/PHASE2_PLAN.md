@@ -333,7 +333,7 @@ everything else you still manage for them in admin.
 | Stage | What | State |
 |---|---|---|
 | **A1** | The two lists and their admin page, the Artists filter and its addresses, Artists always in the menu, the application form, the admin Applications queue | **Built**, 20 Dec 2026 (section 14) |
-| **A2** | Artist accounts, sign-in by emailed code, the `/studio` shell, profile editing with approval, the agreement | **Built**, 20 Dec 2026 (section 15); not yet independently reviewed |
+| **A2** | Artist accounts, sign-in by emailed code, the `/studio` shell, profile editing with approval, the agreement | **Built**, 20 Dec 2026 (section 15); independently reviewed the same day, fixes made |
 | B | Works: upload, statuses, the admin approval queue | Planned |
 | C | The pricing page and print products | Planned; needs the choice of printer and sample costs |
 | D | Commission and earnings | Planned; needs the three open decisions above and the tax answers |
@@ -426,7 +426,7 @@ in the very same instant can go slightly over a cap.
 
 ## 15. Stage A2 as built
 
-Built 20 Dec 2026. Migration `0025_artist_studio` (six new tables, nothing existing changed).
+Built 20 Dec 2026. Migration `0025_artist_studio` (seven new tables, nothing existing changed).
 This is the first time anyone other than the founder signs in to the site.
 
 **Accounts**
@@ -448,7 +448,7 @@ This is the first time anyone other than the founder signs in to the site.
 
 - The artist types their address and receives a six-digit code by email. No password.
 - The page answers the same way whether or not the address is known.
-- A code works for 10 minutes, once. Five wrong tries kill it. A new code kills the earlier one.
+- A code works for 10 minutes, once. Five tries at most. A new code kills the earlier one.
 - Limits per hour: 5 codes per email address, 10 requests per network address; 15 tries
   per email address, 30 per network address. If the count cannot be read, nothing is sent.
 - A session lasts 30 days at most and ends after 7 days without use. The artist sees their
@@ -475,7 +475,8 @@ This is the first time anyone other than the founder signs in to the site.
   summary that does not replace the written agreement.
 - It names no commission, no date and no payment method.
 - Accepting records the artist, the session, the date, the language and the exact wording
-  with a version. It becomes the artist's recorded confirmation when none is on record.
+  with a version. It becomes the artist's recorded confirmation when none is on record,
+  unless you took the confirmation back yourself (see "After the review").
 - When a sentence changes, a test fails until a new version is recorded, and artists are
   asked to accept the new wording.
 
@@ -498,6 +499,43 @@ This is the first time anyone other than the founder signs in to the site.
 - `/studio` is never indexed and is not in the sitemap.
 - Tests: `tests/artist-studio.test.ts`; every action and route is classified as admin,
   artist or public in `tests/legacy-api-closed.test.ts`.
+
+**After the review** (20 Dec 2026)
+
+An independent security review found no serious defect. These points were fixed.
+Migration 0025 was changed in place (it was not applied anywhere): three columns for the
+pause on an artist's studio access, a `revision` number on a profile change, one index, and
+the table `ArtistConfirmationWithdrawal`.
+
+- **Limits hold when requests arrive together.** Each request is written down first and
+  counted second, so the count always includes the request itself. A try is taken from a
+  code in one database statement before the code is compared; at most five tries are ever
+  compared. The right code sent many times at once signs in once.
+- **A refused request changes nothing.** A request over the limit no longer kills the code
+  the artist is holding. A second request within 60 seconds of a live code sends nothing
+  and keeps that code. The page answers the same in every case.
+- **Checking a code** takes at least the same time whatever the answer, and does the same
+  database work for a known and an unknown address.
+- **Pause.** When three codes of one artist are used up by wrong tries within 24 hours,
+  sign-in for that artist is paused for 24 hours. The public answers do not change. You are
+  emailed once per pause; the artist's admin page shows it with **Clear lock**.
+- **Approve and Decline act only on what you saw.** The review page carries a mark of the
+  exact change it shows (text, picture, revision). If the artist replaced anything since,
+  nothing is applied and you are asked to reload. The check is repeated inside the
+  database write, so a change in the last instant is refused too.
+- **A confirmation you took back stays taken back.** Unticking the hand-made confirmation
+  is recorded (who, when). The artist's acceptance in the studio is still recorded, but it
+  no longer ticks the confirmation again. Admin shows both facts and who recorded a
+  confirmation (applicant, studio, you).
+- **Old rows are deleted**: requests and tries after 48 hours, dead codes and ended
+  sessions after 30 days, in small batches.
+- **Replaced pictures**: when two saves cross, the file that lost is removed. A file can
+  still be left in private storage if the database or storage fails mid-save.
+- **The studio secret** must differ from every other setting whose name contains SECRET,
+  KEY or TOKEN. **Sign-out** checks that the request came from this site.
+
+Known limits: someone who knows an artist's address can cause the 24-hour pause (you are
+told and can clear it); a burst of requests in one instant is refused whole.
 
 **Not in this stage**: works, pricing, earnings, payouts. The old Creator Studio pages that
 used to sit at `/studio` (paused, never reachable) were replaced; its old actions remain

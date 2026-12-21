@@ -4,6 +4,8 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { adminPath } from "@/lib/admin-path";
 import { deleteExpiredApplicationImages } from "@/lib/artists/applicationAdmin";
+import { cleanUpSignInRows } from "@/lib/artists/studioAuth";
+import { prismaStudioStore } from "@/lib/artists/studioStore";
 import { DEPOSIT_PERCENT_MAX, DEPOSIT_PERCENT_MIN } from "@/lib/custom-orders/deposit";
 import { ADMIN_LINK_COOKIE, ADMIN_LINK_COOKIE_TTL_MS } from "@/lib/custom-orders/admin-notice";
 import { adminLinkKey, signAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
@@ -298,6 +300,9 @@ export async function deleteExpiredFilesAction() {
   result.remaining += samples.remaining;
   // Notes of upscales older than 90 days (ids and sizes only; no file).
   await pruneOldUpscaleNotes();
+  // Old studio sign-in rows (requests and tries past two days, codes and ended sessions past
+  // thirty), a bounded batch per press. Keyed hashes only; no file. Never throws.
+  await cleanUpSignInRows({ store: prismaStudioStore, now: () => new Date() }, 1000);
   finish(
     QUEUE_PATH,
     result.failed > 0 ? "error" : "notice",

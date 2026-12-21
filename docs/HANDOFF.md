@@ -125,8 +125,15 @@ keys on the Mac.
 
 ## Artist area, stage A2 (20 Dec 2026): studio sign-in, profile changes, agreement
 
-What it is: `PHASE2_PLAN.md`, section 15. Not yet independently reviewed: have it reviewed
-before inviting a real artist.
+What it is: `PHASE2_PLAN.md`, section 15. It was independently reviewed on 20 Dec 2026: no
+serious defect, and the points found are fixed (same section, "After the review").
+
+Migration `0025_artist_studio` was **changed in place** for those fixes. That is safe only
+because it has not been applied to any database. If you already applied it, stop and say so
+before going on.
+
+The Mac's `.env.local` and the live site use the same database. So `migrate deploy` run on
+the Mac IS the production migration: there is no second database to migrate later.
 
 **Your steps, in order**
 
@@ -138,7 +145,8 @@ before inviting a real artist.
 
    Do not paste the result into a chat.
 2. In Vercel, Settings, Environment Variables, add `ARTIST_SESSION_SECRET` for
-   **Production** with that value. It must not be the same as any other secret.
+   **Production** with that value. It must not be the same as any other secret, key or
+   token of the site: the studio stays closed if it is, and admin says so.
    Optional, for the Mac: add the same name with a different value to `.env.local`.
 3. Check the database, then apply the migration:
 
@@ -149,17 +157,32 @@ before inviting a real artist.
    npx prisma generate
    ```
 
-   `migrate status` should show one migration waiting: `0025_artist_studio`.
-4. Push the branch, then merge it into `main`:
+   `migrate status` should show one migration waiting: `0025_artist_studio`. If it shows
+   more, or none, stop. `npx prisma generate` reads no database; do not skip it.
+4. Push the branch:
 
    ```
    git push origin feat/design-help
    ```
 
-5. After Vercel finishes, redeploy once if you added the secret after the push.
+   Pushing alone does not change the live site.
+5. On GitHub, open a pull request from `feat/design-help` into `main`. Merge it with
+   **"Create a merge commit"** (not "Squash and merge", not "Rebase and merge"). Vercel
+   deploys `main` after the merge.
+6. After Vercel finishes, redeploy once if you added the secret after the merge.
 
 Either order is safe. Code before the migration: the studio says it is not open and admin
 names the migration. Migration before the code: nothing uses the new tables.
+
+**Before inviting a real artist**
+
+- Confirm the artist's email address with them by another channel (a call, Zalo, in
+  person). Whoever reads that mailbox can sign in as the artist.
+- In Vercel, Settings, Environment Variables, check that `UPSTASH_REDIS_REST_URL` and
+  `UPSTASH_REDIS_REST_TOKEN` are both set for Production (the names only; do not copy the
+  values anywhere).
+- Changing `ARTIST_SESSION_SECRET` later signs every artist out. They sign in again with a
+  new code; nothing else is lost.
 
 **Invite the first artist**
 
@@ -174,6 +197,13 @@ names the migration. Migration before the code: nothing uses the new tables.
 
 - An address that was never invited gets the same answer and no email.
 - A wrong code five times: the right code then fails too. Ask for a new one.
+- Ask for a code twice within a minute: one email only, and the first code still works.
+- Use up three codes with wrong tries: sign-in for that artist is paused for 24 hours, you
+  get one email, and the artist's admin page shows "Sign-in is paused until ..." with
+  **Clear lock**. Press it: the artist can ask for a code again.
+- Open a profile change in admin, then send a different picture from the studio, then
+  press Approve on the page you had open: nothing is approved and the page tells you to
+  reload.
 - Sign in, then press **Suspend studio access** in admin: the studio page signs out on the
   next click.
 - Open `/adm/admin` in the artist's browser: it asks for the admin sign-in.
@@ -184,8 +214,29 @@ names the migration. Migration before the code: nothing uses the new tables.
 - Open `/vi/studio`: the same in Vietnamese.
 
 **Emails this stage sends**: the invitation, the sign-in code, "your change is published",
-"about the profile change you sent". All need `RESEND_API_KEY`. A code is never shown in
+"about the profile change you sent", and to you "an artist's sign-in was paused" (no code
+and no address in it). All need `RESEND_API_KEY`. A code is never shown in
 admin or in a log; if email is not set up, nobody can sign in, and admin says so.
+
+**The hand-made confirmation**: an artist's admin page now says who recorded it (the
+applicant, the artist in the studio, or you). If you untick it and save, that is written
+down with the date, and the artist accepting the agreement in the studio does NOT tick it
+again: the page then shows "withdrawn by you on (date); the artist has since accepted
+version (X) on (date)". Tick it yourself to restore it.
+
+**Old sign-in rows** (requests and tries older than 48 hours; dead codes and ended sessions
+older than 30 days) are deleted a few at a time when anyone asks for a code, and when you
+press **Delete expired files** on the Custom orders page.
+
+**Known limits**
+
+- Someone who knows an artist's address can pause that artist's sign-in for 24 hours by
+  using up three codes. You are emailed and **Clear lock** ends it. Nothing is exposed.
+- Many requests for one address in the same instant are all refused, the artist's own
+  included; a minute later it works again.
+- A proposed picture file can be left behind in private storage only if the database or
+  the storage fails in the middle of a save. It is never public. Nothing removes such a
+  file yet.
 
 **Still open**: commission rule, payout minimum, holding period, and the tax treatment of
 paying artists in Vietnam (a tax professional). The agreement summary promises none of them.

@@ -12,7 +12,13 @@ import {
   type ProfileProposal,
   type StoredProfileChange,
 } from "./profileChange";
-import { StudioSchemaMissingError, isStudioSchemaMissing, studioLocaleOr, type StudioLocale } from "./studio";
+import {
+  SIGN_IN_CODE_MAX_WRONG_TRIES,
+  StudioSchemaMissingError,
+  isStudioSchemaMissing,
+  studioLocaleOr,
+  type StudioLocale,
+} from "./studio";
 import type { SignInAttemptKind, StoredSignInCode, StoredStudioSession, StudioAccess, StudioAdminStore } from "./studioAuth";
 
 /**
@@ -37,6 +43,7 @@ interface Delegate {
   create(args: Row): Promise<Row>;
   update(args: Row): Promise<Row>;
   updateMany(args: Row): Promise<{ count: number }>;
+  deleteMany(args: Row): Promise<{ count: number }>;
   upsert(args: Row): Promise<Row>;
 }
 type StudioModel =
@@ -45,7 +52,8 @@ type StudioModel =
   | "artistSignInAttempt"
   | "artistSession"
   | "artistProfileChange"
-  | "artistAgreementAcceptance";
+  | "artistAgreementAcceptance"
+  | "artistConfirmationWithdrawal";
 
 function table(name: StudioModel, client: unknown = prisma): Delegate {
   const found = (client as Record<string, Delegate | undefined>)[name];
@@ -60,10 +68,17 @@ const asDateOrNull = (value: unknown): Date | null => (value === null || value =
 function toAccess(row: Row | null): StudioAccess | null {
   if (!row) return null;
   const status = row.status === "ACTIVE" ? "ACTIVE" : "SUSPENDED";
-  return { creatorId: String(row.creatorId), email: String(row.email), status, locale: studioLocaleOr(row.locale) };
+  return {
+    creatorId: String(row.creatorId),
+    email: String(row.email),
+    status,
+    locale: studioLocaleOr(row.locale),
+    lockedUntil: asDateOrNull(row.signInLockedUntil),
+    lockClearedAt: asDateOrNull(row.signInLockClearedAt),
+  };
 }
 
-const ACCESS_SELECT = { creatorId: true, email: true, status: true, locale: true } as const;
+const ACCESS_SELECT = { creatorId: true, email: true, status: true, locale: true, signInLockedUntil: true, signInLockClearedAt: true } as const;
 const SESSION_SELECT = { id: true, creatorId: true, createdAt: true, lastSeenAt: true, expiresAt: true, revokedAt: true } as const;
 
 function toSession(row: Row | null): StoredStudioSession | null {
@@ -86,20 +101,42 @@ export const prismaStudioStore: StudioAdminStore = {
   async findAccessByCreator(creatorId) {
     return toAccess(await table("artistStudioAccess").findUnique({ where: { creatorId }, select: ACCESS_SELECT }));
   },
-  countAttemptsByEmail(kind: SignInAttemptKind, emailHash, since) {
-    return table("artistSignInAttempt").count({ where: { kind, emailHash, createdAt: { gte: since } } });
-  },
-  countAttemptsByClient(kind: SignInAttemptKind, clientHash, since) {
-    return table("artistSignInAttempt").count({ where: { kind, clientHash, createdAt: { gte: since } } });
-  },
+  // Written first, counted second (see overCap in studioAuth.ts): the counts include the
+  // caller's own row, so the caps hold for requests that arrive together.
   async recordAttempt(attempt) {
     await table("artistSignInAttempt").create({
       data: { kind: attempt.kind, emailHash: attempt.emailHash, clientHash: attempt.clientHash, createdAt: attempt.at },
       select: { id: true },
     });
   },
-  async replaceCode(creatorId, code) {
-    await prisma.$transaction(async (tx) => {
+  countAttemptsByEmail(kind: SignInAttemptKind, emailHash, since) {
+    return table("artistSignInAttempt").count({ where: { kind, emailHash, createdAt: { gte: since } } });
+  },
+  countAttemptsByClient(kind: SignInAttemptKind, clientHash, since) {
+    return table("artistSignInAttempt").count({ where: { kind, clientHash, createdAt: { gte: since } } });
+  },
+  async issueCode(creatorId, code, notIfIssuedAfter) {
+    return prisma.$transaction(async (tx) => {
+      // This write takes the artist's access row for the length of the transaction, so two
+      // requests for one artist are decided one after the other: the second waits here, and
+      // then sees the code the first one stored.
+      const turn = await table("artistStudioAccess", tx).updateMany({
+        where: { creatorId, status: "ACTIVE" },
+        data: { updatedAt: code.createdAt },
+      });
+      if (turn.count !== 1) return false;
+      const recent = await table("artistSignInCode", tx).findFirst({
+        where: {
+          creatorId,
+          usedAt: null,
+          invalidatedAt: null,
+          failedTries: { lt: SIGN_IN_CODE_MAX_WRONG_TRIES },
+          createdAt: { gt: notIfIssuedAfter },
+          expiresAt: { gt: code.createdAt },
+        },
+        select: { id: true },
+      });
+      if (recent) return false;
       await table("artistSignInCode", tx).updateMany({
         where: { creatorId, usedAt: null, invalidatedAt: null },
         data: { invalidatedAt: code.createdAt },
@@ -108,6 +145,7 @@ export const prismaStudioStore: StudioAdminStore = {
         data: { id: code.id, creatorId, codeHash: code.codeHash, createdAt: code.createdAt, expiresAt: code.expiresAt },
         select: { id: true },
       });
+      return true;
     });
   },
   async liveCode(creatorId): Promise<StoredSignInCode | null> {
@@ -119,13 +157,20 @@ export const prismaStudioStore: StudioAdminStore = {
     if (!row) return null;
     return { id: String(row.id), codeHash: String(row.codeHash), failedTries: Number(row.failedTries), expiresAt: asDate(row.expiresAt) };
   },
-  async addWrongTry(codeId) {
-    const row = await table("artistSignInCode").update({
-      where: { id: codeId },
+  async reserveTry(codeId, now) {
+    // ONE statement: the database takes the row, checks that a try is left and counts it, so
+    // of any number of guesses sent together at most five are ever compared.
+    const reserved = await table("artistSignInCode").updateMany({
+      where: {
+        id: codeId,
+        usedAt: null,
+        invalidatedAt: null,
+        failedTries: { lt: SIGN_IN_CODE_MAX_WRONG_TRIES },
+        expiresAt: { gt: now },
+      },
       data: { failedTries: { increment: 1 } },
-      select: { failedTries: true },
     });
-    return Number(row.failedTries);
+    return reserved.count === 1;
   },
   async useCode(codeId, at) {
     const used = await table("artistSignInCode").updateMany({
@@ -136,6 +181,20 @@ export const prismaStudioStore: StudioAdminStore = {
   },
   async killCodes(creatorId, at) {
     await table("artistSignInCode").updateMany({ where: { creatorId, usedAt: null, invalidatedAt: null }, data: { invalidatedAt: at } });
+  },
+  countCodesKilledByTries(creatorId, since) {
+    return table("artistSignInCode").count({
+      where: { creatorId, usedAt: null, failedTries: { gte: SIGN_IN_CODE_MAX_WRONG_TRIES }, createdAt: { gte: since } },
+    });
+  },
+  async lockSignIn(creatorId, until, at) {
+    // One statement, and only when no pause is running: of several wrong tries that arrive
+    // together exactly one sets the pause (and so exactly one notice goes to the administrator).
+    const locked = await table("artistStudioAccess").updateMany({
+      where: { creatorId, OR: [{ signInLockedUntil: null }, { signInLockedUntil: { lte: at } }] },
+      data: { signInLockedUntil: until, signInLockedAt: at },
+    });
+    return locked.count === 1;
   },
   async createSession(session) {
     await table("artistSession").create({
@@ -165,6 +224,20 @@ export const prismaStudioStore: StudioAdminStore = {
   },
   async noteSignIn(creatorId, at) {
     await table("artistStudioAccess").updateMany({ where: { creatorId }, data: { lastSignInAt: at } });
+  },
+  async deleteOldSignInRows(cut) {
+    // Each kind: the ids of at most `limit` old rows, then those rows. Never an unbounded delete.
+    const batch = async (name: "artistSignInAttempt" | "artistSignInCode" | "artistSession", where: Row): Promise<number> => {
+      const rows = await table(name).findMany({ where, take: cut.limit, select: { id: true } });
+      if (rows.length === 0) return 0;
+      const gone = await table(name).deleteMany({ where: { id: { in: rows.map((row) => String(row.id)) } } });
+      return gone.count;
+    };
+    const attempts = await batch("artistSignInAttempt", { createdAt: { lt: cut.attemptsBefore } });
+    // A code lives ten minutes: one made thirty days ago is long dead, used or not.
+    const codes = await batch("artistSignInCode", { createdAt: { lt: cut.deadBefore } });
+    const sessions = await batch("artistSession", { OR: [{ revokedAt: { lt: cut.deadBefore } }, { expiresAt: { lt: cut.deadBefore } }] });
+    return { attempts, codes, sessions };
   },
 
   async artistExists(creatorId) {
@@ -209,6 +282,13 @@ export const prismaStudioStore: StudioAdminStore = {
   async suspendAccess(creatorId, at) {
     const changed = await table("artistStudioAccess").updateMany({ where: { creatorId }, data: { status: "SUSPENDED", suspendedAt: at } });
     return changed.count > 0;
+  },
+  async clearSignInLock(creatorId, at) {
+    const cleared = await table("artistStudioAccess").updateMany({
+      where: { creatorId, signInLockedUntil: { not: null } },
+      data: { signInLockedUntil: null, signInLockClearedAt: at },
+    });
+    return cleared.count > 0;
   },
 };
 
@@ -278,6 +358,14 @@ export async function recordAgreement(acceptance: {
       },
       select: { id: true },
     });
+    // The acceptance is always kept. It becomes the artist's recorded confirmation only when
+    // none is on record AND the administrator has not withdrawn the confirmation on purpose
+    // (review of stage A2, L3): then it waits for the administrator to tick the box again.
+    const withdrawn = await table("artistConfirmationWithdrawal", tx).findUnique({
+      where: { creatorId: acceptance.creatorId },
+      select: { creatorId: true },
+    });
+    if (withdrawn) return;
     await recordConfirmationIfNone(acceptance.creatorId, acceptance.at, `artist:${acceptance.version}`, tx);
   });
 }
@@ -291,6 +379,7 @@ const CHANGE_SELECT = {
   proposed: true,
   pictureObjectKey: true,
   declineNote: true,
+  revision: true,
   createdAt: true,
   updatedAt: true,
 } as const;
@@ -307,6 +396,7 @@ function toChange(row: Row | null): StoredProfileChange | null {
     proposed: row.proposed ?? null,
     pictureObjectKey: typeof row.pictureObjectKey === "string" ? row.pictureObjectKey : null,
     declineNote: typeof row.declineNote === "string" ? row.declineNote : null,
+    revision: Number.isInteger(row.revision) ? Number(row.revision) : 1,
     createdAt: asDate(row.createdAt),
     updatedAt: asDate(row.updatedAt),
   };
@@ -316,27 +406,44 @@ function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
 }
 
+/** How often a write is tried again when the waiting row changed under it. */
+const PENDING_WRITE_TRIES = 4;
+
 /**
- * Updates the artist's waiting change set, or makes one. The database allows one waiting row
- * per artist (a partial unique index), so two sends at the same moment end as one row.
+ * Updates the artist's waiting change set, or makes one, and returns the row as it was just
+ * before (null when it was made new).
+ *
+ * Every write names the revision it read and adds one to it, so it only lands on the row it
+ * looked at: of two writes at the same moment one lands and the other reads again. That is
+ * what makes "the file this write replaced" exact (no proposed picture is left behind
+ * unrecorded), and it is the number the administrator's review is held to (review M2). The
+ * database allows one waiting row per artist (a partial unique index), so two first sends at
+ * the same moment end as one row.
  */
 async function writePending(creatorId: string, data: Row, at: Date): Promise<StoredProfileChange | null> {
   const changes = table("artistProfileChange");
-  const before = toChange(await changes.findFirst({ where: { creatorId, status: "PENDING" }, select: CHANGE_SELECT }));
-  const updated = await changes.updateMany({ where: { creatorId, status: "PENDING" }, data: { ...data, updatedAt: at } });
-  if (updated.count > 0) return before;
-  try {
-    await changes.create({
-      data: { id: crypto.randomUUID(), creatorId, status: "PENDING", ...data, createdAt: at, updatedAt: at },
-      select: { id: true },
-    });
-    return null;
-  } catch (error: unknown) {
-    if (!isUniqueViolation(error)) throw error;
-    // Another send made the waiting row a moment ago: write into it.
-    await changes.updateMany({ where: { creatorId, status: "PENDING" }, data: { ...data, updatedAt: at } });
-    return before;
+  for (let attempt = 0; attempt < PENDING_WRITE_TRIES; attempt += 1) {
+    const before = toChange(await changes.findFirst({ where: { creatorId, status: "PENDING" }, select: CHANGE_SELECT }));
+    if (before) {
+      const updated = await changes.updateMany({
+        where: { id: before.id, creatorId, status: "PENDING", revision: before.revision },
+        data: { ...data, revision: { increment: 1 }, updatedAt: at },
+      });
+      if (updated.count === 1) return before;
+      continue;
+    }
+    try {
+      await changes.create({
+        data: { id: crypto.randomUUID(), creatorId, status: "PENDING", ...data, revision: 1, createdAt: at, updatedAt: at },
+        select: { id: true },
+      });
+      return null;
+    } catch (error: unknown) {
+      // Another send made the waiting row a moment ago: read it and write into it.
+      if (!isUniqueViolation(error)) throw error;
+    }
   }
+  throw new Error("The waiting profile change kept changing; nothing was written");
 }
 
 export const prismaProfileChangeStore: ProfileChangeStore = {
@@ -365,33 +472,46 @@ export const prismaProfileChangeStore: ProfileChangeStore = {
   },
   async withdrawPending(creatorId, at) {
     const changes = table("artistProfileChange");
-    const waiting = toChange(await changes.findFirst({ where: { creatorId, status: "PENDING" }, select: CHANGE_SELECT }));
-    if (!waiting) return null;
-    const done = await changes.updateMany({
-      where: { id: waiting.id, creatorId, status: "PENDING" },
-      data: { status: "WITHDRAWN", pictureObjectKey: null, decidedAt: at, updatedAt: at },
-    });
-    return done.count === 1 ? { pictureObjectKey: waiting.pictureObjectKey } : null;
+    for (let attempt = 0; attempt < PENDING_WRITE_TRIES; attempt += 1) {
+      const waiting = toChange(await changes.findFirst({ where: { creatorId, status: "PENDING" }, select: CHANGE_SELECT }));
+      if (!waiting) return null;
+      // Only the row as it was read: a picture proposed in the same moment is not lost unrecorded.
+      const done = await changes.updateMany({
+        where: { id: waiting.id, creatorId, status: "PENDING", revision: waiting.revision },
+        data: { status: "WITHDRAWN", pictureObjectKey: null, revision: { increment: 1 }, decidedAt: at, updatedAt: at },
+      });
+      if (done.count === 1) return { pictureObjectKey: waiting.pictureObjectKey };
+    }
+    throw new Error("The waiting profile change kept changing; nothing was withdrawn");
   },
   async applyApproved(approved: ApprovedProfile) {
     class NoStyle extends Error {}
-    class NotPending extends Error {}
+    class NotAsReviewed extends Error {}
     try {
       const replacedPictureKey = await prisma.$transaction(async (tx) => {
-        // The change set must still be waiting when it is written: decided once, by one press.
+        // The change set must still be waiting AND be exactly the one the administrator was
+        // shown (same revision, same proposed picture) at the moment it is written: decided
+        // once, by one press, on what was reviewed (review M2).
         const taken = await table("artistProfileChange", tx).updateMany({
-          where: { id: approved.changeId, creatorId: approved.creatorId, status: "PENDING" },
+          where: {
+            id: approved.changeId,
+            creatorId: approved.creatorId,
+            status: "PENDING",
+            revision: approved.reviewed.revision,
+            pictureObjectKey: approved.reviewed.pictureObjectKey,
+          },
           data: {
             status: "APPROVED",
             decidedBy: approved.adminId,
             decidedAt: approved.at,
             updatedAt: approved.at,
+            revision: { increment: 1 },
             // What was approved is what is kept on record (the administrator may have corrected it).
             ...(approved.proposal ? { proposed: approved.proposal } : {}),
             pictureObjectKey: null,
           },
         });
-        if (taken.count !== 1) throw new NotPending();
+        if (taken.count !== 1) throw new NotAsReviewed();
         const written = await writeApprovedProfile(approved.creatorId, approved.proposal, approved.picture, tx);
         if (!written.ok) throw new NoStyle();
         return written.replacedPictureKey;
@@ -400,26 +520,36 @@ export const prismaProfileChangeStore: ProfileChangeStore = {
       return { ok: true as const, replacedPictureKey };
     } catch (error: unknown) {
       if (error instanceof NoStyle) return { ok: false as const, reason: "no-style" as const };
-      if (error instanceof NotPending) return { ok: false as const, reason: "not-pending" as const };
+      if (error instanceof NotAsReviewed) {
+        // Still waiting means the artist replaced it after it was read; otherwise it was decided or withdrawn.
+        const now = toChange(await table("artistProfileChange").findUnique({ where: { id: approved.changeId }, select: CHANGE_SELECT }));
+        return { ok: false as const, reason: now && now.status === "PENDING" ? ("changed" as const) : ("not-pending" as const) };
+      }
       throw error;
     }
   },
   async decline(decision) {
     const changes = table("artistProfileChange");
-    const waiting = toChange(await changes.findUnique({ where: { id: decision.changeId }, select: CHANGE_SELECT }));
-    if (!waiting || waiting.status !== "PENDING") return null;
     const done = await changes.updateMany({
-      where: { id: decision.changeId, status: "PENDING" },
+      where: {
+        id: decision.changeId,
+        status: "PENDING",
+        revision: decision.reviewed.revision,
+        pictureObjectKey: decision.reviewed.pictureObjectKey,
+      },
       data: {
         status: "DECLINED",
         declineNote: decision.note,
         decidedBy: decision.adminId,
         decidedAt: decision.at,
         updatedAt: decision.at,
+        revision: { increment: 1 },
         pictureObjectKey: null,
       },
     });
-    return done.count === 1 ? waiting : null;
+    if (done.count === 1) return { ok: true as const };
+    const now = toChange(await changes.findUnique({ where: { id: decision.changeId }, select: CHANGE_SELECT }));
+    return { ok: false as const, reason: now && now.status === "PENDING" ? ("changed" as const) : ("not-pending" as const) };
   },
 };
 
@@ -440,6 +570,9 @@ export interface AdminStudioAccess {
   lastSignInAt: Date | null;
   openSessions: number;
   agreement: AgreementAcceptance | null;
+  /** Sign-in is paused until then (three codes used up by wrong tries), or null. */
+  lockedUntil: Date | null;
+  lockedAt: Date | null;
 }
 
 export type AdminStudioRead =
@@ -451,7 +584,16 @@ export async function loadStudioAccessForAdmin(creatorId: string, now: Date): Pr
   try {
     const row = await table("artistStudioAccess").findUnique({
       where: { creatorId },
-      select: { email: true, status: true, locale: true, invitedAt: true, invitationsSent: true, lastSignInAt: true },
+      select: {
+        email: true,
+        status: true,
+        locale: true,
+        invitedAt: true,
+        invitationsSent: true,
+        lastSignInAt: true,
+        signInLockedUntil: true,
+        signInLockedAt: true,
+      },
     });
     const agreement = await latestAgreement(creatorId);
     if (!row) return { ok: true, access: null, agreement };
@@ -468,6 +610,11 @@ export async function loadStudioAccessForAdmin(creatorId: string, now: Date): Pr
         lastSignInAt: asDateOrNull(row.lastSignInAt),
         openSessions,
         agreement,
+        lockedUntil: (() => {
+          const until = asDateOrNull(row.signInLockedUntil);
+          return until && until.getTime() > now.getTime() ? until : null;
+        })(),
+        lockedAt: asDateOrNull(row.signInLockedAt),
       },
     };
   } catch (error: unknown) {

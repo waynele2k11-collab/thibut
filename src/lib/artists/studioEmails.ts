@@ -189,3 +189,54 @@ export function sendProfileChangeDecision(notice: {
   const kind: StudioEmailKind = notice.approved ? "change-approved" : "change-declined";
   return send(kind, notice.to, notice.locale, studioEmailParts(kind, notice.locale, { name: notice.name, note: notice.note ?? null }));
 }
+
+// ---------------------------------------------------------------- to the administrator
+
+export const STUDIO_LOCK_NOTICE_SUBJECT = "Artist studio: sign-in was paused for one artist";
+
+/** The sentences of the notice that a studio sign-in was paused. English; never a code or an address. */
+export function studioLockNoticeText(artistName: string | null, until: Date): string[] {
+  const who = artistName ? `the artist “${artistName}”` : "one artist";
+  return [
+    `Three sign-in codes for ${who} were used up by wrong tries within a day, so their studio sign-in is paused until ${until.toISOString().slice(0, 16).replace("T", " ")} UTC.`,
+    "This can be the artist mistyping, or someone else guessing. Nobody was signed in by it, and sessions that were already open keep working.",
+    "To let the artist sign in sooner, sign in to the admin, open Artists, open the artist and press “Clear lock” under Studio access. If you did not expect this, confirm the artist’s address with them first.",
+  ];
+}
+
+/** The administrator's address for notices: the one the custom orders already use. */
+function administratorAddress(): string | null {
+  return normaliseStudioEmail(process.env.CUSTOM_ORDERS_NOTIFY_EMAIL ?? "");
+}
+
+/**
+ * Tells the administrator, once per pause, that an artist's sign-in was paused (review of
+ * stage A2, L2). Never throws. Nothing of the sign-in itself travels in it.
+ */
+export async function sendStudioLockNotice(notice: { artistName: string | null; until: Date }): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const address = administratorAddress();
+  if (!apiKey || !address) {
+    console.info("[Studio] The notice of a paused sign-in was skipped: mail is not set up");
+    return false;
+  }
+  const lines = studioLockNoticeText(notice.artistName, notice.until);
+  try {
+    const result = await new Resend(apiKey).emails.send({
+      from: FROM,
+      to: address,
+      subject: STUDIO_LOCK_NOTICE_SUBJECT,
+      html: `
+      <div style="font-family: sans-serif; padding: 20px;">
+        <h2>${escapeXml(STUDIO_LOCK_NOTICE_SUBJECT)}</h2>
+        ${lines.map((line) => `<p>${escapeXml(line)}</p>`).join("\n        ")}
+      </div>
+    `,
+      text: [STUDIO_LOCK_NOTICE_SUBJECT, "", ...lines.flatMap((line) => [line, ""])].join("\n"),
+    });
+    return !result.error;
+  } catch (error: unknown) {
+    console.error("[Studio] The notice of a paused sign-in failed:", error instanceof Error ? error.name : "UnknownError");
+    return false;
+  }
+}

@@ -4,9 +4,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { adminPath } from "@/lib/admin-path";
 import { loadArtistForAdmin } from "@/lib/artists/artistStore";
-import { approveProfileChange, declineProfileChange } from "@/lib/artists/profileChange";
+import { CHANGE_VERSION_FIELD, approveProfileChange, declineProfileChange } from "@/lib/artists/profileChange";
 import { STUDIO_MIGRATION_TEXT, isStudioSchemaMissing, studioLocaleOr } from "@/lib/artists/studio";
-import { inviteArtistToStudio, suspendStudioAccess, type StudioAdminDeps } from "@/lib/artists/studioAuth";
+import { clearStudioSignInLock, inviteArtistToStudio, suspendStudioAccess, type StudioAdminDeps } from "@/lib/artists/studioAuth";
 import { sendProfileChangeDecision, sendStudioInvitation, studioEmailConfigured } from "@/lib/artists/studioEmails";
 import { profileChangeDeps } from "@/lib/artists/studioRuntime";
 import { studioAuthDeps } from "@/lib/artists/studioSession";
@@ -84,6 +84,21 @@ export async function suspendStudioAccessFormAction(formData: FormData): Promise
   back(here, result.ok ? "notice" : "error", result.message);
 }
 
+/** "Clear lock": ends the pause that three used-up sign-in codes put on an artist's sign-in. */
+export async function clearStudioSignInLockFormAction(formData: FormData): Promise<void> {
+  await requireAdmin();
+  const artistId = String(formData.get("artistId") ?? "");
+  const here = `${ARTISTS}/${encodeURIComponent(artistId)}`;
+  let result: Awaited<ReturnType<typeof clearStudioSignInLock>>;
+  try {
+    result = await clearStudioSignInLock(adminDeps(), artistId);
+  } catch (error: unknown) {
+    console.error("[Studio] clearing the pause failed:", error instanceof Error ? error.name : "UnknownError");
+    back(here, "error", problemText(error, "The pause could not be cleared. Try again."));
+  }
+  back(here, result.ok ? "notice" : "error", result.message);
+}
+
 /** Emails the artist the decision, when they still have an address on file. Never throws. */
 async function tellArtist(creatorId: string, approved: boolean, note: string | null): Promise<boolean> {
   try {
@@ -104,7 +119,13 @@ export async function approveProfileChangeFormAction(formData: FormData): Promis
   const here = `${CHANGES}/${encodeURIComponent(changeId)}`;
   let result: Awaited<ReturnType<typeof approveProfileChange>>;
   try {
-    result = await approveProfileChange(profileChangeDeps(), { changeId, fields: fieldsOf(formData), adminId: admin.id });
+    result = await approveProfileChange(profileChangeDeps(), {
+      changeId,
+      fields: fieldsOf(formData),
+      adminId: admin.id,
+      // What this page was showing when it was drawn: a proposal replaced since is not decided.
+      reviewed: formData.get(CHANGE_VERSION_FIELD),
+    });
   } catch (error: unknown) {
     console.error("[Studio] approve failed:", error instanceof Error ? error.name : "UnknownError");
     back(here, "error", problemText(error, "The change could not be approved. Nothing was changed. Try again."));
@@ -121,7 +142,12 @@ export async function declineProfileChangeFormAction(formData: FormData): Promis
   const here = `${CHANGES}/${encodeURIComponent(changeId)}`;
   let result: Awaited<ReturnType<typeof declineProfileChange>>;
   try {
-    result = await declineProfileChange(profileChangeDeps(), { changeId, note: formData.get("note"), adminId: admin.id });
+    result = await declineProfileChange(profileChangeDeps(), {
+      changeId,
+      note: formData.get("note"),
+      adminId: admin.id,
+      reviewed: formData.get(CHANGE_VERSION_FIELD),
+    });
   } catch (error: unknown) {
     console.error("[Studio] decline failed:", error instanceof Error ? error.name : "UnknownError");
     back(here, "error", problemText(error, "The change could not be declined. Nothing was changed. Try again."));

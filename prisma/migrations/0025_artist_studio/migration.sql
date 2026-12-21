@@ -2,10 +2,16 @@
 -- docs/PHASE2_PLAN.md): an invited artist signs in with a one-time code sent by email and
 -- manages their own profile, which the administrator approves before it is public.
 --
--- Additive only: six new tables. No existing table is altered and no row is changed. An
+-- Additive only: seven new tables. No existing table is altered and no row is changed. An
 -- artist's User row stays exactly as migration 0021 made it (no email, CLOSED, no role): the
 -- studio does not use the User table to sign anyone in, so nothing that reads User can ever
 -- take an artist for a signed-in person, least of all for the administrator.
+--
+-- Changed in place on 20 December 2026, before it was applied anywhere (fixes after the
+-- independent review of stage A2): "ArtistStudioAccess" gained the three "signInLock…"
+-- columns (a pause of sign-in after three codes used up by wrong tries), "ArtistProfileChange"
+-- gained "revision" (a decision lands only on the proposal that was reviewed), and
+-- "ArtistConfirmationWithdrawal" and one index on "ArtistSignInAttempt" were added.
 --
 -- On a database where this has not run, the studio is closed (its sign-in page says so and
 -- admin names this migration) and the rest of the site is unchanged.
@@ -21,6 +27,9 @@ CREATE TABLE "ArtistStudioAccess" (
     "invitationsSent" INTEGER NOT NULL DEFAULT 0,
     "suspendedAt" TIMESTAMP(3),
     "lastSignInAt" TIMESTAMP(3),
+    "signInLockedUntil" TIMESTAMP(3),
+    "signInLockedAt" TIMESTAMP(3),
+    "signInLockClearedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -79,6 +88,7 @@ CREATE TABLE "ArtistProfileChange" (
     "proposed" JSONB,
     "pictureObjectKey" TEXT,
     "declineNote" TEXT,
+    "revision" INTEGER NOT NULL DEFAULT 1,
     "decidedBy" TEXT,
     "decidedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -101,6 +111,17 @@ CREATE TABLE "ArtistAgreementAcceptance" (
     CONSTRAINT "ArtistAgreementAcceptance_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable: that the administrator took an artist's hand-made confirmation back, by whom
+-- and when. While a row stands, the artist accepting the agreement in the studio does not
+-- restore the confirmation; ticking the box again in admin removes the row.
+CREATE TABLE "ArtistConfirmationWithdrawal" (
+    "creatorId" TEXT NOT NULL,
+    "withdrawnBy" TEXT,
+    "withdrawnAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "ArtistConfirmationWithdrawal_pkey" PRIMARY KEY ("creatorId")
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "ArtistStudioAccess_email_key" ON "ArtistStudioAccess"("email");
 
@@ -118,6 +139,9 @@ CREATE UNIQUE INDEX "ArtistSession_tokenHash_key" ON "ArtistSession"("tokenHash"
 
 -- CreateIndex
 CREATE INDEX "ArtistSession_creatorId_idx" ON "ArtistSession"("creatorId");
+
+-- CreateIndex: the housekeeping that deletes old rows looks them up by date.
+CREATE INDEX "ArtistSignInAttempt_createdAt_idx" ON "ArtistSignInAttempt"("createdAt");
 
 -- CreateIndex
 CREATE INDEX "ArtistProfileChange_status_createdAt_idx" ON "ArtistProfileChange"("status", "createdAt");
@@ -145,3 +169,6 @@ ALTER TABLE "ArtistProfileChange" ADD CONSTRAINT "ArtistProfileChange_creatorId_
 
 -- AddForeignKey
 ALTER TABLE "ArtistAgreementAcceptance" ADD CONSTRAINT "ArtistAgreementAcceptance_creatorId_fkey" FOREIGN KEY ("creatorId") REFERENCES "CreatorProfile"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ArtistConfirmationWithdrawal" ADD CONSTRAINT "ArtistConfirmationWithdrawal_creatorId_fkey" FOREIGN KEY ("creatorId") REFERENCES "CreatorProfile"("id") ON DELETE CASCADE ON UPDATE CASCADE;

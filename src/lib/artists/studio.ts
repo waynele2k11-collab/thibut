@@ -23,8 +23,8 @@ export const STUDIO_SECRET_ENV = "ARTIST_SESSION_SECRET";
 export const STUDIO_SECRET_MIN_LENGTH = 32;
 
 /**
- * Secrets the studio's must never equal: each signs or seals something else. Sharing one
- * would let a value made for one purpose be tried for another.
+ * Secrets the studio's must never equal, above all: each signs or seals something else.
+ * Sharing one would let a value made for one purpose be tried for another.
  */
 export const OTHER_SECRET_ENVS = [
   "ADMIN_SESSION_SECRET",
@@ -36,19 +36,33 @@ export const OTHER_SECRET_ENVS = [
 
 type Env = Record<string, string | undefined>;
 
+/** A variable that holds a secret, a key or a token, by its name ("STRIPE_WEBHOOK_SECRET", "RESEND_API_KEY"). */
+const SECRET_LIKE_NAME = /SECRET|KEY|TOKEN/i;
+
+/**
+ * The names (never the values) of every OTHER variable that is set and whose name says it
+ * holds a secret, a key or a token: the five above and any other (review of stage A2, L6).
+ */
+export function otherSecretEnvNames(env: Env = process.env): string[] {
+  const names = new Set<string>(OTHER_SECRET_ENVS);
+  for (const name of Object.keys(env)) {
+    if (name !== STUDIO_SECRET_ENV && SECRET_LIKE_NAME.test(name)) names.add(name);
+  }
+  return [...names].filter((name) => typeof env[name] === "string" && (env[name] as string).trim().length > 0);
+}
+
 /**
  * The studio's secret when it is usable: set, at least 32 characters, not a value copied from
- * an example file, and not the same as any other secret of the site. Otherwise null, which
- * means "the studio is closed".
+ * an example file, and not the same as any other secret, key or token of the site (compared
+ * by value here and nowhere shown or logged). Otherwise null, which means "the studio is closed".
  */
 export function studioSecret(env: Env = process.env): string | null {
   const value = env[STUDIO_SECRET_ENV];
   if (typeof value !== "string") return null;
   const secret = value.trim();
   if (secret.length < STUDIO_SECRET_MIN_LENGTH || isPlaceholderSecret(secret)) return null;
-  for (const name of OTHER_SECRET_ENVS) {
-    const other = env[name];
-    if (typeof other === "string" && other.trim() === secret) return null;
+  for (const name of otherSecretEnvNames(env)) {
+    if ((env[name] as string).trim() === secret) return null;
   }
   return secret;
 }
@@ -58,7 +72,7 @@ export function isStudioConfigured(env: Env = process.env): boolean {
 }
 
 export const STUDIO_SECRET_MISSING_TEXT =
-  "The artist studio is closed on this site: ARTIST_SESSION_SECRET is not set, is shorter than 32 characters, is an example value, or is the same as another secret. Generate one with “openssl rand -hex 32”, add it in Vercel (Production) as ARTIST_SESSION_SECRET, and redeploy (docs/HANDOFF.md).";
+  "The artist studio is closed on this site: ARTIST_SESSION_SECRET is not set, is shorter than 32 characters, is an example value, or is the same as another secret, key or token of this site. Generate one with “openssl rand -hex 32”, add it in Vercel (Production) as ARTIST_SESSION_SECRET, and redeploy (docs/HANDOFF.md).";
 export const STUDIO_EMAIL_MISSING_TEXT =
   "Email is not set up on this site (RESEND_API_KEY), so a sign-in code cannot be sent and nobody can sign in to the studio. Set it up first (docs/HANDOFF.md).";
 export const STUDIO_MIGRATION_TEXT =
@@ -90,12 +104,35 @@ export const SIGN_IN_CODE_TTL_MS = 10 * 60_000;
 /** After this many wrong tries a code is dead, whatever is typed next. */
 export const SIGN_IN_CODE_MAX_WRONG_TRIES = 5;
 
-/** Counted in the database (ArtistSignInAttempt), over one hour. A count that cannot be made refuses. */
+/**
+ * Counted in the database (ArtistSignInAttempt), over one hour. Every request and every try
+ * is written down FIRST and then counted with itself included, so the caps hold however
+ * many arrive at the same moment (review of stage A2, M1). A count that cannot be made refuses.
+ */
 export const CODE_REQUESTS_PER_EMAIL_PER_HOUR = 5;
 export const CODE_REQUESTS_PER_ADDRESS_PER_HOUR = 10;
 export const CODE_TRIES_PER_EMAIL_PER_HOUR = 15;
 export const CODE_TRIES_PER_ADDRESS_PER_HOUR = 30;
 export const SIGN_IN_ATTEMPT_WINDOW_MS = 60 * 60_000;
+
+/**
+ * No new code while a live one was sent less than this long ago (review M3): asking again
+ * and again neither floods the artist's inbox nor kills the code they are about to type.
+ */
+export const SIGN_IN_CODE_REISSUE_WAIT_MS = 60_000;
+
+/**
+ * After this many codes of one artist have been used up by wrong tries within the window,
+ * sign-in for that artist is paused (review L2). The administrator is told and can clear it.
+ */
+export const SIGN_IN_LOCK_DEAD_CODES = 3;
+export const SIGN_IN_LOCK_WINDOW_MS = 24 * 60 * 60_000;
+export const SIGN_IN_LOCK_MS = 24 * 60 * 60_000;
+
+/** Old sign-in rows are deleted a few at a time (review L4). */
+export const SIGN_IN_ATTEMPT_KEEP_MS = 48 * 60 * 60_000;
+export const SIGN_IN_DEAD_ROW_KEEP_MS = 30 * 24 * 60 * 60_000;
+export const SIGN_IN_CLEANUP_BATCH = 100;
 
 /** A session ends 30 days after sign-in whatever happens, and after 7 days without use. */
 export const STUDIO_SESSION_ABSOLUTE_MS = 30 * 24 * 60 * 60_000;
@@ -108,6 +145,8 @@ export const STUDIO_SESSION_TOUCH_MS = 5 * 60_000;
  * time it takes says nothing. (The email itself is sent after the answer has gone out.)
  */
 export const SIGN_IN_REQUEST_FLOOR_MS = 400;
+/** Trying a code takes at least as long, whatever the answer (review L1). */
+export const SIGN_IN_VERIFY_FLOOR_MS = 400;
 
 // ---------------------------------------------------------------- email addresses
 

@@ -21,6 +21,7 @@ export function StudioAccessBlock({
   emailReady,
   inviteAction,
   suspendAction,
+  clearLockAction,
 }: {
   artistId: string;
   read: AdminStudioRead;
@@ -30,6 +31,7 @@ export function StudioAccessBlock({
   emailReady: boolean;
   inviteAction: (formData: FormData) => Promise<void>;
   suspendAction: (formData: FormData) => Promise<void>;
+  clearLockAction: (formData: FormData) => Promise<void>;
 }) {
   const alert = "rounded border border-error bg-error-container text-on-error-container px-4 py-3 font-body-md text-body-md";
   const text = "font-body-md text-body-md text-on-surface";
@@ -57,6 +59,22 @@ export function StudioAccessBlock({
         <p role="alert" className={alert}>
           {STUDIO_EMAIL_MISSING_TEXT}
         </p>
+      )}
+      {access?.lockedUntil && (
+        <div role="alert" className={`${alert} space-y-3`}>
+          <p>
+            Sign-in is paused until {when(access.lockedUntil)}: three sign-in codes for this artist were used up by wrong
+            tries within a day{access.lockedAt ? ` (paused on ${when(access.lockedAt)})` : ""}. Nobody was signed in by
+            it, and sessions that were already open keep working. This can be the artist mistyping, or someone else
+            guessing: if you did not expect it, confirm the address with the artist before clearing.
+          </p>
+          <form action={clearLockAction}>
+            <input type="hidden" name="artistId" value={artistId} />
+            <button type="submit" className={ADMIN_BUTTON}>
+              Clear lock
+            </button>
+          </form>
+        </div>
       )}
       {access ? (
         <dl className={`${text} grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-1`}>

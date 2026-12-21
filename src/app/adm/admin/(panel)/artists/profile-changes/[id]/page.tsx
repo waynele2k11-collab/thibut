@@ -16,7 +16,14 @@ import {
 } from "@/lib/artists/artist";
 import { loadArtistForAdmin } from "@/lib/artists/artistStore";
 import { loadArtListsForAdmin } from "@/lib/artists/artListStore";
-import { PROFILE_DECLINE_NOTE_MAX, hasProposedPicture, proposalOf, type ProfileProposal } from "@/lib/artists/profileChange";
+import {
+  CHANGE_VERSION_FIELD,
+  PROFILE_DECLINE_NOTE_MAX,
+  hasProposedPicture,
+  profileChangeVersion,
+  proposalOf,
+  type ProfileProposal,
+} from "@/lib/artists/profileChange";
 import { STUDIO_MIGRATION_TEXT, isStudioSchemaMissing } from "@/lib/artists/studio";
 import { prismaProfileChangeStore } from "@/lib/artists/studioStore";
 import { requireAdmin } from "@/utils/admin/auth";
@@ -80,6 +87,9 @@ export default async function AdminProfileChangePage({
     );
   }
   const proposal: ProfileProposal | null = proposalOf(change.proposed);
+  // What this page shows, as one value both forms send back: a proposal the artist replaced
+  // after this page was drawn (a different picture, say) is then not decided (review M2).
+  const reviewed = profileChangeVersion(change);
   const listsRead = await loadArtListsForAdmin();
   const names = (ids: readonly string[], kind: "styles" | "specialties"): string =>
     listsRead.ok
@@ -179,7 +189,11 @@ export default async function AdminProfileChangePage({
               </picture>
             </figure>
           </div>
-          <p className="font-body-md text-body-md text-on-surface-variant">Approving makes the proposed picture the profile’s picture. Declining removes the proposed file.</p>
+          <p className="font-body-md text-body-md text-on-surface-variant">
+            Approving makes the proposed picture the profile’s picture. Declining removes the proposed file. If the artist
+            sends another picture or other text while this page is open, your decision is refused and you are asked to
+            reload: only what you were shown is ever approved.
+          </p>
         </section>
       )}
 
@@ -192,6 +206,7 @@ export default async function AdminProfileChangePage({
         ) : (
           <form action={approveProfileChangeFormAction} className="space-y-4">
             <input type="hidden" name="changeId" value={change.id} />
+            <input type="hidden" name={CHANGE_VERSION_FIELD} value={reviewed} />
             {proposal && listsRead.ok ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <p className="md:col-span-2 font-body-md text-body-md text-on-surface-variant">
@@ -282,6 +297,7 @@ export default async function AdminProfileChangePage({
         <h2 className="font-headline-sm text-headline-sm text-on-background">Decline</h2>
         <form action={declineProfileChangeFormAction} className="space-y-4">
           <input type="hidden" name="changeId" value={change.id} />
+          <input type="hidden" name={CHANGE_VERSION_FIELD} value={reviewed} />
           <div>
             <label htmlFor="change-note" className={ADMIN_LABEL}>
               Note to the artist (optional, emailed as typed)
