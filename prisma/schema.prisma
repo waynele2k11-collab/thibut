@@ -601,6 +601,8 @@ model Design {
   designSpecialties DesignSpecialty[]
   /// Self-serve submission that created this design, if any (migration 0026).
   workSubmission    ArtistWorkSubmission?
+  /// Discovery attributes (shape, pixel-math colors, normalized search text — migration 0027).
+  attribute         DesignAttribute?
 
   publishedAt DateTime?
   createdAt   DateTime  @default(now())
@@ -2755,4 +2757,26 @@ model ArtistWorkSubmissionEvent {
   createdAt    DateTime             @default(now())
 
   @@index([submissionId, createdAt])
+}
+
+/// Discovery attributes for a catalog design (migration 0027; Wave 2 / Step 2a-3).
+/// Shape, curated dominant artwork colors (deterministic pixel math, zero AI), and ASCII-folded
+/// bilingual search text. SQL CHECK constraints enforce valid shape and color codes.
+model DesignAttribute {
+  designId             String    @id
+  design               Design    @relation(fields: [designId], references: [id], onDelete: Cascade)
+  /// "PORTRAIT" | "LANDSCAPE" | "SQUARE" | "ROUND"
+  shape                String?
+  /// Whitelisted curated color tokens: black, red, gold, blue, green, white, earth, multicolor
+  artworkColors        String[]  @default([])
+  /// ASCII-folded Vietnamese + English title, description, artist, style and category text
+  searchTextNormalized String    @default("")
+  /// Admin who confirmed suggested colors. Not a foreign key: the record stays.
+  confirmedBy          String?
+  confirmedAt          DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @default(now()) @updatedAt
+
+  @@index([shape])
+  @@index([artworkColors], map: "DesignAttribute_artworkColors_gin_idx", type: Gin)
 }

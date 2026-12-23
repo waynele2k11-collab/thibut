@@ -16,7 +16,7 @@ import { depositAmountMinor } from "./deposit";
 import type { CustomOrderNotifier, CustomRequestStore, NewRequestFile } from "./ports";
 import { parsePersonalizeForm } from "./personalize-form";
 import { computeQuote } from "./quote";
-import type { FieldErrors } from "./request-form";
+import { formWords, type FieldErrors } from "./request-form";
 import { depositsActive, termsSnapshot } from "./settings";
 import {
   MAX_REQUESTS_PER_ADDRESS_PER_HOUR,
@@ -25,6 +25,7 @@ import {
 import type { TemplateStore } from "./template-ports";
 import { templateOfferBySlug } from "./templates";
 import { generateLinkToken, generateRequestNumber, hashLinkToken } from "./token";
+import { findLibraryVerse, libraryVerseText } from "./verses";
 import { MAX_UPLOAD_TOTAL_BYTES } from "./upload-rules";
 import { openFormUploadSession, openUploadTicket, type UploadTicketPayload } from "./upload-ticket";
 
@@ -154,6 +155,15 @@ export async function submitPersonalizedRequest(
     sizeBytes: t.sizeBytes,
   }));
 
+  // Re-verify any optional curated Verse Library selection (never accepts freeform text).
+  // Snapshot the bilingual library text so Admin/Studio see the exact chosen verse even if
+  // the library list changes later (Wave 2 audit W2-H1).
+  const selectedVerse = input.verseId ? findLibraryVerse(input.verseId) : null;
+  if (input.verseId && !selectedVerse) {
+    return fail({ verseId: formWords(locale).verseFromList }, CHECK_FIELDS);
+  }
+  const snappedVerseText = selectedVerse ? libraryVerseText(selectedVerse, "both") : null;
+
   for (let attempt = 0; attempt < CREATE_ATTEMPTS; attempt++) {
     const requestNumber = (deps.newRequestNumber ?? generateRequestNumber)();
     const token = (deps.newLinkToken ?? generateLinkToken)();
@@ -173,9 +183,9 @@ export async function submitPersonalizedRequest(
       sides: offer.sides,
       names: null,
       eventDate: null,
-      verseId: null,
-      verseText: null,
-      language: "en",
+      verseId: selectedVerse ? selectedVerse.id : null,
+      verseText: snappedVerseText,
+      language: selectedVerse ? "both" : "en",
       notes: input.notes,
       consentAt: now,
       createdAt: now,

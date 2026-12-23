@@ -1058,6 +1058,9 @@ test("the sitemap lists both addresses of each translated page, and English-only
     ["foundation", "/"],
     ["shopping", "/custom"],
     ["shopping", "SHOP_PATH"],
+    ["shopping", "SHOP_WALL_ART_PATH"],
+    ["shopping", "SHOP_COUNTER_DISPLAY_PATH"],
+    ["shopping", "shopStylePath(slug)"],
     ["shopping", "divisionPath(division.slug)"],
     ["shopping", "categoryPath(division.slug, sub.slug)"],
     // Every design a shopper can open from a list (tests/shop-addresses.test.ts).

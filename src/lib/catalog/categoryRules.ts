@@ -32,6 +32,7 @@ export const RESERVED_SEGMENTS: readonly string[] = [
   "cart",
   "catalog-image",
   "checkout",
+  "counter-display",
   "create",
   "cultural-guide",
   "custom",

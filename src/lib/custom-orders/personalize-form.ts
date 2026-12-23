@@ -5,6 +5,7 @@
  */
 import { z } from "zod";
 import { fill } from "../../i18n/dictionaries";
+import { findLibraryVerse } from "./verses";
 import {
   EMAIL_MAX,
   NAME_MAX,
@@ -33,6 +34,13 @@ function buildSchema(locale: FormLocale) {
   return z.strictObject({
     designSlug: z.string().max(120).regex(SLUG, m.designUnavailable),
     sizeChoice: z.string().regex(UUID, m.size),
+    verseId: z
+      .string()
+      .max(80, m.verseFromList)
+      .optional()
+      .default("")
+      .transform((value) => oneLine(value))
+      .refine((value) => value === "" || findLibraryVerse(value) !== null, m.verseFromList),
     notes: z
       .string()
       .max(NOTES_MAX * 4, m.noteTooLong)
@@ -79,6 +87,7 @@ export type RawPersonalizeForm = z.input<typeof rawSchema>;
 export interface PersonalizeInput {
   designSlug: string;
   variantId: string;
+  verseId: string | null;
   notes: string | null;
   customerName: string;
   email: string;
@@ -107,6 +116,7 @@ export function parsePersonalizeForm(raw: unknown, locale: FormLocale = "en"): P
     input: {
       designSlug: data.designSlug,
       variantId: data.sizeChoice.toLowerCase(),
+      verseId: data.verseId || null,
       notes: data.notes || null,
       customerName: data.customerName,
       email: data.email,
@@ -127,6 +137,7 @@ export function readPersonalizeFormData(formData: FormData, designSlug: string):
   return {
     designSlug,
     sizeChoice: text(formData, "sizeChoice"),
+    verseId: text(formData, "verseId"),
     notes: text(formData, "notes"),
     customerName: text(formData, "customerName"),
     email: text(formData, "email"),
@@ -141,7 +152,7 @@ export function readPersonalizeFormData(formData: FormData, designSlug: string):
   };
 }
 
-export const PERSONALIZE_ECHOED_FIELDS = ["sizeChoice", "notes", "customerName", "email", "phone"] as const;
+export const PERSONALIZE_ECHOED_FIELDS = ["sizeChoice", "verseId", "notes", "customerName", "email", "phone"] as const;
 export type PersonalizeEchoedField = (typeof PERSONALIZE_ECHOED_FIELDS)[number];
 
 export interface PersonalizeFormState {

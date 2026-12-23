@@ -505,6 +505,7 @@ test("migration 0023: eight new tables, seeds and a carry-over; no existing tabl
     "0024_artist_application_switch",
     "0025_artist_studio",
     "0026_artist_work_submissions",
+    "0027_artwork_attributes",
   ]);
 
   // Every column the SQL creates is in the model, and the other way round.

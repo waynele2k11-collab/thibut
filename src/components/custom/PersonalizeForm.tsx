@@ -13,6 +13,8 @@ import {
 } from "@/lib/custom-orders/personalize-form";
 import { CONSENT_VERSION_FIELD, SHOWN_LOCALE_FIELD } from "@/lib/custom-orders/form-state";
 import { HONEYPOT_FIELD, NAME_MAX, NOTES_MAX } from "@/lib/custom-orders/request-form";
+import { LIBRARY_VERSES, findLibraryVerse } from "@/lib/custom-orders/verses";
+import { VERSES_PATH } from "@/lib/shop-paths";
 import { fill } from "@/i18n/dictionaries";
 import { useSectionDictionary } from "@/i18n/LocaleProvider";
 import { fillRich } from "@/i18n/rich";
@@ -89,8 +91,10 @@ export default function PersonalizeForm({
   const errors = state.fieldErrors;
   const echoed = (field: PersonalizeEchoedField, fallback = "") => state.values?.[field] ?? fallback;
   const [sizeChoice, setSizeChoice] = useState(echoed("sizeChoice", sizes[0]?.variantId ?? ""));
+  const [verseId, setVerseId] = useState(echoed("verseId", ""));
   const [uploading, setUploading] = useState(false);
   const size = sizes.find((option) => option.variantId === sizeChoice) ?? sizes[0];
+  const selectedVerse = verseId ? findLibraryVerse(verseId) : null;
 
   return (
     <form action={formAction} className="space-y-8">
@@ -140,6 +144,55 @@ export default function PersonalizeForm({
           <Link href={customHref} className="underline underline-offset-4 hover:text-secondary">
             {t.startCustom}
           </Link>
+        </p>
+      </Card>
+
+      <Card className="p-6 md:p-8 space-y-4">
+        <h2 className="font-headline-sm text-headline-sm text-primary">{t.verseHeading}</h2>
+        <div className="space-y-2">
+          <label htmlFor={id("verse-id")} className={LABEL}>
+            {t.verseLabel}
+          </label>
+          <select
+            id={id("verse-id")}
+            name="verseId"
+            value={verseId}
+            onChange={(event) => setVerseId(event.target.value)}
+            aria-invalid={errors.verseId ? true : undefined}
+            aria-describedby={errors.verseId ? id("verse-id-error") : undefined}
+            className={`${FIELD} min-h-11`}
+          >
+            <option value="">{t.verseKeepDefault}</option>
+            {LIBRARY_VERSES.map((verse) => {
+              const occasions = dictionary.verse.occasions as Record<string, string>;
+              const occasionLabel = occasions[verse.id] ?? verse.occasion;
+              return (
+                <option key={verse.id} value={verse.id}>
+                  {occasionLabel} — {verse.vi[0]}
+                </option>
+              );
+            })}
+          </select>
+          <FieldError id={id("verse-id-error")} message={errors.verseId} />
+        </div>
+        {selectedVerse && (
+          <div className="rounded border border-surface-variant bg-surface-container-low p-4 space-y-1.5">
+            {selectedVerse.vi.map((line) => (
+              <p key={line} className="font-body-lg text-body-lg text-primary italic">
+                {line}
+              </p>
+            ))}
+            <p className="font-body-md text-body-md text-on-surface-variant">{selectedVerse.en}</p>
+          </div>
+        )}
+        <p className={HINT}>
+          {fillRich(t.verseHelp, {
+            library: (
+              <Link href={VERSES_PATH} target="_blank" rel="noopener" className="underline underline-offset-4 hover:text-secondary">
+                {t.verseLibraryLink}
+              </Link>
+            ),
+          })}
         </p>
       </Card>
 

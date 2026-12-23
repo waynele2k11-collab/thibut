@@ -1,5 +1,41 @@
 # Thi Bút: where the project stands (updated 23 Dec 2026)
 
+## Wave 2 (Stage 2a-3): Public Discovery, Multi-Facet Filters, Bilingual Search & Verse Picker (23 Dec 2026)
+
+Branch: `feat/wave-2-discovery-filters` (stacked on `feat/wave-1-artist-works` @ `7ca8a11`, which is stacked on Wave 0b `7097cc5` and Wave 0a `e3deee1` — merging `feat/wave-2-discovery-filters` brings Wave 0a, Wave 0b, Wave 1, and Wave 2 together). Independent review: `docs/STAGE_2A3_DISCOVERY_REVIEW.md` (1 High, 7 Medium, 5 Low found and **all 13 fixed with regression tests**; 0 open High/Medium/Low).
+
+### What changed
+- **Additive migration `0027_artwork_attributes`:** Adds `DesignAttribute` (`designId`, `shape`, `artworkColors`, `searchTextNormalized`, `confirmedBy`, `confirmedAt`) with `CHECK` constraints, `ON DELETE CASCADE`, btree index on `shape`, and GIN index on `artworkColors` (modeled in `prisma/schema.prisma`). Safe if code deploys before the migration (`loadDesignAttributes` holds off 60s on missing `0027`, infers shape from stored catalog image dimensions, and folds bilingual search text live).
+- **Deterministic pixel-math color extractor (ZERO AI):** `src/lib/catalog/artworkColors.ts` + `suggestArtworkColorsFromImageBytes` in `src/lib/catalog/artworkAttributeStore.ts` downsample to 64×64 RGBA via `sharp` and classify into 8 curated editorial buckets (`black`, `red`, `gold`, `blue`, `green`, `white`, `earth`, `multicolor`). Zero AI calls touch artist artwork.
+- **Diacritic-insensitive bilingual search & multi-facet filters:** `src/lib/catalog/shopSearch.ts` (linear token match, zero dynamic `RegExp`, bounded 80-char query / 8 tokens, `"Phuc Loc Tho"` ↔ `"Phúc Lộc Thọ"`, `"thu phap"` ↔ `"Thư pháp"`), `src/lib/catalog/shopFilters.ts` (collection, style, artist, shape, `?color=` / `?artwork-color=`, size, hide-under-2-options rule), and `src/components/catalog/ShopFilterBar.tsx` (Stitch tokens, `min-h-11` targets, mobile drawer, always-visible removable active filter pills, `/vi` locale-preserving search & language switching).
+- **New landing pages & SEO hygiene:** `/shop/wall-art`, `/shop/counter-display`, and `/shop/style/[style]` (strict art-list lookup so DB glitches never return 404). Filtered permutations and empty landing pages emit unfiltered canonical `alternates` + `robots: { index: false, follow: true }`; `src/app/sitemap.ts` includes only non-empty format/style landings.
+- **Homepage repositioning (`src/app/page.tsx`):** Updated hero (*"Art by Artists. Made for You."* / *"Tác phẩm từ Nghệ sĩ. Chế tác cho Bạn."*) plus **Browse by Format** (Wall Art / Counter Display) and **Meet the Artists** spotlight using `loadVisibleArtists()`.
+- **Personalize form Verse Library picker:** `PersonalizeForm`, `personalize-form.ts`, and `submit-personalized.ts` now offer an optional curated `LIBRARY_VERSES` picker (validating strictly against `LIBRARY_VERSES`, rejecting freeform `verseText`, and snapshotting bilingual `libraryVerseText` into `verseText` so Admin & Studio always display the chosen verse).
+
+### Founder deploy steps (in order)
+1. **Verify target database (read-only):**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+   ```
+   Confirm the host matches Neon production (`neondb`), with `0026_artist_work_submissions` and `0027_artwork_attributes` pending (or `0027` only if Wave 1 was already applied).
+2. **Apply additive migrations (`0026` + `0027`):**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+   ```
+3. **Environment variables:** No new Vercel environment variables needed. Online payments remain OFF by default.
+4. **Push & merge PR:** Push `feat/wave-2-discovery-filters` and merge into `main` with **"Create a merge commit"**. Confirm both `verify` and `playwright-e2e` CI jobs are green.
+5. **Post-deploy hand checks (English & Vietnamese):**
+   - Open `/shop` and `/vi/shop`: search without diacritics (e.g. `phuc loc`, `thu phap`), click facets, verify active filter pills clear cleanly, and toggle the language switch (`Tiếng Việt` / `English`) confirming active filters stay in the URL.
+   - Open `/shop/wall-art`, `/shop/counter-display`, and a style page `/shop/style/<slug>`: verify layout, Stitch tokens, and empty-state CTAs.
+   - Open `/` and `/vi`: verify the *"Art by Artists. Made for You."* hero, **Browse by Format** cards, and **Meet the Artists** section.
+   - Open a Personalized template (`/shop/design/<slug>/personalize`): verify the optional Verse Library dropdown displays localized occasion labels and bilingual preview.
+   - Review the new Vietnamese copy in `src/i18n/vi.ts` (`home.*`, `shop.*`, `personalizeForm.*`).
+
+### Rollback
+Revert the Wave 2 merge commit on `main`. The additive `DesignAttribute` table remains safely unused in PostgreSQL without any database restore.
+
+---
+
 ## Wave 1 (Stage B): Artist self-serve works, moderation queue & R2 LIVE royalty guard (23 Dec 2026)
 
 Branch: `feat/wave-1-artist-works` (stacked on `fix/wave-0b-hygiene` @ `7097cc5`, which is stacked on `chore/claude-harness` @ `e3deee1` — merging `feat/wave-1-artist-works` brings Wave 0a, Wave 0b, and Wave 1 together). Independent review: `docs/STAGE_B_WORKS_REVIEW.md` (3 High, 6 Medium, 3 Low found and **all fixed with regression tests**; 0 open High/Medium).
