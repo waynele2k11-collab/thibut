@@ -1060,7 +1060,12 @@ test("files: the proof is private and admin-only; the admin routes ask for the a
   const users = (needle: RegExp) => everything.filter((file) => needle.test(withoutComments(read(file)))).sort();
   assert.deepEqual(users(/\breadDesignProof\(/), ["src/app/api/admin/catalog/designs/[id]/proof/route.ts", "src/lib/artists/artistAdmin.ts"]);
   assert.deepEqual(users(/\bloadDesignProofFile\(/), ["src/lib/artists/artistAdmin.ts", "src/lib/artists/artistStore.ts"]);
-  assert.deepEqual(users(/proofObjectKey/), ["src/lib/artists/artistStore.ts"]);
+  assert.deepEqual(users(/proofObjectKey/), [
+    "src/lib/artists/artistStore.ts",
+    "src/lib/artists/workSubmission.ts",
+    "src/lib/artists/workSubmissionStore.ts",
+    "src/lib/catalog/publishArtistWork.ts",
+  ]);
   // Both routes: the admin session first, then the same-site check for a write, a capped body.
   for (const [file, cap] of [
     ["src/app/api/admin/catalog/designs/[id]/proof/route.ts", "ARTIST_PROOF_MAX_BYTES + 64 * 1024"],

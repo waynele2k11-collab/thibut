@@ -16,6 +16,7 @@ import {
   createGalleryCheckoutSession,
   resolveCallerIdentity,
 } from "@/lib/services/CheckoutService";
+import { errorSummary } from "@/lib/security/log-safe";
 
 export async function POST(req: Request) {
   // Paused with the public Studio (SEC-H2): answers 404 and does nothing.
@@ -93,7 +94,7 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
-    console.error("[Checkout Gallery API] Error:", err);
+    console.error("[Checkout Gallery API] Error:", errorSummary(err));
     return NextResponse.json(
       { error: "Failed to initiate gallery checkout" },
       { status: 500 }

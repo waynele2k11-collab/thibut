@@ -32,8 +32,9 @@ import {
   verifyAnonSessionToken,
 } from "@/lib/security/tokens";
 import { STRIPE_CURRENCY, stripe } from "@/lib/stripe";
-import { paymentsState } from "@/lib/payments/gate";
-import { PAYMENTS_CLOSED_PUBLIC_MESSAGE } from "@/lib/payments/online-payments";
+import { paymentsState, type PaymentsState } from "@/lib/payments/gate";
+import { artistLiveCheckoutRefusal } from "@/lib/payments/artistRoyaltyGuard";
+import { PAYMENTS_CLOSED_PUBLIC_MESSAGE, type PaymentsMode } from "@/lib/payments/online-payments";
 import { legacyDirectCheckoutPaused } from "@/lib/security/legacy-api";
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
@@ -246,11 +247,12 @@ export function assertStripeConfigured(): void {
  * each function that creates an order or talks to Stripe, before either happens. The answer
  * is one fixed sentence whatever the reason.
  */
-export async function assertOnlinePaymentsOpen(): Promise<void> {
+export async function assertOnlinePaymentsOpen(): Promise<PaymentsState> {
   const state = await paymentsState();
   if (!state.decision.open) {
     throw new CheckoutHttpError(503, PAYMENTS_CLOSED_PUBLIC_MESSAGE);
   }
+  return state;
 }
 
 export async function resolveCallerIdentity(): Promise<CallerIdentity> {
@@ -863,6 +865,7 @@ export async function createCheckoutSession(
   }
   await assertOnlinePaymentsOpen();
   assertStripeConfigured();
+  const paymentState = await paymentsState();
   const appBaseUrl = getAppBaseUrl();
   const { userId, anonId, cookieCartId } = caller;
   const callerTag = userId ?? anonId ?? cookieCartId ?? "guest";
@@ -870,21 +873,22 @@ export async function createCheckoutSession(
   if ("cartId" in input) {
     const dedupKey = `cart:${callerTag}:${input.cartId}:${input.shippingCountry ?? ""}`;
     return withInFlightDedup(dedupKey, () =>
-      executeCartCheckout(input, caller, appBaseUrl)
+      executeCartCheckout(input, caller, appBaseUrl, paymentState.mode)
     );
   }
 
   const targetRef = input.personalizationVersionId ?? input.sessionId ?? "unknown";
   const dedupKey = `direct:${callerTag}:${targetRef}:${input.catalogVariantId ?? "digital"}:${input.placement}:${input.quantity}:${String(input.isDigital)}:${input.shippingCountry ?? ""}`;
   return withInFlightDedup(dedupKey, () =>
-    executeDirectCheckout(input, caller, appBaseUrl)
+    executeDirectCheckout(input, caller, appBaseUrl, paymentState.mode)
   );
 }
 
 async function executeCartCheckout(
   input: z.infer<typeof CartCheckoutSchema>,
   caller: CallerIdentity,
-  appBaseUrl: string
+  appBaseUrl: string,
+  paymentsMode: PaymentsMode
 ): Promise<CheckoutSessionResult> {
   const { userId, anonId, cookieCartId } = caller;
 
@@ -930,7 +934,10 @@ async function executeCartCheckout(
     throw new CheckoutHttpError(409, "Cart has already been checked out");
   }
 
-  if (cart.userId || cart.anonymousSessionId) {
+  // A cart is paid for only by its owner: the signed-in user or the signed guest session that
+  // made it. A cart with neither (SEC-L7) belongs to nobody and is refused like a stranger's,
+  // so knowing its id is never enough.
+  {
     const ownsByUser = Boolean(userId && cart.userId === userId);
     const ownsByAnon = Boolean(anonId && cart.anonymousSessionId === anonId);
     const ownsByCookie = Boolean(
@@ -952,6 +959,20 @@ async function executeCartCheckout(
   await assertUploadedDesignSizesOffered(
     cart.items.map((item) => ({ designId: item.designId, variantId: item.catalogVariant?.id }))
   );
+  // Interim LIVE-mode guard (Plan TB-MIGRATION-PLAN-2026-12, R2): refuse artist-owned
+  // $0-licence designs in LIVE mode until Wave 6 introduces a real RoyaltyPolicyVersion.
+  if (paymentsMode === "LIVE") {
+    for (const item of cart.items) {
+      const refusal = artistLiveCheckoutRefusal({
+        paymentsMode,
+        creatorSlug: item.design?.creator?.slug,
+        licensePriceMinor: item.licenseOffer?.priceMinor ?? 0n,
+      });
+      if (refusal) {
+        throw new CheckoutHttpError(409, refusal);
+      }
+    }
+  }
 
   const reusable = await tryFindReusableCartOrder({
     cartId: cart.id,
@@ -1229,7 +1250,8 @@ async function executeCartCheckout(
 async function executeDirectCheckout(
   input: z.infer<typeof DirectCheckoutSchema>,
   caller: CallerIdentity,
-  appBaseUrl: string
+  appBaseUrl: string,
+  paymentsMode: PaymentsMode
 ): Promise<CheckoutSessionResult> {
   const { userId, anonId } = caller;
 
@@ -1264,17 +1286,16 @@ async function executeDirectCheckout(
     throw new CheckoutHttpError(400, "Personalization session not found");
   }
 
-  if (resolvedSession.userId || resolvedSession.anonymousSessionId) {
-    const ownsByUser = Boolean(userId && resolvedSession.userId === userId);
-    const ownsByAnon = Boolean(
-      anonId && resolvedSession.anonymousSessionId === anonId
+  // A personalization session without an owner is never checked out (W0B-L1).
+  const ownsByUser = Boolean(userId && resolvedSession.userId === userId);
+  const ownsByAnon = Boolean(
+    anonId && resolvedSession.anonymousSessionId === anonId
+  );
+  if (!ownsByUser && !ownsByAnon) {
+    throw new CheckoutHttpError(
+      403,
+      "Forbidden: personalization session does not belong to caller"
     );
-    if (!ownsByUser && !ownsByAnon) {
-      throw new CheckoutHttpError(
-        403,
-        "Forbidden: personalization session does not belong to caller"
-      );
-    }
   }
 
   const variant = input.isDigital
@@ -1306,6 +1327,20 @@ async function executeDirectCheckout(
 
   if (input.licenseOfferId && (!licenseOffer || !licenseOffer.active)) {
     throw new CheckoutHttpError(400, "Selected license offer is unavailable");
+  }
+  if (paymentsMode === "LIVE" && resolvedSession.designId) {
+    const designRow = await prisma.design.findUnique({
+      where: { id: resolvedSession.designId },
+      select: { creator: { select: { slug: true } } },
+    });
+    const refusal = artistLiveCheckoutRefusal({
+      paymentsMode,
+      creatorSlug: designRow?.creator?.slug,
+      licensePriceMinor: licenseOffer?.priceMinor ?? 0n,
+    });
+    if (refusal) {
+      throw new CheckoutHttpError(409, refusal);
+    }
   }
 
   const shippingCountry = input.isDigital

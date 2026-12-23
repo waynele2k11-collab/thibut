@@ -10,7 +10,8 @@ import { cartErrorText } from "@/i18n/cartErrors";
 import { sectionLocale } from "@/i18n/release";
 import prisma from "@/lib/prisma";
 import { legacyActionAllowed } from "@/lib/security/legacy-api";
-import { onlinePaymentsOpen } from "@/lib/payments/gate";
+import { paymentsState } from "@/lib/payments/gate";
+import { artistLiveCheckoutRefusal } from "@/lib/payments/artistRoyaltyGuard";
 import { PAYMENTS_CLOSED_PUBLIC_MESSAGE } from "@/lib/payments/online-payments";
 import {
   PricingValidationError,
@@ -42,6 +43,7 @@ import { BUY_NOW_REFUSED_FOR_TEMPLATE } from "@/lib/custom-orders/customer-text"
 import { designIsOfferedPersonalized } from "@/lib/custom-orders/template-offer";
 import { buyNowRefusedForTemplate } from "@/lib/custom-orders/template-rules";
 import { cartSizeRefusal } from "@/lib/catalog/uploadedDesignRecords";
+import { errorSummary } from "@/lib/security/log-safe";
 
 const ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE = "This item is not available right now";
 
@@ -353,6 +355,11 @@ async function resolveOrCreateActiveCart(
   }
 ) {
   const { cookieCartId, userId, anonId } = caller;
+  // Every cart has an owner (SEC-L7). Without a user or a signed guest session there is no one
+  // to give it to, and the query below would match carts that have no owner at all.
+  if (!userId && !anonId) {
+    throw new Error("A cart needs an owner: no user and no guest session");
+  }
   let cart = null;
   if (cookieCartId) {
     const candidateCart = await tx.cart.findUnique({
@@ -415,7 +422,8 @@ export async function addCatalogItemToCartAction(
   // While online payments are closed (admin, Finance, Online payments) nothing can be bought,
   // so nothing is put in the cart either: refused before anything is read or looked up, with
   // the same sentence the Pay button gives (security review PS-L5).
-  if (!(await onlinePaymentsOpen())) {
+  const paymentState = await paymentsState().catch(() => null);
+  if (!paymentState?.decision.open) {
     return { success: false, error: say(PAYMENTS_CLOSED_PUBLIC_MESSAGE) };
   }
   const parsed = AddCatalogItemInputSchema.safeParse(rawPayload);
@@ -434,6 +442,7 @@ export async function addCatalogItemToCartAction(
       prisma.design.findUnique({
         where: { id: input.designId },
         include: {
+          creator: { select: { slug: true } },
           versions: { orderBy: { versionNumber: "desc" }, take: 1 },
           licenses: {
             where: { type: "PERSONAL_PRODUCT", active: true },
@@ -475,6 +484,16 @@ export async function addCatalogItemToCartAction(
         success: false,
         error: say("This design is not available in the selected product"),
       };
+    }
+    // Interim LIVE-mode guard (Plan TB-MIGRATION-PLAN-2026-12, R2): until Wave 6 adds a
+    // RoyaltyPolicyVersion, never let an artist-owned $0-licence design enter a LIVE cart.
+    const liveArtistRefusal = artistLiveCheckoutRefusal({
+      paymentsMode: paymentState.mode,
+      creatorSlug: design.creator?.slug,
+      licensePriceMinor: licenseOffer.priceMinor,
+    });
+    if (liveArtistRefusal) {
+      return { success: false, error: say(liveArtistRefusal) };
     }
 
     // A design made from an uploaded image is sold only in the sizes its print file was
@@ -598,7 +617,7 @@ export async function addCatalogItemToCartAction(
     if (err instanceof PricingValidationError) {
       return { success: false, error: say(err.message) };
     }
-    console.error("[addCatalogItemToCartAction] Failed to add item:", err);
+    console.error("[addCatalogItemToCartAction] Failed to add item:", errorSummary(err));
     return { success: false, error: say("Unable to add item to cart") };
   }
 }
@@ -941,7 +960,7 @@ export async function addToCartAction(
     ) {
       return { success: false, error: err.message };
     }
-    console.error("[addToCartAction] Failed to add item:", err);
+    console.error("[addToCartAction] Failed to add item:", errorSummary(err));
     return {
       success: false,
       error: "Unable to add item to cart",
@@ -1050,7 +1069,7 @@ export async function removeFromCartAction(
 
     return { success: true, count };
   } catch (err: unknown) {
-    console.error("[removeFromCartAction] Failed to remove item:", err);
+    console.error("[removeFromCartAction] Failed to remove item:", errorSummary(err));
     return { success: false, count: 0, error: "Unable to remove item" };
   }
 }
@@ -1130,7 +1149,7 @@ export async function updateCartItemQuantityAction(
     if (err instanceof RateLimitError) {
       return { success: false, count: 0, error: "Too many requests" };
     }
-    console.error("[updateCartItemQuantityAction] Error:", err);
+    console.error("[updateCartItemQuantityAction] Error:", errorSummary(err));
     return { success: false, count: 0, error: "Unable to update quantity" };
   }
 }

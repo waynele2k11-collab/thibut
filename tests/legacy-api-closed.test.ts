@@ -106,6 +106,8 @@ const ROUTES: Record<string, RouteClass> = {
   "/api/admin/artists/applications/[id]/images/[imageId]": ADMIN,
   // A picture an artist proposed and that still waits: read by the administrator only.
   "/api/admin/artists/profile-changes/[id]/picture": ADMIN,
+  // Private artwork and hand-made proof files of an artist's work submission (Wave 1): admin only.
+  "/api/admin/artists/works/[id]/file": ADMIN,
   "/api/admin/calligraphy/benchmark": ADMIN,
   "/api/admin/catalog-images/[id]/original": ADMIN,
   "/api/admin/catalog-images/[id]/original/complete": ADMIN,
@@ -130,8 +132,11 @@ const ROUTES: Record<string, RouteClass> = {
   // Admin, or the fulfilment job with its own signed request.
   "/api/print-master": ADMIN,
 
-  // The artist studio: a signed-in artist proposes a picture for their OWN profile.
+  // The artist studio: a signed-in artist proposes a picture for their OWN profile,
+  // or uploads/views private files of their OWN submitted works (Wave 1).
   "/api/studio/profile/picture": { kind: "ARTIST" },
+  "/api/studio/works/upload": { kind: "ARTIST" },
+  "/api/studio/works/[id]/file": { kind: "ARTIST" },
 
   // Old Studio services the Admin Studio and the admin gallery form still call.
   "/api/personalization/analyze": { kind: "ADMIN_LEGACY" },
@@ -234,8 +239,13 @@ test("every route handler is classified once: admin, artist, admin-only legacy, 
         assert.ok(guardAt >= 0, `${address} ${handler.method} must check the studio session`);
         const firstRead = handler.body.search(/\brequest\.|\bcontext\.|readFormDataCapped\(|\bprisma\./);
         assert.ok(firstRead === -1 || guardAt < firstRead, `${address} ${handler.method}: the studio check comes before the request is read`);
-        // Whose data it is comes from the session: the handler takes no id from the address or the form.
-        assert.equal(/params|\.get\("(artistId|creatorId|id)"\)/.test(handler.body), false, `${address} must not take an artist id from the request`);
+        // Whose data it is comes from the session: no artistId/creatorId from the request,
+        // non-parameterized routes never read params/id, and every handler scopes access strictly to artist.creatorId.
+        assert.equal(/\.get\("(artistId|creatorId)"\)/.test(handler.body), false, `${address} must not take an artist id from the request`);
+        if (!address.includes("[")) {
+          assert.equal(/params|\.get\("id"\)/.test(handler.body), false, `${address} must not take an id from the address or form`);
+        }
+        assert.match(handler.body, /artist\.creatorId/, `${address} must scope access to artist.creatorId`);
       }
     } else if (rule.kind === "ADMIN_LEGACY") {
       assert.ok(handlers.length > 0, address);
@@ -699,6 +709,10 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/adm/admin/(panel)/artists/studio-actions.ts#suspendStudioAccessFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/studio-actions.ts#approveProfileChangeFormAction": "ADMIN",
   "src/app/adm/admin/(panel)/artists/studio-actions.ts#declineProfileChangeFormAction": "ADMIN",
+  // Artist work moderation queue (Wave 1 / Stage B): admin only.
+  "src/app/adm/admin/(panel)/artists/works/actions.ts#approveWorkSubmissionFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/works/actions.ts#requestWorkChangesFormAction": "ADMIN",
+  "src/app/adm/admin/(panel)/artists/works/actions.ts#declineWorkSubmissionFormAction": "ADMIN",
   // The artist studio itself: sign-in is public by nature, everything else is the artist's own.
   "src/app/studio/actions.ts#requestStudioCodeAction": STUDIO_SIGN_IN,
   "src/app/studio/actions.ts#verifyStudioCodeAction": STUDIO_SIGN_IN,
@@ -707,6 +721,10 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/studio/actions.ts#submitProfileChangeAction": "ARTIST",
   "src/app/studio/actions.ts#withdrawProfileChangeAction": "ARTIST",
   "src/app/studio/actions.ts#acceptAgreementAction": "ARTIST",
+  "src/app/studio/works/actions.ts#createWorkDraftAction": "ARTIST",
+  "src/app/studio/works/actions.ts#updateWorkDraftAction": "ARTIST",
+  "src/app/studio/works/actions.ts#submitWorkAction": "ARTIST",
+  "src/app/studio/works/actions.ts#withdrawWorkAction": "ARTIST",
   "src/app/adm/admin/(panel)/catalog/translate-actions.ts#translateCatalogTextAction": "ADMIN",
   // The same draft for an artist's bio, on the admin's artist form (19 Dec 2026).
   "src/app/adm/admin/(panel)/artists/translate-bio-actions.ts#translateArtistBioAction": "ADMIN",

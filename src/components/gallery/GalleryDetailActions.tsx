@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Loader2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { errorSummary } from "@/lib/security/log-safe";
 
 interface GalleryDetailActionsProps {
   product: { id: string };
@@ -35,7 +36,7 @@ export function GalleryDetailActions({ product }: GalleryDetailActionsProps) {
         throw new Error(data.error || "Failed to start checkout");
       }
     } catch (err: unknown) {
-      console.error("[GalleryDetailActions] Checkout error:", err);
+      console.error("[GalleryDetailActions] Checkout error:", errorSummary(err));
       setError(
         err instanceof Error
           ? err.message

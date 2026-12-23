@@ -233,14 +233,13 @@ test("/shop/<word>: only the three collections are pages; reserved words and unk
   assert.match(division, /const \{ division: divisionSlug \} = await params;\s+if \(!isDivisionSlug\(divisionSlug\)\) notFound\(\);/);
   const category = withoutComments(read("src/app/shop/[division]/[category]/page.tsx"));
   assert.match(category, /if \(!isDivisionSlug\(divisionSlug\)\) notFound\(\);/);
-  // Under /shop there is one dynamic folder, and the only fixed folders are pages of today.
-  // "style" is kept for /shop/style/<style> and has no folder yet, so it is not found.
+  // Under /shop there is one dynamic folder plus the fixed shop, format, and style landing folders.
   const folders = fs
     .readdirSync(path.join(ROOT, "src/app/shop"), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort();
-  assert.deepEqual(folders, ["[division]", "cart", "checkout", "design"]);
+  assert.deepEqual(folders, ["[division]", "cart", "checkout", "counter-display", "design", "style", "wall-art"]);
   for (const word of SHOP_RESERVED_SEGMENTS) {
     assert.equal(isShopCollectionSlug(word), false, word);
     // No category can take a reserved word as its address either.

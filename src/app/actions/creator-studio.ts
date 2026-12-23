@@ -19,6 +19,7 @@ import {
 import { stripe } from "@/lib/stripe";
 import { DEFAULT_INK_HEX } from "@/lib/studio/inkPalette";
 import { getSessionUser } from "@/lib/auth/session";
+import { errorSummary } from "@/lib/security/log-safe";
 
 const OnboardCreatorSchema = z
   .object({
@@ -208,7 +209,7 @@ export async function onboardCreatorProfileAction(
     if (err instanceof RateLimitError) {
       return { ok: false, error: "Too many requests. Please wait a moment." };
     }
-    console.error("[onboardCreatorProfileAction] Error:", err);
+    console.error("[onboardCreatorProfileAction] Error:", errorSummary(err));
     return { ok: false, error: "Failed to create Creator Studio profile" };
   }
 }
@@ -385,7 +386,7 @@ export async function createCreatorDesignListingAction(
     if (err instanceof RateLimitError) {
       return { ok: false, error: "Too many publish requests. Try again shortly." };
     }
-    console.error("[createCreatorDesignListingAction] Error:", err);
+    console.error("[createCreatorDesignListingAction] Error:", errorSummary(err));
     return {
       ok: false,
       error:
@@ -465,7 +466,7 @@ export async function updateDesignPolicyAction(
     if (err instanceof RateLimitError) {
       return { ok: false, error: "Too many policy updates. Please wait." };
     }
-    console.error("[updateDesignPolicyAction] Error:", err);
+    console.error("[updateDesignPolicyAction] Error:", errorSummary(err));
     return { ok: false, error: "Failed to save new policy version" };
   }
 }
@@ -545,7 +546,7 @@ export async function connectCreatorStripeAction(
     if (err instanceof RateLimitError) {
       return { ok: false, error: "Too many Stripe requests. Please wait." };
     }
-    console.error("[connectCreatorStripeAction] Error:", err);
+    console.error("[connectCreatorStripeAction] Error:", errorSummary(err));
     return {
       ok: false,
       error:

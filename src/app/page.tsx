@@ -1,4 +1,13 @@
-import { SHOP_PATH, designPath, divisionPath } from "@/lib/shop-paths";
+import {
+  ARTISTS_APPLY_PATH,
+  ARTISTS_PATH,
+  SHOP_COUNTER_DISPLAY_PATH,
+  SHOP_PATH,
+  SHOP_WALL_ART_PATH,
+  artistProfilePath,
+  designPath,
+  divisionPath,
+} from "@/lib/shop-paths";
 import type { Metadata } from "next";
 import Link from "@/i18n/Link";
 import { fillsLandscapeBox, storedCatalogImage } from "@/lib/catalog/catalogImages";
@@ -6,6 +15,8 @@ import { ArrowRight, ImageUp, PenTool, ScanEye } from "lucide-react";
 import { CatalogPicture } from "@/components/catalog/CatalogPicture";
 import { ConceptRenderBadge } from "@/components/catalog/ConceptRenderBadge";
 import { DesignCard } from "@/components/catalog/DesignCard";
+import { artistBio, artistName, artistPlace } from "@/lib/artists/artist";
+import { loadVisibleArtists } from "@/lib/artists/artistStore";
 import { inLocale, loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { listFeaturedDesigns } from "@/lib/catalog/keepsakeCatalog";
 import { sectionLocale } from "@/i18n/release";
@@ -38,10 +49,12 @@ const STEP_ICONS = [ImageUp, PenTool, ScanEye] as const;
 
 export default async function Home() {
   const { locale, t } = await getLocaleDictionary();
-  const [featured, englishTree] = await Promise.all([
+  const [featured, englishTree, visibleArtists] = await Promise.all([
     listFeaturedDesigns(6, sectionLocale("shopping", locale)),
     loadCategoryTree(),
+    loadVisibleArtists().catch(() => []),
   ]);
+  const spotlightArtists = visibleArtists.slice(0, 4);
   // Names of collections belong to the shopping section (src/i18n/release.ts).
   const tree = await inLocale(englishTree, sectionLocale("shopping", locale));
   const h = t.home;
@@ -171,6 +184,143 @@ export default async function Home() {
             </div>
           </section>
         )}
+
+        <section
+          aria-labelledby="home-formats"
+          className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop pb-14 md:pb-section-gap"
+        >
+          <p className="font-label-caps text-label-caps uppercase text-secondary mb-2">
+            {h.browseFormatsEyebrow}
+          </p>
+          <h2
+            id="home-formats"
+            className="font-headline-md text-headline-md text-primary mb-7 md:mb-10"
+          >
+            {h.browseFormatsHeading}
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter">
+            <Link
+              href={SHOP_WALL_ART_PATH}
+              className="group flex flex-col justify-between gap-4 rounded-lg border border-surface-variant bg-surface-container-lowest p-6 md:p-8 hover:border-outline transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+            >
+              <div>
+                <h3 className="font-headline-sm text-headline-sm text-primary mb-2">
+                  {h.wallArtTitle}
+                </h3>
+                <p className="font-body-md text-body-md text-on-surface-variant">
+                  {h.wallArtBody}
+                </p>
+              </div>
+              <span className="inline-flex items-center font-label-caps text-label-caps uppercase text-primary">
+                {h.explore}
+                <ArrowRight
+                  className="w-4 h-4 ml-1 group-hover:translate-x-1 transition-transform motion-reduce:transition-none motion-reduce:transform-none"
+                  aria-hidden="true"
+                />
+              </span>
+            </Link>
+            <Link
+              href={SHOP_COUNTER_DISPLAY_PATH}
+              className="group flex flex-col justify-between gap-4 rounded-lg border border-surface-variant bg-surface-container-lowest p-6 md:p-8 hover:border-outline transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+            >
+              <div>
+                <h3 className="font-headline-sm text-headline-sm text-primary mb-2">
+                  {h.counterDisplayTitle}
+                </h3>
+                <p className="font-body-md text-body-md text-on-surface-variant">
+                  {h.counterDisplayBody}
+                </p>
+              </div>
+              <span className="inline-flex items-center font-label-caps text-label-caps uppercase text-primary">
+                {h.explore}
+                <ArrowRight
+                  className="w-4 h-4 ml-1 group-hover:translate-x-1 transition-transform motion-reduce:transition-none motion-reduce:transform-none"
+                  aria-hidden="true"
+                />
+              </span>
+            </Link>
+          </div>
+        </section>
+
+        <section
+          aria-labelledby="home-artists"
+          className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop pb-14 md:pb-section-gap"
+        >
+          <div className="rounded-lg border border-surface-variant bg-surface-container-lowest p-6 md:p-10 space-y-6">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+              <div className="space-y-2 max-w-2xl">
+                <p className="font-label-caps text-label-caps uppercase text-secondary">
+                  {h.artistsEyebrow}
+                </p>
+                <h2
+                  id="home-artists"
+                  className="font-headline-md text-headline-md text-primary"
+                >
+                  {h.artistsHeading}
+                </h2>
+                <p className="font-body-md text-body-md text-on-surface-variant">
+                  {h.artistsLead}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <Link
+                  href={ARTISTS_PATH}
+                  className="inline-flex items-center justify-center gap-2 min-h-11 bg-primary text-on-primary px-6 py-2.5 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                >
+                  {h.artistsAllCta}
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </Link>
+                <Link
+                  href={ARTISTS_APPLY_PATH}
+                  className="inline-flex items-center justify-center min-h-11 border border-outline text-primary px-6 py-2.5 rounded font-label-caps text-label-caps uppercase hover:bg-surface-container-high transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                >
+                  {h.artistsApplyCta}
+                </Link>
+              </div>
+            </div>
+
+            {spotlightArtists.length > 0 && (
+              <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
+                {spotlightArtists.map((artist) => {
+                  const displayName = artistName(locale, artist);
+                  const place = artistPlace(artist);
+                  const bio = artistBio(locale, artist);
+                  return (
+                    <li key={artist.id}>
+                      <Link
+                        href={artistProfilePath(artist.slug)}
+                        className="group flex h-full flex-col justify-between gap-3 rounded-lg border border-surface-variant bg-background p-5 hover:border-outline transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                      >
+                        <div className="space-y-1.5">
+                          <h3 className="font-headline-sm text-headline-sm text-primary group-hover:text-secondary transition-colors motion-reduce:transition-none">
+                            {displayName}
+                          </h3>
+                          {place && (
+                            <p className="font-label-caps text-label-caps uppercase text-on-surface-variant">
+                              {place}
+                            </p>
+                          )}
+                          {bio && (
+                            <p className="font-body-md text-body-md text-on-surface-variant line-clamp-2">
+                              {bio}
+                            </p>
+                          )}
+                        </div>
+                        <span className="inline-flex items-center font-label-caps text-label-caps uppercase text-primary">
+                          {h.explore}
+                          <ArrowRight
+                            className="w-3.5 h-3.5 ml-1 group-hover:translate-x-1 transition-transform motion-reduce:transition-none motion-reduce:transform-none"
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </section>
 
         <section className="bg-surface-container-low py-14 md:py-section-gap border-y border-surface-variant">
           <div className="max-w-container-max mx-auto px-margin-mobile md:px-margin-desktop">

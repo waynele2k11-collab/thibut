@@ -864,8 +864,10 @@ test("settings: the provider and size are chosen by the admin, saved behind the 
   assert.match(googleListedDailyCostText("2K", 3, 0), /^up to about \$0\.00 a day/);
   // The pixel figures are what is expected, not measured.
   assert.match(page, /\(expected: about \{GOOGLE_LONG_SIDE_PX\[value\]\} px on the long side\)/);
-  // "Delete expired files" also removes temporary images older than a day.
-  assert.match(actions, /const temp = await deleteExpiredTempImages\(\);\s*result\.files \+= temp\.deleted;\s*result\.failed \+= temp\.failed;/);
+  // "Delete expired files" (and the daily retention job, Wave 0b SEC-M2) also removes temporary
+  // images older than a day: the button runs the shared pass.
+  assert.match(actions, /await runRetentionSweep\(\);/);
+  assert.match(read("src/lib/retention/retentionSweep.ts"), /const temp = await deleteExpiredTempImages\(\);\s*result\.files \+= temp\.deleted;\s*result\.failed \+= temp\.failed;/);
   assert.match(page, /invisible SynthID watermark/);
   assert.match(page, /images\.keys\[provider\.id\] \? "key set on this site" : `no key \(\$\{provider\.keyName\}\)`/);
   assert.equal(/process\.env/.test(page), false, "the page shows whether a key is set, never the key");

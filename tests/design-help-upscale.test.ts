@@ -1725,8 +1725,10 @@ test("review L11: old upscale notes are removed with “Delete expired files”,
   assert.match(expired, /await access\.markDeleted\(conceptId, now\);\s+await access\.detachUpscalesOfConcept\(conceptId\);/);
   const actions = withoutComments(read("src/app/adm/admin/(panel)/custom-orders/actions.ts"));
   const button = actions.slice(actions.indexOf("export async function deleteExpiredFilesAction"));
-  assert.ok(button.indexOf("await requireAdmin()") < button.indexOf("await pruneOldUpscaleNotes();"));
-  assert.ok(button.indexOf("await pruneOldUpscaleNotes();") > 0 && button.indexOf("await pruneOldUpscaleNotes();") < button.indexOf("finish("));
+  assert.ok(button.indexOf("await requireAdmin()") < button.indexOf("await runRetentionSweep();"));
+  assert.ok(button.indexOf("await runRetentionSweep();") > 0 && button.indexOf("await runRetentionSweep();") < button.indexOf("finish("));
+  // The shared retention pass (also run daily, Wave 0b SEC-M2) prunes the old upscale notes.
+  assert.match(read("src/lib/retention/retentionSweep.ts"), /await pruneOldUpscaleNotes\(\);/);
 });
 
 test("review Q9: the AI limit starts at 5 a day, in the code, the migration and the schema, and the settings page says so", () => {

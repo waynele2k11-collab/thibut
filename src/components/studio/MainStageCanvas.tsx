@@ -20,6 +20,7 @@ import {
   SEAL_VERMILION_HEX,
   STAGE_PAPER_HEX,
 } from "@/lib/studio/inkPalette";
+import { errorSummary } from "@/lib/security/log-safe";
 
 const STAGE_SIZE = 800;
 const MIN_DISPLAY_SIZE = 210;
@@ -624,7 +625,7 @@ export const MainStageCanvas = forwardRef<
           canvas.requestRenderAll();
         })
         .catch((err) => {
-          console.warn("[MainStageCanvas] Failed to parse artwork SVG:", err);
+          console.warn("[MainStageCanvas] Failed to parse artwork SVG:", errorSummary(err));
         });
     };
 

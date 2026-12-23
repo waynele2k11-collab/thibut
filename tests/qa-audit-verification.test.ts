@@ -2130,8 +2130,8 @@ test("QA Round-2 Regression Gate: fonts quarantine & tracing, zero mock/float/he
   );
   assert.match(
     inngestRouteSrc,
-    /functions:\s*inngestFunctions/,
-    "/api/inngest/route.ts must pass inngestFunctions to serve()"
+    /functions:\s*\[\.\.\.inngestFunctions, dailyRetentionSweep\]/,
+    "/api/inngest/route.ts must pass inngestFunctions and the daily retention job (SEC-M2) to serve()"
   );
 
   const instrumentationPath = path.join(SRC_ROOT, "instrumentation.ts");

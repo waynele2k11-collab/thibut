@@ -1,4 +1,105 @@
-# Thi Bút: where the project stands (7 Dec 2026)
+# Thi Bút: where the project stands (updated 23 Dec 2026)
+
+## Wave 2 (Stage 2a-3): Public Discovery, Multi-Facet Filters, Bilingual Search & Verse Picker (23 Dec 2026)
+
+Branch: `feat/wave-2-discovery-filters` (stacked on `feat/wave-1-artist-works` @ `7ca8a11`, which is stacked on Wave 0b `7097cc5` and Wave 0a `e3deee1` — merging `feat/wave-2-discovery-filters` brings Wave 0a, Wave 0b, Wave 1, and Wave 2 together). Independent review: `docs/STAGE_2A3_DISCOVERY_REVIEW.md` (1 High, 7 Medium, 5 Low found and **all 13 fixed with regression tests**; 0 open High/Medium/Low).
+
+### What changed
+- **Additive migration `0027_artwork_attributes`:** Adds `DesignAttribute` (`designId`, `shape`, `artworkColors`, `searchTextNormalized`, `confirmedBy`, `confirmedAt`) with `CHECK` constraints, `ON DELETE CASCADE`, btree index on `shape`, and GIN index on `artworkColors` (modeled in `prisma/schema.prisma`). Safe if code deploys before the migration (`loadDesignAttributes` holds off 60s on missing `0027`, infers shape from stored catalog image dimensions, and folds bilingual search text live).
+- **Deterministic pixel-math color extractor (ZERO AI):** `src/lib/catalog/artworkColors.ts` + `suggestArtworkColorsFromImageBytes` in `src/lib/catalog/artworkAttributeStore.ts` downsample to 64×64 RGBA via `sharp` and classify into 8 curated editorial buckets (`black`, `red`, `gold`, `blue`, `green`, `white`, `earth`, `multicolor`). Zero AI calls touch artist artwork.
+- **Diacritic-insensitive bilingual search & multi-facet filters:** `src/lib/catalog/shopSearch.ts` (linear token match, zero dynamic `RegExp`, bounded 80-char query / 8 tokens, `"Phuc Loc Tho"` ↔ `"Phúc Lộc Thọ"`, `"thu phap"` ↔ `"Thư pháp"`), `src/lib/catalog/shopFilters.ts` (collection, style, artist, shape, `?color=` / `?artwork-color=`, size, hide-under-2-options rule), and `src/components/catalog/ShopFilterBar.tsx` (Stitch tokens, `min-h-11` targets, mobile drawer, always-visible removable active filter pills, `/vi` locale-preserving search & language switching).
+- **New landing pages & SEO hygiene:** `/shop/wall-art`, `/shop/counter-display`, and `/shop/style/[style]` (strict art-list lookup so DB glitches never return 404). Filtered permutations and empty landing pages emit unfiltered canonical `alternates` + `robots: { index: false, follow: true }`; `src/app/sitemap.ts` includes only non-empty format/style landings.
+- **Homepage repositioning (`src/app/page.tsx`):** Updated hero (*"Art by Artists. Made for You."* / *"Tác phẩm từ Nghệ sĩ. Chế tác cho Bạn."*) plus **Browse by Format** (Wall Art / Counter Display) and **Meet the Artists** spotlight using `loadVisibleArtists()`.
+- **Personalize form Verse Library picker:** `PersonalizeForm`, `personalize-form.ts`, and `submit-personalized.ts` now offer an optional curated `LIBRARY_VERSES` picker (validating strictly against `LIBRARY_VERSES`, rejecting freeform `verseText`, and snapshotting bilingual `libraryVerseText` into `verseText` so Admin & Studio always display the chosen verse).
+
+### Founder deploy steps (in order)
+1. **Verify target database (read-only):**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+   ```
+   Confirm the host matches Neon production (`neondb`), with `0026_artist_work_submissions` and `0027_artwork_attributes` pending (or `0027` only if Wave 1 was already applied).
+2. **Apply additive migrations (`0026` + `0027`):**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+   ```
+3. **Environment variables:** No new Vercel environment variables needed. Online payments remain OFF by default.
+4. **Push & merge PR:** Push `feat/wave-2-discovery-filters` and merge into `main` with **"Create a merge commit"**. Confirm both `verify` and `playwright-e2e` CI jobs are green.
+5. **Post-deploy hand checks (English & Vietnamese):**
+   - Open `/shop` and `/vi/shop`: search without diacritics (e.g. `phuc loc`, `thu phap`), click facets, verify active filter pills clear cleanly, and toggle the language switch (`Tiếng Việt` / `English`) confirming active filters stay in the URL.
+   - Open `/shop/wall-art`, `/shop/counter-display`, and a style page `/shop/style/<slug>`: verify layout, Stitch tokens, and empty-state CTAs.
+   - Open `/` and `/vi`: verify the *"Art by Artists. Made for You."* hero, **Browse by Format** cards, and **Meet the Artists** section.
+   - Open a Personalized template (`/shop/design/<slug>/personalize`): verify the optional Verse Library dropdown displays localized occasion labels and bilingual preview.
+   - Review the new Vietnamese copy in `src/i18n/vi.ts` (`home.*`, `shop.*`, `personalizeForm.*`).
+
+### Rollback
+Revert the Wave 2 merge commit on `main`. The additive `DesignAttribute` table remains safely unused in PostgreSQL without any database restore.
+
+---
+
+## Wave 1 (Stage B): Artist self-serve works, moderation queue & R2 LIVE royalty guard (23 Dec 2026)
+
+Branch: `feat/wave-1-artist-works` (stacked on `fix/wave-0b-hygiene` @ `7097cc5`, which is stacked on `chore/claude-harness` @ `e3deee1` — merging `feat/wave-1-artist-works` brings Wave 0a, Wave 0b, and Wave 1 together). Independent review: `docs/STAGE_B_WORKS_REVIEW.md` (3 High, 6 Medium, 3 Low found and **all fixed with regression tests**; 0 open High/Medium).
+
+### What changed
+- **Additive migration `0026_artist_work_submissions`:** Adds `ArtistWorkSubmission` and `ArtistWorkSubmissionEvent` only (no existing table altered, no `DROP`). Safe if code deploys before the migration (`/studio/works` shows unavailable notice; `/adm/admin/artists/works` names migration `0026`; storefront unaffected).
+- **Interim `LIVE` \$0-royalty guard (`R2`):** `src/lib/payments/artistRoyaltyGuard.ts`, wired into `addCatalogItemToCartAction`, `CheckoutService` (cart + direct checkout), Vietnamese `payRefusalText`, and `/shop/design/[slug]` (shows Request This Design instead of Buy Now dead-end in `LIVE`). Refuses artist-owned `0n`-licence items in `LIVE` mode until Wave 6 introduces a real `RoyaltyPolicyVersion`; `TEST` mode and Thi Bút's own designs remain open.
+- **Artist Portal (`/studio/works`, EN + VI `"bạn"` voice, `noindex`):** Artists create drafts, upload private original artwork + hand-made proof (capped at 4 MB / sharp re-encoded with EXIF stripped / pixel-bounded), read and accept the versioned hand-made & non-exclusive declaration, submit for review, and withdraw at any time (withdrawing an approved work pauses/hides its linked `Design` without affecting past orders; withdrawing or declining an unapproved work deletes its private files). Closed-set notice/error query codes prevent spoofed banners.
+- **Admin Moderation Queue (`/adm/admin/artists/works`):** Admin inspects private originals & proofs (`/api/admin/artists/works/[id]/file`), sees artist confirmation and visibility status, and decides with optimistic revision lock (`Approve`, `Request changes`, `Decline`). Approval creates a display `CatalogImage` (`<= 2000 px`), lossless `ORIGINAL` print variant, `DesignProvenance`, and `DesignUpload` via `src/lib/catalog/publishArtistWork.ts` as a `PAUSED` draft, flipping to `PUBLISHED` only inside `markApproved`'s atomic transaction (with FK-safe rollback on conflict/failure). Zero AI paths touch artwork or proofs.
+
+### Founder deploy steps (in order)
+1. **Verify target database (read-only):**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+   ```
+   Confirm the host matches Neon production (`neondb`) and `0000`–`0025` are applied with `0026_artist_work_submissions` pending.
+2. **Apply additive migration `0026`:**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+   ```
+3. **Environment variables:** No new Vercel environment variables needed. Online payments remain OFF by default.
+4. **Push & merge PR:** Push `feat/wave-1-artist-works` and merge into `main` with **"Create a merge commit"**. Confirm both `verify` and `playwright-e2e` CI jobs are green.
+5. **Post-deploy hand checks (English & Vietnamese):**
+   - Sign in as an invited artist at `/studio` and `/vi/studio` → open **Works / Tác phẩm** → create a draft (`TEST — ...`), upload an artwork + proof (<= 4 MB each), accept the declaration, and submit.
+   - Sign in as Admin → `/adm/admin/artists` → **Submitted works** → verify private artwork and proof images load → test Request Changes or Approve (as draft), then withdraw/clean up your `TEST —` record.
+   - Review the new Vietnamese Studio Works copy in `src/i18n/vi.ts`.
+
+### Rollback
+Revert the Wave 1 merge commit on `main`. The two additive tables (`ArtistWorkSubmission`, `ArtistWorkSubmissionEvent`) remain safely unused in PostgreSQL without any database restore.
+
+---
+
+## Wave 0a & Wave 0b: Claude agent harness + security/copy hygiene (23 Dec 2026)
+
+Branches: `chore/claude-harness` (Wave 0a, `e3deee1`) and `fix/wave-0b-hygiene` (Wave 0b, stacked on Wave 0a — merging `fix/wave-0b-hygiene` brings both). Independent review: `docs/WAVE_0B_REVIEW.md` (0 High, 0 open Medium; `W0B-M1` and `W0B-L1` fixed with regression tests).
+
+### What changed
+- **Wave 0a (`chore/claude-harness`):** Single-source `CLAUDE.md`, four Claude Code agents (`thibut-developer`, `thibut-auditor`, `thibut-tester`, `thibut-release-guard`), five domain skills under `.claude/skills/`, `.claude/settings.json`, post-edit ESLint hook, and `tests/agent-harness.test.ts`.
+- **Wave 0b (`fix/wave-0b-hygiene`):**
+  - **SEC-M6 (`errorSummary`):** Wrapped all remaining raw error console logs across `src/` (including `StripeWebhookService.ts` per `W0B-M1`) with `src/lib/security/log-safe.ts`, pinned by a balanced-paren scanner in `tests/wave-0b-hygiene.test.ts`.
+  - **SEC-M2 (Daily retention cron):** Extracted `runRetentionSweep()` (`src/lib/retention/retentionSweep.ts`) and registered Inngest cron `daily-retention-sweep` (`30 8 * * *` UTC) in `src/app/api/inngest/route.ts`. The manual admin "Delete expired files" button calls the same pass.
+  - **SEC-L1 (Same-site origin check):** Added `sentFromThisSite(headers)` after `assertAdminApi()` on all 7 older admin write routes (`fonts`, `gallery`, `calligraphy/benchmark`, `studio/glyphs`).
+  - **SEC-L7 + W0B-L1 (Ownerless cart/session refusal):** Refuses ownerless carts and personalization sessions unconditionally in cart creation, checkout viewing (`checkoutLoader.ts`), and checkout execution (`CheckoutService.ts`).
+  - **SEC-L10 (Server-side admin wrappers):** Converted `/adm/admin/fonts` and `/adm/admin/ai/calligraphy` into async Server Component pages calling `await requireAdmin()` before rendering their client components.
+  - **Language switch query preservation:** Rewrote `LanguageSwitch.tsx` to read query params via Next.js 16 `useSearchParams()` inside `<Suspense>`, preserving `?design=`, `?product=`, `?size=`, and filters while `safeQuery()` strips secret-looking keys.
+  - **How It Works copy:** Wired `/how-it-works` to `await onlinePaymentsOpen()` so Ready-Made shows request-based wording while payments are OFF, and aligned Custom Design step 3 to promise a quote first (both English and Vietnamese `"bạn"` voice).
+  - **CI (`HF-M3`):** Added `NODE_ENV=development npm run db:seed:keepsakes` to the `playwright-e2e` job in `.github/workflows/ci.yml`.
+
+### Founder deploy steps (in order)
+1. **Database:** No schema or migration changes (`prisma/migrations/` untouched). No migration command needed.
+2. **Environment variables:** No new Vercel environment variables needed. Online payments remain OFF by default.
+3. **Merge PR:** Push `fix/wave-0b-hygiene` and merge into `main` with **"Create a merge commit"**. Confirm both `verify` and `playwright-e2e` CI jobs are green.
+4. **Inngest Cloud sync (SEC-M2):** After Vercel deploys, check the Inngest dashboard for your production app and verify `daily-retention-sweep` (`30 8 * * *` UTC) appears in the synced function list (click Sync if needed). The manual "Delete expired files" button in `/adm/admin/custom-orders` works regardless.
+5. **Post-deploy hand checks (English & Vietnamese):**
+   - Open `/how-it-works` and `/vi/how-it-works` (with payments OFF): verify the Ready-Made card describes ordering by request (no cart / Buy Now wording) and Custom Design step 3 promises a quote first. Review the new Vietnamese wording in `src/i18n/vi.ts` (`how.buyNameClosed`, `how.buyStepsClosed`, `how.buyNoteClosed`, `how.customSteps[2]`) to confirm tone.
+   - Open `/custom/request?design=salon-qr-counter-sign` (or any live slug) and click the language switch (`Tiếng Việt` / `English`): confirm `?design=...` stays in the URL.
+   - Visit `/adm/admin/fonts` and `/adm/admin/ai/calligraphy` signed out (confirm refused/redirected) and signed in (confirm page loads and actions work).
+
+### Rollback
+Revert the Wave 0b merge commit on `main` (pure code rollback; no database changes or env vars to undo).
+
+---
+
+# Earlier hand-off (7 Dec 2026)
 
 A wrap-up of the work done with Claude from mid-November to 7 December 2026, written so the
 project can be picked up later by the founder or anyone else. Each feature has its own plan and

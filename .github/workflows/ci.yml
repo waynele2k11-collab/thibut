@@ -140,6 +140,10 @@ jobs:
       - name: Apply Prisma migrations & build production app
         run: |
           npx prisma migrate deploy
+          # The Buy Now smoke test needs the keepsake catalog (review HF-M3). The seed makes
+          # products DRAFT when NODE_ENV is production, so this one step runs it as development:
+          # the products are ACTIVE in this throwaway database only.
+          NODE_ENV=development npm run db:seed:keepsakes
           # Online payments are Off until the admin switches them on (migration 0018). The
           # smoke tests buy with this job's Stripe test key, so they run with the switch on Test.
           # The row is per environment; a server that is not on Vercel is "development".

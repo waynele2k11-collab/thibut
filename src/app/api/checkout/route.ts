@@ -16,6 +16,7 @@ import {
   createCheckoutSession,
   resolveCallerIdentity,
 } from "@/lib/services/CheckoutService";
+import { errorSummary } from "@/lib/security/log-safe";
 
 export async function POST(req: Request) {
   // Before the body is read or anything is looked up: has the admin switched online payments
@@ -97,7 +98,7 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
-    console.error("[Checkout API] Failed to create session:", err);
+    console.error("[Checkout API] Failed to create session:", errorSummary(err));
     return NextResponse.json(
       { error: "Failed to create checkout session" },
       { status: 500 }

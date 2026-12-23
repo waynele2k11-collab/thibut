@@ -399,6 +399,7 @@ model CreatorProfile {
   profileChanges     ArtistProfileChange[]
   agreementAcceptances ArtistAgreementAcceptance[]
   confirmationWithdrawal ArtistConfirmationWithdrawal?
+  workSubmissions      ArtistWorkSubmission[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -598,6 +599,10 @@ model Design {
   /// A work's styles and specialties, from the two admin lists (migration 0023).
   designStyles      DesignStyle[]
   designSpecialties DesignSpecialty[]
+  /// Self-serve submission that created this design, if any (migration 0026).
+  workSubmission    ArtistWorkSubmission?
+  /// Discovery attributes (shape, pixel-math colors, normalized search text — migration 0027).
+  attribute         DesignAttribute?
 
   publishedAt DateTime?
   createdAt   DateTime  @default(now())
@@ -2683,4 +2688,95 @@ model ArtistAgreementAcceptance {
   acceptedAt DateTime       @default(now())
 
   @@index([creatorId, acceptedAt])
+}
+
+/// An artwork an invited artist submits in /studio/works (migration 0026; Wave 1 / Stage B).
+/// Originals and proof pictures live in private storage only and are never sent to AI.
+/// SQL CHECK constraints enforce valid status and revision >= 1.
+model ArtistWorkSubmission {
+  id                    String                      @id @default(uuid())
+  creatorId             String
+  creator               CreatorProfile              @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  /// "DRAFT" | "SUBMITTED" | "CHANGES_REQUESTED" | "APPROVED" | "DECLINED" | "WITHDRAWN"
+  status                String                      @default("DRAFT")
+  /// Optimistic lock: incremented on every edit, upload or state transition.
+  revision              Int                         @default(1)
+  title                 String
+  titleVi               String?
+  description           String?
+  descriptionVi         String?
+  styleIds              String[]                    @default([])
+  specialtyIds          String[]                    @default([])
+  requestedMediaCodes   String[]                    @default([])
+  /// Private storage key in folder "artist-work-originals". Never public.
+  artworkObjectKey      String?
+  artworkMimeType       String?
+  artworkSha256         String?
+  artworkWidth          Int?
+  artworkHeight         Int?
+  artworkBytes          Int?
+  /// Private storage key in folder "artist-work-proofs". Never public.
+  proofObjectKey        String?
+  proofMimeType         String?
+  proofSha256           String?
+  proofBytes            Int?
+  declarationVersion    String?
+  declarationAcceptedAt DateTime?
+  submittedAt           DateTime?
+  reviewNote            String?
+  /// Admin who decided. Not a foreign key: the record stays.
+  decidedBy             String?
+  decidedAt             DateTime?
+  /// Published/draft Design created when approved. Null until approved.
+  designId              String?                     @unique
+  design                Design?                     @relation(fields: [designId], references: [id], onDelete: SetNull)
+  withdrawnAt           DateTime?
+  createdAt             DateTime                    @default(now())
+  updatedAt             DateTime                    @default(now()) @updatedAt
+
+  events ArtistWorkSubmissionEvent[]
+
+  @@index([creatorId, updatedAt])
+  @@index([status, submittedAt])
+  @@index([creatorId, status])
+}
+
+/// Append-only audit trail of changes, uploads and moderation decisions on an ArtistWorkSubmission.
+/// SQL CHECK constraints enforce valid kind and actorKind.
+model ArtistWorkSubmissionEvent {
+  id           String               @id @default(uuid())
+  submissionId String
+  submission   ArtistWorkSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  /// "CREATED" | "UPDATED" | "ARTWORK_UPLOADED" | "PROOF_UPLOADED" | "SUBMITTED" | "CHANGES_REQUESTED" | "APPROVED" | "DECLINED" | "WITHDRAWN"
+  kind         String
+  /// "ARTIST" | "ADMIN"
+  actorKind    String
+  actorId      String
+  revision     Int
+  note         String?
+  createdAt    DateTime             @default(now())
+
+  @@index([submissionId, createdAt])
+}
+
+/// Discovery attributes for a catalog design (migration 0027; Wave 2 / Step 2a-3).
+/// Shape, curated dominant artwork colors (deterministic pixel math, zero AI), and ASCII-folded
+/// bilingual search text. SQL CHECK constraints enforce valid shape and color codes.
+model DesignAttribute {
+  designId             String    @id
+  design               Design    @relation(fields: [designId], references: [id], onDelete: Cascade)
+  /// "PORTRAIT" | "LANDSCAPE" | "SQUARE" | "ROUND"
+  shape                String?
+  /// Whitelisted curated color tokens: black, red, gold, blue, green, white, earth, multicolor
+  artworkColors        String[]  @default([])
+  /// ASCII-folded Vietnamese + English title, description, artist, style and category text
+  searchTextNormalized String    @default("")
+  /// Admin who confirmed suggested colors. Not a foreign key: the record stays.
+  confirmedBy          String?
+  confirmedAt          DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @default(now()) @updatedAt
+
+  @@index([shape])
+  @@index([artworkColors], map: "DesignAttribute_artworkColors_gin_idx", type: Gin)
 }

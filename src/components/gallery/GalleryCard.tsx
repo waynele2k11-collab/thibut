@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2 } from "lucide-react";
 import type { GalleryItem } from "@prisma/client";
 import { formatMinor } from "@/lib/money";
+import { errorSummary } from "@/lib/security/log-safe";
 
 export type GalleryCardItem = Omit<
   GalleryItem,
@@ -138,7 +139,7 @@ export function GalleryCard({ item }: GalleryCardProps) {
         setIsBuying(false);
       }
     } catch (error: unknown) {
-      console.error("[GalleryCard] Checkout error:", error);
+      console.error("[GalleryCard] Checkout error:", errorSummary(error));
       setIsBuying(false);
     }
   };

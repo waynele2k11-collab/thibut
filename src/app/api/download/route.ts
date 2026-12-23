@@ -9,6 +9,7 @@ import {
   resolveDigitalDownloadArtifact,
   verifyDownloadRequestToken,
 } from "@/lib/services/DigitalDownloadService";
+import { errorSummary } from "@/lib/security/log-safe";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -52,7 +53,7 @@ export async function GET(request: Request) {
       );
     }
 
-    console.error("[Download API] Failed to serve print master:", err);
+    console.error("[Download API] Failed to serve print master:", errorSummary(err));
     return NextResponse.json(
       { error: "Unable to generate download artifact" },
       { status: 500 }

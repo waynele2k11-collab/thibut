@@ -15,7 +15,14 @@
  */
 
 export const SHOP_PATH = "/shop";
+export const SHOP_WALL_ART_PATH = `${SHOP_PATH}/wall-art`;
+export const SHOP_COUNTER_DISPLAY_PATH = `${SHOP_PATH}/counter-display`;
 export const VERSES_PATH = "/verses";
+
+/** The shop page for one art style: /shop/style/<slug>. */
+export function shopStylePath(styleSlug: string): string {
+  return `${SHOP_PATH}/style/${styleSlug}`;
+}
 export const CART_PATH = `${SHOP_PATH}/cart`;
 export const CHECKOUT_PATH = `${SHOP_PATH}/checkout`;
 export const CHECKOUT_SUCCESS_PATH = `${CHECKOUT_PATH}/success`;

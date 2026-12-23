@@ -1,17 +1,24 @@
 import { MetadataRoute } from 'next';
+import {
+  loadActiveShopStyleSlugs,
+  loadShopFormatDesigns,
+} from '@/lib/catalog/artworkAttributeStore';
 import { inLocale, loadCategoryTree } from '@/lib/catalog/categoryTreeLoader';
 import { listShopDesigns } from '@/lib/catalog/keepsakeCatalog';
 import { designEntries } from '@/lib/catalog/sitemapDesigns';
 import {
   ARTISTS_APPLY_PATH,
   ARTISTS_PATH,
+  SHOP_COUNTER_DISPLAY_PATH,
   SHOP_PATH,
+  SHOP_WALL_ART_PATH,
   VERSES_PATH,
   artistProfilePath,
   artistsSpecialtyPath,
   artistsStylePath,
   categoryPath,
   divisionPath,
+  shopStylePath,
 } from '@/lib/shop-paths';
 import { loadVisibleArtists } from '@/lib/artists/artistStore';
 import { isValidArtistSlug } from '@/lib/artists/artist';
@@ -53,6 +60,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       .sort();
   const styleWords = wordsOf('styles');
   const specialtyWords = wordsOf('specialties');
+  // Style and format landing pages are listed only while at least one published visible
+  // design matches them (empty landing pages emit noindex — audit W2-M7, W2-L4).
+  const [activeShopStyleSlugs, wallArtDesigns, counterDisplayDesigns] = await Promise.all([
+    loadActiveShopStyleSlugs(englishDesigns).then((slugs) => slugs.filter((slug) => isValidArtListSlug(slug))),
+    loadShopFormatDesigns('wall-art', 'en', englishDesigns).catch(() => []),
+    loadShopFormatDesigns('counter-display', 'en', englishDesigns).catch(() => []),
+  ]);
   const at = (path: string) => `${baseUrl}${path === '/' ? '' : path}`;
 
   // A page that is still English only, or whose section is held back: listed once.
@@ -90,6 +104,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...inBothLanguages('foundation', '/', 'weekly', 1.0),
     ...inBothLanguages('shopping', '/custom', 'monthly', 0.8),
     ...inBothLanguages('shopping', SHOP_PATH, 'weekly', 0.9),
+    ...(wallArtDesigns.length > 0 ? inBothLanguages('shopping', SHOP_WALL_ART_PATH, 'weekly', 0.8) : []),
+    ...(counterDisplayDesigns.length > 0 ? inBothLanguages('shopping', SHOP_COUNTER_DISPLAY_PATH, 'weekly', 0.8) : []),
+    ...activeShopStyleSlugs.flatMap((slug) => inBothLanguages('shopping', shopStylePath(slug), 'weekly', 0.7)),
     ...tree.divisions.flatMap((division, d) =>
       inBothLanguages(
         'shopping',

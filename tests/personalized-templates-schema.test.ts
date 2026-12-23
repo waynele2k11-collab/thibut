@@ -394,6 +394,7 @@ test("the Personalized form, its action and the private link do their checking o
     "photoTickets",
     "sizeChoice",
     "uploadSession",
+    "verseId",
   ]);
   const submit = withoutComments(read("src/lib/custom-orders/submit-personalized.ts"));
   assert.match(submit, /tier: "PERSONALIZED"/);

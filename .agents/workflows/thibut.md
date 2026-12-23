@@ -1,47 +1,12 @@
 ---
-description: 
+description: Points to the current way of working; the old Printful-era workflows here were retired in Wave 0b.
 ---
 
-Workflows (Automated Multi-Step Execution)
-Workflows are structured scripts or multi-step execution playbooks that the agent can execute automatically when triggered by specific commands or events.
+# Thi Bút workflows
 
-Switch to the Workflows tab and create the following key workflows:
+The way work is done in this repository (build, independent review, fix and verify, release
+check) is written in **`CLAUDE.md`**, section "How work is done here", with the four agents in
+`.claude/agents/` and the domain skills in `.claude/skills/`.
 
-🚀 workflow-build-component
-Trigger: When asked to build or update a page/component.
-
-Steps:
-
-Read @DESIGN.md for styling guidelines.
-
-Parse local HTML/CSS Stitch assets or mockup templates.
-
-Generate the Next.js TypeScript (.tsx) component with Tailwind utility classes.
-
-Launch the embedded browser and verify responsiveness on Mobile and Desktop viewports.
-
-🎨 workflow-test-print-engine
-Trigger: When testing the Personalization Lab name/meaning generator.
-
-Steps:
-
-Input a sample name (e.g., "Wayne", "David").
-
-Call the dictionary/meaning engine logic in lib/meaning.ts.
-
-Render the output to @napi-rs/canvas or satori.
-
-Verify that the generated image meets the 300 DPI Printful layout constraints and output a preview in the agent browser.
-
-🚢 workflow-pre-deploy-check
-Trigger: Before pushing to GitHub or deploying to Vercel.
-
-Steps:
-
-Run npm run lint and tsc --noEmit to check for TypeScript errors.
-
-Verify all API routes in app/api/ handle error responses correctly.
-
-Ensure no hardcoded secret keys exist in the codebase.
-
-Run the local build script npm run build.
+The workflows that used to be here described the paused calligraphy Studio and a print-on-demand
+provider that the shop no longer uses. They were removed so no agent follows them.

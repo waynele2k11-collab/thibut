@@ -4,6 +4,7 @@ import {
   FontNotFoundError,
   FontRegistryService,
 } from "@/lib/fonts/FontRegistryService";
+import { sentFromThisSite } from "@/lib/design-help/routes";
 import { AdminAuthError, assertAdminApi } from "@/utils/admin/auth";
 
 export const dynamic = "force-dynamic";
@@ -43,6 +44,10 @@ export async function GET() {
 export async function DELETE(request: NextRequest) {
   try {
     await assertAdminApi();
+    // SEC-L1: a write is accepted only from this site's own admin pages.
+    if (!sentFromThisSite(request.headers)) {
+      return NextResponse.json({ success: false, error: "Not found" }, { status: 404 });
+    }
 
     let rawBody: unknown;
     try {

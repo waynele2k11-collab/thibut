@@ -4,6 +4,7 @@
  * (No database and no generated Prisma client here.)
  */
 import { PAYMENTS_CLOSED_PUBLIC_MESSAGE } from "../src/lib/payments/online-payments";
+import { ARTIST_LIVE_CHECKOUT_BLOCKED_MESSAGE } from "../src/lib/payments/artistRoyaltyGuard";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -930,6 +931,8 @@ test("cart refusals: every sentence Buy Now can answer has a Vietnamese wording"
   // (tests/uploaded-design.test.ts runs it).
   assert.ok(buyNow.includes("if (sizeRefusal) return { success: false, error: say(sizeRefusal) };"));
   constants.SIZE_NOT_OFFERED_MESSAGE = SIZE_NOT_OFFERED_MESSAGE;
+  assert.ok(buyNow.includes("if (liveArtistRefusal) {"));
+  constants.ARTIST_LIVE_CHECKOUT_BLOCKED_MESSAGE = ARTIST_LIVE_CHECKOUT_BLOCKED_MESSAGE;
   assert.ok(source.includes('const ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE = "This item is not available right now";'));
   const sentences = [...literals, ...Object.values(constants)];
   assert.equal(new Set(sentences.map((sentence) => cartErrorKey(sentence))).size, Object.keys(en.cartErrors).length, "each key is used once");
@@ -1055,6 +1058,9 @@ test("the sitemap lists both addresses of each translated page, and English-only
     ["foundation", "/"],
     ["shopping", "/custom"],
     ["shopping", "SHOP_PATH"],
+    ["shopping", "SHOP_WALL_ART_PATH"],
+    ["shopping", "SHOP_COUNTER_DISPLAY_PATH"],
+    ["shopping", "shopStylePath(slug)"],
     ["shopping", "divisionPath(division.slug)"],
     ["shopping", "categoryPath(division.slug, sub.slug)"],
     // Every design a shopper can open from a list (tests/shop-addresses.test.ts).
