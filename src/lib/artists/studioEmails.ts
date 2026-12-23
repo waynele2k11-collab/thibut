@@ -16,7 +16,14 @@ import { STUDIO_SIGN_IN_PATH, normaliseStudioEmail, type StudioLocale } from "./
 const FROM = "Thi Bút <hello@thibut.com>";
 const SITE = "https://thibut.com";
 
-export type StudioEmailKind = "invitation" | "code" | "change-approved" | "change-declined";
+export type StudioEmailKind =
+  | "invitation"
+  | "code"
+  | "change-approved"
+  | "change-declined"
+  | "work-approved"
+  | "work-changes-requested"
+  | "work-declined";
 
 /** True when the mail key is set: a code can be sent. */
 export function studioEmailConfigured(env: Record<string, string | undefined> = process.env): boolean {
@@ -56,7 +63,7 @@ export interface StudioEmailParts {
 export function studioEmailParts(
   kind: StudioEmailKind,
   locale: StudioLocale,
-  detail: { name?: string | null; code?: string; requestedAt?: Date; note?: string | null } = {}
+  detail: { name?: string | null; code?: string; requestedAt?: Date; note?: string | null; title?: string | null } = {}
 ): StudioEmailParts {
   const dictionary = getDictionary(locale);
   const t = dictionary.studioEmails;
@@ -85,6 +92,39 @@ export function studioEmailParts(
   }
   if (kind === "change-approved") {
     return { ...base, subject: t.changeApprovedSubject, heading: t.changeApprovedHeading, paragraphs: [t.changeApprovedBody] };
+  }
+  if (kind === "work-approved") {
+    const title = detail.title?.trim() ?? "";
+    return {
+      ...base,
+      subject: t.workApprovedSubject,
+      heading: t.workApprovedHeading,
+      paragraphs: [title ? fill(t.workApprovedBodyNamed, { title }) : t.workApprovedBody],
+    };
+  }
+  if (kind === "work-changes-requested") {
+    const note = detail.note?.trim() ?? "";
+    const title = detail.title?.trim() ?? "";
+    return {
+      ...base,
+      subject: t.workChangesSubject,
+      heading: t.workChangesHeading,
+      paragraphs: [title ? fill(t.workChangesBodyNamed, { title }) : t.workChangesBody],
+      noteIntro: note ? hello.declinedNoteIntro : null,
+      note: note || null,
+    };
+  }
+  if (kind === "work-declined") {
+    const note = detail.note?.trim() ?? "";
+    const title = detail.title?.trim() ?? "";
+    return {
+      ...base,
+      subject: t.workDeclinedSubject,
+      heading: t.workDeclinedHeading,
+      paragraphs: [title ? fill(t.workDeclinedBodyNamed, { title }) : t.workDeclinedBody],
+      noteIntro: note ? hello.declinedNoteIntro : null,
+      note: note || null,
+    };
   }
   const note = detail.note?.trim() ?? "";
   return {
@@ -188,6 +228,29 @@ export function sendProfileChangeDecision(notice: {
 }): Promise<boolean> {
   const kind: StudioEmailKind = notice.approved ? "change-approved" : "change-declined";
   return send(kind, notice.to, notice.locale, studioEmailParts(kind, notice.locale, { name: notice.name, note: notice.note ?? null }));
+}
+
+/** Tells the artist what the administrator decided about a submitted work. Never throws. */
+export function sendWorkSubmissionDecision(notice: {
+  to: string;
+  locale: StudioLocale;
+  name: string | null;
+  title: string | null;
+  decision: "approved" | "changes-requested" | "declined";
+  note?: string | null;
+}): Promise<boolean> {
+  const kind: StudioEmailKind =
+    notice.decision === "approved"
+      ? "work-approved"
+      : notice.decision === "changes-requested"
+        ? "work-changes-requested"
+        : "work-declined";
+  return send(
+    kind,
+    notice.to,
+    notice.locale,
+    studioEmailParts(kind, notice.locale, { name: notice.name, title: notice.title, note: notice.note ?? null })
+  );
 }
 
 // ---------------------------------------------------------------- to the administrator

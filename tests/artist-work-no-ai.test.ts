@@ -33,7 +33,7 @@ const ALL = sourceFiles("src");
 
 /** Anything that names where an artist's (or a catalog design's) pictures are kept or read. */
 const ARTIST_PICTURE_WORDS =
-  /designProvenance|proofObjectKey|artist-proofs|artistPicture|artist-pictures|pictureObjectKey|ARTIST_PICTURE_FOLDER|artistApplication|applicationAdmin|applicationStore|APPLICATION_SAMPLE_FOLDER|custom-request-photos|catalogImage|catalog-image|catalogImageUrls|uploadedDesign|printFile|@\/lib\/artists\//;
+  /designProvenance|proofObjectKey|artist-proofs|artistPicture|artist-pictures|pictureObjectKey|ARTIST_PICTURE_FOLDER|artistApplication|applicationAdmin|applicationStore|APPLICATION_SAMPLE_FOLDER|artistWorkSubmission|artworkObjectKey|artist-work-originals|artist-work-proofs|WORK_ARTWORK_FOLDER|WORK_PROOF_FOLDER|custom-request-photos|catalogImage|catalog-image|catalogImageUrls|uploadedDesign|printFile|@\/lib\/artists\//;
 
 test("the guard is kept: an artist's work is refused, the shop's own is not", () => {
   assert.equal(artistWorkAiRefusal({ artistOwned: true }), ARTIST_WORK_AI_REFUSAL);
@@ -163,9 +163,13 @@ test("upscale: only the id of an image the generator made, read from the generat
     for (const key of [
       "https://store.blob.vercel-storage.com/artist-proofs/a.webp",
       "https://store.blob.vercel-storage.com/artist-pictures/a.webp",
+      "https://store.blob.vercel-storage.com/artist-work-originals/a.png",
+      "https://store.blob.vercel-storage.com/artist-work-proofs/a.webp",
       "https://store.blob.vercel-storage.com/custom-request-photos/a.webp",
       "https://store.blob.vercel-storage.com/catalog-images/a.webp",
       "local-private://custom-request-photos/a.webp",
+      "local-private://artist-work-originals/a.png",
+      "local-private://artist-work-proofs/a.webp",
     ]) {
       assert.equal(keyInGeneratedFolder(key, kind), false, `${kind}: ${key}`);
     }

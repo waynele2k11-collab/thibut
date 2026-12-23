@@ -280,6 +280,7 @@ export function isStudioSchemaMissing(error: unknown): boolean {
 export const STUDIO_PATH = "/studio";
 export const STUDIO_SIGN_IN_PATH = `${STUDIO_PATH}/sign-in`;
 export const STUDIO_PROFILE_PATH = `${STUDIO_PATH}/profile`;
+export const STUDIO_WORKS_PATH = `${STUDIO_PATH}/works`;
 export const STUDIO_ACCOUNT_PATH = `${STUDIO_PATH}/account`;
 
 export type StudioLocale = "en" | "vi";

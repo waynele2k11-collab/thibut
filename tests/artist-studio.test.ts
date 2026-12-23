@@ -736,14 +736,25 @@ const STUDIO_FILES = [
   "src/lib/artists/studioAgreement.ts",
   "src/lib/artists/studioForms.ts",
   "src/lib/artists/profileChange.ts",
+  "src/lib/artists/workSubmission.ts",
+  "src/lib/artists/workSubmissionStore.ts",
+  "src/lib/artists/workSubmissionRuntime.ts",
   "src/app/studio/actions.ts",
   "src/app/studio/layout.tsx",
   "src/app/studio/page.tsx",
   "src/app/studio/sign-in/page.tsx",
   "src/app/studio/profile/page.tsx",
   "src/app/studio/account/page.tsx",
+  "src/app/studio/works/actions.ts",
+  "src/app/studio/works/page.tsx",
+  "src/app/studio/works/new/page.tsx",
+  "src/app/studio/works/[id]/page.tsx",
   "src/app/api/studio/profile/picture/route.ts",
+  "src/app/api/studio/works/upload/route.ts",
+  "src/app/api/studio/works/[id]/file/route.ts",
   "src/components/artists/studio/StudioFrame.tsx",
+  "src/components/artists/studio/WorkFileUploader.tsx",
+  "src/components/artists/studio/workBanner.ts",
   "src/components/artists/studio/StudioSignInForm.tsx",
   "src/components/artists/studio/StudioProfileForm.tsx",
   "src/components/artists/studio/StudioPictureUpload.tsx",
@@ -793,11 +804,17 @@ test("separation: the studio's session is a different mechanism from the admin's
     .sort();
   assert.deepEqual(users, [
     "src/app/api/studio/profile/picture/route.ts",
+    "src/app/api/studio/works/[id]/file/route.ts",
+    "src/app/api/studio/works/upload/route.ts",
     "src/app/studio/account/page.tsx",
     "src/app/studio/actions.ts",
     "src/app/studio/page.tsx",
     "src/app/studio/profile/page.tsx",
     "src/app/studio/sign-in/page.tsx",
+    "src/app/studio/works/[id]/page.tsx",
+    "src/app/studio/works/actions.ts",
+    "src/app/studio/works/new/page.tsx",
+    "src/app/studio/works/page.tsx",
     "src/lib/artists/studioPage.ts",
     "src/lib/artists/studioSession.ts",
   ]);
@@ -816,24 +833,35 @@ test("separation: the studio's session is a different mechanism from the admin's
 });
 
 test("every signed-in studio page checks the artist itself, shows only sections that exist, and is never indexed", () => {
-  for (const page of ["src/app/studio/page.tsx", "src/app/studio/profile/page.tsx", "src/app/studio/account/page.tsx"]) {
+  for (const page of [
+    "src/app/studio/page.tsx",
+    "src/app/studio/profile/page.tsx",
+    "src/app/studio/account/page.tsx",
+    "src/app/studio/works/page.tsx",
+    "src/app/studio/works/new/page.tsx",
+    "src/app/studio/works/[id]/page.tsx",
+  ]) {
     const source = read(page);
     const body = source.slice(source.indexOf("export default async function"));
-    const first = body.slice(body.indexOf("{\n") + 2).replace(/^(\s*\/\/[^\n]*\n)*/, "");
-    assert.match(first, /^\s*const \{ artist, profile, locale, t \} = await studioPage\(\);/, `${page} must start with the studio check`);
+    const first = body.slice(body.indexOf(") {\n") + 4).replace(/^(\s*\/\/[^\n]*\n)*/, "");
+    assert.match(first, /^\s*const \{[^}]*\} = await studioPage\(\);/, `${page} must start with the studio check`);
     assert.match(source, /robots: \{ index: false, follow: false \}/, page);
     assert.match(source, /export const dynamic = "force-dynamic"/, page);
-    // Whose data is read is the session's artist, never an address or a query value.
-    assert.equal(/searchParams[^\n]*\b(id|artist|creator)\b|params: Promise<\{ id/.test(source), false, page);
+    if (page !== "src/app/studio/works/[id]/page.tsx") {
+      // Whose data is read is the session's artist, never an address or a query value.
+      assert.equal(/searchParams[^\n]*\b(id|artist|creator)\b|params: Promise<\{ id/.test(source), false, page);
+    } else {
+      assert.match(source, /loadForCreator\(id, artist\.creatorId\)/, `${page} must scope submission lookup to artist.creatorId`);
+    }
   }
   assert.match(read("src/lib/artists/studioPage.ts"), /const artist = await requireArtist\(\);\n/);
   assert.match(read("src/app/studio/layout.tsx"), /robots: \{ index: false, follow: false \}/);
   assert.equal(/studio/i.test(read("src/app/sitemap.ts")), false, "the studio is not in the sitemap");
-  // Only the three sections that exist: no works, earnings or payouts yet.
+  // Only the four sections that exist: no earnings or payouts yet.
   const frame = read("src/components/artists/studio/StudioFrame.tsx");
-  assert.deepEqual([...frame.matchAll(/\{ key: "(\w+)", href:/g)].map((match) => match[1]), ["overview", "profile", "account"]);
+  assert.deepEqual([...frame.matchAll(/\{ key: "(\w+)", href:/g)].map((match) => match[1]), ["overview", "profile", "works", "account"]);
   for (const s of [en.studio, vi.studio]) {
-    assert.deepEqual(Object.keys(s).filter((key) => key.startsWith("nav")).sort(), ["navAccount", "navLabel", "navOverview", "navProfile"]);
+    assert.deepEqual(Object.keys(s).filter((key) => key.startsWith("nav")).sort(), ["navAccount", "navLabel", "navOverview", "navProfile", "navWorks"]);
   }
   // What the studio shows of a profile leaves the shop's own notes in admin.
   const session = read("src/lib/artists/studioSession.ts");

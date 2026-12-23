@@ -26,7 +26,9 @@ import { getSectionDictionary } from "@/i18n/server";
 import { storefrontTemplateStanding } from "@/lib/custom-orders/template-offer";
 import { designButtons, personalizePath, sampleNoteKind } from "@/lib/custom-orders/template-rules";
 import { formatMinor } from "@/lib/money";
-import { onlinePaymentsOpen } from "@/lib/payments/gate";
+import { PLATFORM_CREATOR_SLUG } from "@/lib/catalog/divisions";
+import { artistLiveCheckoutRefusal } from "@/lib/payments/artistRoyaltyGuard";
+import { onlinePaymentsOpen, paymentsState } from "@/lib/payments/gate";
 
 interface Props {
   params: Promise<{ slug: string }>;
@@ -85,6 +87,24 @@ export default async function DesignPage({ params }: Props) {
   // offers Buy Now alone with a note saying so, and no Custom Design or Personalize entry.
   const soldAsIs = design.imageKind === ARTWORK_IMAGE_KIND;
   const paymentsOpen = await onlinePaymentsOpen();
+  // Interim LIVE-mode guard (R2 / W1-M3): while no RoyaltyPolicyVersion exists, an artist's
+  // design cannot be paid for in LIVE mode, so show the request-this-design flow instead of
+  // a Buy Now dead-end.
+  const artistLiveBlocked =
+    paymentsOpen && design.artist
+      ? await paymentsState()
+          .then((state) =>
+            Boolean(
+              state.decision.open &&
+                artistLiveCheckoutRefusal({
+                  paymentsMode: state.mode,
+                  creatorSlug: design.artist ? design.artist.slug : PLATFORM_CREATOR_SLUG,
+                  licensePriceMinor: 0n,
+                })
+            )
+          )
+          .catch(() => false)
+      : false;
   // How this design is made: one of three ways, chosen per design in admin. Read on its own
   // (table DesignMaterial, migration 0020); with no choice, or when it cannot be read, the
   // line says the material and finish are confirmed before the piece is made.
@@ -345,6 +365,32 @@ export default async function DesignPage({ params }: Props) {
                   </p>
                 )}
                 <p className="font-body-md text-body-md text-on-surface-variant">{d.paymentsClosedNote}</p>
+                <Link
+                  href={customRequestHref}
+                  className="inline-flex w-full items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                >
+                  {d.requestThisDesign}
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </Link>
+              </div>
+            ) : buttons.buyNow && buyable && artistLiveBlocked ? (
+              <div className="border-t border-surface-variant pt-5 flex flex-col gap-5">
+                <ul className="flex flex-col gap-2">
+                  {buyable.sizes.map((size) => (
+                    <li key={size.variantId} className="flex flex-col gap-0.5 font-body-md text-body-md text-on-surface">
+                      <span>{sizeRowLabel({ name: size.size, label: size.label })}</span>
+                      <span className="text-on-surface-variant">
+                        {t.sizes.singleSided}: {size.singleLabel} · {t.sizes.doubleSided}: {size.doubleLabel}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {soldAsIs && (
+                  <p data-sold-as-is className="font-body-md text-body-md text-on-surface">
+                    {t.purchase.asIsNote}
+                  </p>
+                )}
+                <p className="font-body-md text-body-md text-on-surface-variant">{t.cartErrors.artistLiveBlocked}</p>
                 <Link
                   href={customRequestHref}
                   className="inline-flex w-full items-center justify-center gap-2 min-h-12 bg-primary text-on-primary px-6 py-3 rounded font-label-caps text-label-caps uppercase hover:bg-secondary hover:text-on-secondary transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"

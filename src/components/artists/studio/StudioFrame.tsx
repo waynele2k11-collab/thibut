@@ -3,13 +3,13 @@
 // requireArtist() itself before it reads anything.
 import Link from "@/i18n/Link";
 import { fill, type Dictionary } from "@/i18n/dictionaries";
-import { STUDIO_ACCOUNT_PATH, STUDIO_PATH, STUDIO_PROFILE_PATH } from "@/lib/artists/studio";
+import { STUDIO_ACCOUNT_PATH, STUDIO_PATH, STUDIO_PROFILE_PATH, STUDIO_WORKS_PATH } from "@/lib/artists/studio";
 import { signOutStudioAction } from "@/app/studio/actions";
 
 const TAB =
   "inline-flex items-center min-h-11 px-4 rounded border border-outline-variant font-label-caps text-label-caps uppercase text-on-surface hover:bg-surface-container-high transition-colors motion-reduce:transition-none";
 
-export type StudioSection = "overview" | "profile" | "account";
+export type StudioSection = "overview" | "profile" | "works" | "account";
 
 export function StudioFrame({
   t,
@@ -23,10 +23,11 @@ export function StudioFrame({
   current: StudioSection;
   children: React.ReactNode;
 }) {
-  // Only sections that exist. Works, earnings and payouts are added when they are built.
+  // Only sections that exist. Earnings and payouts are added when they are built.
   const sections: Array<{ key: StudioSection; href: string; label: string }> = [
     { key: "overview", href: STUDIO_PATH, label: t.navOverview },
     { key: "profile", href: STUDIO_PROFILE_PATH, label: t.navProfile },
+    { key: "works", href: STUDIO_WORKS_PATH, label: t.navWorks },
     { key: "account", href: STUDIO_ACCOUNT_PATH, label: t.navAccount },
   ];
   return (

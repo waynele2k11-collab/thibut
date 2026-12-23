@@ -10,7 +10,8 @@ import { cartErrorText } from "@/i18n/cartErrors";
 import { sectionLocale } from "@/i18n/release";
 import prisma from "@/lib/prisma";
 import { legacyActionAllowed } from "@/lib/security/legacy-api";
-import { onlinePaymentsOpen } from "@/lib/payments/gate";
+import { paymentsState } from "@/lib/payments/gate";
+import { artistLiveCheckoutRefusal } from "@/lib/payments/artistRoyaltyGuard";
 import { PAYMENTS_CLOSED_PUBLIC_MESSAGE } from "@/lib/payments/online-payments";
 import {
   PricingValidationError,
@@ -421,7 +422,8 @@ export async function addCatalogItemToCartAction(
   // While online payments are closed (admin, Finance, Online payments) nothing can be bought,
   // so nothing is put in the cart either: refused before anything is read or looked up, with
   // the same sentence the Pay button gives (security review PS-L5).
-  if (!(await onlinePaymentsOpen())) {
+  const paymentState = await paymentsState().catch(() => null);
+  if (!paymentState?.decision.open) {
     return { success: false, error: say(PAYMENTS_CLOSED_PUBLIC_MESSAGE) };
   }
   const parsed = AddCatalogItemInputSchema.safeParse(rawPayload);
@@ -440,6 +442,7 @@ export async function addCatalogItemToCartAction(
       prisma.design.findUnique({
         where: { id: input.designId },
         include: {
+          creator: { select: { slug: true } },
           versions: { orderBy: { versionNumber: "desc" }, take: 1 },
           licenses: {
             where: { type: "PERSONAL_PRODUCT", active: true },
@@ -481,6 +484,16 @@ export async function addCatalogItemToCartAction(
         success: false,
         error: say("This design is not available in the selected product"),
       };
+    }
+    // Interim LIVE-mode guard (Plan TB-MIGRATION-PLAN-2026-12, R2): until Wave 6 adds a
+    // RoyaltyPolicyVersion, never let an artist-owned $0-licence design enter a LIVE cart.
+    const liveArtistRefusal = artistLiveCheckoutRefusal({
+      paymentsMode: paymentState.mode,
+      creatorSlug: design.creator?.slug,
+      licensePriceMinor: licenseOffer.priceMinor,
+    });
+    if (liveArtistRefusal) {
+      return { success: false, error: say(liveArtistRefusal) };
     }
 
     // A design made from an uploaded image is sold only in the sizes its print file was

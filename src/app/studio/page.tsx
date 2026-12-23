@@ -3,11 +3,12 @@ import Link from "@/i18n/Link";
 import { StudioFrame } from "@/components/artists/studio/StudioFrame";
 import { fill } from "@/i18n/dictionaries";
 import { getSectionDictionary } from "@/i18n/server";
-import { STUDIO_ACCOUNT_PATH, STUDIO_PROFILE_PATH } from "@/lib/artists/studio";
+import { STUDIO_ACCOUNT_PATH, STUDIO_PROFILE_PATH, STUDIO_WORKS_PATH } from "@/lib/artists/studio";
 import { agreementVersion } from "@/lib/artists/studioAgreement";
 import { studioDate, studioPage } from "@/lib/artists/studioPage";
 import { profileChangeDeps } from "@/lib/artists/studioRuntime";
 import { latestAgreement } from "@/lib/artists/studioStore";
+import { prismaWorkSubmissionStore } from "@/lib/artists/workSubmissionStore";
 import { artistProfilePath } from "@/lib/shop-paths";
 
 export const dynamic = "force-dynamic";
@@ -26,11 +27,14 @@ export default async function StudioOverviewPage() {
   const { artist, profile, locale, t } = await studioPage();
   const s = t.studio;
   const name = (locale === "vi" && profile.displayNameVi) || profile.displayName;
-  const [pending, agreement] = await Promise.all([
+  const [pending, agreement, works] = await Promise.all([
     profileChangeDeps().store.loadPending(artist.creatorId).catch(() => null),
     latestAgreement(artist.creatorId).catch(() => null),
+    prismaWorkSubmissionStore.listForCreator(artist.creatorId).catch(() => null),
   ]);
   const agreed = agreement !== null && agreement.version === agreementVersion(agreement.locale);
+  const waitingWorks = works ? works.filter((w) => w.status === "SUBMITTED").length : 0;
+  const approvedWorks = works ? works.filter((w) => w.status === "APPROVED").length : 0;
 
   return (
     <StudioFrame t={s} name={name} current="overview">
@@ -49,6 +53,23 @@ export default async function StudioOverviewPage() {
             </Link>
           )}
         </p>
+      </section>
+      <section className={CARD}>
+        <h2 className="font-headline-sm text-headline-sm text-on-background">{s.worksHeading}</h2>
+        <p className="font-body-md text-body-md text-on-surface">
+          {works === null
+            ? s.worksUnavailable
+            : works.length === 0
+              ? s.worksOverviewEmpty
+              : fill(s.worksOverviewSummary, {
+                  total: String(works.length),
+                  waiting: String(waitingWorks),
+                  approved: String(approvedWorks),
+                })}
+        </p>
+        <Link href={STUDIO_WORKS_PATH} className={LINK}>
+          {s.openWorks}
+        </Link>
       </section>
       <section className={CARD}>
         <h2 className="font-headline-sm text-headline-sm text-on-background">{s.agreementHeading}</h2>

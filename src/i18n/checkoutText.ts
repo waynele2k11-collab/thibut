@@ -102,6 +102,7 @@ export function payRefusalText(
   const en = getDictionary("en");
   if (serverSentence === en.checkout.refusals.itemUnavailable) return t.checkout.refusals.itemUnavailable;
   if (serverSentence === en.cartErrors.templateRefused) return t.cartErrors.templateRefused;
+  if (serverSentence === en.cartErrors.artistLiveBlocked) return t.cartErrors.artistLiveBlocked;
   if (serverSentence === en.checkout.refusals.sizeNotOffered) return t.checkout.refusals.sizeNotOffered;
   // Before the status: this 503 is "try again", not "payment is not set up".
   if (serverSentence === en.checkout.refusals.sizeCheckFailed) return t.checkout.refusals.sizeCheckFailed;

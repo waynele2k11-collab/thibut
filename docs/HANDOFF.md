@@ -1,5 +1,37 @@
 # Thi Bút: where the project stands (updated 23 Dec 2026)
 
+## Wave 1 (Stage B): Artist self-serve works, moderation queue & R2 LIVE royalty guard (23 Dec 2026)
+
+Branch: `feat/wave-1-artist-works` (stacked on `fix/wave-0b-hygiene` @ `7097cc5`, which is stacked on `chore/claude-harness` @ `e3deee1` — merging `feat/wave-1-artist-works` brings Wave 0a, Wave 0b, and Wave 1 together). Independent review: `docs/STAGE_B_WORKS_REVIEW.md` (3 High, 6 Medium, 3 Low found and **all fixed with regression tests**; 0 open High/Medium).
+
+### What changed
+- **Additive migration `0026_artist_work_submissions`:** Adds `ArtistWorkSubmission` and `ArtistWorkSubmissionEvent` only (no existing table altered, no `DROP`). Safe if code deploys before the migration (`/studio/works` shows unavailable notice; `/adm/admin/artists/works` names migration `0026`; storefront unaffected).
+- **Interim `LIVE` \$0-royalty guard (`R2`):** `src/lib/payments/artistRoyaltyGuard.ts`, wired into `addCatalogItemToCartAction`, `CheckoutService` (cart + direct checkout), Vietnamese `payRefusalText`, and `/shop/design/[slug]` (shows Request This Design instead of Buy Now dead-end in `LIVE`). Refuses artist-owned `0n`-licence items in `LIVE` mode until Wave 6 introduces a real `RoyaltyPolicyVersion`; `TEST` mode and Thi Bút's own designs remain open.
+- **Artist Portal (`/studio/works`, EN + VI `"bạn"` voice, `noindex`):** Artists create drafts, upload private original artwork + hand-made proof (capped at 4 MB / sharp re-encoded with EXIF stripped / pixel-bounded), read and accept the versioned hand-made & non-exclusive declaration, submit for review, and withdraw at any time (withdrawing an approved work pauses/hides its linked `Design` without affecting past orders; withdrawing or declining an unapproved work deletes its private files). Closed-set notice/error query codes prevent spoofed banners.
+- **Admin Moderation Queue (`/adm/admin/artists/works`):** Admin inspects private originals & proofs (`/api/admin/artists/works/[id]/file`), sees artist confirmation and visibility status, and decides with optimistic revision lock (`Approve`, `Request changes`, `Decline`). Approval creates a display `CatalogImage` (`<= 2000 px`), lossless `ORIGINAL` print variant, `DesignProvenance`, and `DesignUpload` via `src/lib/catalog/publishArtistWork.ts` as a `PAUSED` draft, flipping to `PUBLISHED` only inside `markApproved`'s atomic transaction (with FK-safe rollback on conflict/failure). Zero AI paths touch artwork or proofs.
+
+### Founder deploy steps (in order)
+1. **Verify target database (read-only):**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+   ```
+   Confirm the host matches Neon production (`neondb`) and `0000`–`0025` are applied with `0026_artist_work_submissions` pending.
+2. **Apply additive migration `0026`:**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+   ```
+3. **Environment variables:** No new Vercel environment variables needed. Online payments remain OFF by default.
+4. **Push & merge PR:** Push `feat/wave-1-artist-works` and merge into `main` with **"Create a merge commit"**. Confirm both `verify` and `playwright-e2e` CI jobs are green.
+5. **Post-deploy hand checks (English & Vietnamese):**
+   - Sign in as an invited artist at `/studio` and `/vi/studio` → open **Works / Tác phẩm** → create a draft (`TEST — ...`), upload an artwork + proof (<= 4 MB each), accept the declaration, and submit.
+   - Sign in as Admin → `/adm/admin/artists` → **Submitted works** → verify private artwork and proof images load → test Request Changes or Approve (as draft), then withdraw/clean up your `TEST —` record.
+   - Review the new Vietnamese Studio Works copy in `src/i18n/vi.ts`.
+
+### Rollback
+Revert the Wave 1 merge commit on `main`. The two additive tables (`ArtistWorkSubmission`, `ArtistWorkSubmissionEvent`) remain safely unused in PostgreSQL without any database restore.
+
+---
+
 ## Wave 0a & Wave 0b: Claude agent harness + security/copy hygiene (23 Dec 2026)
 
 Branches: `chore/claude-harness` (Wave 0a, `e3deee1`) and `fix/wave-0b-hygiene` (Wave 0b, stacked on Wave 0a — merging `fix/wave-0b-hygiene` brings both). Independent review: `docs/WAVE_0B_REVIEW.md` (0 High, 0 open Medium; `W0B-M1` and `W0B-L1` fixed with regression tests).

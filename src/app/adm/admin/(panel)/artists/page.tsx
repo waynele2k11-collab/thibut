@@ -10,6 +10,7 @@ import { loadArtListsForAdmin } from "@/lib/artists/artListStore";
 import { STUDIO_EMAIL_MISSING_TEXT, STUDIO_MIGRATION_TEXT, STUDIO_SECRET_MISSING_TEXT, isStudioConfigured } from "@/lib/artists/studio";
 import { studioEmailConfigured } from "@/lib/artists/studioEmails";
 import { countPendingProfileChanges, studioTablesState } from "@/lib/artists/studioStore";
+import { countSubmittedWorks } from "@/lib/artists/workSubmissionStore";
 import prisma from "@/lib/prisma";
 import { requireAdmin } from "@/utils/admin/auth";
 import { createArtistFormAction } from "./actions";
@@ -34,8 +35,9 @@ export default async function AdminArtistsPage({
   // The two lists of migration 0023, and how many applications wait to be looked at.
   const listsRead = await loadArtListsForAdmin();
   const newApplications = await countNewApplications();
-  // The artist studio (stage A2): what waits, and what is missing before anyone can be invited.
+  // The artist studio (stage A2 & Wave 1): what waits, and what is missing before anyone can be invited.
   const waitingChanges = await countPendingProfileChanges();
+  const waitingWorks = await countSubmittedWorks();
   const studioNotes = [
     (await studioTablesState()) === "missing" ? STUDIO_MIGRATION_TEXT : null,
     isStudioConfigured() ? null : STUDIO_SECRET_MISSING_TEXT,
@@ -69,6 +71,9 @@ export default async function AdminArtistsPage({
           </Link>
           <Link href={adminPath("/artists/profile-changes")} className="text-secondary underline">
             Profile changes{waitingChanges === null ? "" : waitingChanges === 0 ? " (none waiting)" : ` (${waitingChanges} waiting)`}
+          </Link>
+          <Link href={adminPath("/artists/works")} className="text-secondary underline">
+            Submitted works{waitingWorks === null ? "" : waitingWorks === 0 ? " (none waiting)" : ` (${waitingWorks} waiting)`}
           </Link>
           <Link href={adminPath("/artists/styles")} className="text-secondary underline">
             Styles &amp; specialties
