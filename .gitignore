@@ -44,3 +44,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+#neon env
+.env.neon
+
+# Claude Code: team settings, agents, skills and hooks are committed; personal settings are not
+.claude/settings.local.json
