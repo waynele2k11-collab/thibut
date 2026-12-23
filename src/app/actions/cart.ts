@@ -42,6 +42,7 @@ import { BUY_NOW_REFUSED_FOR_TEMPLATE } from "@/lib/custom-orders/customer-text"
 import { designIsOfferedPersonalized } from "@/lib/custom-orders/template-offer";
 import { buyNowRefusedForTemplate } from "@/lib/custom-orders/template-rules";
 import { cartSizeRefusal } from "@/lib/catalog/uploadedDesignRecords";
+import { errorSummary } from "@/lib/security/log-safe";
 
 const ITEM_NOT_AVAILABLE_TO_ADD_MESSAGE = "This item is not available right now";
 
@@ -353,6 +354,11 @@ async function resolveOrCreateActiveCart(
   }
 ) {
   const { cookieCartId, userId, anonId } = caller;
+  // Every cart has an owner (SEC-L7). Without a user or a signed guest session there is no one
+  // to give it to, and the query below would match carts that have no owner at all.
+  if (!userId && !anonId) {
+    throw new Error("A cart needs an owner: no user and no guest session");
+  }
   let cart = null;
   if (cookieCartId) {
     const candidateCart = await tx.cart.findUnique({
@@ -598,7 +604,7 @@ export async function addCatalogItemToCartAction(
     if (err instanceof PricingValidationError) {
       return { success: false, error: say(err.message) };
     }
-    console.error("[addCatalogItemToCartAction] Failed to add item:", err);
+    console.error("[addCatalogItemToCartAction] Failed to add item:", errorSummary(err));
     return { success: false, error: say("Unable to add item to cart") };
   }
 }
@@ -941,7 +947,7 @@ export async function addToCartAction(
     ) {
       return { success: false, error: err.message };
     }
-    console.error("[addToCartAction] Failed to add item:", err);
+    console.error("[addToCartAction] Failed to add item:", errorSummary(err));
     return {
       success: false,
       error: "Unable to add item to cart",
@@ -1050,7 +1056,7 @@ export async function removeFromCartAction(
 
     return { success: true, count };
   } catch (err: unknown) {
-    console.error("[removeFromCartAction] Failed to remove item:", err);
+    console.error("[removeFromCartAction] Failed to remove item:", errorSummary(err));
     return { success: false, count: 0, error: "Unable to remove item" };
   }
 }
@@ -1130,7 +1136,7 @@ export async function updateCartItemQuantityAction(
     if (err instanceof RateLimitError) {
       return { success: false, count: 0, error: "Too many requests" };
     }
-    console.error("[updateCartItemQuantityAction] Error:", err);
+    console.error("[updateCartItemQuantityAction] Error:", errorSummary(err));
     return { success: false, count: 0, error: "Unable to update quantity" };
   }
 }

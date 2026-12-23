@@ -561,12 +561,25 @@ export const en = {
     ],
     buyNote: "Unchanged catalog artwork does not need a proof.",
     buyCta: "Shop Designs",
+    /**
+     * The ready-made card while online payments are switched off (Wave 0b): the same five
+     * steps, ordered by request, so the page never promises a checkout that is closed.
+     */
+    buyNameClosed: "Ready-Made Designs",
+    buyStepsClosed: [
+      "Choose a design from Personal, Business or Living.",
+      "Select a size and single or double-sided artwork.",
+      "Send us a request for it from the design page.",
+      "We reply by email with the price and how to pay.",
+      "We produce, quality-check, pack and ship it with tracking.",
+    ],
+    buyNoteClosed: "Online payment is not open yet, so ready-made designs are ordered by request. Asking is free.",
     customName: "Custom Design",
     customSummary: "A composition made from your photos, logo and words.",
     customSteps: [
       "Choose a design as inspiration, or start from scratch.",
       "Send your photos or logo and the names, dates and wording.",
-      "Submit and pay. Design work begins after payment.",
+      "Send your request. We reply with a quote, and design begins once you accept it.",
       "A designer prepares a proof and checks likeness and spelling.",
       "You approve, or request changes. One revision round is included.",
       "Only the approved artwork is produced, checked and shipped.",

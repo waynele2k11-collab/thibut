@@ -1717,7 +1717,9 @@ test("L4: old sign-in rows are deleted a bounded batch at a time, and only the o
   assert.match(actions, /after\(async \(\) => \{\s*await cleanUpSignInRows\(studioAuthDeps\(\)\);\s*\}\);/);
   const press = read("src/app/adm/admin/(panel)/custom-orders/actions.ts");
   const pressBody = press.slice(press.indexOf("export async function deleteExpiredFilesAction("));
-  assert.ok(pressBody.indexOf("await requireAdmin();") < pressBody.indexOf("await cleanUpSignInRows("));
+  assert.ok(pressBody.indexOf("await requireAdmin();") < pressBody.indexOf("await runRetentionSweep();"));
+  // The shared retention pass (also run daily, Wave 0b SEC-M2) clears the old sign-in rows.
+  assert.match(read("src/lib/retention/retentionSweep.ts"), /await cleanUpSignInRows\(/);
 });
 
 test("L3: a confirmation the administrator took back is not restored by the artist accepting in the studio", () => {

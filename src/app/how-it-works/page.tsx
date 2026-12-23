@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
+import { onlinePaymentsOpen } from "@/lib/payments/gate";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { requestLocale, t } = await getSectionDictionary("shopping");
@@ -20,13 +21,16 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function HowItWorksPage() {
   const { t } = await getSectionDictionary("shopping");
   const h = t.how;
+  // While online payments are off, the ready-made card says how to order by request and
+  // never promises "add to cart and pay" (the same switch the design pages and cart follow).
+  const paymentsOpen = await onlinePaymentsOpen();
   // The two ways to order. The addresses are the same in both languages; the link keeps /vi.
   const MODELS = [
     {
-      name: h.buyName,
+      name: paymentsOpen ? h.buyName : h.buyNameClosed,
       summary: h.buySummary,
-      steps: h.buySteps,
-      note: h.buyNote,
+      steps: paymentsOpen ? h.buySteps : h.buyStepsClosed,
+      note: paymentsOpen ? h.buyNote : h.buyNoteClosed,
       href: SHOP_PATH,
       cta: h.buyCta,
     },

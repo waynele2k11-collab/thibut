@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { FontRegistryService } from "@/lib/fonts/FontRegistryService";
 import { missingGlyphs } from "@/lib/studio/sample/geometry";
+import { sentFromThisSite } from "@/lib/design-help/routes";
 import { AdminAuthError, assertAdminApi } from "@/utils/admin/auth";
 
 export const runtime = "nodejs";
@@ -25,6 +26,8 @@ export async function POST(request: Request) {
     if (error instanceof AdminAuthError) return new NextResponse("Not found", { status: 404 });
     throw error;
   }
+  // SEC-L1: answered only for this site's own admin pages.
+  if (!sentFromThisSite(request.headers)) return new NextResponse("Not found", { status: 404 });
 
   let body: unknown;
   try {

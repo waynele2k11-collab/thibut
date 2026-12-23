@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { requireAdmin } from "@/utils/admin/auth";
 import { safeRedirectPath } from "@/lib/security/redirect";
+import { errorSummary } from "@/lib/security/log-safe";
 
 const UrlPathSchema = z.string().min(1).max(512);
 
@@ -38,7 +39,7 @@ export async function pingIndexNow(urlPath: string): Promise<{ ok: boolean }> {
 
     return { ok: res.ok || res.status === 202 };
   } catch (error) {
-    console.error("[IndexNow] Error pinging IndexNow:", error);
+    console.error("[IndexNow] Error pinging IndexNow:", errorSummary(error));
     return { ok: false };
   }
 }

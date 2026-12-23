@@ -932,7 +932,7 @@ test("AU3-M2: the retention sweep selects what is due in the query, page by page
   // The page limit stops one press; the button says there is more.
   const endless = { ...deps, listDue: async (_c: unknown, _s: number, take: number) => rows.slice(0, take).map((row) => ({ ...row })), removeFile: async () => false };
   assert.equal((await sweepExpiredConcepts(endless, 10, 2)).remaining, true);
-  const actions = read("src/app/adm/admin/(panel)/custom-orders/actions.ts");
+  const actions = read("src/lib/retention/retentionSweep.ts");
   assert.match(actions, /if \(concepts\.remaining\) result\.remaining \+= 1;/);
 });
 
@@ -1096,7 +1096,9 @@ test("concepts have a table of their own, which no customer page, route or store
   // Concepts go with the request's other files: by hand once it is closed, and by the retention rule.
   const actions = read("src/app/adm/admin/(panel)/custom-orders/actions.ts");
   assert.ok(actions.indexOf("await deleteConceptFilesOf(id)") > actions.indexOf("await deleteRequestFilesNow(workflowDeps(), id)"));
-  assert.ok(actions.indexOf("await deleteExpiredConceptFiles()") > actions.indexOf("await deleteExpiredFiles(workflowDeps())"));
+  // The retention rule runs in the shared pass (the button and the daily job, Wave 0b SEC-M2).
+  const sweep = read("src/lib/retention/retentionSweep.ts");
+  assert.ok(sweep.indexOf("await deleteExpiredConceptFiles()") > sweep.indexOf("await deleteExpiredFiles(workflowDeps())"));
   const runtime = read("src/lib/design-help/runtime.server.ts");
   assert.match(runtime, /return sweepExpiredConcepts\(\{/);
   assert.match(read("src/lib/design-help/concept-retention.ts"), /if \(!isPastRetention\(concept\.status as DesignRequestStatus, concept\.closedAt, now\)\) \{/);

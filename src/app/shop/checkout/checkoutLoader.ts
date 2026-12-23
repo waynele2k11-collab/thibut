@@ -296,22 +296,21 @@ export async function loadCheckoutViewData(
       };
     }
 
-    if (cart.userId || cart.anonymousSessionId) {
-      const ownsByUser = Boolean(userId && cart.userId === userId);
-      const ownsByAnon = Boolean(
-        anonId && cart.anonymousSessionId === anonId
-      );
-      const ownsByCookie = Boolean(
-        cookieCartId && cookieCartId === cart.id && ownsByAnon
-      );
-      if (!ownsByUser && !ownsByAnon && !ownsByCookie) {
-        return {
-          status: "empty",
-          title: "Session Unavailable",
-          message:
-            "This cart belongs to a different browser session. Please return to your active cart.",
-        };
-      }
+    // A cart without an owner is never readable on checkout (SEC-L7 / W0B-L1).
+    const ownsByUser = Boolean(userId && cart.userId === userId);
+    const ownsByAnon = Boolean(
+      anonId && cart.anonymousSessionId === anonId
+    );
+    const ownsByCookie = Boolean(
+      cookieCartId && cookieCartId === cart.id && ownsByAnon
+    );
+    if (!ownsByUser && !ownsByAnon && !ownsByCookie) {
+      return {
+        status: "empty",
+        title: "Session Unavailable",
+        message:
+          "This cart belongs to a different browser session. Please return to your active cart.",
+      };
     }
 
     // Real sizes for the size badge. Display only: read on its own, never throws, and no
@@ -543,18 +542,17 @@ export async function loadCheckoutViewData(
     };
   }
 
-  if (resolvedSession.userId || resolvedSession.anonymousSessionId) {
-    const ownsByUser = Boolean(userId && resolvedSession.userId === userId);
-    const ownsByAnon = Boolean(
-      anonId && resolvedSession.anonymousSessionId === anonId
-    );
-    if (!ownsByUser && !ownsByAnon) {
-      return {
-        status: "empty",
-        title: "Unauthorized Session",
-        message: "This personalization session belongs to a different visitor.",
-      };
-    }
+  // A personalization session without an owner is never readable on checkout (W0B-L1).
+  const ownsByUser = Boolean(userId && resolvedSession.userId === userId);
+  const ownsByAnon = Boolean(
+    anonId && resolvedSession.anonymousSessionId === anonId
+  );
+  if (!ownsByUser && !ownsByAnon) {
+    return {
+      status: "empty",
+      title: "Unauthorized Session",
+      message: "This personalization session belongs to a different visitor.",
+    };
   }
 
   const isDigital =

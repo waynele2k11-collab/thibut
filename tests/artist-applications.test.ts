@@ -1128,7 +1128,10 @@ test("old sample pictures, run: removed 30 days after any decision, by the admin
   const press = withoutComments(read("src/app/adm/admin/(panel)/custom-orders/actions.ts"));
   const pressBody = press.slice(press.indexOf("export async function deleteExpiredFilesAction("));
   assert.match(pressBody, /\{\n  await requireAdmin\(\);/);
-  assert.match(pressBody, /const samples = await deleteExpiredApplicationImages\(\);/);
+  // The press runs the shared retention pass, which the daily job runs too (Wave 0b, SEC-M2).
+  assert.match(pressBody, /const result = await runRetentionSweep\(\);/);
+  const sweep = withoutComments(read("src/lib/retention/retentionSweep.ts"));
+  assert.match(sweep, /const samples = await deleteExpiredApplicationImages\(\);/);
   const list = withoutComments(read("src/app/adm/admin/(panel)/artists/applications/page.tsx"));
   assert.ok(list.indexOf("await requireAdmin();") < list.indexOf("await deleteExpiredApplicationImages(new Date(), 5);"), "after the admin check, a few at a time");
   const detail = read("src/app/adm/admin/(panel)/artists/applications/[id]/page.tsx");

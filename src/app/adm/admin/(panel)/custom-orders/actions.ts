@@ -3,9 +3,6 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { adminPath } from "@/lib/admin-path";
-import { deleteExpiredApplicationImages } from "@/lib/artists/applicationAdmin";
-import { cleanUpSignInRows } from "@/lib/artists/studioAuth";
-import { prismaStudioStore } from "@/lib/artists/studioStore";
 import { DEPOSIT_PERCENT_MAX, DEPOSIT_PERCENT_MIN } from "@/lib/custom-orders/deposit";
 import { ADMIN_LINK_COOKIE, ADMIN_LINK_COOKIE_TTL_MS } from "@/lib/custom-orders/admin-notice";
 import { adminLinkKey, signAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
@@ -14,7 +11,6 @@ import { toMm, type SizeUnit } from "@/lib/custom-orders/size";
 import { sealReceipt } from "@/lib/custom-orders/upload-ticket";
 import {
   adminMove,
-  deleteExpiredFiles,
   deleteRequestFilesNow,
   discardProof,
   grantPhotoSwap,
@@ -35,12 +31,10 @@ import { DAILY_AI_UPSCALES_MAX, DAILY_AI_UPSCALES_MIN, isValidDailyAiUpscales } 
 import { GOOGLE_OFFERED_SIZES, PROVIDER_SETTINGS, PROVIDER_SETTING_LABELS, type ProviderSetting } from "@/lib/design-help/providers";
 import {
   deleteConceptFilesOf,
-  deleteExpiredConceptFiles,
-  deleteExpiredTempImages,
   designHelp,
   discardConcept,
-  pruneOldUpscaleNotes,
 } from "@/lib/design-help/runtime.server";
+import { runRetentionSweep } from "@/lib/retention/retentionSweep";
 import { requireAdmin } from "@/utils/admin/auth";
 import { quoteLinesFromForm } from "./quote-input";
 
@@ -282,33 +276,18 @@ export async function closeExpiredAction() {
 
 export async function deleteExpiredFilesAction() {
   await requireAdmin();
-  const result = await deleteExpiredFiles(workflowDeps());
-  // Generated background concepts of requests past their retention date, by the same rule.
-  const concepts = await deleteExpiredConceptFiles();
-  result.files += concepts.deleted;
-  result.failed += concepts.failed;
-  if (concepts.remaining) result.remaining += 1;
-  // Temporary generated backgrounds (no request, no customer) older than a day.
-  const temp = await deleteExpiredTempImages();
-  result.files += temp.deleted;
-  result.failed += temp.failed;
-  if (temp.remaining) result.remaining += 1;
-  // Sample pictures of artist applications decided more than 30 days ago (review of stage
-  // A1, L5). Never throws.
-  const samples = await deleteExpiredApplicationImages();
-  result.failed += samples.failed;
-  result.remaining += samples.remaining;
-  // Notes of upscales older than 90 days (ids and sizes only; no file).
-  await pruneOldUpscaleNotes();
-  // Old studio sign-in rows (requests and tries past two days, codes and ended sessions past
-  // thirty), a bounded batch per press. Keyed hashes only; no file. Never throws.
-  await cleanUpSignInRows({ store: prismaStudioStore, now: () => new Date() }, 1000);
+  // The same pass the daily retention job runs (src/lib/retention/retentionSweep.ts, SEC-M2):
+  // request files, background concepts, temporary backgrounds, application samples older than
+  // 30 days after a decision, old upscale notes and old studio sign-in rows. Never throws.
+  const result = await runRetentionSweep();
+  const failedParts =
+    result.partsFailed.length > 0 ? `; ${result.partsFailed.length} part(s) could not run (${result.partsFailed.join(", ")}), try again` : "";
   finish(
     QUEUE_PATH,
-    result.failed > 0 ? "error" : "notice",
+    result.failed > 0 || result.partsFailed.length > 0 ? "error" : "notice",
     `${result.files} files of ${result.requests} closed requests deleted, and ${result.orphans} images from forms that were never sent${
-      samples.deleted > 0 ? `; ${samples.deleted} sample pictures of artist applications decided more than 30 days ago removed` : ""
-    }${result.failed > 0 ? `; ${result.failed} could not be deleted and will be tried again` : ""}. Remaining: ${result.remaining}${result.remaining > 0 ? ". Press again to continue" : ""}.`
+      result.sampleImages > 0 ? `; ${result.sampleImages} sample pictures of artist applications decided more than 30 days ago removed` : ""
+    }${result.failed > 0 ? `; ${result.failed} could not be deleted and will be tried again` : ""}${failedParts}. Remaining: ${result.remaining}${result.remaining > 0 ? ". Press again to continue" : ""}.`
   );
 }
 

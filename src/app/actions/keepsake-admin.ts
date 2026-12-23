@@ -32,6 +32,7 @@ import { sendOrderShippedEmail } from "@/lib/email";
 import { parseDecimalDollarsToMinor } from "@/lib/money";
 import prisma from "@/lib/prisma";
 import { requireAdmin } from "@/utils/admin/auth";
+import { errorSummary } from "@/lib/security/log-safe";
 
 /**
  * Catalog administration for the made-to-order storefront (BRD v1.0 §12).
@@ -294,7 +295,7 @@ export async function updateOrderFulfillmentFormAction(formData: FormData) {
           ? " Customer notified."
           : " Email is not configured, so the customer was not notified.";
       } catch (error) {
-        console.error("[keepsake-admin] shipped email failed:", error);
+        console.error("[keepsake-admin] shipped email failed:", errorSummary(error));
         emailNote = " The status was saved but the customer email failed.";
       }
     } else {

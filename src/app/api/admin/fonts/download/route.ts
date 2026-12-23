@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { FontRegistryService } from "@/lib/fonts/FontRegistryService";
+import { sentFromThisSite } from "@/lib/design-help/routes";
 import { AdminAuthError, assertAdminApi } from "@/utils/admin/auth";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +13,10 @@ const DownloadFontsBodySchema = z.object({
 export async function POST(request: NextRequest) {
   try {
     await assertAdminApi();
+    // SEC-L1: a write is accepted only from this site's own admin pages.
+    if (!sentFromThisSite(request.headers)) {
+      return NextResponse.json({ success: false, error: "Not found" }, { status: 404 });
+    }
 
     let rawBody: unknown;
     try {

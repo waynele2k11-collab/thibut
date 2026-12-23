@@ -1,7 +1,7 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-import { usePathname } from "next/navigation";
+import { Suspense } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
 import { Globe } from "lucide-react";
 import { getDictionary } from "@/i18n/dictionaries";
 import { useLocale } from "@/i18n/LocaleProvider";
@@ -13,8 +13,6 @@ import {
   type Locale,
 } from "@/i18n/locale";
 
-const subscribeToNothing = () => () => {};
-
 /** Remembers the visitor's language on this device for a year. Holds "en" or "vi" only. */
 export function rememberLocale(locale: Locale) {
   const secure = window.location.protocol === "https:" ? "; Secure" : "";
@@ -24,18 +22,29 @@ export function rememberLocale(locale: Locale) {
 /**
  * The globe: a plain link to the same page in the other language, named in that language.
  * It is an <a>, not a router link: the header and <html lang> are drawn once per page load,
- * so changing language must load the page afresh. Works without JavaScript; with it, the
- * choice is remembered and the safe part of the query string is carried over.
+ * so changing language must load the page afresh. Works without JavaScript.
+ *
+ * The safe part of the query string is carried over (`safeQuery` drops anything that looks
+ * like a secret), so a link such as /custom/request?design=… keeps its design in the other
+ * language. The query is read with useSearchParams, which the server knows when it draws a
+ * page for a request and which follows in-page navigation; a page drawn ahead of time shows
+ * the plain link until the browser fills the query in (the Suspense fallback).
  */
 export function LanguageSwitch({ className = "" }: { className?: string }) {
-  const pathname = usePathname() ?? "/";
-  // The query string is known only in the browser; the server's drawing has none.
-  const search = useSyncExternalStore(
-    subscribeToNothing,
-    () => window.location.search,
-    () => ""
+  return (
+    <Suspense fallback={<SwitchLink className={className} search="" />}>
+      <SwitchLinkWithQuery className={className} />
+    </Suspense>
   );
+}
 
+function SwitchLinkWithQuery({ className }: { className: string }) {
+  const query = useSearchParams()?.toString() ?? "";
+  return <SwitchLink className={className} search={query ? `?${query}` : ""} />;
+}
+
+function SwitchLink({ className, search }: { className: string; search: string }) {
+  const pathname = usePathname() ?? "/";
   // The language on screen (see switchHref: it can differ from the address after a form).
   const target = switchHref(pathname, search, useLocale());
   // Admin and the private order link have one address: no switch there.

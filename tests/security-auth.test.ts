@@ -758,15 +758,36 @@ test("T-100 & T-101: unauthenticated and non-admin callers are rejected on admin
     false
   );
 
-  // Signed in as the admin: the route is reached and rejects samplesPerCase > 10 with 400
+  // Signed in as the admin, sent from the site's own page (SEC-L1): the route is reached and
+  // rejects samplesPerCase > 10 with 400
   const cappedBenchRes = await benchmarkPost(
     new Request("http://localhost:3000/api/admin/calligraphy/benchmark", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "http://localhost:3000",
+        Host: "localhost:3000",
+      },
       body: JSON.stringify({ samplesPerCase: 50 }),
     })
   );
   assert.equal(cappedBenchRes.status, 400);
+
+  // The same request from another site, or with no Origin at all, is not answered (SEC-L1).
+  for (const origin of ["https://evil.example", null]) {
+    const crossSite = await benchmarkPost(
+      new Request("http://localhost:3000/api/admin/calligraphy/benchmark", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Host: "localhost:3000",
+          ...(origin ? { Origin: origin } : {}),
+        },
+        body: JSON.stringify({ samplesPerCase: 3 }),
+      })
+    );
+    assert.equal(crossSite.status, 404, `origin ${origin ?? "missing"}`);
+  }
 
   // Admin CAN read unpublished gallery item via getGalleryItemById
   const adminDraftView = await getGalleryItemById("draft-1");

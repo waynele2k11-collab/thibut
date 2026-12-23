@@ -930,7 +930,10 @@ async function executeCartCheckout(
     throw new CheckoutHttpError(409, "Cart has already been checked out");
   }
 
-  if (cart.userId || cart.anonymousSessionId) {
+  // A cart is paid for only by its owner: the signed-in user or the signed guest session that
+  // made it. A cart with neither (SEC-L7) belongs to nobody and is refused like a stranger's,
+  // so knowing its id is never enough.
+  {
     const ownsByUser = Boolean(userId && cart.userId === userId);
     const ownsByAnon = Boolean(anonId && cart.anonymousSessionId === anonId);
     const ownsByCookie = Boolean(
@@ -1264,17 +1267,16 @@ async function executeDirectCheckout(
     throw new CheckoutHttpError(400, "Personalization session not found");
   }
 
-  if (resolvedSession.userId || resolvedSession.anonymousSessionId) {
-    const ownsByUser = Boolean(userId && resolvedSession.userId === userId);
-    const ownsByAnon = Boolean(
-      anonId && resolvedSession.anonymousSessionId === anonId
+  // A personalization session without an owner is never checked out (W0B-L1).
+  const ownsByUser = Boolean(userId && resolvedSession.userId === userId);
+  const ownsByAnon = Boolean(
+    anonId && resolvedSession.anonymousSessionId === anonId
+  );
+  if (!ownsByUser && !ownsByAnon) {
+    throw new CheckoutHttpError(
+      403,
+      "Forbidden: personalization session does not belong to caller"
     );
-    if (!ownsByUser && !ownsByAnon) {
-      throw new CheckoutHttpError(
-        403,
-        "Forbidden: personalization session does not belong to caller"
-      );
-    }
   }
 
   const variant = input.isDigital

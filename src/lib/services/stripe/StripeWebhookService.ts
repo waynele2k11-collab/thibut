@@ -11,6 +11,7 @@ import {
   postOrderSaleLedger,
 } from "@/lib/services/LedgerService";
 import { claimWebhookEventLease } from "@/lib/services/stripe/webhookLease";
+import { errorSummary } from "@/lib/security/log-safe";
 
 export const QUOTE_SETTLEMENT_GRACE_MS = 24 * 60 * 60 * 1000;
 
@@ -832,7 +833,7 @@ async function dispatchPostCommitOrderEffects(
   } catch (inngestErr: unknown) {
     console.error(
       `[Stripe Webhook] Post-commit Inngest dispatch error for order ${effects.orderId} (order remains PAID):`,
-      inngestErr
+      errorSummary(inngestErr)
     );
   }
 
@@ -856,7 +857,7 @@ async function dispatchPostCommitOrderEffects(
       } catch (emailErr: unknown) {
         console.error(
           `[Stripe Webhook] Fallback digital download email failed for item ${item.orderItemId}:`,
-          emailErr
+          errorSummary(emailErr)
         );
       }
     }
@@ -1446,7 +1447,7 @@ export async function processVerifiedStripeWebhook(
 
     return { httpStatus: 200, body: { received: true } };
   } catch (err: unknown) {
-    console.error(`[Stripe Webhook] Error processing event ${event.id}:`, err);
+    console.error(`[Stripe Webhook] Error processing event ${event.id}:`, errorSummary(err));
 
     await prisma.webhookEvent
       .update({
@@ -1463,7 +1464,7 @@ export async function processVerifiedStripeWebhook(
       .catch((updateErr: unknown) => {
         console.error(
           "[Stripe Webhook] Failed to mark event FAILED:",
-          updateErr
+          errorSummary(updateErr)
         );
       });
 

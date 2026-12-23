@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import prisma from "@/lib/prisma";
+import { sentFromThisSite } from "@/lib/design-help/routes";
 import { AdminAuthError, assertAdminApi } from "@/utils/admin/auth";
 
 const GalleryIdSchema = z.string().trim().min(1).max(128);
@@ -37,11 +38,15 @@ function serializeGalleryItem<T extends { listedPriceMinor: bigint }>(item: T) {
 }
 
 export async function DELETE(
-  _req: Request,
+  req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     await assertAdminApi();
+    // SEC-L1: a write is accepted only from this site's own admin pages.
+    if (!sentFromThisSite(req.headers)) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
 
     const { id } = await params;
     const parsedId = GalleryIdSchema.safeParse(id);
@@ -84,6 +89,10 @@ export async function PATCH(
 ) {
   try {
     await assertAdminApi();
+    // SEC-L1: a write is accepted only from this site's own admin pages.
+    if (!sentFromThisSite(req.headers)) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
 
     const { id } = await params;
     const parsedId = GalleryIdSchema.safeParse(id);

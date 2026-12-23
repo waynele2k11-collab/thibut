@@ -1,4 +1,37 @@
-# Thi Bút: where the project stands (7 Dec 2026)
+# Thi Bút: where the project stands (updated 23 Dec 2026)
+
+## Wave 0a & Wave 0b: Claude agent harness + security/copy hygiene (23 Dec 2026)
+
+Branches: `chore/claude-harness` (Wave 0a, `e3deee1`) and `fix/wave-0b-hygiene` (Wave 0b, stacked on Wave 0a — merging `fix/wave-0b-hygiene` brings both). Independent review: `docs/WAVE_0B_REVIEW.md` (0 High, 0 open Medium; `W0B-M1` and `W0B-L1` fixed with regression tests).
+
+### What changed
+- **Wave 0a (`chore/claude-harness`):** Single-source `CLAUDE.md`, four Claude Code agents (`thibut-developer`, `thibut-auditor`, `thibut-tester`, `thibut-release-guard`), five domain skills under `.claude/skills/`, `.claude/settings.json`, post-edit ESLint hook, and `tests/agent-harness.test.ts`.
+- **Wave 0b (`fix/wave-0b-hygiene`):**
+  - **SEC-M6 (`errorSummary`):** Wrapped all remaining raw error console logs across `src/` (including `StripeWebhookService.ts` per `W0B-M1`) with `src/lib/security/log-safe.ts`, pinned by a balanced-paren scanner in `tests/wave-0b-hygiene.test.ts`.
+  - **SEC-M2 (Daily retention cron):** Extracted `runRetentionSweep()` (`src/lib/retention/retentionSweep.ts`) and registered Inngest cron `daily-retention-sweep` (`30 8 * * *` UTC) in `src/app/api/inngest/route.ts`. The manual admin "Delete expired files" button calls the same pass.
+  - **SEC-L1 (Same-site origin check):** Added `sentFromThisSite(headers)` after `assertAdminApi()` on all 7 older admin write routes (`fonts`, `gallery`, `calligraphy/benchmark`, `studio/glyphs`).
+  - **SEC-L7 + W0B-L1 (Ownerless cart/session refusal):** Refuses ownerless carts and personalization sessions unconditionally in cart creation, checkout viewing (`checkoutLoader.ts`), and checkout execution (`CheckoutService.ts`).
+  - **SEC-L10 (Server-side admin wrappers):** Converted `/adm/admin/fonts` and `/adm/admin/ai/calligraphy` into async Server Component pages calling `await requireAdmin()` before rendering their client components.
+  - **Language switch query preservation:** Rewrote `LanguageSwitch.tsx` to read query params via Next.js 16 `useSearchParams()` inside `<Suspense>`, preserving `?design=`, `?product=`, `?size=`, and filters while `safeQuery()` strips secret-looking keys.
+  - **How It Works copy:** Wired `/how-it-works` to `await onlinePaymentsOpen()` so Ready-Made shows request-based wording while payments are OFF, and aligned Custom Design step 3 to promise a quote first (both English and Vietnamese `"bạn"` voice).
+  - **CI (`HF-M3`):** Added `NODE_ENV=development npm run db:seed:keepsakes` to the `playwright-e2e` job in `.github/workflows/ci.yml`.
+
+### Founder deploy steps (in order)
+1. **Database:** No schema or migration changes (`prisma/migrations/` untouched). No migration command needed.
+2. **Environment variables:** No new Vercel environment variables needed. Online payments remain OFF by default.
+3. **Merge PR:** Push `fix/wave-0b-hygiene` and merge into `main` with **"Create a merge commit"**. Confirm both `verify` and `playwright-e2e` CI jobs are green.
+4. **Inngest Cloud sync (SEC-M2):** After Vercel deploys, check the Inngest dashboard for your production app and verify `daily-retention-sweep` (`30 8 * * *` UTC) appears in the synced function list (click Sync if needed). The manual "Delete expired files" button in `/adm/admin/custom-orders` works regardless.
+5. **Post-deploy hand checks (English & Vietnamese):**
+   - Open `/how-it-works` and `/vi/how-it-works` (with payments OFF): verify the Ready-Made card describes ordering by request (no cart / Buy Now wording) and Custom Design step 3 promises a quote first. Review the new Vietnamese wording in `src/i18n/vi.ts` (`how.buyNameClosed`, `how.buyStepsClosed`, `how.buyNoteClosed`, `how.customSteps[2]`) to confirm tone.
+   - Open `/custom/request?design=salon-qr-counter-sign` (or any live slug) and click the language switch (`Tiếng Việt` / `English`): confirm `?design=...` stays in the URL.
+   - Visit `/adm/admin/fonts` and `/adm/admin/ai/calligraphy` signed out (confirm refused/redirected) and signed in (confirm page loads and actions work).
+
+### Rollback
+Revert the Wave 0b merge commit on `main` (pure code rollback; no database changes or env vars to undo).
+
+---
+
+# Earlier hand-off (7 Dec 2026)
 
 A wrap-up of the work done with Claude from mid-November to 7 December 2026, written so the
 project can be picked up later by the founder or anyone else. Each feature has its own plan and
