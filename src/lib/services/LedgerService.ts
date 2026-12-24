@@ -556,6 +556,7 @@ async function commitLedgerPostings(
       | "DISPUTE_HOLD"
       | "DISPUTE_RELEASE"
       | "CUSTOM_DEPOSIT"
+      | "CUSTOM_BALANCE"
       | "CUSTOM_DEPOSIT_REFUND"
       | "CUSTOM_DEPOSIT_DISPUTE_HOLD"
       | "CUSTOM_DEPOSIT_DISPUTE_RELEASE";
@@ -795,6 +796,152 @@ export async function postCustomOrderDepositLedger(
     type: "CUSTOM_DEPOSIT",
     description: `Custom request ${input.requestNumber} ${input.kind.toLowerCase()} settlement`,
     referenceType: "CUSTOM_PAYMENT",
+    referenceId: input.paymentId,
+    currency: "USD",
+    postings,
+  });
+}
+
+/** Pure builder for custom-order final balance settlement postings (Wave 4b / TB-M05b, INV-009). */
+export function buildCustomOrderBalancePostings(input: {
+  balanceMinor: bigint;
+  shippingMinor: bigint;
+  taxMinor: bigint;
+  currency: string;
+}): DraftLedgerPosting[] {
+  const currency = normalizeCurrency(input.currency);
+  if (typeof input.balanceMinor !== "bigint" || input.balanceMinor <= 0n) {
+    throw new LedgerImbalanceError("Custom order balanceMinor must be positive");
+  }
+  if (typeof input.shippingMinor !== "bigint" || input.shippingMinor < 0n) {
+    throw new LedgerImbalanceError("Custom order shippingMinor must be non-negative");
+  }
+  if (typeof input.taxMinor !== "bigint" || input.taxMinor < 0n) {
+    throw new LedgerImbalanceError("Custom order taxMinor must be non-negative");
+  }
+  const grossTotal = input.balanceMinor + input.shippingMinor + input.taxMinor;
+  const postings: DraftLedgerPosting[] = [
+    { accountCode: "STRIPE_CLEARING", amountMinor: grossTotal, currency },
+    { accountCode: "PLATFORM_PRODUCT_REVENUE", amountMinor: -input.balanceMinor, currency },
+  ];
+  if (input.shippingMinor > 0n) {
+    postings.push({ accountCode: "SHIPPING_REVENUE", amountMinor: -input.shippingMinor, currency });
+  }
+  if (input.taxMinor > 0n) {
+    postings.push({ accountCode: "TAX_PAYABLE", amountMinor: -input.taxMinor, currency });
+  }
+  assertBalancedPostings(postings);
+  return postings;
+}
+
+/** Posts balanced double-entry settlement for a custom-order final balance inside $transaction. */
+export async function postCustomOrderBalanceLedger(
+  tx: LedgerTxClient,
+  input: {
+    paymentId: string;
+    requestNumber: string;
+    balanceMinor: bigint;
+    shippingMinor: bigint;
+    taxMinor: bigint;
+    currency: string;
+  }
+) {
+  const postings = buildCustomOrderBalancePostings(input);
+  return commitLedgerPostings(tx, {
+    type: "CUSTOM_BALANCE",
+    description: `Custom request ${input.requestNumber} balance settlement`,
+    referenceType: "CUSTOM_PAYMENT",
+    referenceId: input.paymentId,
+    currency: "USD",
+    postings,
+  });
+}
+
+/**
+ * Pure builder for custom-order balance refund reversal postings (Wave 4b audit W4B-C1, INV-009):
+ * Uses telescoping cumulative pro-rata allocation across TAX_PAYABLE, SHIPPING_REVENUE, and
+ * residual PLATFORM_PRODUCT_REVENUE so multi-step partial + full refunds net every account to 0n.
+ */
+export function buildCustomOrderBalanceRefundPostings(input: {
+  balanceMinor: bigint;
+  shippingMinor: bigint;
+  taxMinor: bigint;
+  refundAmountMinor: bigint;
+  alreadyRefundedMinor?: bigint;
+  currency: string;
+}): DraftLedgerPosting[] {
+  const currency = normalizeCurrency(input.currency);
+  if (typeof input.balanceMinor !== "bigint" || input.balanceMinor < 0n) {
+    throw new LedgerImbalanceError("Custom order balanceMinor must be non-negative");
+  }
+  if (typeof input.shippingMinor !== "bigint" || input.shippingMinor < 0n) {
+    throw new LedgerImbalanceError("Custom order shippingMinor must be non-negative");
+  }
+  if (typeof input.taxMinor !== "bigint" || input.taxMinor < 0n) {
+    throw new LedgerImbalanceError("Custom order taxMinor must be non-negative");
+  }
+  const grossTotal = input.balanceMinor + input.shippingMinor + input.taxMinor;
+  if (grossTotal <= 0n) {
+    throw new LedgerImbalanceError("Custom order balance gross total must be positive");
+  }
+  if (typeof input.refundAmountMinor !== "bigint" || input.refundAmountMinor <= 0n) {
+    throw new LedgerImbalanceError("Custom order balance refundAmountMinor must be positive");
+  }
+  const prevRaw = input.alreadyRefundedMinor ?? 0n;
+  if (typeof prevRaw !== "bigint" || prevRaw < 0n) {
+    throw new LedgerImbalanceError("alreadyRefundedMinor must be non-negative");
+  }
+  const prevCum = prevRaw > grossTotal ? grossTotal : prevRaw;
+  const nextRaw = prevCum + input.refundAmountMinor;
+  const nextCum = nextRaw > grossTotal ? grossTotal : nextRaw;
+  const delta = nextCum - prevCum;
+  if (delta <= 0n) {
+    throw new LedgerImbalanceError("Refund exceeds remaining custom balance capacity");
+  }
+
+  const proRata = (component: bigint, cumulative: bigint): bigint =>
+    (component * cumulative) / grossTotal;
+
+  const taxDelta = proRata(input.taxMinor, nextCum) - proRata(input.taxMinor, prevCum);
+  const shippingDelta =
+    proRata(input.shippingMinor, nextCum) - proRata(input.shippingMinor, prevCum);
+  const productDelta = delta - taxDelta - shippingDelta;
+
+  const postings: DraftLedgerPosting[] = [
+    { accountCode: "STRIPE_CLEARING", amountMinor: -delta, currency },
+  ];
+  if (productDelta !== 0n) {
+    postings.push({ accountCode: "PLATFORM_PRODUCT_REVENUE", amountMinor: productDelta, currency });
+  }
+  if (shippingDelta !== 0n) {
+    postings.push({ accountCode: "SHIPPING_REVENUE", amountMinor: shippingDelta, currency });
+  }
+  if (taxDelta !== 0n) {
+    postings.push({ accountCode: "TAX_PAYABLE", amountMinor: taxDelta, currency });
+  }
+  assertBalancedPostings(postings);
+  return postings;
+}
+
+/** Posts balanced double-entry reversal for a refunded custom-order balance inside $transaction (W4B-C1). */
+export async function postCustomOrderBalanceRefundLedger(
+  tx: LedgerTxClient,
+  input: {
+    paymentId: string;
+    requestNumber: string;
+    balanceMinor: bigint;
+    shippingMinor: bigint;
+    taxMinor: bigint;
+    refundAmountMinor: bigint;
+    alreadyRefundedMinor?: bigint;
+    currency: string;
+  }
+) {
+  const postings = buildCustomOrderBalanceRefundPostings(input);
+  return commitLedgerPostings(tx, {
+    type: "CUSTOM_DEPOSIT_REFUND",
+    description: `Custom request ${input.requestNumber} balance refund reversal`,
+    referenceType: "CUSTOM_REFUND",
     referenceId: input.paymentId,
     currency: "USD",
     postings,

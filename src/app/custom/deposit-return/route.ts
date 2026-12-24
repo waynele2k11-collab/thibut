@@ -7,7 +7,7 @@ import {
 } from "@/lib/custom-orders/upload-ticket";
 import { privatePageAddress } from "@/app/r/[token]/result-codes";
 
-const ALLOWED_DONE = new Set(["deposit-paid", "change-paid"] as const);
+const ALLOWED_DONE = new Set(["deposit-paid", "change-paid", "balance-paid"] as const);
 
 /**
  * Tokenless Stripe return endpoint for custom-order deposits (Wave 4a audit W4A-C1).
@@ -30,7 +30,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         problem: "payment-cancelled",
         lang: payload.lang ?? undefined,
       });
-    } else if (ALLOWED_DONE.has(result as "deposit-paid" | "change-paid")) {
+    } else if (ALLOWED_DONE.has(result as "deposit-paid" | "change-paid" | "balance-paid")) {
       targetPath = privatePageAddress(payload.token, {
         done: result,
         lang: payload.lang ?? undefined,

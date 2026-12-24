@@ -781,6 +781,7 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/r/[token]/actions.ts#payDepositAction": PRIVATE_LINK,
   "src/app/r/[token]/actions.ts#payChangeDepositAction": PRIVATE_LINK,
   "src/app/r/[token]/actions.ts#cancelPendingChangeAction": PRIVATE_LINK,
+  "src/app/r/[token]/actions.ts#payBalanceAction": PRIVATE_LINK,
   "src/app/r/[token]/swap-actions.ts#swapPhotoAction": PRIVATE_LINK,
 };
 

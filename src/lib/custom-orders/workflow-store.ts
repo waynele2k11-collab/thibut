@@ -65,6 +65,7 @@ interface DesignRequestCols {
   approvedProofId: string | null;
   approvedAt: Date | null;
   approvedByEmail: string | null;
+  orderId: string | null;
   internalNotes: string | null;
   closeReason: string | null;
   reminderSentAt: Date | null;
@@ -117,6 +118,29 @@ interface DesignRequestPaymentCols {
   status: string;
   paidAt: Date | null;
   createdAt: Date;
+}
+
+/** Added by migration 0028 (Wave 4b / W4A-L2). Tolerant reader when absent. */
+interface DesignRequestPaymentCreditCols {
+  paymentId: string;
+  requestId: string;
+  creditedMinor: bigint;
+}
+
+interface OrderCols {
+  id: string;
+  orderNumber: string;
+}
+
+interface LedgerTransactionCols {
+  id: string;
+  referenceType: string | null;
+  referenceId: string | null;
+}
+
+interface LedgerPostingCols {
+  transactionId: string;
+  amountMinor: bigint;
 }
 
 interface DesignRequestChangeCols {
@@ -228,6 +252,10 @@ interface Tables {
   designRequestReference: Table<DesignRequestReferenceCols>;
   designRequestQuote: Table<DesignRequestQuoteCols>;
   designRequestPayment: Table<DesignRequestPaymentCols>;
+  designRequestPaymentCredit?: Table<DesignRequestPaymentCreditCols>;
+  order: Table<OrderCols>;
+  ledgerTransaction?: Table<LedgerTransactionCols>;
+  ledgerPosting?: Table<LedgerPostingCols>;
   designRequestChange: Table<DesignRequestChangeCols>;
   designProof: Table<DesignProofCols>;
   designRequestEvent: Table<DesignRequestEventCols>;
@@ -263,6 +291,76 @@ async function attempt(work: (tx: Tables) => Promise<void>): Promise<boolean> {
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
+}
+
+function isPaymentCreditSchemaMissing(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  if (typeof error !== "object" || error === null) return false;
+  const code = (error as { code?: unknown }).code;
+  return code === "P2021" || code === "P2022";
+}
+
+const CREDIT_SCHEMA_BACKOFF_MS = 60_000;
+let paymentCreditMissingUntil = 0;
+
+/**
+ * Tolerant reader for migration 0028 (`DesignRequestPaymentCredit`, Wave 4b / W4A-L2).
+ * When code deploys ahead of migration 0028, falls back to empty Map for 60s so existing
+ * chronological floor replay continues seamlessly without errors.
+ */
+async function loadPaymentCreditsSafe(paymentIds: readonly string[]): Promise<Map<string, bigint>> {
+  if (paymentIds.length === 0) return new Map();
+  if (Date.now() < paymentCreditMissingUntil) return new Map();
+  const table = db().designRequestPaymentCredit;
+  if (!table || typeof table.findMany !== "function") {
+    paymentCreditMissingUntil = Date.now() + CREDIT_SCHEMA_BACKOFF_MS;
+    return new Map();
+  }
+  try {
+    const rows = await table.findMany({
+      where: { paymentId: { in: [...paymentIds] } },
+      select: { paymentId: true, creditedMinor: true },
+    });
+    return new Map(rows.map((r) => [r.paymentId, r.creditedMinor]));
+  } catch (error: unknown) {
+    if (isPaymentCreditSchemaMissing(error)) {
+      paymentCreditMissingUntil = Date.now() + CREDIT_SCHEMA_BACKOFF_MS;
+      return new Map();
+    }
+    throw error;
+  }
+}
+
+/**
+ * Loads cumulative refunded amounts per custom payment from `CUSTOM_REFUND` ledger postings
+ * (Wave 4b audit W4B-C2) so partial deposit refunds immediately reduce credited deposits.
+ */
+async function loadPaymentRefundsSafe(paymentIds: readonly string[]): Promise<Map<string, bigint>> {
+  if (paymentIds.length === 0) return new Map();
+  const txTable = db().ledgerTransaction;
+  const postTable = db().ledgerPosting;
+  if (!txTable || !postTable || typeof txTable.findMany !== "function") return new Map();
+  const refundTxs = await txTable.findMany({
+    where: { referenceType: "CUSTOM_REFUND", referenceId: { in: [...paymentIds] } },
+    select: { id: true, referenceId: true },
+  });
+  if (refundTxs.length === 0) return new Map();
+  const txToPayment = new Map<string, string>();
+  for (const r of refundTxs) {
+    if (r.referenceId) txToPayment.set(r.id, r.referenceId);
+  }
+  const postings = await postTable.findMany({
+    where: { transactionId: { in: refundTxs.map((r) => r.id) } },
+    select: { transactionId: true, amountMinor: true },
+  });
+  const totals = new Map<string, bigint>();
+  for (const p of postings) {
+    if (p.amountMinor <= 0n) continue;
+    const payId = txToPayment.get(p.transactionId);
+    if (!payId) continue;
+    totals.set(payId, (totals.get(payId) ?? 0n) + p.amountMinor);
+  }
+  return totals;
 }
 
 const SETTINGS_ROW_ID = 1;
@@ -319,6 +417,7 @@ const DETAIL_SELECT = {
   acceptedQuoteId: true,
   approvedProofId: true,
   approvedAt: true,
+  orderId: true,
   reminderSentAt: true,
   closedAt: true,
   quoteNeedsReview: true,
@@ -436,11 +535,23 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
     }),
     db().designRequestPayment.findMany({
       where: { requestId, status: "PAID" },
-      select: { kind: true, amountMinor: true, paidAt: true, createdAt: true },
+      select: { id: true, kind: true, amountMinor: true, paidAt: true, createdAt: true },
       orderBy: [{ paidAt: "asc" }, { createdAt: "asc" }],
     }),
     sizeLabels([row.catalogVariantId]),
   ]);
+
+  const paymentIds = payments.map((p) => p.id);
+  const [paymentCredits, paymentRefunds] = await Promise.all([
+    loadPaymentCreditsSafe(paymentIds),
+    loadPaymentRefundsSafe(paymentIds),
+  ]);
+  const linkedOrder = row.orderId
+    ? await db().order.findFirst({
+        where: { id: row.orderId },
+        select: { id: true, orderNumber: true },
+      })
+    : null;
 
   const designIds = references.map((r) => r.designId).filter((id): id is string => Boolean(id));
   const designs =
@@ -482,9 +593,21 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
   ];
 
   const acceptedQuote = quotes.find((q) => q.id === row.acceptedQuoteId && q.status === "ACCEPTED") ?? null;
+  const paymentsWithCredits = payments.map((p) => ({
+    kind: p.kind,
+    amountMinor: p.amountMinor,
+    creditedMinor: paymentCredits.get(p.id) ?? null,
+    refundedMinor: paymentRefunds.get(p.id) ?? 0n,
+  }));
   const paidDepositsMinor = acceptedQuote
-    ? creditedDepositsMinor(acceptedQuote.totalMinor, payments)
-    : payments.filter((p) => p.kind === "DEPOSIT").reduce((sum, p) => sum + p.amountMinor, 0n);
+    ? creditedDepositsMinor(acceptedQuote.totalMinor, paymentsWithCredits)
+    : paymentsWithCredits
+        .filter((p) => p.kind === "DEPOSIT")
+        .reduce((sum, p) => {
+          const rem = p.amountMinor > p.refundedMinor ? p.amountMinor - p.refundedMinor : 0n;
+          const eff = p.creditedMinor !== null && p.creditedMinor < rem ? p.creditedMinor : rem;
+          return sum + eff;
+        }, 0n);
 
   return {
     id: row.id,
@@ -516,6 +639,8 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
     acceptedQuoteId: row.acceptedQuoteId,
     approvedProofId: row.approvedProofId,
     approvedAt: row.approvedAt,
+    orderId: row.orderId,
+    orderNumber: linkedOrder?.orderNumber ?? null,
     reminderSentAt: row.reminderSentAt,
     closedAt: row.closedAt,
     doubleSidedMultiplierBps: product?.doubleSidedMultiplierBps ?? null,
@@ -769,6 +894,7 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
         where: {
           id: move.requestId,
           status: move.from,
+          ...(move.from === "APPROVED" ? { orderId: null } : {}),
           ...(move.expectTokenHash ? { linkTokenHash: move.expectTokenHash } : {}),
           // A held request is not answered, changed or expired (review PT-H1).
           ...(move.expectNotHeld ? { heldAt: null } : {}),
@@ -819,9 +945,16 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
         });
         if (paidCount > 0) throw new Lost();
       }
+      if (move.from === "APPROVED" && (move.to === "IN_DESIGN" || move.to === "CANCELLED")) {
+        const paidBalance = await tx.designRequestPayment.count({
+          where: { requestId: move.requestId, kind: "BALANCE", status: { in: ["PAID", "DISPUTED"] } },
+        });
+        if (paidBalance > 0) throw new Lost();
+      }
       if (
         move.supersedeSentQuotes ||
         move.sendQuoteId ||
+        move.clearApproval ||
         move.closing ||
         move.to === "CANCELLED" ||
         move.to === "EXPIRED" ||
@@ -923,6 +1056,13 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
         data: Object.keys(data).length > 0 ? data : { status: expected },
       });
       if (touched.count !== 1) throw new Lost();
+      // Audit W4B-M3: void PENDING payments whenever quotes are sent, superseded, or accepted via touchRequest.
+      if (extras.sendQuoteId || extras.supersedeSentQuotes || extras.acceptQuoteId) {
+        await tx.designRequestPayment.updateMany({
+          where: { requestId, status: "PENDING" },
+          data: { status: "VOID" },
+        });
+      }
       await applyExtras(tx, requestId, extras, at);
       await tx.designRequestEvent.create({ data: eventData(requestId, event, at), select: { id: true } });
     });

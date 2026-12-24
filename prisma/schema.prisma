@@ -2115,7 +2115,7 @@ model DesignRequestPayment {
   id                      String        @id @default(uuid())
   requestId               String
   request                 DesignRequest @relation(fields: [requestId], references: [id])
-  /// "DEPOSIT" | "CHANGE" | "PHOTO_SWAP"
+  /// "DEPOSIT" | "CHANGE" | "PHOTO_SWAP" | "BALANCE"
   kind                    String
   /// The quote the amount was taken from.
   quoteId                 String?
@@ -2133,7 +2133,26 @@ model DesignRequestPayment {
   refundedAt              DateTime?
   createdAt               DateTime      @default(now())
 
+  /// Immutable credited-deposit snapshot recorded at settlement (migration 0028, W4A-L2).
+  /// Relation only: adds no column to DesignRequestPayment.
+  credit DesignRequestPaymentCredit?
+
   @@index([requestId, status])
+}
+
+/// Immutable snapshot of how much a settled custom-order payment credited toward the final price
+/// at settlement time (migration 0028, Wave 4b / W4A-L2). Financial record: ON DELETE RESTRICT.
+/// SQL CHECK constraints enforce creditedMinor >= 0 and currency = 'USD'.
+model DesignRequestPaymentCredit {
+  paymentId     String               @id
+  payment       DesignRequestPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  requestId     String
+  quoteId       String?
+  creditedMinor BigInt
+  currency      String               @default("USD")
+  recordedAt    DateTime             @default(now())
+
+  @@index([requestId])
 }
 
 model DesignRequestChange {

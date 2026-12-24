@@ -33,6 +33,7 @@ import {
   acceptQuoteAction,
   approveDesignAction,
   cancelPendingChangeAction,
+  payBalanceAction,
   payChangeDepositAction,
   payDepositAction,
   requestChangeAction,
@@ -172,7 +173,8 @@ export default async function CustomerRequestPage({
   const doneCode = Array.isArray(done) ? done[0] : done;
   const awaitingWebhook =
     (doneCode === "deposit-paid" && detail.status === "AWAITING_DEPOSIT") ||
-    (doneCode === "change-paid" && detail.status === "CHANGE_AWAITING_DEPOSIT");
+    (doneCode === "change-paid" && detail.status === "CHANGE_AWAITING_DEPOSIT") ||
+    (doneCode === "balance-paid" && detail.status === "APPROVED");
   const bannerDoneText = awaitingWebhook ? text.DEPOSIT_CONFIRMING_TEXT : doneText;
   // A photo swap uploads ahead of its form. Its session is issued only here, only when a swap
   // can be sent, and is bound to this request and to the link this page was opened with.
@@ -279,6 +281,18 @@ export default async function CustomerRequestPage({
             )}
             {model.balanceMinor !== null && (
               <p className={BODY}>{fill(t.balance, { amount: formatMinor(model.balanceMinor) })}</p>
+            )}
+            {model.orderNumber && (
+              <p className={BODY}>{text.orderNumberSentence(model.orderNumber)}</p>
+            )}
+            {model.canPayBalance && model.balanceMinor !== null && (
+              <form action={payBalanceAction}>
+                <input type="hidden" name="token" value={token} />
+                {langField}
+                <button type="submit" className={PRIMARY_BUTTON}>
+                  {text.payBalanceButtonLabel(formatMinor(model.balanceMinor))}
+                </button>
+              </form>
             )}
             {model.canAcceptQuote && (
               <form action={acceptQuoteAction}>

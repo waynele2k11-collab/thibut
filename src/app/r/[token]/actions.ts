@@ -5,6 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { depositCheckoutDeps } from "@/lib/payments/customOrderDepositRuntime";
 import {
   cancelPendingChange,
+  startBalanceCheckout,
   startChangeDepositCheckout,
   startDepositCheckout,
 } from "@/lib/custom-orders/deposit-checkout";
@@ -202,4 +203,18 @@ export async function cancelPendingChangeAction(formData: FormData) {
   const result = await cancelPendingChange(depositCheckoutDeps(), token);
   if (!result.ok) back(token, "problem", result.code, lang);
   back(token, "done", "change-cancelled", lang);
+}
+
+/** Wave 4b: Starts or resumes Stripe Checkout for the final balance (`APPROVED` -> `PAID` + `Order`). */
+export async function payBalanceAction(formData: FormData) {
+  const { token, lang } = await validToken(formData);
+  let result: Awaited<ReturnType<typeof startBalanceCheckout>>;
+  try {
+    result = await startBalanceCheckout(depositCheckoutDeps(), token);
+  } catch {
+    back(token, "problem", "unavailable", lang);
+  }
+  if (!result.ok) back(token, "problem", result.code, lang);
+  await setDepositReturnCookie(token, lang);
+  redirect(result.url);
 }

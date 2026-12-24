@@ -109,6 +109,9 @@ export interface RequestDetail extends RequestSummary {
   acceptedQuoteId: string | null;
   approvedProofId: string | null;
   approvedAt: Date | null;
+  /** Linked production Order once the final balance is paid (Wave 4b / TB-M05b). */
+  orderId?: string | null;
+  orderNumber?: string | null;
   reminderSentAt: Date | null;
   closedAt: Date | null;
   /** The brief was edited after a quote was sent or accepted: the price may no longer fit. */
@@ -381,7 +384,9 @@ export type FounderEmailKind =
   | "CHANGE_REQUESTED"
   | "DESIGN_APPROVED"
   | "QUOTE_ACCEPTED"
-  | "PHOTO_SWAP_REQUESTED";
+  | "PHOTO_SWAP_REQUESTED"
+  | "BALANCE_PAID"
+  | "LATE_PAYMENT_REVIEW";
 
 export interface CustomerNotice {
   requestNumber: string;

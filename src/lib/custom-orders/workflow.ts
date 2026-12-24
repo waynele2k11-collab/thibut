@@ -327,6 +327,10 @@ export interface CustomerPageModel {
   changeDeposit: { amountMinor: bigint; credited: boolean } | null;
   /** After approval: the quote minus deposits paid. Shipping and tax come at checkout. */
   balanceMinor: bigint | null;
+  /** Wave 4b: customer can pay the final balance for an approved proof via Stripe Checkout. */
+  canPayBalance: boolean;
+  /** Linked Order number once the final balance has been settled (Wave 4b). */
+  orderNumber: string | null;
   proofs: ProofRow[];
   earlierProofs: ProofRow[];
   /** A Personalized request: a fixed price (no quote table) and a photo swap instead of a change. */
@@ -425,6 +429,8 @@ function heldPageModel(detail: RequestDetail, text: CustomerText): CustomerPageM
     canCancelPendingChange: false,
     changeDeposit: null,
     balanceMinor: null,
+    canPayBalance: false,
+    orderNumber: null,
     proofs: [],
     earlierProofs: [],
   };
@@ -555,6 +561,16 @@ export function customerPageModel(
       detail.status === "APPROVED" && quotes.accepted
         ? balanceDueMinor(quotes.accepted.totalMinor, detail.paidDepositsMinor)
         : null,
+    canPayBalance:
+      paymentsConfigured &&
+      DEPOSIT_PAYMENT_BUILT &&
+      detail.status === "APPROVED" &&
+      !detail.orderId &&
+      !revised &&
+      quotes.accepted !== null &&
+      verifyApprovedProofBinding(detail).ok &&
+      balanceDueMinor(quotes.accepted.totalMinor, detail.paidDepositsMinor) > 0n,
+    orderNumber: detail.orderNumber ?? null,
     proofs: proofs.latestSent,
     earlierProofs: proofs.earlier,
   };

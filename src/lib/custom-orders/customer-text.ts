@@ -88,6 +88,7 @@ export const CUSTOMER_DONE_TEXT = {
   "deposit-paid": "Thank you. Your deposit was received and we are starting on your design.",
   "change-paid": "Thank you. Your change deposit was received and we are updating your design.",
   "change-cancelled": "Your pending change request was cancelled. You can approve the current design below.",
+  "balance-paid": "Thank you. Your final payment was received and your order is now in our production queue.",
 } as const;
 
 export const CUSTOMER_PROBLEM_TEXT = {
@@ -114,6 +115,12 @@ export function payChangeDepositButtonLabel(amount: string): string {
 }
 export function resumeChangePaymentButtonLabel(amount: string): string {
   return `Pay Change Deposit (${amount})`;
+}
+export function payBalanceButtonLabel(amount: string): string {
+  return `Pay Balance & Place Order (${amount})`;
+}
+export function orderNumberSentence(orderNumber: string): string {
+  return `Order number: ${orderNumber}`;
 }
 export const CANCEL_CHANGE_BUTTON = "Cancel Change Request";
 export const DEPOSIT_CONFIRMING_TEXT =

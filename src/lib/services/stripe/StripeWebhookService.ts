@@ -1,10 +1,13 @@
 import "server-only";
+import crypto from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import type Stripe from "stripe";
 import { z } from "zod";
 import { sendDigitalDownloadEmail } from "@/lib/email";
 import prisma from "@/lib/prisma";
 import {
+  postCustomOrderBalanceLedger,
+  postCustomOrderBalanceRefundLedger,
   postCustomOrderDepositDisputeHoldLedger,
   postCustomOrderDepositDisputeReleaseLedger,
   postCustomOrderDepositLedger,
@@ -14,8 +17,17 @@ import {
   postOrderRefundLedger,
   postOrderSaleLedger,
 } from "@/lib/services/LedgerService";
+import {
+  balanceDueMinor,
+  computePaymentCreditedMinor,
+  creditedDepositsMinor,
+} from "@/lib/custom-orders/deposit";
 import { CUSTOM_ORDER_DEPOSIT_FLOW } from "@/lib/custom-orders/deposit-checkout";
 import { customOrderNotifier } from "@/lib/custom-orders/emails";
+import { verifyApprovedProofBinding } from "@/lib/custom-orders/workflow";
+import type { DesignRequestStatus } from "@/lib/custom-orders/status";
+import type { EventRow, ProofRow } from "@/lib/custom-orders/workflow-ports";
+import { stripe } from "@/lib/stripe";
 import { claimWebhookEventLease } from "@/lib/services/stripe/webhookLease";
 import { errorSummary } from "@/lib/security/log-safe";
 
@@ -59,9 +71,11 @@ const CheckoutSessionCompletedSchema = z
     id: z.string().min(1),
     payment_status: z.string(),
     amount_total: z.number().int().nullable().optional(),
+    amount_subtotal: z.number().int().nullable().optional(),
     currency: z.string().nullable().optional(),
     payment_intent: ExpandableIdSchema.nullable().optional(),
     metadata: z.record(z.string(), z.string().optional()).nullable().optional(),
+    shipping_details: z.record(z.string(), z.unknown()).nullable().optional(),
     total_details: z
       .object({
         amount_tax: z.number().int().nonnegative().nullable().optional(),
@@ -360,8 +374,201 @@ async function reverseAllCreatorEarnings(
 
 interface PostCommitCustomDepositEffects {
   didSettle: boolean;
+  progressed: boolean;
   requestNumber: string;
   kind: string;
+}
+
+/**
+ * Loads the authoritative `{ balanceMinor, shippingMinor, taxMinor, grossTotal }` breakdown of a
+ * settled custom payment from its original `CUSTOM_PAYMENT` ledger transaction (audit W4B-C1),
+ * falling back to `fallbackAmountMinor` if no ledger row exists. Works identically for late
+ * `BALANCE` payments without a linked `Order`.
+ */
+async function loadCustomPaymentLedgerBreakdown(
+  tx: Prisma.TransactionClient,
+  paymentId: string,
+  fallbackAmountMinor: bigint
+): Promise<{
+  balanceMinor: bigint;
+  shippingMinor: bigint;
+  taxMinor: bigint;
+  grossTotal: bigint;
+}> {
+  const original = await tx.ledgerTransaction.findFirst({
+    where: { referenceType: "CUSTOM_PAYMENT", referenceId: paymentId },
+    include: {
+      postings: {
+        include: { account: { select: { code: true } } },
+      },
+    },
+  });
+  if (!original || original.postings.length === 0) {
+    return {
+      balanceMinor: fallbackAmountMinor,
+      shippingMinor: 0n,
+      taxMinor: 0n,
+      grossTotal: fallbackAmountMinor,
+    };
+  }
+  let balanceMinor = 0n;
+  let shippingMinor = 0n;
+  let taxMinor = 0n;
+  for (const posting of original.postings) {
+    const code = posting.account?.code;
+    if (code === "PLATFORM_PRODUCT_REVENUE" && posting.amountMinor < 0n) {
+      balanceMinor += -posting.amountMinor;
+    } else if (code === "SHIPPING_REVENUE" && posting.amountMinor < 0n) {
+      shippingMinor += -posting.amountMinor;
+    } else if (code === "TAX_PAYABLE" && posting.amountMinor < 0n) {
+      taxMinor += -posting.amountMinor;
+    }
+  }
+  const grossTotal = balanceMinor + shippingMinor + taxMinor;
+  if (grossTotal <= 0n) {
+    return {
+      balanceMinor: fallbackAmountMinor,
+      shippingMinor: 0n,
+      taxMinor: 0n,
+      grossTotal: fallbackAmountMinor,
+    };
+  }
+  return { balanceMinor, shippingMinor, taxMinor, grossTotal };
+}
+
+async function loadCustomPaymentAlreadyRefundedMinor(
+  tx: Prisma.TransactionClient,
+  paymentId: string
+): Promise<bigint> {
+  const priorRefundTxs = await tx.ledgerTransaction.findMany({
+    where: { referenceType: "CUSTOM_REFUND", referenceId: paymentId },
+    include: {
+      postings: { select: { amountMinor: true } },
+    },
+  });
+  return priorRefundTxs.reduce((sum, ltx) => {
+    const pos = ltx.postings.reduce((s, p) => (p.amountMinor > 0n ? s + p.amountMinor : s), 0n);
+    return sum + pos;
+  }, 0n);
+}
+
+/**
+ * Recomputes live credited deposits inside `$transaction` using `DesignRequestPaymentCredit`
+ * snapshots (when present) minus any partial `CUSTOM_REFUND` ledger postings (audit W4B-C2).
+ */
+async function computeLiveCreditedDepositsWebhookTx(
+  tx: Prisma.TransactionClient,
+  requestId: string,
+  quoteTotalMinor: bigint,
+  excludePaymentId: string | null,
+  useCreditTable: boolean
+): Promise<bigint> {
+  const priorPaid = await tx.designRequestPayment.findMany({
+    where: {
+      requestId,
+      status: "PAID",
+      ...(excludePaymentId ? { id: { not: excludePaymentId } } : {}),
+    },
+    select: { id: true, kind: true, amountMinor: true },
+    orderBy: [{ paidAt: "asc" }, { createdAt: "asc" }],
+  });
+  if (priorPaid.length === 0) return 0n;
+  const payIds = priorPaid.map((p) => p.id);
+  const [creditRows, refundTxs] = await Promise.all([
+    useCreditTable
+      ? tx.designRequestPaymentCredit.findMany({
+          where: { paymentId: { in: payIds } },
+          select: { paymentId: true, creditedMinor: true },
+        })
+      : Promise.resolve([]),
+    tx.ledgerTransaction.findMany({
+      where: { referenceType: "CUSTOM_REFUND", referenceId: { in: payIds } },
+      include: { postings: { select: { amountMinor: true } } },
+    }),
+  ]);
+  const creditMap = new Map(creditRows.map((c) => [c.paymentId, c.creditedMinor]));
+  const refundMap = new Map<string, bigint>();
+  for (const rtx of refundTxs) {
+    if (!rtx.referenceId) continue;
+    const pos = rtx.postings.reduce((s, p) => (p.amountMinor > 0n ? s + p.amountMinor : s), 0n);
+    refundMap.set(rtx.referenceId, (refundMap.get(rtx.referenceId) ?? 0n) + pos);
+  }
+  return creditedDepositsMinor(
+    quoteTotalMinor,
+    priorPaid.map((p) => ({
+      kind: p.kind,
+      amountMinor: p.amountMinor,
+      creditedMinor: creditMap.get(p.id) ?? null,
+      refundedMinor: refundMap.get(p.id) ?? 0n,
+    }))
+  );
+}
+
+/**
+ * Voids any open `PENDING` `BALANCE` rows when a `DEPOSIT`/`CHANGE` is refunded or disputed
+ * (audit W4B-C2) and returns their Stripe Checkout session IDs for best-effort post-commit expiry.
+ */
+async function voidPendingBalancePaymentsTx(
+  tx: Prisma.TransactionClient,
+  requestId: string
+): Promise<string[]> {
+  const pendingBalances = await tx.designRequestPayment.findMany({
+    where: { requestId, kind: "BALANCE", status: "PENDING" },
+    select: { id: true, stripeCheckoutSessionId: true },
+  });
+  if (pendingBalances.length === 0) return [];
+  await tx.designRequestPayment.updateMany({
+    where: { requestId, kind: "BALANCE", status: "PENDING" },
+    data: { status: "VOID" },
+  });
+  return pendingBalances
+    .map((p) => p.stripeCheckoutSessionId)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+}
+
+async function expireStripeSessionsBestEffort(sessionIds: readonly string[]): Promise<void> {
+  for (const sessionId of sessionIds) {
+    try {
+      await stripe.checkout.sessions.expire(sessionId);
+    } catch {
+      // Already expired or completed; best-effort only.
+    }
+  }
+}
+
+const CREDIT_TABLE_BACKOFF_MS = 60_000;
+let creditTableMissingUntil = 0;
+
+/**
+ * Checks whether additive migration 0028 (`DesignRequestPaymentCredit`) exists before entering
+ * a Prisma `$transaction`, so a pre-0028 database never aborts a payment transaction.
+ */
+async function isPaymentCreditTableAvailable(): Promise<boolean> {
+  if (Date.now() < creditTableMissingUntil) return false;
+  const delegate = (
+    prisma as unknown as {
+      designRequestPaymentCredit?: { findFirst?: (args: unknown) => Promise<unknown> };
+    }
+  ).designRequestPaymentCredit;
+  if (typeof delegate?.findFirst !== "function") {
+    creditTableMissingUntil = Date.now() + CREDIT_TABLE_BACKOFF_MS;
+    return false;
+  }
+  try {
+    await delegate.findFirst({ select: { paymentId: true } });
+    return true;
+  } catch (error: unknown) {
+    const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : null;
+    if (error instanceof TypeError || code === "P2021" || code === "P2022") {
+      creditTableMissingUntil = Date.now() + CREDIT_TABLE_BACKOFF_MS;
+      return false;
+    }
+    throw error;
+  }
+}
+
+function generateCustomOrderNumber(): string {
+  return `TBO-${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
 }
 
 async function handleCustomOrderDepositCompleted(
@@ -384,12 +591,22 @@ async function handleCustomOrderDepositCompleted(
     throw new StripeWebhookValidationError("Custom deposit amount_total missing or invalid");
   }
   const paidMinor = BigInt(session.amount_total);
+  const shippingMinor = BigInt(session.total_details?.amount_shipping ?? 0);
+  const taxMinor = BigInt(session.total_details?.amount_tax ?? 0);
 
   const payment = await prisma.designRequestPayment.findUnique({
     where: { id: paymentId },
     include: {
       request: {
-        select: { id: true, requestNumber: true, status: true },
+        select: {
+          id: true,
+          requestNumber: true,
+          status: true,
+          email: true,
+          acceptedQuoteId: true,
+          approvedProofId: true,
+          orderId: true,
+        },
       },
     },
   });
@@ -402,7 +619,20 @@ async function handleCustomOrderDepositCompleted(
   if (payment.currency.trim().toUpperCase() !== "USD") {
     throw new StripeWebhookValidationError("Stored custom order payment currency mismatch");
   }
-  if (payment.amountMinor !== paidMinor) {
+
+  if (payment.kind === "BALANCE") {
+    const subtotalMinor =
+      typeof session.amount_subtotal === "number" ? BigInt(session.amount_subtotal) : paidMinor;
+    if (
+      subtotalMinor !== payment.amountMinor ||
+      paidMinor !== payment.amountMinor + shippingMinor + taxMinor
+    ) {
+      throw new StripeWebhookValidationError(
+        "Custom order balance amount mismatch",
+        `Expected ${payment.amountMinor.toString()} + shipping/tax, received ${paidMinor.toString()}`
+      );
+    }
+  } else if (payment.amountMinor !== paidMinor) {
     throw new StripeWebhookValidationError(
       "Custom order deposit amount mismatch",
       `Expected ${payment.amountMinor.toString()}, received ${paidMinor.toString()}`
@@ -413,13 +643,72 @@ async function handleCustomOrderDepositCompleted(
     extractChargeIdFromPaymentIntent(session.payment_intent) ??
     extractExpandableId(session.payment_intent);
   const now = new Date();
+  // Audit W4B-L2: only probe migration 0028 table when DEPOSIT/CHANGE (write) or BALANCE (read).
+  const canUseCreditTable = await isPaymentCreditTableAvailable();
 
-  const didSettle = await prisma.$transaction(async (tx) => {
-    // Audit W4A-C4: match BOTH PENDING and VOID so a verified Stripe charge arriving after a
-    // cancel/withdraw/expire race is NEVER silently dropped without a ledger posting. Already-PAID
-    // replays match 0 rows and remain strictly idempotent.
+  const shippingAddress =
+    session.collected_information?.shipping_details ??
+    session.shipping_details ??
+    (session.customer_details?.address
+      ? {
+          name: session.customer_details.name ?? null,
+          address: session.customer_details.address,
+        }
+      : null);
+
+  const txOutcome = await prisma.$transaction(async (tx) => {
+    // Audit W4B-H2: lock DesignRequest FIRST (matching workflow-store & customOrderDepositRuntime)
+    // to eliminate AB-BA deadlocks, then re-read fresh payment & request rows inside the lock!
+    await tx.designRequest.updateMany({
+      where: { id: payment.requestId },
+      data: { id: payment.requestId },
+    });
+
+    const [txPayment, txRequest] = await Promise.all([
+      tx.designRequestPayment.findUnique({
+        where: { id: payment.id },
+        select: {
+          id: true,
+          requestId: true,
+          kind: true,
+          quoteId: true,
+          changeId: true,
+          baseMinor: true,
+          amountMinor: true,
+          status: true,
+          stripeCheckoutSessionId: true,
+        },
+      }),
+      tx.designRequest.findUnique({
+        where: { id: payment.requestId },
+        select: {
+          id: true,
+          requestNumber: true,
+          status: true,
+          email: true,
+          sides: true,
+          heldAt: true,
+          acceptedQuoteId: true,
+          approvedProofId: true,
+          orderId: true,
+        },
+      }),
+    ]);
+
+    if (!txPayment || !txRequest) {
+      await markStripeWebhookProcessed(tx, eventId);
+      return { didSettle: false, progressed: false };
+    }
+
+    // Re-check session binding inside the transaction in case of a concurrent update.
+    if (txPayment.stripeCheckoutSessionId && txPayment.stripeCheckoutSessionId !== session.id) {
+      throw new StripeWebhookValidationError("Checkout session mismatch on custom order payment");
+    }
+
+    // Audit W4A-C4 + W4B-H2: compute wasVoid from FRESH transactional row, not stale pre-tx read.
+    const wasVoid = txPayment.status === "VOID";
     const settled = await tx.designRequestPayment.updateMany({
-      where: { id: payment.id, status: { in: ["PENDING", "VOID"] } },
+      where: { id: txPayment.id, status: { in: ["PENDING", "VOID"] } },
       data: {
         status: "PAID",
         paidAt: now,
@@ -428,104 +717,285 @@ async function handleCustomOrderDepositCompleted(
       },
     });
 
+    let progressed = false;
+
     if (settled.count === 1) {
-      // ALWAYS post balanced double-entry ledger so STRIPE_CLEARING reconciles with Stripe (INV-009).
-      await postCustomOrderDepositLedger(tx, {
-        paymentId: payment.id,
-        requestNumber: payment.request.requestNumber,
-        kind: payment.kind,
-        amountMinor: payment.amountMinor,
-        currency: "USD",
-      });
+      if (txPayment.kind === "BALANCE") {
+        // ALWAYS post balanced double-entry balance ledger so STRIPE_CLEARING reconciles (INV-009).
+        await postCustomOrderBalanceLedger(tx, {
+          paymentId: txPayment.id,
+          requestNumber: txRequest.requestNumber,
+          balanceMinor: txPayment.amountMinor,
+          shippingMinor,
+          taxMinor,
+          currency: "USD",
+        });
+      } else {
+        // ALWAYS post balanced double-entry deposit ledger so STRIPE_CLEARING reconciles (INV-009).
+        await postCustomOrderDepositLedger(tx, {
+          paymentId: txPayment.id,
+          requestNumber: txRequest.requestNumber,
+          kind: txPayment.kind,
+          amountMinor: txPayment.amountMinor,
+          currency: "USD",
+        });
+      }
 
-      const wasVoid = payment.status === "VOID";
-      let progressed = false;
-
-      if (!wasVoid && payment.kind === "DEPOSIT" && payment.quoteId) {
+      if (!wasVoid && txPayment.kind === "DEPOSIT" && txPayment.quoteId) {
         const quoteAccepted = await tx.designRequestQuote.updateMany({
-          where: { id: payment.quoteId, requestId: payment.requestId, status: "SENT" },
+          where: { id: txPayment.quoteId, requestId: txPayment.requestId, status: "SENT" },
           data: { status: "ACCEPTED", acceptedAt: now },
         });
         if (quoteAccepted.count === 1) {
           const moved = await tx.designRequest.updateMany({
-            where: { id: payment.requestId, status: "AWAITING_DEPOSIT" },
-            data: { status: "IN_DESIGN", acceptedQuoteId: payment.quoteId },
+            where: { id: txPayment.requestId, status: "AWAITING_DEPOSIT", heldAt: null },
+            data: { status: "IN_DESIGN", acceptedQuoteId: txPayment.quoteId },
           });
           if (moved.count === 1) {
             await tx.designRequestQuote.updateMany({
               where: {
-                requestId: payment.requestId,
+                requestId: txPayment.requestId,
                 status: "ACCEPTED",
-                id: { not: payment.quoteId },
+                id: { not: txPayment.quoteId },
               },
               data: { status: "SUPERSEDED" },
             });
             await tx.designRequestEvent.create({
               data: {
-                requestId: payment.requestId,
+                requestId: txPayment.requestId,
                 actor: "SYSTEM",
                 type: "DEPOSIT_PAID",
                 detail: {
-                  paymentId: payment.id,
-                  amountMinor: payment.amountMinor.toString(),
-                  quoteId: payment.quoteId,
+                  paymentId: txPayment.id,
+                  amountMinor: txPayment.amountMinor.toString(),
+                  quoteId: txPayment.quoteId,
                 },
               },
             });
             progressed = true;
           } else {
-            // Request moved out of AWAITING_DEPOSIT: revert quote status to keep DB consistent.
             await tx.designRequestQuote.updateMany({
-              where: { id: payment.quoteId, status: "ACCEPTED" },
+              where: { id: txPayment.quoteId, status: "ACCEPTED" },
               data: { status: "SUPERSEDED", acceptedAt: null },
             });
           }
         }
-      } else if (!wasVoid && payment.kind === "CHANGE" && payment.changeId) {
+      } else if (!wasVoid && txPayment.kind === "CHANGE" && txPayment.changeId) {
         const changePaid = await tx.designRequestChange.updateMany({
-          where: { id: payment.changeId, requestId: payment.requestId, status: "OPEN" },
+          where: { id: txPayment.changeId, requestId: txPayment.requestId, status: "OPEN" },
           data: { status: "PAID" },
         });
         if (changePaid.count === 1) {
           const pendingRevisedQuotes = await tx.designRequestQuote.count({
-            where: { requestId: payment.requestId, status: "SENT" },
+            where: { requestId: txPayment.requestId, status: "SENT" },
           });
           if (pendingRevisedQuotes === 0) {
             await tx.designRequest.updateMany({
-              where: { id: payment.requestId, status: "CHANGE_AWAITING_DEPOSIT" },
+              where: { id: txPayment.requestId, status: "CHANGE_AWAITING_DEPOSIT", heldAt: null },
               data: { status: "IN_DESIGN" },
             });
           }
           await tx.designRequestEvent.create({
             data: {
-              requestId: payment.requestId,
+              requestId: txPayment.requestId,
               actor: "SYSTEM",
               type: "CHANGE_DEPOSIT_PAID",
               detail: {
-                paymentId: payment.id,
-                changeId: payment.changeId,
-                amountMinor: payment.amountMinor.toString(),
+                paymentId: txPayment.id,
+                changeId: txPayment.changeId,
+                amountMinor: txPayment.amountMinor.toString(),
               },
             },
           });
           progressed = true;
         }
+      } else if (
+        !wasVoid &&
+        txPayment.kind === "BALANCE" &&
+        txPayment.quoteId &&
+        txRequest.status === "APPROVED" &&
+        txRequest.heldAt === null &&
+        txRequest.orderId === null &&
+        txRequest.acceptedQuoteId === txPayment.quoteId &&
+        txRequest.approvedProofId !== null
+      ) {
+        // Audit W4B-H1 + W4B-C2 + W4B-H2: Under the DesignRequest lock, verify FULL proof binding
+        // (canonical proofFingerprint + both sides if double-sided + no REOPENED event), zero
+        // pending quotes, AND exact live balanceDueMinor BEFORE creating the frozen Order row!
+        const [proofs, approvalEvents, pendingQuotes, acceptedQuote] = await Promise.all([
+          tx.designProof.findMany({
+            where: { requestId: txPayment.requestId, sentAt: { not: null }, deletedAt: null },
+            select: {
+              id: true,
+              version: true,
+              side: true,
+              objectKey: true,
+              mimeType: true,
+              sha256: true,
+              sentAt: true,
+              deletedAt: true,
+              createdAt: true,
+            },
+            orderBy: { version: "desc" },
+          }),
+          tx.designRequestEvent.findMany({
+            where: {
+              requestId: txPayment.requestId,
+              type: { in: ["DESIGN_APPROVED", "REOPENED"] },
+            },
+            select: { actor: true, type: true, detail: true, createdAt: true },
+            orderBy: { createdAt: "desc" },
+            take: 4,
+          }),
+          tx.designRequestQuote.count({
+            where: { requestId: txPayment.requestId, status: "SENT" },
+          }),
+          tx.designRequestQuote.findFirst({
+            where: { id: txPayment.quoteId, requestId: txPayment.requestId, status: "ACCEPTED" },
+            select: { id: true, totalMinor: true },
+          }),
+        ]);
+
+        const normalizedProofs: ProofRow[] = proofs.map((p) => ({
+          ...p,
+          side: p.side === "back" ? "back" : "front",
+        }));
+        const binding = verifyApprovedProofBinding({
+          status: txRequest.status as DesignRequestStatus,
+          approvedProofId: txRequest.approvedProofId,
+          proofs: normalizedProofs,
+          events: approvalEvents as EventRow[],
+        });
+        const doubleSidesOk =
+          !binding.ok ||
+          txRequest.sides !== "double" ||
+          (() => {
+            const sides = new Set(
+              normalizedProofs
+                .filter((p) => p.version === binding.proofVersion)
+                .map((p) => p.side)
+            );
+            return sides.has("front") && sides.has("back");
+          })();
+
+        if (binding.ok && doubleSidesOk && pendingQuotes === 0 && acceptedQuote) {
+          const liveCreditedMinor = await computeLiveCreditedDepositsWebhookTx(
+            tx,
+            txPayment.requestId,
+            acceptedQuote.totalMinor,
+            txPayment.id,
+            canUseCreditTable
+          );
+          const expectedBalanceMinor = balanceDueMinor(
+            acceptedQuote.totalMinor,
+            liveCreditedMinor
+          );
+
+          if (expectedBalanceMinor > 0n && expectedBalanceMinor === txPayment.amountMinor) {
+            const orderNumber = generateCustomOrderNumber();
+            const createdOrder = await tx.order.create({
+              data: {
+                orderNumber,
+                buyerEmail: txRequest.email,
+                ...(shippingAddress ? { shippingAddressJson: toJsonValue(shippingAddress) } : {}),
+                stripeCheckoutSessionId: session.id,
+                currency: "USD",
+                status: "PAID",
+                paymentStatus: "SUCCEEDED",
+                fulfillmentStatus: "PENDING",
+                subtotalMinor: acceptedQuote.totalMinor,
+                discountMinor: liveCreditedMinor,
+                shippingMinor,
+                taxMinor,
+                totalMinor: paidMinor,
+                placedAt: now,
+              },
+              select: { id: true, orderNumber: true },
+            });
+
+            await tx.designRequest.update({
+              where: { id: txPayment.requestId },
+              data: {
+                status: "PAID",
+                orderId: createdOrder.id,
+              },
+            });
+
+            await tx.designRequestEvent.create({
+              data: {
+                requestId: txPayment.requestId,
+                actor: "SYSTEM",
+                type: "BALANCE_PAID",
+                detail: {
+                  paymentId: txPayment.id,
+                  orderId: createdOrder.id,
+                  orderNumber: createdOrder.orderNumber,
+                  amountMinor: paidMinor.toString(),
+                  shippingMinor: shippingMinor.toString(),
+                  taxMinor: taxMinor.toString(),
+                  approvedProofVersion: binding.proofVersion,
+                  approvedProofFingerprint: binding.fingerprint,
+                  approvedProofIds: binding.proofIds,
+                  approvedProofSha256s: binding.sha256s,
+                },
+              },
+            });
+            progressed = true;
+          }
+        }
+      }
+
+      // Audit W4B-H3: write DesignRequestPaymentCredit AFTER determining `progressed`.
+      // Unprogressed / late VOID payments record `creditedMinor = 0n` so they never reduce
+      // balance due before the founder reviews or refunds them.
+      if (canUseCreditTable && (txPayment.kind === "DEPOSIT" || txPayment.kind === "CHANGE")) {
+        let creditedMinor = 0n;
+        if (progressed) {
+          const priorCredited = await computeLiveCreditedDepositsWebhookTx(
+            tx,
+            txPayment.requestId,
+            txPayment.baseMinor,
+            txPayment.id,
+            true
+          );
+          creditedMinor = computePaymentCreditedMinor({
+            kind: txPayment.kind,
+            amountMinor: txPayment.amountMinor,
+            quoteTotalMinor: txPayment.baseMinor,
+            priorCreditedMinor: priorCredited,
+          });
+        }
+        await tx.designRequestPaymentCredit.upsert({
+          where: { paymentId: txPayment.id },
+          update: {},
+          create: {
+            paymentId: txPayment.id,
+            requestId: txPayment.requestId,
+            quoteId: txPayment.quoteId,
+            creditedMinor,
+            currency: "USD",
+            recordedAt: now,
+          },
+        });
       }
 
       if (!progressed) {
-        // Late payment on a cancelled/expired/withdrawn/superseded request: funds are recorded in the
-        // ledger and flagged for immediate founder review/refund without corrupting request state.
+        // Late payment on a cancelled/expired/withdrawn/superseded/reopened/stale-balance request:
+        // funds are recorded in the ledger and flagged for founder review/refund without corrupting state.
         await tx.designRequestEvent.create({
           data: {
-            requestId: payment.requestId,
+            requestId: txPayment.requestId,
             actor: "SYSTEM",
-            type: "LATE_DEPOSIT_NEEDS_REVIEW",
+            type:
+              txPayment.kind === "BALANCE"
+                ? "LATE_BALANCE_NEEDS_REVIEW"
+                : "LATE_DEPOSIT_NEEDS_REVIEW",
             detail: {
-              paymentId: payment.id,
-              kind: payment.kind,
-              priorPaymentStatus: payment.status,
-              requestStatus: payment.request.status,
-              amountMinor: payment.amountMinor.toString(),
+              paymentId: txPayment.id,
+              kind: txPayment.kind,
+              priorPaymentStatus: txPayment.status,
+              requestStatus: txRequest.status,
+              amountMinor: paidMinor.toString(),
             },
           },
         });
@@ -533,11 +1003,12 @@ async function handleCustomOrderDepositCompleted(
     }
 
     await markStripeWebhookProcessed(tx, eventId);
-    return settled.count === 1;
+    return { didSettle: settled.count === 1, progressed };
   });
 
   return {
-    didSettle,
+    didSettle: txOutcome.didSettle,
+    progressed: txOutcome.progressed,
     requestNumber: payment.request.requestNumber,
     kind: payment.kind,
   };
@@ -553,10 +1024,15 @@ async function dispatchPostCommitCustomDepositEffects(
       select: { notifyFounder: true },
     });
     if (settings?.notifyFounder !== false) {
-      await customOrderNotifier.founder(
-        effects.kind === "CHANGE" ? "CHANGE_REQUESTED" : "QUOTE_ACCEPTED",
-        effects.requestNumber
-      );
+      // Audit W4B-M2: accurate founder notification kind for BALANCE and late/unprogressed payments.
+      const noticeKind = !effects.progressed
+        ? "LATE_PAYMENT_REVIEW"
+        : effects.kind === "BALANCE"
+          ? "BALANCE_PAID"
+          : effects.kind === "CHANGE"
+            ? "CHANGE_REQUESTED"
+            : "QUOTE_ACCEPTED";
+      await customOrderNotifier.founder(noticeKind, effects.requestNumber);
     }
   } catch (err: unknown) {
     console.error(
@@ -1252,10 +1728,16 @@ async function handleChargeRefunded(
         findFirst?: (args: unknown) => Promise<{
           id: string;
           requestId: string;
+          kind: string;
           amountMinor: bigint;
           currency: string;
           status: string;
-          request: { requestNumber: string };
+          stripeCheckoutSessionId: string | null;
+          request: {
+            requestNumber: string;
+            orderId: string | null;
+            order?: { stripeCheckoutSessionId: string | null } | null;
+          };
         } | null>;
       };
     }
@@ -1268,48 +1750,78 @@ async function handleChargeRefunded(
       select: {
         id: true,
         requestId: true,
+        kind: true,
         amountMinor: true,
         currency: true,
         status: true,
-        request: { select: { requestNumber: true } },
+        stripeCheckoutSessionId: true,
+        request: {
+          select: {
+            requestNumber: true,
+            orderId: true,
+            order: { select: { stripeCheckoutSessionId: true } },
+          },
+        },
       },
     });
     if (customPayment) {
-      // Audit W4A-H2: support multi-step partial refunds accurately by computing cumulative delta
-      // from prior CUSTOM_REFUND ledger transactions; only flip status=REFUNDED once fully refunded.
+      // Audit W4B-C1, W4B-C2, W4B-C3: use authoritative ledger breakdown (balance + shipping + tax),
+      // pro-rata reverse BALANCE refunds across TAX_PAYABLE / SHIPPING_REVENUE / PLATFORM_PRODUCT_REVENUE,
+      // void any open PENDING BALANCE checkouts when a DEPOSIT/CHANGE is refunded, and gate linked
+      // Order updates strictly on matching stripeCheckoutSessionId!
+      const ownsLinkedOrder =
+        customPayment.kind === "BALANCE" &&
+        Boolean(
+          customPayment.request.orderId &&
+            customPayment.stripeCheckoutSessionId &&
+            customPayment.request.order?.stripeCheckoutSessionId ===
+              customPayment.stripeCheckoutSessionId
+        );
       const cumulativeRefunded = BigInt(charge.amount_refunded);
-      const clampedCumulative =
-        cumulativeRefunded > customPayment.amountMinor
-          ? customPayment.amountMinor
-          : cumulativeRefunded;
-      await prisma.$transaction(async (tx) => {
-        const priorRefundTxs = await tx.ledgerTransaction.findMany({
-          where: { referenceType: "CUSTOM_REFUND", referenceId: customPayment.id },
-          include: {
-            postings: {
-              select: { amountMinor: true },
-            },
-          },
-        });
-        const alreadyRefundedMinor = priorRefundTxs.reduce((sum, ltx) => {
-          const pos = ltx.postings.reduce((s, p) => (p.amountMinor > 0n ? s + p.amountMinor : s), 0n);
-          return sum + pos;
-        }, 0n);
+      const sessionsToExpire = await prisma.$transaction(async (tx) => {
+        const breakdown = await loadCustomPaymentLedgerBreakdown(
+          tx,
+          customPayment.id,
+          customPayment.amountMinor
+        );
+        const maxRefundableMinor = breakdown.grossTotal;
+        const clampedCumulative =
+          cumulativeRefunded > maxRefundableMinor ? maxRefundableMinor : cumulativeRefunded;
+        const alreadyRefundedMinor = await loadCustomPaymentAlreadyRefundedMinor(
+          tx,
+          customPayment.id
+        );
         const deltaMinor =
           clampedCumulative > alreadyRefundedMinor ? clampedCumulative - alreadyRefundedMinor : 0n;
 
+        let voidedBalanceSessions: string[] = [];
         if (deltaMinor > 0n) {
-          await postCustomOrderDepositRefundLedger(tx, {
-            paymentId: customPayment.id,
-            requestNumber: customPayment.request.requestNumber,
-            amountMinor: deltaMinor,
-            currency: customPayment.currency,
-          });
+          if (customPayment.kind === "BALANCE") {
+            await postCustomOrderBalanceRefundLedger(tx, {
+              paymentId: customPayment.id,
+              requestNumber: customPayment.request.requestNumber,
+              balanceMinor: breakdown.balanceMinor,
+              shippingMinor: breakdown.shippingMinor,
+              taxMinor: breakdown.taxMinor,
+              refundAmountMinor: deltaMinor,
+              alreadyRefundedMinor,
+              currency: customPayment.currency,
+            });
+          } else {
+            await postCustomOrderDepositRefundLedger(tx, {
+              paymentId: customPayment.id,
+              requestNumber: customPayment.request.requestNumber,
+              amountMinor: deltaMinor,
+              currency: customPayment.currency,
+            });
+            // Audit W4B-C2: invalidate any open BALANCE Checkout whose credited deposits just shrank.
+            voidedBalanceSessions = await voidPendingBalancePaymentsTx(tx, customPayment.requestId);
+          }
           await tx.designRequestEvent.create({
             data: {
               requestId: customPayment.requestId,
               actor: "SYSTEM",
-              type: "DEPOSIT_REFUNDED",
+              type: customPayment.kind === "BALANCE" ? "BALANCE_REFUNDED" : "DEPOSIT_REFUNDED",
               detail: {
                 paymentId: customPayment.id,
                 deltaMinor: deltaMinor.toString(),
@@ -1318,14 +1830,26 @@ async function handleChargeRefunded(
             },
           });
         }
-        if (clampedCumulative >= customPayment.amountMinor) {
+        const isFullRefund = clampedCumulative >= maxRefundableMinor;
+        if (isFullRefund) {
           await tx.designRequestPayment.updateMany({
             where: { id: customPayment.id, status: { in: ["PAID", "DISPUTED"] } },
             data: { status: "REFUNDED", refundedAt: new Date() },
           });
         }
+        if (ownsLinkedOrder && customPayment.request.orderId && deltaMinor > 0n) {
+          await tx.order.update({
+            where: { id: customPayment.request.orderId },
+            data: {
+              status: isFullRefund ? "REFUNDED" : "PARTIALLY_REFUNDED",
+              paymentStatus: isFullRefund ? "REFUNDED" : "PARTIALLY_REFUNDED",
+            },
+          });
+        }
         await markStripeWebhookProcessed(tx, eventId);
+        return voidedBalanceSessions;
       });
+      await expireStripeSessionsBestEffort(sessionsToExpire);
       return;
     }
   }
@@ -1482,10 +2006,16 @@ async function handleChargeDispute(
         findFirst?: (args: unknown) => Promise<{
           id: string;
           requestId: string;
+          kind: string;
           amountMinor: bigint;
           currency: string;
           status: string;
-          request: { requestNumber: string };
+          stripeCheckoutSessionId: string | null;
+          request: {
+            requestNumber: string;
+            orderId: string | null;
+            order?: { stripeCheckoutSessionId: string | null } | null;
+          };
         } | null>;
       };
     }
@@ -1499,17 +2029,29 @@ async function handleChargeDispute(
       select: {
         id: true,
         requestId: true,
+        kind: true,
         amountMinor: true,
         currency: true,
         status: true,
-        request: { select: { requestNumber: true } },
+        stripeCheckoutSessionId: true,
+        request: {
+          select: {
+            requestNumber: true,
+            orderId: true,
+            order: { select: { stripeCheckoutSessionId: true } },
+          },
+        },
       },
     });
     if (customPayment) {
-      const clampedDisputeMinor =
-        disputeAmountMinor > customPayment.amountMinor
-          ? customPayment.amountMinor
-          : disputeAmountMinor;
+      const ownsLinkedOrder =
+        customPayment.kind === "BALANCE" &&
+        Boolean(
+          customPayment.request.orderId &&
+            customPayment.stripeCheckoutSessionId &&
+            customPayment.request.order?.stripeCheckoutSessionId ===
+              customPayment.stripeCheckoutSessionId
+        );
       const isHold =
         eventType === "charge.dispute.created" ||
         eventType === "charge.dispute.funds_withdrawn";
@@ -1519,36 +2061,67 @@ async function handleChargeDispute(
           (dispute.status === "won" || dispute.status === "warning_closed"));
       const isLost = eventType === "charge.dispute.closed" && dispute.status === "lost";
 
-      await prisma.$transaction(async (tx) => {
+      const sessionsToExpire = await prisma.$transaction(async (tx) => {
+        const breakdown = await loadCustomPaymentLedgerBreakdown(
+          tx,
+          customPayment.id,
+          customPayment.amountMinor
+        );
+        const alreadyRefundedMinor = await loadCustomPaymentAlreadyRefundedMinor(
+          tx,
+          customPayment.id
+        );
+        const remainingCapacity =
+          breakdown.grossTotal > alreadyRefundedMinor
+            ? breakdown.grossTotal - alreadyRefundedMinor
+            : 0n;
         const holdRef = `${customPayment.id}:${dispute.id}:hold`;
         const releaseRef = `${customPayment.id}:${dispute.id}:release`;
         const existingHold = await tx.ledgerTransaction.findFirst({
           where: { referenceType: "CUSTOM_DISPUTE", referenceId: holdRef },
-          select: { id: true },
+          include: { postings: { select: { amountMinor: true } } },
         });
         const existingRelease = await tx.ledgerTransaction.findFirst({
           where: { referenceType: "CUSTOM_DISPUTE", referenceId: releaseRef },
           select: { id: true },
         });
+        const heldAmountMinor = existingHold
+          ? existingHold.postings.reduce((s, p) => (p.amountMinor > 0n ? s + p.amountMinor : s), 0n)
+          : 0n;
+
+        let voidedBalanceSessions: string[] = [];
 
         if (isHold && !existingHold && customPayment.status !== "REFUNDED") {
+          const holdMinor =
+            disputeAmountMinor > remainingCapacity ? remainingCapacity : disputeAmountMinor;
           await tx.designRequestPayment.updateMany({
             where: { id: customPayment.id, status: "PAID" },
             data: { status: "DISPUTED" },
           });
-          await postCustomOrderDepositDisputeHoldLedger(tx, {
-            paymentId: customPayment.id,
-            disputeId: dispute.id,
-            requestNumber: customPayment.request.requestNumber,
-            amountMinor: clampedDisputeMinor,
-            currency: customPayment.currency,
-          });
+          if (customPayment.kind !== "BALANCE") {
+            voidedBalanceSessions = await voidPendingBalancePaymentsTx(tx, customPayment.requestId);
+          }
+          if (ownsLinkedOrder && customPayment.request.orderId) {
+            await tx.order.update({
+              where: { id: customPayment.request.orderId },
+              data: { paymentStatus: "DISPUTED" },
+            });
+          }
+          if (holdMinor > 0n) {
+            await postCustomOrderDepositDisputeHoldLedger(tx, {
+              paymentId: customPayment.id,
+              disputeId: dispute.id,
+              requestNumber: customPayment.request.requestNumber,
+              amountMinor: holdMinor,
+              currency: customPayment.currency,
+            });
+          }
           await tx.designRequestEvent.create({
             data: {
               requestId: customPayment.requestId,
               actor: "SYSTEM",
               type: "DEPOSIT_DISPUTED",
-              detail: { paymentId: customPayment.id, amountMinor: clampedDisputeMinor.toString() },
+              detail: { paymentId: customPayment.id, amountMinor: holdMinor.toString() },
             },
           });
         } else if (isWon && existingHold && !existingRelease) {
@@ -1556,54 +2129,105 @@ async function handleChargeDispute(
             where: { id: customPayment.id, status: "DISPUTED" },
             data: { status: "PAID" },
           });
-          await postCustomOrderDepositDisputeReleaseLedger(tx, {
-            paymentId: customPayment.id,
-            disputeId: dispute.id,
-            requestNumber: customPayment.request.requestNumber,
-            amountMinor: clampedDisputeMinor,
-            currency: customPayment.currency,
-          });
+          if (ownsLinkedOrder && customPayment.request.orderId) {
+            const restored = alreadyRefundedMinor > 0n ? "PARTIALLY_REFUNDED" : "SUCCEEDED";
+            await tx.order.update({
+              where: { id: customPayment.request.orderId },
+              data: { paymentStatus: restored },
+            });
+          }
+          if (heldAmountMinor > 0n) {
+            await postCustomOrderDepositDisputeReleaseLedger(tx, {
+              paymentId: customPayment.id,
+              disputeId: dispute.id,
+              requestNumber: customPayment.request.requestNumber,
+              amountMinor: heldAmountMinor,
+              currency: customPayment.currency,
+            });
+          }
           await tx.designRequestEvent.create({
             data: {
               requestId: customPayment.requestId,
               actor: "SYSTEM",
               type: "DEPOSIT_DISPUTE_WON",
-              detail: { paymentId: customPayment.id, amountMinor: clampedDisputeMinor.toString() },
+              detail: { paymentId: customPayment.id, amountMinor: heldAmountMinor.toString() },
             },
           });
         } else if (isLost) {
-          if (existingHold && !existingRelease) {
+          if (existingHold && !existingRelease && heldAmountMinor > 0n) {
             await postCustomOrderDepositDisputeReleaseLedger(tx, {
               paymentId: customPayment.id,
               disputeId: dispute.id,
               requestNumber: customPayment.request.requestNumber,
-              amountMinor: clampedDisputeMinor,
+              amountMinor: heldAmountMinor,
               currency: customPayment.currency,
             });
           }
-          const lost = await tx.designRequestPayment.updateMany({
-            where: { id: customPayment.id, status: { in: ["PAID", "DISPUTED"] } },
-            data: { status: "REFUNDED", refundedAt: new Date() },
-          });
-          if (lost.count === 1) {
-            await postCustomOrderDepositRefundLedger(tx, {
-              paymentId: customPayment.id,
-              requestNumber: customPayment.request.requestNumber,
-              amountMinor: clampedDisputeMinor,
-              currency: customPayment.currency,
+          // Audit W4B-C1: subtract prior CUSTOM_REFUND postings so partial refund + lost dispute
+          // never over-reverses past grossTotal!
+          const reversalDeltaMinor =
+            disputeAmountMinor > remainingCapacity ? remainingCapacity : disputeAmountMinor;
+          const cumulativeReversed = alreadyRefundedMinor + reversalDeltaMinor;
+          const isFullReversal = cumulativeReversed >= breakdown.grossTotal;
+
+          if (reversalDeltaMinor > 0n) {
+            if (customPayment.kind === "BALANCE") {
+              await postCustomOrderBalanceRefundLedger(tx, {
+                paymentId: customPayment.id,
+                requestNumber: customPayment.request.requestNumber,
+                balanceMinor: breakdown.balanceMinor,
+                shippingMinor: breakdown.shippingMinor,
+                taxMinor: breakdown.taxMinor,
+                refundAmountMinor: reversalDeltaMinor,
+                alreadyRefundedMinor,
+                currency: customPayment.currency,
+              });
+            } else {
+              await postCustomOrderDepositRefundLedger(tx, {
+                paymentId: customPayment.id,
+                requestNumber: customPayment.request.requestNumber,
+                amountMinor: reversalDeltaMinor,
+                currency: customPayment.currency,
+              });
+              voidedBalanceSessions = await voidPendingBalancePaymentsTx(
+                tx,
+                customPayment.requestId
+              );
+            }
+          }
+          if (isFullReversal) {
+            await tx.designRequestPayment.updateMany({
+              where: { id: customPayment.id, status: { in: ["PAID", "DISPUTED"] } },
+              data: { status: "REFUNDED", refundedAt: new Date() },
             });
-            await tx.designRequestEvent.create({
+          } else {
+            await tx.designRequestPayment.updateMany({
+              where: { id: customPayment.id, status: "DISPUTED" },
+              data: { status: "PAID" },
+            });
+          }
+          if (ownsLinkedOrder && customPayment.request.orderId && reversalDeltaMinor > 0n) {
+            await tx.order.update({
+              where: { id: customPayment.request.orderId },
               data: {
-                requestId: customPayment.requestId,
-                actor: "SYSTEM",
-                type: "DEPOSIT_DISPUTE_LOST",
-                detail: { paymentId: customPayment.id, amountMinor: clampedDisputeMinor.toString() },
+                status: isFullReversal ? "REFUNDED" : "PARTIALLY_REFUNDED",
+                paymentStatus: isFullReversal ? "REFUNDED" : "PARTIALLY_REFUNDED",
               },
             });
           }
+          await tx.designRequestEvent.create({
+            data: {
+              requestId: customPayment.requestId,
+              actor: "SYSTEM",
+              type: "DEPOSIT_DISPUTE_LOST",
+              detail: { paymentId: customPayment.id, amountMinor: reversalDeltaMinor.toString() },
+            },
+          });
         }
         await markStripeWebhookProcessed(tx, eventId);
+        return voidedBalanceSessions;
       });
+      await expireStripeSessionsBestEffort(sessionsToExpire);
       return;
     }
   }

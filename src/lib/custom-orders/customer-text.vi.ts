@@ -112,6 +112,7 @@ export const CUSTOMER_DONE_TEXT = {
   "deposit-paid": "Cảm ơn bạn. Chúng tôi đã nhận tiền đặt cọc và đang bắt đầu thiết kế cho bạn.",
   "change-paid": "Cảm ơn bạn. Chúng tôi đã nhận khoản đặt cọc chỉnh sửa và đang cập nhật bản thiết kế của bạn.",
   "change-cancelled": "Yêu cầu chỉnh sửa đang chờ của bạn đã được hủy. Bạn có thể duyệt bản thiết kế hiện tại bên dưới.",
+  "balance-paid": "Cảm ơn bạn. Chúng tôi đã nhận thanh toán phần còn lại và đơn hàng của bạn đã vào hàng chờ sản xuất.",
 } as const;
 
 export const CUSTOMER_PROBLEM_TEXT = {
@@ -138,6 +139,12 @@ export function payChangeDepositButtonLabel(amount: string): string {
 }
 export function resumeChangePaymentButtonLabel(amount: string): string {
   return `Thanh toán đặt cọc chỉnh sửa (${amount})`;
+}
+export function payBalanceButtonLabel(amount: string): string {
+  return `Thanh toán phần còn lại & đặt hàng (${amount})`;
+}
+export function orderNumberSentence(orderNumber: string): string {
+  return `Mã đơn hàng: ${orderNumber}`;
 }
 export const CANCEL_CHANGE_BUTTON = "Hủy yêu cầu chỉnh sửa";
 export const DEPOSIT_CONFIRMING_TEXT =

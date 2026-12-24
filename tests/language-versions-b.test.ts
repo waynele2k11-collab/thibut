@@ -97,6 +97,8 @@ const CALLS: Record<string, unknown[][]> = {
   personalizedPayDepositButtonLabel: [["$14.90"]],
   payChangeDepositButtonLabel: [["$14.90"]],
   resumeChangePaymentButtonLabel: [["$14.90"]],
+  payBalanceButtonLabel: [["$134.10"]],
+  orderNumberSentence: [["TBO-A1B2C3D4"]],
   depositsCreditedSentence: [["$14.90"]],
   personalizedDepositSentences: [[10, "$14.90"]],
   personalizedFormPaymentSentences: [[false, 10, "$14.90"], [true, 10, "$14.90", true], [true, 10, "$14.90", false]],

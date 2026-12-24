@@ -1,4 +1,37 @@
-# Thi Bút: where the project stands (updated 23 Dec 2026)
+# Thi Bút: where the project stands (updated 24 Dec 2026)
+
+## Wave 4b (TB-M05b): Custom Order Balance Checkout, `creditedMinor` Snapshot & Frozen Order Handoff (24 Dec 2026)
+
+Branch: `feat/wave-4b-balance-handoff` (stacked on `feat/wave-4a-deposits-proofs` @ `4746667`). Independent adversarial review: `docs/WAVE4B_BALANCE_HANDOFF_REVIEW.md` (3 Critical, 3 High, 4 Medium, 2 Low found; **all 12 fixed with regression tests**; verdict **GO**).
+
+### What changed
+- **Additive migration `0028_custom_order_payment_credits` (`W4A-L2`):** Adds side-table `DesignRequestPaymentCredit` (`paymentId` PK → `DesignRequestPayment(id) ON DELETE RESTRICT`, `requestId`, `quoteId`, `creditedMinor BIGINT CHECK >= 0`, `currency = 'USD'`, `recordedAt`) with zero `ALTER`/`DROP` on existing tables. Safe if deployed ahead of migration (`loadPaymentCreditsSafe` and `isPaymentCreditTableAvailable` tolerate `P2021`/`P2022`/`TypeError` with 60s backoff outside Postgres transactions).
+- **Immutable Deposit Credit Snapshots & Partial Refund Deduction (`W4B-C2`, `W4B-H3`):**
+  - `computePaymentCreditedMinor` & `creditedDepositsMinor` (`src/lib/custom-orders/deposit.ts`) freeze settled deposit/change credits so later quote revisions never drift credited totals, and deduct partial `CUSTOM_REFUND` ledger totals immediately. Unprogressed/late `VOID` payments snapshot `creditedMinor: 0n`.
+  - Refunding or disputing a `DEPOSIT`/`CHANGE` voids open `PENDING` `BALANCE` payments and best-effort expires their Stripe Checkout sessions.
+- **Final Balance Checkout (`APPROVED -> PAID` + Frozen `Order` Handoff):**
+  - `startBalanceCheckout` (`src/lib/custom-orders/deposit-checkout.ts`) + `prepareBalancePayment` (`src/lib/payments/customOrderDepositRuntime.ts`) strictly enforce `PaymentSettings` (`onlinePaymentsOpen()`), full transactional `verifyApprovedProofBinding` (including two-sided `front`/`back` check and `REOPENED` check), live `balanceDueMinor` under `DesignRequest` lock, `shipping_address_collection: { allowed_countries: ["US"] }`, deterministic `custom-balance:<paymentId>` idempotency, and tokenless `/custom/deposit-return?result=balance-paid`.
+  - `StripeWebhookService.ts`: locks `DesignRequest` first (no AB-BA deadlocks, fresh `wasVoid`, zero `tx.order.delete`), posts balanced `CUSTOM_BALANCE` ledger (`STRIPE_CLEARING`, `PLATFORM_PRODUCT_REVENUE`, `SHIPPING_REVENUE`, `TAX_PAYABLE`), creates frozen `Order` (`TBO-...`), transitions `DesignRequest -> PAID` (`orderId`), logs `BALANCE_PAID` with `approvedProofFingerprint` + `approvedProofSha256s`, or flags `LATE_BALANCE_NEEDS_REVIEW` + `LATE_PAYMENT_REVIEW` email without corrupting state.
+  - Multi-step partial & full `BALANCE` refunds/lost disputes use telescoping pro-rata `buildCustomOrderBalanceRefundPostings` across `TAX_PAYABLE`, `SHIPPING_REVENUE`, and `PLATFORM_PRODUCT_REVENUE` (reading authoritative `CUSTOM_PAYMENT` ledger postings), and gate linked `Order` status updates on matching `stripeCheckoutSessionId` (`W4B-C3`).
+- **Bilingual Customer & Admin UI:** `/r/[token]` renders `payBalanceAction`, `DEPOSIT_CONFIRMING_TEXT` while awaiting webhook, and `orderNumberSentence` once paid (EN + VI `"bạn"` voice); `/adm/admin/custom-orders/[id]` displays linked `Order` badge.
+
+### Founder deploy steps (in order)
+1. **Verify target database (read-only):**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+   ```
+   Confirm `0000`–`0027` applied and `0028_custom_order_payment_credits` pending.
+2. **Apply additive migration `0028`:**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+   ```
+3. **Environment variables:** No new Vercel environment variables needed. Online payments stay **OFF** by default.
+4. **Push & merge PR:** Push `feat/wave-4b-balance-handoff` and merge into `main` with **"Create a merge commit"**.
+
+### Rollback
+Revert the Wave 4b merge commit on `main` (or toggle `PaymentSettings` to `OFF`). The additive `DesignRequestPaymentCredit` table remains safely unused without a DB restore.
+
+---
 
 ## Wave 4a (TB-M05a): Custom Order Deposits, Proof `sha256` Binding & Zero-Sum Stripe Settlement (23 Dec 2026)
 

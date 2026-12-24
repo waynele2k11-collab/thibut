@@ -12,20 +12,23 @@
  *  - Stripe idempotency keys are deterministic per payment attempt, never timestamped, and
  *    transient Stripe inspect errors fail closed instead of creating duplicate sessions (W4A-C3).
  */
-import { changeDepositDecision, depositAmountMinor } from "./deposit";
+import { balanceDueMinor, changeDepositDecision, depositAmountMinor } from "./deposit";
 import { manyLines } from "./request-form";
 import { DEPOSIT_PAYMENT_BUILT, depositsActive, requestTerms } from "./settings";
 import { canTransition } from "./status";
 import {
   CHANGE_COMMENT_MAX,
+  PROOF_CHANGED_MESSAGE,
   proofView,
   quoteView,
   resolveCustomerRequest,
+  verifyApprovedProofBinding,
   type WorkflowDeps,
 } from "./workflow";
 
 export const CUSTOM_ORDER_DEPOSIT_FLOW = "custom_order_deposit" as const;
-export type CustomOrderPaymentKind = "DEPOSIT" | "CHANGE";
+export type CustomOrderPaymentKind = "DEPOSIT" | "CHANGE" | "BALANCE";
+export type CustomOrderDoneCode = "deposit-paid" | "change-paid" | "balance-paid";
 
 export interface PreparedDepositPayment {
   paymentId: string;
@@ -96,6 +99,21 @@ export interface CustomOrderDepositStore {
   }): Promise<PreparedDepositPayment | null>;
 
   /**
+   * Prepares or reuses a PENDING BALANCE payment for an APPROVED request with no linked Order
+   * and no PAID BALANCE payment yet (Wave 4b / TB-M05b). Voids stale PENDING BALANCE rows if
+   * the balance amount changed.
+   */
+  prepareBalancePayment?(input: {
+    requestId: string;
+    expectTokenHash: string;
+    quoteId: string;
+    approvedProofId: string;
+    baseMinor: bigint;
+    amountMinor: bigint;
+    at: Date;
+  }): Promise<PreparedDepositPayment | null>;
+
+  /**
    * Replaces a PENDING payment whose Stripe session was CONFIRMED expired (`state: "expired"`):
    * - For DEPOSIT: voids the expired payment row and inserts a fresh PENDING payment row.
    * - For CHANGE: clears `stripeCheckoutSessionId` ONLY if it still equals `expiredSessionId`
@@ -104,6 +122,7 @@ export interface CustomOrderDepositStore {
   replaceExpiredPayment(input: {
     paymentId: string;
     requestId: string;
+    expectTokenHash: string;
     kind: CustomOrderPaymentKind;
     expiredSessionId: string;
     quoteId: string;
@@ -151,6 +170,8 @@ export interface StripeDepositSessionInput {
   successUrl: string;
   cancelUrl: string;
   idempotencyKey: string;
+  /** True for final BALANCE checkout so Stripe collects the shipping address for production handoff. */
+  collectShippingAddress?: boolean;
 }
 
 export interface StripeDepositCheckoutPort {
@@ -169,7 +190,7 @@ export interface DepositCheckoutDeps {
   /** Live PaymentSettings switch (`onlinePaymentsOpen()`): must be true to start checkout. */
   paymentsOpen: () => Promise<boolean>;
   /** Tokenless return URLs (`/custom/deposit-return?result=...`) — never carries `/r/[token]` (W4A-C1). */
-  returnUrls: (doneCode: "deposit-paid" | "change-paid") => {
+  returnUrls: (doneCode: CustomOrderDoneCode) => {
     successUrl: string;
     cancelUrl: string;
   };
@@ -179,7 +200,13 @@ export type DepositCheckoutResult =
   | { ok: true; url: string; paymentId: string }
   | {
       ok: false;
-      code: "payments-closed" | "unavailable" | "answered" | "comment" | "quote-first";
+      code:
+        | "payments-closed"
+        | "unavailable"
+        | "answered"
+        | "comment"
+        | "quote-first"
+        | "proof-changed";
       message: string;
     };
 
@@ -197,6 +224,7 @@ async function resolveOrCreateSession(
   initial: PreparedDepositPayment,
   params: {
     requestId: string;
+    expectTokenHash: string;
     requestNumber: string;
     kind: CustomOrderPaymentKind;
     quoteId: string;
@@ -206,7 +234,8 @@ async function resolveOrCreateSession(
     customerEmail: string;
     label: string;
     description: string;
-    doneCode: "deposit-paid" | "change-paid";
+    doneCode: CustomOrderDoneCode;
+    collectShippingAddress?: boolean;
     at: Date;
   }
 ): Promise<DepositCheckoutResult> {
@@ -231,6 +260,7 @@ async function resolveOrCreateSession(
     const replaced = await deps.payments.replaceExpiredPayment({
       paymentId: active.paymentId,
       requestId: params.requestId,
+      expectTokenHash: params.expectTokenHash,
       kind: params.kind,
       expiredSessionId: active.reusedSessionId,
       quoteId: params.quoteId,
@@ -262,6 +292,7 @@ async function resolveOrCreateSession(
     successUrl,
     cancelUrl,
     idempotencyKey: active.idempotencyKey,
+    ...(params.collectShippingAddress ? { collectShippingAddress: true } : {}),
   });
 
   const attach = await deps.payments.attachCheckoutSession(active.paymentId, session.id);
@@ -333,6 +364,7 @@ export async function startDepositCheckout(
 
   return resolveOrCreateSession(deps, prepared, {
     requestId: detail.id,
+    expectTokenHash: detail.linkTokenHash,
     requestNumber: detail.requestNumber,
     kind: "DEPOSIT",
     quoteId: quote.id,
@@ -438,6 +470,7 @@ export async function startChangeDepositCheckout(
 
   return resolveOrCreateSession(deps, prepared, {
     requestId: detail.id,
+    expectTokenHash: detail.linkTokenHash,
     requestNumber: detail.requestNumber,
     kind: "CHANGE",
     quoteId: quotes.accepted.id,
@@ -482,4 +515,81 @@ export async function cancelPendingChange(
     await deps.stripe.expireSession(outcome.expiredSessionId).catch(() => undefined);
   }
   return { ok: true };
+}
+
+/**
+ * Starts (or resumes) Stripe Checkout for the final balance on an APPROVED Custom or
+ * Personalized request (`APPROVED` -> `PAID` + frozen `Order` handoff, Wave 4b / TB-M05b).
+ *
+ * Strictly enforces:
+ *  - Live `PaymentSettings` switch (`deps.paymentsOpen()`).
+ *  - Request in `APPROVED`, not held, no existing linked `Order`, no pending revised quote.
+ *  - `verifyApprovedProofBinding(detail).ok === true` (exact `(proofId, version, sha256)` match,
+ *    not superseded or reopened).
+ *  - Server-computed `balanceDueMinor(acceptedQuote.totalMinor, detail.paidDepositsMinor) > 0n`.
+ */
+export async function startBalanceCheckout(
+  deps: DepositCheckoutDeps,
+  token: unknown
+): Promise<DepositCheckoutResult> {
+  if (!DEPOSIT_PAYMENT_BUILT || !(await deps.paymentsOpen())) {
+    return { ok: false, code: "payments-closed", message: PAYMENTS_CLOSED };
+  }
+  const detail = await resolveCustomerRequest(deps.workflow, token);
+  if (!detail || typeof token !== "string") {
+    return { ok: false, code: "unavailable", message: LINK_GONE };
+  }
+  if (detail.heldAt) return { ok: false, code: "unavailable", message: UNAVAILABLE };
+  if (detail.status !== "APPROVED" || detail.orderId) {
+    return { ok: false, code: "answered", message: ALREADY_ANSWERED };
+  }
+
+  const quotes = quoteView(detail);
+  if (quotes.pending) {
+    return { ok: false, code: "quote-first", message: "Please accept the revised quote first." };
+  }
+  if (!quotes.accepted) {
+    return { ok: false, code: "unavailable", message: UNAVAILABLE };
+  }
+
+  const binding = verifyApprovedProofBinding(detail);
+  if (!binding.ok) {
+    return { ok: false, code: "proof-changed", message: PROOF_CHANGED_MESSAGE };
+  }
+
+  const amountMinor = balanceDueMinor(quotes.accepted.totalMinor, detail.paidDepositsMinor);
+  if (amountMinor <= 0n || !deps.payments.prepareBalancePayment) {
+    return { ok: false, code: "unavailable", message: UNAVAILABLE };
+  }
+
+  const at = deps.workflow.now();
+  const prepared = await deps.payments.prepareBalancePayment({
+    requestId: detail.id,
+    expectTokenHash: detail.linkTokenHash,
+    quoteId: quotes.accepted.id,
+    approvedProofId: detail.approvedProofId ?? binding.proofIds[0]!,
+    baseMinor: quotes.accepted.totalMinor,
+    amountMinor,
+    at,
+  });
+  if (!prepared) {
+    return { ok: false, code: "answered", message: ALREADY_ANSWERED };
+  }
+
+  return resolveOrCreateSession(deps, prepared, {
+    requestId: detail.id,
+    expectTokenHash: detail.linkTokenHash,
+    requestNumber: detail.requestNumber,
+    kind: "BALANCE",
+    quoteId: quotes.accepted.id,
+    baseMinor: quotes.accepted.totalMinor,
+    ratePercent: 100,
+    amountMinor,
+    customerEmail: detail.email,
+    label: `Thi Bút Order Balance (${detail.requestNumber})`,
+    description: `Final balance for approved design proof v${binding.proofVersion}`,
+    doneCode: "balance-paid",
+    collectShippingAddress: true,
+    at,
+  });
 }

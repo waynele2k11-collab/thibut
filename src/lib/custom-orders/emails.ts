@@ -91,6 +91,8 @@ export const FOUNDER_EMAIL_TEXT: Record<FounderEmailKind | "NEW_REQUEST", string
   CHANGE_REQUESTED: "A customer asked for a change",
   DESIGN_APPROVED: "A customer approved their design",
   QUOTE_ACCEPTED: "A customer accepted their quote",
+  BALANCE_PAID: "A customer paid their final balance and placed an order",
+  LATE_PAYMENT_REVIEW: "A late or unprogressed custom payment needs review",
 };
 
 /** Emails about a Personalized order: it has a fixed price and a preview, not a quote. */

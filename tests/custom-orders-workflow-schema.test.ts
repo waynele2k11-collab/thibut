@@ -203,6 +203,7 @@ test("every customer action re-validates the token and is rate limited; none is 
     "acceptQuoteAction",
     "approveDesignAction",
     "cancelPendingChangeAction",
+    "payBalanceAction",
     "payChangeDepositAction",
     "payDepositAction",
     "requestChangeAction",
