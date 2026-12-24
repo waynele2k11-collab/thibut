@@ -15,9 +15,9 @@ import { localizedSizeLabel } from "@/lib/catalog/sizeNames";
 import { customerText } from "@/lib/custom-orders/customer-words";
 import { depositAmountMinor } from "@/lib/custom-orders/deposit";
 import {
+  customOrderPaymentsOpen,
   customRequestStore,
   issueUploadSession,
-  paymentsConfigured,
   uploadFileDeps,
 } from "@/lib/custom-orders/runtime";
 import { depositsActive } from "@/lib/custom-orders/settings";
@@ -60,7 +60,7 @@ export default async function PersonalizePage({ params }: Props) {
   if (!offer) notFound();
 
   const settings = await customRequestStore.getSettings();
-  const active = depositsActive(settings, paymentsConfigured());
+  const active = depositsActive(settings, await customOrderPaymentsOpen());
   const design = offer.design;
   // In the page's language while the "request" section is released (src/i18n/release.ts).
   // What is stored and posted (the slug, the size's id, the price) does not change.

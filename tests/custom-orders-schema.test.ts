@@ -321,8 +321,8 @@ test("the public pages: the form replaces the email link, states the real limits
   assert.match(form, /^"use client";/);
   assert.match(form, /useActionState/);
   assert.match(form, /MAX_UPLOAD_FILE_LABEL/);
-  // The deposit rule is shown only when deposits are ACTIVE (switched on and payments set up)
-  assert.match(page, /const active = depositsActive\(settings, paymentsConfigured\(\)\);/);
+  // The deposit rule is shown only when deposits are ACTIVE (switched on and PaymentSettings open)
+  assert.match(page, /const active = depositsActive\(settings, await customOrderPaymentsOpen\(\)\);/);
   // Batch B: the same function, taken from the page's language (customer-words.ts).
   assert.match(page, /depositSentences=\{text\.formPaymentSentences\(active, settings\.depositPercent\)\}/);
   assert.match(page, /const text = customerText\(locale\);/);

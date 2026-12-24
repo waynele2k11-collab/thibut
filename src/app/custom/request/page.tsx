@@ -14,9 +14,9 @@ import { sectionAlternates, sectionCard } from "@/i18n/release";
 import { getSectionDictionary } from "@/i18n/server";
 import { customerText } from "@/lib/custom-orders/customer-words";
 import {
+  customOrderPaymentsOpen,
   customRequestStore,
   issueUploadSession,
-  paymentsConfigured,
   uploadFileDeps,
 } from "@/lib/custom-orders/runtime";
 import { depositsActive } from "@/lib/custom-orders/settings";
@@ -61,7 +61,7 @@ export default async function CustomRequestPage({
     // The reference in the address is only a slug: it is looked up here among public designs.
     wantedSlug ? customRequestStore.findPublicDesignsBySlugs([wantedSlug]) : Promise.resolve([]),
   ]);
-  const active = depositsActive(settings, paymentsConfigured());
+  const active = depositsActive(settings, await customOrderPaymentsOpen());
   // Everything this page says is in the page's language while the "request" section is
   // released, and English while it is held back (src/i18n/release.ts).
   const { locale, t } = await getSectionDictionary("request");

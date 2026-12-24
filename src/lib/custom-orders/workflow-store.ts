@@ -11,6 +11,8 @@ import prisma from "@/lib/prisma";
 import { CUSTOM_KEEPSAKE_PRODUCT_SLUG } from "@/lib/catalog/divisions";
 import { sizeLabel } from "@/lib/catalog/sizeLabel";
 import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
+import { creditedDepositsMinor } from "./deposit";
+import { proofSetFingerprint } from "./workflow";
 import { parseStoredQuoteLines, serializeQuoteLines, type StoredQuoteLine } from "./quote";
 import { planProofUpload } from "./proof-plan";
 import { DEFAULT_CUSTOM_ORDER_SETTINGS, type CustomOrderSettingsValues } from "./settings";
@@ -108,9 +110,13 @@ interface DesignRequestQuoteCols {
 }
 
 interface DesignRequestPaymentCols {
+  id: string;
   requestId: string;
+  kind: string;
   amountMinor: bigint;
   status: string;
+  paidAt: Date | null;
+  createdAt: Date;
 }
 
 interface DesignRequestChangeCols {
@@ -360,7 +366,7 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
   const row = await db().designRequest.findFirst({ where, select: DETAIL_SELECT });
   if (!row) return null;
   const requestId = row.id;
-  const [files, references, quotes, proofs, changes, events, payments, variants] = await Promise.all([
+  const [files, references, quotes, proofs, changes, recentEvents, approvalEvents, payments, variants] = await Promise.all([
     db().designRequestFile.findMany({
       where: { requestId },
       select: {
@@ -403,6 +409,7 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
         side: true,
         objectKey: true,
         mimeType: true,
+        sha256: true,
         sentAt: true,
         deletedAt: true,
         createdAt: true,
@@ -420,9 +427,17 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
       orderBy: { createdAt: "desc" },
       take: 100,
     }),
+    // Always fetch latest approval / reopen events outside the take:100 window (audit W4A-M2).
+    db().designRequestEvent.findMany({
+      where: { requestId, type: { in: ["DESIGN_APPROVED", "REOPENED"] } },
+      select: { actor: true, type: true, detail: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+      take: 4,
+    }),
     db().designRequestPayment.findMany({
       where: { requestId, status: "PAID" },
-      select: { amountMinor: true },
+      select: { kind: true, amountMinor: true, paidAt: true, createdAt: true },
+      orderBy: [{ paidAt: "asc" }, { createdAt: "asc" }],
     }),
     sizeLabels([row.catalogVariantId]),
   ]);
@@ -460,6 +475,17 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
     select: { id: true, doubleSidedMultiplierBps: true },
   });
 
+  const seenEventKeys = new Set(recentEvents.map((e) => `${e.type}:${e.createdAt.getTime()}`));
+  const events = [
+    ...recentEvents,
+    ...approvalEvents.filter((e) => !seenEventKeys.has(`${e.type}:${e.createdAt.getTime()}`)),
+  ];
+
+  const acceptedQuote = quotes.find((q) => q.id === row.acceptedQuoteId && q.status === "ACCEPTED") ?? null;
+  const paidDepositsMinor = acceptedQuote
+    ? creditedDepositsMinor(acceptedQuote.totalMinor, payments)
+    : payments.filter((p) => p.kind === "DEPOSIT").reduce((sum, p) => sum + p.amountMinor, 0n);
+
   return {
     id: row.id,
     requestNumber: row.requestNumber,
@@ -494,7 +520,7 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
     closedAt: row.closedAt,
     doubleSidedMultiplierBps: product?.doubleSidedMultiplierBps ?? null,
     catalogBaseMinor: variant ? variant.baseRetailMinor : null,
-    paidDepositsMinor: payments.reduce((sum, p) => sum + p.amountMinor, 0n),
+    paidDepositsMinor,
     freeSwapsUsed: row.freeSwapsUsed,
     depositPercentAtSubmit: row.depositPercentAtSubmit,
     freePhotoSwapsAtSubmit: row.freePhotoSwapsAtSubmit,
@@ -758,24 +784,53 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
         if (waiting > 0) throw new Lost();
       }
       if (move.expectLatestSentProof) {
-        const shown = await tx.designProof.count({
+        const expected = move.expectLatestSentProof;
+        const shownRows = await tx.designProof.findMany({
           where: {
-            id: move.expectLatestSentProof.id,
             requestId: move.requestId,
-            version: move.expectLatestSentProof.version,
+            version: expected.version,
             sentAt: { not: null },
             deletedAt: null,
           },
+          select: { id: true, version: true, side: true, sha256: true },
         });
+        const hasExpectedId = shownRows.some((r) => r.id === expected.id);
         const newer = await tx.designProof.count({
           where: {
             requestId: move.requestId,
-            version: { gt: move.expectLatestSentProof.version },
+            version: { gt: expected.version },
             sentAt: { not: null },
             deletedAt: null,
           },
         });
-        if (shown !== 1 || newer > 0) throw new Lost();
+        if (!hasExpectedId || newer > 0) throw new Lost();
+        if (expected.fingerprint) {
+          const canonical = proofSetFingerprint(
+            shownRows.map((r) => ({ ...r, side: r.side === "back" ? "back" : "front" }))
+          );
+          if (canonical !== expected.fingerprint) throw new Lost();
+        }
+      }
+      // Audit W4A-C4: never withdraw an AWAITING_DEPOSIT quote if a PAID deposit arrived concurrently,
+      // and void any PENDING deposit/change payments whenever quotes are superseded or request closes.
+      if (move.from === "AWAITING_DEPOSIT" && move.to === "SUBMITTED") {
+        const paidCount = await tx.designRequestPayment.count({
+          where: { requestId: move.requestId, status: "PAID" },
+        });
+        if (paidCount > 0) throw new Lost();
+      }
+      if (
+        move.supersedeSentQuotes ||
+        move.sendQuoteId ||
+        move.closing ||
+        move.to === "CANCELLED" ||
+        move.to === "EXPIRED" ||
+        move.to === "SUBMITTED"
+      ) {
+        await tx.designRequestPayment.updateMany({
+          where: { requestId: move.requestId, status: "PENDING" },
+          data: { status: "VOID" },
+        });
       }
       await applyExtras(tx, move.requestId, move, move.at);
       if (move.sendProofVersion !== undefined) {
@@ -785,8 +840,9 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
         });
         if (sent.count < 1) throw new Lost();
         if (move.sendProofCount !== undefined && sent.count !== move.sendProofCount) throw new Lost();
+        // Audit W4A-M4: mark both OPEN and PAID changes DONE once the revised proof is sent.
         await tx.designRequestChange.updateMany({
-          where: { requestId: move.requestId, status: "OPEN" },
+          where: { requestId: move.requestId, status: { in: ["OPEN", "PAID"] } },
           data: { status: "DONE" },
         });
       }

@@ -2,7 +2,7 @@
 
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { workflowDeps } from "@/lib/custom-orders/runtime";
+import { customOrderPaymentsOpen, workflowDeps } from "@/lib/custom-orders/runtime";
 import { isWellFormedLinkToken } from "@/lib/custom-orders/token";
 import { PHOTO_SWAP_CAP_REACHED } from "@/lib/custom-orders/customer-text";
 import {
@@ -76,7 +76,7 @@ export async function swapPhotoAction(formData: FormData) {
     if (error instanceof RateLimitError) back(token, "problem", "busy", lang);
     throw error;
   }
-  const deps = workflowDeps();
+  const deps = workflowDeps(await customOrderPaymentsOpen());
   const detail = await resolveCustomerRequest(deps, token);
   if (!detail) notFound();
 

@@ -85,6 +85,9 @@ export const CUSTOMER_DONE_TEXT = {
   "accepted-revised": "Thank you. The revised quote is accepted.",
   approved: "Thank you. Your design is approved.",
   change: "We have your change request and are back at work on your design.",
+  "deposit-paid": "Thank you. Your deposit was received and we are starting on your design.",
+  "change-paid": "Thank you. Your change deposit was received and we are updating your design.",
+  "change-cancelled": "Your pending change request was cancelled. You can approve the current design below.",
 } as const;
 
 export const CUSTOMER_PROBLEM_TEXT = {
@@ -92,9 +95,32 @@ export const CUSTOMER_PROBLEM_TEXT = {
   answered: "This was already answered. The page below shows where things stand.",
   comment: `Please tell us what to change, in up to ${CHANGE_COMMENT_LIMIT.toLocaleString("en-US")} characters.`,
   "quote-first": "Please accept the revised quote first, then approve the design.",
+  "proof-changed":
+    "A newer version of your design was posted while you were viewing it. Please review the latest design below before approving.",
+  "payment-cancelled": "Payment was not completed. No charge was made; you can try again below.",
+  "payments-closed": "Online payment is not open right now. Please email us if you need help.",
   busy: "Too many tries from this connection. Please try again in a little while.",
   unavailable: "That is not available right now. The page below shows where things stand.",
 } as const;
+
+export function payDepositButtonLabel(amount: string): string {
+  return `Accept Quote & Pay Deposit (${amount})`;
+}
+export function personalizedPayDepositButtonLabel(amount: string): string {
+  return `Pay Deposit & Start Preview (${amount})`;
+}
+export function payChangeDepositButtonLabel(amount: string): string {
+  return `Request Change & Pay Deposit (${amount})`;
+}
+export function resumeChangePaymentButtonLabel(amount: string): string {
+  return `Pay Change Deposit (${amount})`;
+}
+export const CANCEL_CHANGE_BUTTON = "Cancel Change Request";
+export const DEPOSIT_CONFIRMING_TEXT =
+  "We are confirming your payment. Please reload this page in a moment to see the update.";
+export function depositsCreditedSentence(amount: string): string {
+  return `Deposits credited so far: ${amount}`;
+}
 
 export type CustomerDoneCode = keyof typeof CUSTOMER_DONE_TEXT;
 export type CustomerProblemCode = keyof typeof CUSTOMER_PROBLEM_TEXT;

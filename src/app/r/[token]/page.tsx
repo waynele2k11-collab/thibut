@@ -13,7 +13,7 @@ import { localizedSizeLabel, sidesLabel } from "@/lib/catalog/sizeNames";
 import { customerText } from "@/lib/custom-orders/customer-words";
 import { privatePageLanguage } from "@/lib/custom-orders/request-locale";
 import { loadRequestSiteLocale } from "@/lib/custom-orders/request-locale-store";
-import { issueSwapUploadSession, paymentsConfigured, viewPassKey, workflowDeps } from "@/lib/custom-orders/runtime";
+import { customOrderPaymentsOpen, issueSwapUploadSession, viewPassKey, workflowDeps } from "@/lib/custom-orders/runtime";
 import { countPrivatePageView, issueViewPass } from "@/lib/custom-orders/view-pass";
 import { PERSONALIZED_MAX_PHOTOS } from "@/lib/custom-orders/template-rules";
 import { depositsActive } from "@/lib/custom-orders/settings";
@@ -29,7 +29,14 @@ import {
   enforceDistributedRateLimit,
   getClientIpFromHeaders,
 } from "@/lib/security/rate-limit";
-import { acceptQuoteAction, approveDesignAction, requestChangeAction } from "./actions";
+import {
+  acceptQuoteAction,
+  approveDesignAction,
+  cancelPendingChangeAction,
+  payChangeDepositAction,
+  payDepositAction,
+  requestChangeAction,
+} from "./actions";
 import { swapPhotoAction } from "./swap-actions";
 import { privatePageAddress, resultText } from "./result-codes";
 
@@ -109,7 +116,8 @@ export default async function CustomerRequestPage({
   );
   if (!allowed) notFound();
 
-  const deps = workflowDeps();
+  const payments = await customOrderPaymentsOpen();
+  const deps = workflowDeps(payments);
   const detail = await resolveCustomerRequest(deps, token);
   if (!detail) notFound();
 
@@ -154,12 +162,18 @@ export default async function CustomerRequestPage({
     );
   }
   const settings = await deps.store.getSettings();
-  const payments = paymentsConfigured();
   const model = customerPageModel(detail, settings, payments, text);
   const showDepositRule = depositsActive(settings, payments) && model.depositPercent !== null;
 
   // The address carries only a short code; the sentence is looked up here.
   const { doneText, problemText } = resultText(text, done, problem);
+  // Audit W4A-M3: if browser returned from Stripe before the webhook committed, show a neutral
+  // confirming notice instead of claiming payment was already received above an active Pay button.
+  const doneCode = Array.isArray(done) ? done[0] : done;
+  const awaitingWebhook =
+    (doneCode === "deposit-paid" && detail.status === "AWAITING_DEPOSIT") ||
+    (doneCode === "change-paid" && detail.status === "CHANGE_AWAITING_DEPOSIT");
+  const bannerDoneText = awaitingWebhook ? text.DEPOSIT_CONFIRMING_TEXT : doneText;
   // A photo swap uploads ahead of its form. Its session is issued only here, only when a swap
   // can be sent, and is bound to this request and to the link this page was opened with.
   const swapSession = model.photoSwap?.canSend ? issueSwapUploadSession(detail.id, detail.linkTokenHash) : "";
@@ -189,9 +203,9 @@ export default async function CustomerRequestPage({
           <p role="alert" className="rounded border border-error bg-error-container text-on-error-container px-4 py-3 font-body-md text-body-md">
             {problemText}
           </p>
-        ) : doneText ? (
+        ) : bannerDoneText ? (
           <p role="status" className="rounded border border-primary bg-surface-container-lowest px-4 py-3 font-body-md text-body-md">
-            {doneText}
+            {bannerDoneText}
           </p>
         ) : null}
 
@@ -260,6 +274,9 @@ export default async function CustomerRequestPage({
               </div>
             )}
             {model.noPaymentNow && <p className={BODY}>{text.NO_PAYMENT_NOW}</p>}
+            {model.paidDepositsMinor > 0n && (
+              <p className={BODY}>{text.depositsCreditedSentence(formatMinor(model.paidDepositsMinor))}</p>
+            )}
             {model.balanceMinor !== null && (
               <p className={BODY}>{fill(t.balance, { amount: formatMinor(model.balanceMinor) })}</p>
             )}
@@ -273,6 +290,17 @@ export default async function CustomerRequestPage({
                     : model.quoteIsRevised
                       ? t.acceptRevised
                       : t.accept}
+                </button>
+              </form>
+            )}
+            {model.canPayDeposit && model.depositMinor !== null && (
+              <form action={payDepositAction}>
+                <input type="hidden" name="token" value={token} />
+                {langField}
+                <button type="submit" className={PRIMARY_BUTTON}>
+                  {model.personalized
+                    ? text.personalizedPayDepositButtonLabel(formatMinor(model.depositMinor))
+                    : text.payDepositButtonLabel(formatMinor(model.depositMinor))}
                 </button>
               </form>
             )}
@@ -315,6 +343,7 @@ export default async function CustomerRequestPage({
             {model.canApprove && (
               <form action={approveDesignAction} className="space-y-2">
                 <input type="hidden" name="token" value={token} />
+                <input type="hidden" name="proofFingerprint" value={model.proofFingerprint ?? ""} />
                 {langField}
                 <p className={MUTED}>
                   {model.personalized ? text.PERSONALIZED_APPROVE_NOTE : t.approveNote}
@@ -374,7 +403,7 @@ export default async function CustomerRequestPage({
               </form>
             )}
             {model.changeDeposit && model.depositPercent !== null && (
-              <div className="space-y-1">
+              <div className="space-y-3 border-t border-outline-variant pt-4">
                 <p className={BODY}>
                   {text.changeDepositSentence(
                     model.depositPercent,
@@ -382,8 +411,49 @@ export default async function CustomerRequestPage({
                     model.changeDeposit.credited
                   )}
                 </p>
-                <p className={BODY}>{text.PAYMENT_PENDING_MESSAGE}</p>
+                {model.canPayChangeDeposit && (
+                  <form action={payChangeDepositAction} className="space-y-3">
+                    <input type="hidden" name="token" value={token} />
+                    {langField}
+                    <label
+                      htmlFor="paid-change-comment"
+                      className="block font-label-caps text-label-caps uppercase text-on-surface-variant"
+                    >
+                      {t.requestChange}
+                    </label>
+                    <textarea
+                      id="paid-change-comment"
+                      name="comment"
+                      rows={4}
+                      required
+                      maxLength={CHANGE_COMMENT_MAX}
+                      className="w-full rounded border border-outline-variant bg-surface-container-lowest px-3 py-2 font-body-md text-body-md text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                    />
+                    <button type="submit" className={QUIET_BUTTON}>
+                      {text.payChangeDepositButtonLabel(formatMinor(model.changeDeposit.amountMinor))}
+                    </button>
+                  </form>
+                )}
+                {model.canResumeChangePayment && (
+                  <form action={payChangeDepositAction}>
+                    <input type="hidden" name="token" value={token} />
+                    {langField}
+                    <button type="submit" className={PRIMARY_BUTTON}>
+                      {text.resumeChangePaymentButtonLabel(formatMinor(model.changeDeposit.amountMinor))}
+                    </button>
+                  </form>
+                )}
+                {model.paymentPending && <p className={BODY}>{text.PAYMENT_PENDING_MESSAGE}</p>}
               </div>
+            )}
+            {model.canCancelPendingChange && (
+              <form action={cancelPendingChangeAction} className="pt-2">
+                <input type="hidden" name="token" value={token} />
+                {langField}
+                <button type="submit" className={QUIET_BUTTON}>
+                  {text.CANCEL_CHANGE_BUTTON}
+                </button>
+              </form>
             )}
           </Card>
         )}

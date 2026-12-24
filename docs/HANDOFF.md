@@ -1,5 +1,37 @@
 # Thi Bút: where the project stands (updated 23 Dec 2026)
 
+## Wave 4a (TB-M05a): Custom Order Deposits, Proof `sha256` Binding & Zero-Sum Stripe Settlement (23 Dec 2026)
+
+Branch: `feat/wave-4a-deposits-proofs` (stacked on `feat/wave-2-discovery-filters` @ `7cd111c`). Independent adversarial review: `docs/WAVE4A_DEPOSITS_PROOFS_REVIEW.md` (4 Critical, 4 High, 5 Medium, 4 Low found; **all 16 actionable findings fixed with regression tests**; `W4A-L2` documented for Wave 4b; verdict **GO**).
+
+### What changed
+- **Zero new migrations required:** Reuses existing `DesignRequestPayment`, `DesignProof.sha256`, `LedgerTransaction`/`LedgerPosting` (`INV-009` zero-sum trigger + `R-204` immutability trigger), and `PaymentSettings` (`OFF | TEST | LIVE`).
+- **Custom & Personalized Deposit / Change-Deposit Checkout:**
+  - Pure domain use cases in `src/lib/custom-orders/deposit-checkout.ts` (`startDepositCheckout`, `startChangeDepositCheckout`, `cancelPendingChange`) + Prisma/Stripe adapter in `src/lib/payments/customOrderDepositRuntime.ts` (outside `src/lib/custom-orders/` boundary, using `toStripeUnitAmount` BigInt-to-int conversion without `Number(*Minor)`).
+  - Strictly gated on live `PaymentSettings` (`onlinePaymentsOpen()`): `workflowDeps(paymentsOpen = false)` and `submitPersonalizedDeps(paymentsOpen = false)` fail closed by default, and all 10 page/action/runtime callers pass `await customOrderPaymentsOpen()`.
+  - Deterministic Stripe idempotency keys (zero timestamps), `payment_method_types: ["card"]`, fail-closed `inspectSession` (`open | complete | expired | error`), atomic `attachCheckoutSession` with concurrent-tab convergence + losing-session expiry.
+- **Tokenless Stripe Return Route (`W4A-C1`):** `src/app/custom/deposit-return/route.ts` + sealed `HttpOnly` cookie (`DEPOSIT_RETURN_COOKIE` in `src/lib/custom-orders/upload-ticket.ts`). Stripe `success_url` / `cancel_url` and `WebhookEvent.payloadJson` NEVER receive `/r/[token]`; the return handler decrypts and clears the cookie with `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer`, and `X-Robots-Tag: noindex`, then 303-redirects to `/r/[token]`.
+- **Proof `(proofId, version, sha256)` Binding (`APR-004`):** `proofSetFingerprint()` in `src/lib/custom-orders/workflow.ts` binds customer proof approvals to the exact canonical set of `(id, version, side, sha256)` hashes. Both `approveDesignAction` and `approveDesign` fail closed on missing/malformed/stale fingerprints; `verifyApprovedProofBinding` verifies approved-or-later status, latest `DESIGN_APPROVED` newer than any `REOPENED`, matching version/checksums, and no newer superseding proof version.
+- **Zero-Sum Ledger & Hardened Stripe Webhook Settlement (`INV-009`):**
+  - `src/lib/services/LedgerService.ts`: `buildCustomOrderDepositPostings` (`STRIPE_CLEARING +` / `PLATFORM_PRODUCT_REVENUE -`), `buildCustomOrderDepositRefundPostings` (`STRIPE_CLEARING -` / `PLATFORM_PRODUCT_REVENUE +`, netting revenue back to `0n`), and dispute hold/release postings (`STRIPE_CLEARING` ↔ `DISPUTE_RESERVE`).
+  - `src/lib/services/stripe/StripeWebhookService.ts`: settles `custom_order_deposit` on `checkout.session.completed` & `checkout.session.async_payment_succeeded` (including late `VOID` payments into ledger + `LATE_DEPOSIT_NEEDS_REVIEW` without corrupting dead/superseded requests), handles cumulative multi-step partial refunds, and handles full custom-order `charge.dispute.*` holds/releases/losses.
+- **Bilingual Private Order Page (`/r/[token]`):** Wired `payDepositAction`, `payChangeDepositAction`, `cancelPendingChangeAction`, `DEPOSIT_CONFIRMING_TEXT` (when returning before webhook commit), independent Cancel Change Request button, and `"bạn"` Vietnamese voice parity.
+
+### Founder deploy steps (in order)
+1. **Database:** No new migrations (`0000`–`0027` already applied on Neon production). No migration command needed.
+2. **Environment variables:** No new Vercel environment variables needed. Online payments remain **OFF** by default (`PaymentSettings.mode = OFF`).
+3. **Push & merge PR:** Push `feat/wave-4a-deposits-proofs` and merge into `main` with **"Create a merge commit"**. Confirm both `verify` and `playwright-e2e` CI jobs are green.
+4. **Optional `TEST`-mode smoke check (only when ready to test Stripe):**
+   - In `/adm/admin/finance/payments`, switch `PaymentSettings` to `TEST` (confirm Stripe test keys + test webhook secret are configured), and enable Deposits in `/adm/admin/custom-orders/settings`.
+   - Create a `TEST —` custom request, send a quote, click **Pay deposit** on `/r/[token]`, verify Stripe Checkout URL has `/custom/deposit-return` (never `/r/[token]`), complete with Stripe test card `4242...`, confirm webhook settles `DesignRequestPayment -> PAID`, posts a zero-sum `CUSTOM_DEPOSIT` ledger entry, and advances request to `IN_DESIGN`.
+   - Upload & send a proof, approve it on `/r/[token]`, verify `DESIGN_APPROVED` event records `proofVersion` + `proofFingerprint` + `proofSha256`.
+   - Switch `PaymentSettings` back to `OFF` when done testing.
+
+### Rollback
+Revert the Wave 4a merge commit on `main` (or toggle `PaymentSettings` back to `OFF` in `/adm/admin/finance/payments` to disable checkout immediately without a deploy). No database changes were introduced.
+
+---
+
 ## Wave 2 (Stage 2a-3): Public Discovery, Multi-Facet Filters, Bilingual Search & Verse Picker (23 Dec 2026)
 
 Branch: `feat/wave-2-discovery-filters` (stacked on `feat/wave-1-artist-works` @ `7ca8a11`, which is stacked on Wave 0b `7097cc5` and Wave 0a `e3deee1` — merging `feat/wave-2-discovery-filters` brings Wave 0a, Wave 0b, Wave 1, and Wave 2 together). Independent review: `docs/STAGE_2A3_DISCOVERY_REVIEW.md` (1 High, 7 Medium, 5 Low found and **all 13 fixed with regression tests**; 0 open High/Medium/Low).

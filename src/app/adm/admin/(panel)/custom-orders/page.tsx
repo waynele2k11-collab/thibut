@@ -5,7 +5,7 @@ import { Card } from "@/components/ui/card";
 import { adminPath } from "@/lib/admin-path";
 import { customerLanguageLabel } from "@/lib/custom-orders/request-locale";
 import { findRequestSiteLocales } from "@/lib/custom-orders/request-locale-store";
-import { customRequestStore, readAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
+import { customOrderPaymentsOpen, customRequestStore, readAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
 import { depositStateText } from "@/lib/custom-orders/settings";
 import { sweepOrphanUploads } from "@/lib/custom-orders/workflow";
 import { formatSizeMm } from "@/lib/custom-orders/size";
@@ -44,7 +44,7 @@ export default async function AdminCustomOrdersPage({
   const tier: RequestTier | null = rawTier === "CUSTOM" || rawTier === "PERSONALIZED" ? rawTier : null;
   const page = /^\d{1,4}$/.test(rawPage ?? "") ? Math.max(1, Number.parseInt(rawPage as string, 10)) : 1;
 
-  const deps = workflowDeps();
+  const deps = workflowDeps(await customOrderPaymentsOpen());
   const queuePath = adminPath("/custom-orders");
   // A small, bounded clean-up of abandoned images each time the queue is opened. Never throws.
   await sweepOrphanUploads(deps);

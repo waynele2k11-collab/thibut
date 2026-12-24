@@ -183,6 +183,11 @@ const ROUTES: Record<string, RouteClass> = {
     reason: "Published catalog pictures at fixed widths.",
     accepts: "GET <image id>-<fixed width>.<type>; read only.",
   },
+  "/custom/deposit-return": {
+    kind: "PUBLIC",
+    reason: "Tokenless Stripe Checkout return redirect; opens and clears a sealed HttpOnly cookie (W4A-C1).",
+    accepts: "GET ?result=deposit-paid|change-paid|cancelled; zero DB access, redirects 303 to private page or /custom.",
+  },
   "/r/[token]/files/[proofId]": {
     kind: "PUBLIC",
     reason: "Proof pictures for the holder of the private order link.",
@@ -773,6 +778,9 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/r/[token]/actions.ts#acceptQuoteAction": PRIVATE_LINK,
   "src/app/r/[token]/actions.ts#approveDesignAction": PRIVATE_LINK,
   "src/app/r/[token]/actions.ts#requestChangeAction": PRIVATE_LINK,
+  "src/app/r/[token]/actions.ts#payDepositAction": PRIVATE_LINK,
+  "src/app/r/[token]/actions.ts#payChangeDepositAction": PRIVATE_LINK,
+  "src/app/r/[token]/actions.ts#cancelPendingChangeAction": PRIVATE_LINK,
   "src/app/r/[token]/swap-actions.ts#swapPhotoAction": PRIVATE_LINK,
 };
 

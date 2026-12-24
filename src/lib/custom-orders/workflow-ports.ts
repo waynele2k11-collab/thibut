@@ -66,6 +66,7 @@ export interface ProofRow {
   side: ProofSide;
   objectKey: string;
   mimeType: string;
+  sha256: string;
   sentAt: Date | null;
   deletedAt: Date | null;
   createdAt: Date;
@@ -185,8 +186,8 @@ export interface StatusMove {
    * close: a held request is not answered, changed or expired (review PT-H1).
    */
   expectNotHeld?: boolean;
-  /** A customer's write: this proof must still be the newest one sent. */
-  expectLatestSentProof?: { id: string; version: number };
+  /** A customer's write: this proof (and its canonical sha256 fingerprint) must still be the newest one sent. */
+  expectLatestSentProof?: { id: string; version: number; fingerprint?: string };
   /** A customer's approval: no quote may be waiting for an answer. */
   expectNoSentQuote?: boolean;
   /** Records the approval (APR-004). */

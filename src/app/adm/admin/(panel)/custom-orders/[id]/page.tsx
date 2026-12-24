@@ -17,6 +17,7 @@ import { ShownOnceLink } from "@/components/admin/ShownOnceLink";
 import { ADMIN_LINK_COOKIE } from "@/lib/custom-orders/admin-notice";
 import {
   adminLinkKey,
+  customOrderPaymentsOpen,
   customRequestStore,
   readAdminNotice,
   templateStore,
@@ -105,7 +106,7 @@ export default async function AdminCustomOrderPage({
   const { notice, error } = await searchParams;
   if (!UUID.test(id)) notFound();
 
-  const deps = workflowDeps();
+  const deps = workflowDeps(await customOrderPaymentsOpen());
   const detail = await deps.store.getRequest(id);
   if (!detail) notFound();
   const sizeOptions = await customRequestStore.listCustomSizeOptions();

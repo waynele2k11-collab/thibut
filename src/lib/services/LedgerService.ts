@@ -554,9 +554,19 @@ async function commitLedgerPostings(
       | "ORDER_SALE"
       | "ORDER_REFUND"
       | "DISPUTE_HOLD"
-      | "DISPUTE_RELEASE";
+      | "DISPUTE_RELEASE"
+      | "CUSTOM_DEPOSIT"
+      | "CUSTOM_DEPOSIT_REFUND"
+      | "CUSTOM_DEPOSIT_DISPUTE_HOLD"
+      | "CUSTOM_DEPOSIT_DISPUTE_RELEASE";
     description: string;
-    referenceType: "ORDER" | "REFUND" | "DISPUTE";
+    referenceType:
+      | "ORDER"
+      | "REFUND"
+      | "DISPUTE"
+      | "CUSTOM_PAYMENT"
+      | "CUSTOM_REFUND"
+      | "CUSTOM_DISPUTE";
     referenceId: string;
     currency: "USD";
     postings: DraftLedgerPosting[];
@@ -689,6 +699,168 @@ export async function postOrderDisputeReleaseLedger(
     description: `Order ${order.orderNumber} dispute hold release (${disputeId})`,
     referenceType: "DISPUTE",
     referenceId: disputeId,
+    currency: "USD",
+    postings,
+  });
+}
+
+/**
+ * Pure builder for custom-order deposit / change-deposit settlement postings (Wave 4a, INV-009):
+ * Debit STRIPE_CLEARING (+amountMinor), Credit PLATFORM_PRODUCT_REVENUE (-amountMinor).
+ */
+export function buildCustomOrderDepositPostings(input: {
+  amountMinor: bigint;
+  currency: string;
+}): DraftLedgerPosting[] {
+  const currency = normalizeCurrency(input.currency);
+  if (typeof input.amountMinor !== "bigint" || input.amountMinor <= 0n) {
+    throw new LedgerImbalanceError("Custom order deposit amountMinor must be positive");
+  }
+  const postings: DraftLedgerPosting[] = [
+    { accountCode: "STRIPE_CLEARING", amountMinor: input.amountMinor, currency },
+    { accountCode: "PLATFORM_PRODUCT_REVENUE", amountMinor: -input.amountMinor, currency },
+  ];
+  assertBalancedPostings(postings);
+  return postings;
+}
+
+/**
+ * Pure builder for custom-order deposit refund reversal postings (Wave 4a, INV-009, audit W4A-M5):
+ * Credit STRIPE_CLEARING (-amountMinor), Debit PLATFORM_PRODUCT_REVENUE (+amountMinor) so a full
+ * refund nets platform revenue back to 0n (consistent with buildOrderRefundPostings).
+ */
+export function buildCustomOrderDepositRefundPostings(input: {
+  amountMinor: bigint;
+  currency: string;
+}): DraftLedgerPosting[] {
+  const currency = normalizeCurrency(input.currency);
+  if (typeof input.amountMinor !== "bigint" || input.amountMinor <= 0n) {
+    throw new LedgerImbalanceError("Custom order refund amountMinor must be positive");
+  }
+  const postings: DraftLedgerPosting[] = [
+    { accountCode: "STRIPE_CLEARING", amountMinor: -input.amountMinor, currency },
+    { accountCode: "PLATFORM_PRODUCT_REVENUE", amountMinor: input.amountMinor, currency },
+  ];
+  assertBalancedPostings(postings);
+  return postings;
+}
+
+/** Pure builder for custom-order deposit dispute hold (Wave 4a audit W4A-H2, INV-009). */
+export function buildCustomOrderDepositDisputeHoldPostings(input: {
+  amountMinor: bigint;
+  currency: string;
+}): DraftLedgerPosting[] {
+  const currency = normalizeCurrency(input.currency);
+  if (typeof input.amountMinor !== "bigint" || input.amountMinor <= 0n) {
+    throw new LedgerImbalanceError("Custom order dispute hold amountMinor must be positive");
+  }
+  const postings: DraftLedgerPosting[] = [
+    { accountCode: "STRIPE_CLEARING", amountMinor: -input.amountMinor, currency },
+    { accountCode: "DISPUTE_RESERVE", amountMinor: input.amountMinor, currency },
+  ];
+  assertBalancedPostings(postings);
+  return postings;
+}
+
+/** Pure builder for custom-order deposit dispute release (Wave 4a audit W4A-H2, INV-009). */
+export function buildCustomOrderDepositDisputeReleasePostings(input: {
+  amountMinor: bigint;
+  currency: string;
+}): DraftLedgerPosting[] {
+  const currency = normalizeCurrency(input.currency);
+  if (typeof input.amountMinor !== "bigint" || input.amountMinor <= 0n) {
+    throw new LedgerImbalanceError("Custom order dispute release amountMinor must be positive");
+  }
+  const postings: DraftLedgerPosting[] = [
+    { accountCode: "STRIPE_CLEARING", amountMinor: input.amountMinor, currency },
+    { accountCode: "DISPUTE_RESERVE", amountMinor: -input.amountMinor, currency },
+  ];
+  assertBalancedPostings(postings);
+  return postings;
+}
+
+/** Posts balanced double-entry settlement for a custom-order deposit/change payment inside $transaction. */
+export async function postCustomOrderDepositLedger(
+  tx: LedgerTxClient,
+  input: {
+    paymentId: string;
+    requestNumber: string;
+    kind: string;
+    amountMinor: bigint;
+    currency: string;
+  }
+) {
+  const postings = buildCustomOrderDepositPostings(input);
+  return commitLedgerPostings(tx, {
+    type: "CUSTOM_DEPOSIT",
+    description: `Custom request ${input.requestNumber} ${input.kind.toLowerCase()} settlement`,
+    referenceType: "CUSTOM_PAYMENT",
+    referenceId: input.paymentId,
+    currency: "USD",
+    postings,
+  });
+}
+
+/** Posts balanced double-entry reversal for a refunded custom-order deposit inside $transaction. */
+export async function postCustomOrderDepositRefundLedger(
+  tx: LedgerTxClient,
+  input: {
+    paymentId: string;
+    requestNumber: string;
+    amountMinor: bigint;
+    currency: string;
+  }
+) {
+  const postings = buildCustomOrderDepositRefundPostings(input);
+  return commitLedgerPostings(tx, {
+    type: "CUSTOM_DEPOSIT_REFUND",
+    description: `Custom request ${input.requestNumber} deposit refund reversal`,
+    referenceType: "CUSTOM_REFUND",
+    referenceId: input.paymentId,
+    currency: "USD",
+    postings,
+  });
+}
+
+/** Posts balanced DISPUTE_RESERVE hold for a disputed custom-order deposit inside $transaction. */
+export async function postCustomOrderDepositDisputeHoldLedger(
+  tx: LedgerTxClient,
+  input: {
+    paymentId: string;
+    disputeId: string;
+    requestNumber: string;
+    amountMinor: bigint;
+    currency: string;
+  }
+) {
+  const postings = buildCustomOrderDepositDisputeHoldPostings(input);
+  return commitLedgerPostings(tx, {
+    type: "CUSTOM_DEPOSIT_DISPUTE_HOLD",
+    description: `Custom request ${input.requestNumber} deposit dispute hold (${input.disputeId})`,
+    referenceType: "CUSTOM_DISPUTE",
+    referenceId: `${input.paymentId}:${input.disputeId}:hold`,
+    currency: "USD",
+    postings,
+  });
+}
+
+/** Releases DISPUTE_RESERVE hold for a custom-order deposit dispute inside $transaction. */
+export async function postCustomOrderDepositDisputeReleaseLedger(
+  tx: LedgerTxClient,
+  input: {
+    paymentId: string;
+    disputeId: string;
+    requestNumber: string;
+    amountMinor: bigint;
+    currency: string;
+  }
+) {
+  const postings = buildCustomOrderDepositDisputeReleasePostings(input);
+  return commitLedgerPostings(tx, {
+    type: "CUSTOM_DEPOSIT_DISPUTE_RELEASE",
+    description: `Custom request ${input.requestNumber} deposit dispute release (${input.disputeId})`,
+    referenceType: "CUSTOM_DISPUTE",
+    referenceId: `${input.paymentId}:${input.disputeId}:release`,
     currency: "USD",
     postings,
   });

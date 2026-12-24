@@ -5,11 +5,17 @@ import { z } from "zod";
 import { sendDigitalDownloadEmail } from "@/lib/email";
 import prisma from "@/lib/prisma";
 import {
+  postCustomOrderDepositDisputeHoldLedger,
+  postCustomOrderDepositDisputeReleaseLedger,
+  postCustomOrderDepositLedger,
+  postCustomOrderDepositRefundLedger,
   postOrderDisputeHoldLedger,
   postOrderDisputeReleaseLedger,
   postOrderRefundLedger,
   postOrderSaleLedger,
 } from "@/lib/services/LedgerService";
+import { CUSTOM_ORDER_DEPOSIT_FLOW } from "@/lib/custom-orders/deposit-checkout";
+import { customOrderNotifier } from "@/lib/custom-orders/emails";
 import { claimWebhookEventLease } from "@/lib/services/stripe/webhookLease";
 import { errorSummary } from "@/lib/security/log-safe";
 
@@ -352,10 +358,221 @@ async function reverseAllCreatorEarnings(
   }
 }
 
+interface PostCommitCustomDepositEffects {
+  didSettle: boolean;
+  requestNumber: string;
+  kind: string;
+}
+
+async function handleCustomOrderDepositCompleted(
+  eventId: string,
+  session: z.infer<typeof CheckoutSessionCompletedSchema>
+): Promise<PostCommitCustomDepositEffects> {
+  const paymentId = session.metadata?.designRequestPaymentId?.trim();
+  const metadataRequestId = session.metadata?.designRequestId?.trim();
+  if (!paymentId || !metadataRequestId) {
+    throw new StripeWebhookValidationError(
+      "Missing custom order deposit metadata on checkout session"
+    );
+  }
+
+  const sessionCurrency = (session.currency ?? "").trim().toUpperCase();
+  if (sessionCurrency !== "USD") {
+    throw new StripeWebhookValidationError("Custom deposit currency mismatch");
+  }
+  if (typeof session.amount_total !== "number" || session.amount_total <= 0) {
+    throw new StripeWebhookValidationError("Custom deposit amount_total missing or invalid");
+  }
+  const paidMinor = BigInt(session.amount_total);
+
+  const payment = await prisma.designRequestPayment.findUnique({
+    where: { id: paymentId },
+    include: {
+      request: {
+        select: { id: true, requestNumber: true, status: true },
+      },
+    },
+  });
+  if (!payment || payment.requestId !== metadataRequestId) {
+    throw new StripeWebhookValidationError("Referenced custom order payment not found");
+  }
+  if (payment.stripeCheckoutSessionId && payment.stripeCheckoutSessionId !== session.id) {
+    throw new StripeWebhookValidationError("Checkout session mismatch on custom order payment");
+  }
+  if (payment.currency.trim().toUpperCase() !== "USD") {
+    throw new StripeWebhookValidationError("Stored custom order payment currency mismatch");
+  }
+  if (payment.amountMinor !== paidMinor) {
+    throw new StripeWebhookValidationError(
+      "Custom order deposit amount mismatch",
+      `Expected ${payment.amountMinor.toString()}, received ${paidMinor.toString()}`
+    );
+  }
+
+  const providerChargeId =
+    extractChargeIdFromPaymentIntent(session.payment_intent) ??
+    extractExpandableId(session.payment_intent);
+  const now = new Date();
+
+  const didSettle = await prisma.$transaction(async (tx) => {
+    // Audit W4A-C4: match BOTH PENDING and VOID so a verified Stripe charge arriving after a
+    // cancel/withdraw/expire race is NEVER silently dropped without a ledger posting. Already-PAID
+    // replays match 0 rows and remain strictly idempotent.
+    const settled = await tx.designRequestPayment.updateMany({
+      where: { id: payment.id, status: { in: ["PENDING", "VOID"] } },
+      data: {
+        status: "PAID",
+        paidAt: now,
+        stripeCheckoutSessionId: session.id,
+        ...(providerChargeId ? { providerChargeId } : {}),
+      },
+    });
+
+    if (settled.count === 1) {
+      // ALWAYS post balanced double-entry ledger so STRIPE_CLEARING reconciles with Stripe (INV-009).
+      await postCustomOrderDepositLedger(tx, {
+        paymentId: payment.id,
+        requestNumber: payment.request.requestNumber,
+        kind: payment.kind,
+        amountMinor: payment.amountMinor,
+        currency: "USD",
+      });
+
+      const wasVoid = payment.status === "VOID";
+      let progressed = false;
+
+      if (!wasVoid && payment.kind === "DEPOSIT" && payment.quoteId) {
+        const quoteAccepted = await tx.designRequestQuote.updateMany({
+          where: { id: payment.quoteId, requestId: payment.requestId, status: "SENT" },
+          data: { status: "ACCEPTED", acceptedAt: now },
+        });
+        if (quoteAccepted.count === 1) {
+          const moved = await tx.designRequest.updateMany({
+            where: { id: payment.requestId, status: "AWAITING_DEPOSIT" },
+            data: { status: "IN_DESIGN", acceptedQuoteId: payment.quoteId },
+          });
+          if (moved.count === 1) {
+            await tx.designRequestQuote.updateMany({
+              where: {
+                requestId: payment.requestId,
+                status: "ACCEPTED",
+                id: { not: payment.quoteId },
+              },
+              data: { status: "SUPERSEDED" },
+            });
+            await tx.designRequestEvent.create({
+              data: {
+                requestId: payment.requestId,
+                actor: "SYSTEM",
+                type: "DEPOSIT_PAID",
+                detail: {
+                  paymentId: payment.id,
+                  amountMinor: payment.amountMinor.toString(),
+                  quoteId: payment.quoteId,
+                },
+              },
+            });
+            progressed = true;
+          } else {
+            // Request moved out of AWAITING_DEPOSIT: revert quote status to keep DB consistent.
+            await tx.designRequestQuote.updateMany({
+              where: { id: payment.quoteId, status: "ACCEPTED" },
+              data: { status: "SUPERSEDED", acceptedAt: null },
+            });
+          }
+        }
+      } else if (!wasVoid && payment.kind === "CHANGE" && payment.changeId) {
+        const changePaid = await tx.designRequestChange.updateMany({
+          where: { id: payment.changeId, requestId: payment.requestId, status: "OPEN" },
+          data: { status: "PAID" },
+        });
+        if (changePaid.count === 1) {
+          const pendingRevisedQuotes = await tx.designRequestQuote.count({
+            where: { requestId: payment.requestId, status: "SENT" },
+          });
+          if (pendingRevisedQuotes === 0) {
+            await tx.designRequest.updateMany({
+              where: { id: payment.requestId, status: "CHANGE_AWAITING_DEPOSIT" },
+              data: { status: "IN_DESIGN" },
+            });
+          }
+          await tx.designRequestEvent.create({
+            data: {
+              requestId: payment.requestId,
+              actor: "SYSTEM",
+              type: "CHANGE_DEPOSIT_PAID",
+              detail: {
+                paymentId: payment.id,
+                changeId: payment.changeId,
+                amountMinor: payment.amountMinor.toString(),
+              },
+            },
+          });
+          progressed = true;
+        }
+      }
+
+      if (!progressed) {
+        // Late payment on a cancelled/expired/withdrawn/superseded request: funds are recorded in the
+        // ledger and flagged for immediate founder review/refund without corrupting request state.
+        await tx.designRequestEvent.create({
+          data: {
+            requestId: payment.requestId,
+            actor: "SYSTEM",
+            type: "LATE_DEPOSIT_NEEDS_REVIEW",
+            detail: {
+              paymentId: payment.id,
+              kind: payment.kind,
+              priorPaymentStatus: payment.status,
+              requestStatus: payment.request.status,
+              amountMinor: payment.amountMinor.toString(),
+            },
+          },
+        });
+      }
+    }
+
+    await markStripeWebhookProcessed(tx, eventId);
+    return settled.count === 1;
+  });
+
+  return {
+    didSettle,
+    requestNumber: payment.request.requestNumber,
+    kind: payment.kind,
+  };
+}
+
+async function dispatchPostCommitCustomDepositEffects(
+  effects: PostCommitCustomDepositEffects
+): Promise<void> {
+  if (!effects.didSettle) return;
+  try {
+    const settings = await prisma.customOrderSettings.findFirst({
+      where: { id: 1 },
+      select: { notifyFounder: true },
+    });
+    if (settings?.notifyFounder !== false) {
+      await customOrderNotifier.founder(
+        effects.kind === "CHANGE" ? "CHANGE_REQUESTED" : "QUOTE_ACCEPTED",
+        effects.requestNumber
+      );
+    }
+  } catch (err: unknown) {
+    console.error(
+      "[Stripe Webhook] Failed to send custom deposit founder notice:",
+      errorSummary(err)
+    );
+  }
+}
+
 async function handleCheckoutSessionCompleted(
   eventId: string,
   rawSession: Record<string, unknown>
-): Promise<PostCommitOrderEffects> {
+): Promise<
+  | { kind: "order"; effects: PostCommitOrderEffects }
+  | { kind: "custom_deposit"; effects: PostCommitCustomDepositEffects }
+> {
   const parsed = CheckoutSessionCompletedSchema.safeParse(rawSession);
   if (!parsed.success) {
     throw new StripeWebhookValidationError(
@@ -370,6 +587,11 @@ async function handleCheckoutSessionCompleted(
       "Checkout session is not paid",
       `Expected payment_status="paid", received "${session.payment_status}"`
     );
+  }
+
+  if (session.metadata?.flow === CUSTOM_ORDER_DEPOSIT_FLOW) {
+    const effects = await handleCustomOrderDepositCompleted(eventId, session);
+    return { kind: "custom_deposit", effects };
   }
 
   const metadataOrderId = session.metadata?.orderId?.trim();
@@ -769,12 +991,15 @@ async function handleCheckoutSessionCompleted(
   });
 
   return {
-    didSettle,
-    orderId: order.id,
-    orderNumber: order.orderNumber,
-    buyerEmail: resolvedBuyerEmail,
-    hasPhysicalItems,
-    digitalItems,
+    kind: "order",
+    effects: {
+      didSettle,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      buyerEmail: resolvedBuyerEmail,
+      hasPhysicalItems,
+      digitalItems,
+    },
   };
 }
 
@@ -876,6 +1101,16 @@ async function handleCheckoutSessionExpiredOrFailed(
     );
   }
   const session = parsed.data;
+  if (session.metadata?.flow === CUSTOM_ORDER_DEPOSIT_FLOW) {
+    await prisma.$transaction(async (tx) => {
+      await tx.designRequestPayment.updateMany({
+        where: { stripeCheckoutSessionId: session.id, status: "PENDING" },
+        data: { status: "VOID" },
+      });
+      await markStripeWebhookProcessed(tx, eventId);
+    });
+    return;
+  }
   const metadataOrderId = session.metadata?.orderId?.trim();
 
   let order = metadataOrderId
@@ -1007,6 +1242,92 @@ async function handleChargeRefunded(
   const positiveRefunds = candidateRefunds.filter((r) => r.amountMinor > 0n);
   if (positiveRefunds.length === 0) {
     throw new StripeWebhookValidationError("Refund amount must be positive");
+  }
+
+  // If this charge belongs to a custom-order deposit (DesignRequestPayment), record refund
+  // reversal on the custom payment + balanced zero-sum ledger instead of failing lookup.
+  const customPaymentDelegate = (
+    prisma as unknown as {
+      designRequestPayment?: {
+        findFirst?: (args: unknown) => Promise<{
+          id: string;
+          requestId: string;
+          amountMinor: bigint;
+          currency: string;
+          status: string;
+          request: { requestNumber: string };
+        } | null>;
+      };
+    }
+  ).designRequestPayment;
+  if (typeof customPaymentDelegate?.findFirst === "function") {
+    const customOr: Array<{ providerChargeId: string }> = [{ providerChargeId: chargeId }];
+    if (paymentIntentId) customOr.push({ providerChargeId: paymentIntentId });
+    const customPayment = await customPaymentDelegate.findFirst({
+      where: { OR: customOr },
+      select: {
+        id: true,
+        requestId: true,
+        amountMinor: true,
+        currency: true,
+        status: true,
+        request: { select: { requestNumber: true } },
+      },
+    });
+    if (customPayment) {
+      // Audit W4A-H2: support multi-step partial refunds accurately by computing cumulative delta
+      // from prior CUSTOM_REFUND ledger transactions; only flip status=REFUNDED once fully refunded.
+      const cumulativeRefunded = BigInt(charge.amount_refunded);
+      const clampedCumulative =
+        cumulativeRefunded > customPayment.amountMinor
+          ? customPayment.amountMinor
+          : cumulativeRefunded;
+      await prisma.$transaction(async (tx) => {
+        const priorRefundTxs = await tx.ledgerTransaction.findMany({
+          where: { referenceType: "CUSTOM_REFUND", referenceId: customPayment.id },
+          include: {
+            postings: {
+              select: { amountMinor: true },
+            },
+          },
+        });
+        const alreadyRefundedMinor = priorRefundTxs.reduce((sum, ltx) => {
+          const pos = ltx.postings.reduce((s, p) => (p.amountMinor > 0n ? s + p.amountMinor : s), 0n);
+          return sum + pos;
+        }, 0n);
+        const deltaMinor =
+          clampedCumulative > alreadyRefundedMinor ? clampedCumulative - alreadyRefundedMinor : 0n;
+
+        if (deltaMinor > 0n) {
+          await postCustomOrderDepositRefundLedger(tx, {
+            paymentId: customPayment.id,
+            requestNumber: customPayment.request.requestNumber,
+            amountMinor: deltaMinor,
+            currency: customPayment.currency,
+          });
+          await tx.designRequestEvent.create({
+            data: {
+              requestId: customPayment.requestId,
+              actor: "SYSTEM",
+              type: "DEPOSIT_REFUNDED",
+              detail: {
+                paymentId: customPayment.id,
+                deltaMinor: deltaMinor.toString(),
+                cumulativeMinor: clampedCumulative.toString(),
+              },
+            },
+          });
+        }
+        if (clampedCumulative >= customPayment.amountMinor) {
+          await tx.designRequestPayment.updateMany({
+            where: { id: customPayment.id, status: { in: ["PAID", "DISPUTED"] } },
+            data: { status: "REFUNDED", refundedAt: new Date() },
+          });
+        }
+        await markStripeWebhookProcessed(tx, eventId);
+      });
+      return;
+    }
   }
 
   const payment = await locateOrderPayment({ chargeId, paymentIntentId });
@@ -1153,6 +1474,140 @@ async function handleChargeDispute(
 
   const chargeId = extractExpandableId(dispute.charge);
   const paymentIntentId = extractExpandableId(dispute.payment_intent);
+
+  // Audit W4A-H2: handle disputes on custom-order deposits (DesignRequestPayment) instead of 400.
+  const customDisputeDelegate = (
+    prisma as unknown as {
+      designRequestPayment?: {
+        findFirst?: (args: unknown) => Promise<{
+          id: string;
+          requestId: string;
+          amountMinor: bigint;
+          currency: string;
+          status: string;
+          request: { requestNumber: string };
+        } | null>;
+      };
+    }
+  ).designRequestPayment;
+  if (typeof customDisputeDelegate?.findFirst === "function" && (chargeId || paymentIntentId)) {
+    const customOr: Array<{ providerChargeId: string }> = [];
+    if (chargeId) customOr.push({ providerChargeId: chargeId });
+    if (paymentIntentId) customOr.push({ providerChargeId: paymentIntentId });
+    const customPayment = await customDisputeDelegate.findFirst({
+      where: { OR: customOr },
+      select: {
+        id: true,
+        requestId: true,
+        amountMinor: true,
+        currency: true,
+        status: true,
+        request: { select: { requestNumber: true } },
+      },
+    });
+    if (customPayment) {
+      const clampedDisputeMinor =
+        disputeAmountMinor > customPayment.amountMinor
+          ? customPayment.amountMinor
+          : disputeAmountMinor;
+      const isHold =
+        eventType === "charge.dispute.created" ||
+        eventType === "charge.dispute.funds_withdrawn";
+      const isWon =
+        eventType === "charge.dispute.funds_reinstated" ||
+        (eventType === "charge.dispute.closed" &&
+          (dispute.status === "won" || dispute.status === "warning_closed"));
+      const isLost = eventType === "charge.dispute.closed" && dispute.status === "lost";
+
+      await prisma.$transaction(async (tx) => {
+        const holdRef = `${customPayment.id}:${dispute.id}:hold`;
+        const releaseRef = `${customPayment.id}:${dispute.id}:release`;
+        const existingHold = await tx.ledgerTransaction.findFirst({
+          where: { referenceType: "CUSTOM_DISPUTE", referenceId: holdRef },
+          select: { id: true },
+        });
+        const existingRelease = await tx.ledgerTransaction.findFirst({
+          where: { referenceType: "CUSTOM_DISPUTE", referenceId: releaseRef },
+          select: { id: true },
+        });
+
+        if (isHold && !existingHold && customPayment.status !== "REFUNDED") {
+          await tx.designRequestPayment.updateMany({
+            where: { id: customPayment.id, status: "PAID" },
+            data: { status: "DISPUTED" },
+          });
+          await postCustomOrderDepositDisputeHoldLedger(tx, {
+            paymentId: customPayment.id,
+            disputeId: dispute.id,
+            requestNumber: customPayment.request.requestNumber,
+            amountMinor: clampedDisputeMinor,
+            currency: customPayment.currency,
+          });
+          await tx.designRequestEvent.create({
+            data: {
+              requestId: customPayment.requestId,
+              actor: "SYSTEM",
+              type: "DEPOSIT_DISPUTED",
+              detail: { paymentId: customPayment.id, amountMinor: clampedDisputeMinor.toString() },
+            },
+          });
+        } else if (isWon && existingHold && !existingRelease) {
+          await tx.designRequestPayment.updateMany({
+            where: { id: customPayment.id, status: "DISPUTED" },
+            data: { status: "PAID" },
+          });
+          await postCustomOrderDepositDisputeReleaseLedger(tx, {
+            paymentId: customPayment.id,
+            disputeId: dispute.id,
+            requestNumber: customPayment.request.requestNumber,
+            amountMinor: clampedDisputeMinor,
+            currency: customPayment.currency,
+          });
+          await tx.designRequestEvent.create({
+            data: {
+              requestId: customPayment.requestId,
+              actor: "SYSTEM",
+              type: "DEPOSIT_DISPUTE_WON",
+              detail: { paymentId: customPayment.id, amountMinor: clampedDisputeMinor.toString() },
+            },
+          });
+        } else if (isLost) {
+          if (existingHold && !existingRelease) {
+            await postCustomOrderDepositDisputeReleaseLedger(tx, {
+              paymentId: customPayment.id,
+              disputeId: dispute.id,
+              requestNumber: customPayment.request.requestNumber,
+              amountMinor: clampedDisputeMinor,
+              currency: customPayment.currency,
+            });
+          }
+          const lost = await tx.designRequestPayment.updateMany({
+            where: { id: customPayment.id, status: { in: ["PAID", "DISPUTED"] } },
+            data: { status: "REFUNDED", refundedAt: new Date() },
+          });
+          if (lost.count === 1) {
+            await postCustomOrderDepositRefundLedger(tx, {
+              paymentId: customPayment.id,
+              requestNumber: customPayment.request.requestNumber,
+              amountMinor: clampedDisputeMinor,
+              currency: customPayment.currency,
+            });
+            await tx.designRequestEvent.create({
+              data: {
+                requestId: customPayment.requestId,
+                actor: "SYSTEM",
+                type: "DEPOSIT_DISPUTE_LOST",
+                detail: { paymentId: customPayment.id, amountMinor: clampedDisputeMinor.toString() },
+              },
+            });
+          }
+        }
+        await markStripeWebhookProcessed(tx, eventId);
+      });
+      return;
+    }
+  }
+
   const payment = await locateOrderPayment({ chargeId, paymentIntentId });
   const order = payment.order;
   const orderItemIds = order.items.map((item) => item.id);
@@ -1410,12 +1865,19 @@ export async function processVerifiedStripeWebhook(
   }
 
   try {
-    if (event.type === "checkout.session.completed") {
-      const postCommitEffects = await handleCheckoutSessionCompleted(
+    if (
+      event.type === "checkout.session.completed" ||
+      event.type === "checkout.session.async_payment_succeeded"
+    ) {
+      const outcome = await handleCheckoutSessionCompleted(
         event.id,
         event.data.object
       );
-      await dispatchPostCommitOrderEffects(postCommitEffects);
+      if (outcome.kind === "order") {
+        await dispatchPostCommitOrderEffects(outcome.effects);
+      } else {
+        await dispatchPostCommitCustomDepositEffects(outcome.effects);
+      }
     } else if (
       event.type === "checkout.session.expired" ||
       event.type === "checkout.session.async_payment_failed"

@@ -90,6 +90,42 @@ export function balanceDueMinor(quoteTotalMinor: bigint, creditedPaidMinor: bigi
   return balance < 0n ? 0n : balance;
 }
 
+export interface PaidDepositRecord {
+  /** "DEPOSIT" | "CHANGE" | "PHOTO_SWAP" */
+  kind: string;
+  amountMinor: bigint;
+}
+
+/**
+ * Replays PAID payments in chronological order to determine how much counts toward the quote
+ * total (founder answers 7 & 8):
+ *  - "DEPOSIT" always counts toward the final price.
+ *  - "CHANGE" counts only while crediting it leaves at least BALANCE_FLOOR_PERCENT (10%) of
+ *    the quote remaining; further change fees are charged on top and never credited.
+ *  - "PHOTO_SWAP" is an extra redo fee and is not credited toward the fixed price.
+ */
+export function creditedDepositsMinor(
+  quoteTotalMinor: bigint,
+  paidPayments: readonly PaidDepositRecord[]
+): bigint {
+  if (typeof quoteTotalMinor !== "bigint" || quoteTotalMinor < 0n) {
+    throw new RangeError("The quote total must be a non-negative whole number of cents");
+  }
+  const floor = balanceFloorMinor(quoteTotalMinor);
+  let credited = 0n;
+  for (const payment of paidPayments) {
+    if (typeof payment.amountMinor !== "bigint" || payment.amountMinor <= 0n) continue;
+    if (payment.kind === "DEPOSIT") {
+      credited += payment.amountMinor;
+    } else if (payment.kind === "CHANGE") {
+      if (quoteTotalMinor - credited - payment.amountMinor >= floor) {
+        credited += payment.amountMinor;
+      }
+    }
+  }
+  return credited > quoteTotalMinor ? quoteTotalMinor : credited;
+}
+
 export const FREE_PHOTO_SWAPS_MIN = 0;
 export const FREE_PHOTO_SWAPS_MAX = 5;
 /** Personalized: photo changes per order, the free ones included (review PT-M3). */

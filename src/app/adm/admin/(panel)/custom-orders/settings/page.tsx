@@ -10,7 +10,7 @@ import {
   MAX_PHOTO_SWAPS_LIMIT,
 } from "@/lib/custom-orders/deposit";
 import { customOrderEmailConfigured } from "@/lib/custom-orders/emails";
-import { paymentsConfigured, readAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
+import { customOrderPaymentsOpen, readAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
 import { FLOOD_SETTING_RANGE, MAX_REFERENCES_LIMIT, depositStateText } from "@/lib/custom-orders/settings";
 import { formatLimits } from "@/lib/custom-orders/size";
 import { DAILY_RUNS_MAX, DAILY_RUNS_MIN } from "@/lib/design-help/limits";
@@ -42,7 +42,7 @@ export default async function AdminCustomOrderSettingsPage({
   await requireAdmin();
   const { notice, error } = await searchParams;
   const settings = await workflowDeps().store.getSettings();
-  const payments = paymentsConfigured();
+  const payments = await customOrderPaymentsOpen();
   const email = customOrderEmailConfigured();
   const settingsPath = adminPath("/custom-orders/settings");
   const range = FLOOD_SETTING_RANGE;

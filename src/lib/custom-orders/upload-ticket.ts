@@ -315,3 +315,61 @@ export function openReceipt(sealed: unknown, key: Uint8Array, now: Date): Reques
     expiresAt: record.expiresAt,
   };
 }
+
+export const DEPOSIT_RETURN_COOKIE = "tb_deposit_return";
+export const DEPOSIT_RETURN_PATH = "/custom/deposit-return";
+export const DEPOSIT_RETURN_TTL_MS = 60 * 60 * 1000;
+
+export function deriveDepositReturnKey(serverSecret: string): Buffer {
+  const secret = typeof serverSecret === "string" ? serverSecret.trim() : "";
+  if (secret.length < 32) {
+    throw new Error("The server secret for deposit returns is missing or shorter than 32 characters");
+  }
+  return Buffer.from(
+    crypto.hkdfSync(
+      "sha256",
+      Buffer.from(secret, "utf8"),
+      Buffer.from("thibut-custom-orders", "utf8"),
+      Buffer.from("deposit-return", "utf8"),
+      32
+    )
+  );
+}
+
+export interface DepositReturnPayload {
+  token: string;
+  lang: "en" | "vi" | null;
+  expiresAt: number;
+}
+
+/**
+ * Seals the customer's private link token into an HttpOnly cookie scoped to `/custom/deposit-return`
+ * so Stripe's `success_url`/`cancel_url` and `WebhookEvent.payloadJson` NEVER see `/r/[token]`
+ * (Wave 4a audit W4A-C1).
+ */
+export function sealDepositReturn(payload: DepositReturnPayload, key: Uint8Array): string {
+  return sealSecret(Buffer.from(JSON.stringify({ v: 1, kind: "deposit-return", ...payload }), "utf8"), key);
+}
+
+export function openDepositReturn(
+  sealed: unknown,
+  key: Uint8Array,
+  now: Date
+): DepositReturnPayload | null {
+  if (typeof sealed !== "string" || sealed.length === 0 || sealed.length > 2048) return null;
+  const plain = openSecret(sealed, key);
+  if (!plain) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(plain.toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const rec = parsed as Record<string, unknown>;
+  if (rec.v !== 1 || rec.kind !== "deposit-return") return null;
+  if (typeof rec.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(rec.token)) return null;
+  if (rec.lang !== null && rec.lang !== "en" && rec.lang !== "vi") return null;
+  if (typeof rec.expiresAt !== "number" || now.getTime() >= rec.expiresAt) return null;
+  return { token: rec.token, lang: rec.lang, expiresAt: rec.expiresAt };
+}

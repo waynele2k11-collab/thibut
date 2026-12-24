@@ -434,7 +434,7 @@ test("PT-M5: the deposit percentage, the free changes and the cap are read from 
     status: "DESIGN_READY" as const,
     acceptedQuoteId: "price-1",
     quotes: [{ id: "price-1", version: 1, lines: [{ kind: "BASE" as const, label: "x", amountMinor: PRICE }], totalMinor: PRICE, status: "ACCEPTED" as const, sentAt: SENT_AT, acceptedAt: SENT_AT }],
-    proofs: [{ id: "proof-1", version: 1, side: "front" as const, objectKey: "custom-request-proofs/p1.webp", mimeType: "image/webp", sentAt: SENT_AT, deletedAt: null, createdAt: SENT_AT }],
+    proofs: [{ id: "proof-1", version: 1, side: "front" as const, objectKey: "custom-request-proofs/p1.webp", mimeType: "image/webp", sha256: "a".repeat(64), sentAt: SENT_AT, deletedAt: null, createdAt: SENT_AT }],
   };
   const withTerms = personalized(h, { ...review, ...snapshot });
   const older = personalized(h, { ...review, linkTokenHash: hashLinkToken("Y".repeat(43)) });
@@ -540,7 +540,7 @@ test("PT-M5: no sentence states a cost that is not charged, or asks to confirm a
     freeSwapsUsed: 1,
     changes: [{ id: "c1", proofId: "proof-0", comment: "x", status: "DONE", createdAt: SENT_AT, free: true, newPhotoId: "photo-1" }],
     quotes: [{ id: "price-1", version: 1, lines: [{ kind: "BASE", label: "x", amountMinor: PRICE }], totalMinor: PRICE, status: "ACCEPTED", sentAt: SENT_AT, acceptedAt: SENT_AT }],
-    proofs: [{ id: "proof-1", version: 2, side: "front", objectKey: "custom-request-proofs/p2.webp", mimeType: "image/webp", sentAt: SENT_AT, deletedAt: null, createdAt: SENT_AT }],
+    proofs: [{ id: "proof-1", version: 2, side: "front", objectKey: "custom-request-proofs/p2.webp", mimeType: "image/webp", sha256: "b".repeat(64), sentAt: SENT_AT, deletedAt: null, createdAt: SENT_AT }],
   });
   const model = customerPageModel(request, h.store.settings, true);
   assert.deepEqual(
@@ -662,8 +662,11 @@ test("PT-M4: the upload route takes a replacement photo only while that request 
   const before = asked.length;
   assert.equal((await uploadRequestFile(base, { bytes: jpegBytes(), purpose: "PHOTO", session: sealUploadSession(newUploadSession(now), key) })).ok, true);
   assert.equal(asked.length, before);
-  // The real wiring asks the workflow
-  assert.match(read("src/lib/custom-orders/runtime.ts"), /swapStillOpen: \(swap\) => swapUploadStillOpen\(workflowDeps\(\), swap\),/);
+  // The real wiring asks the workflow with the live PaymentSettings switch (Wave 4a W4A-C2)
+  assert.match(
+    read("src/lib/custom-orders/runtime.ts"),
+    /swapStillOpen: async \(swap\) =>\s*swapUploadStillOpen\(workflowDeps\(await customOrderPaymentsOpen\(\)\), swap\),/
+  );
 });
 
 test("PT-M4: a form refuses a replacement-photo session, and swapUploadStillOpen follows the request", async () => {

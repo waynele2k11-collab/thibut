@@ -16,7 +16,7 @@ import {
   type PersonalizeFormState,
 } from "@/lib/custom-orders/personalize-form";
 import { formWords, honeypotTripped } from "@/lib/custom-orders/request-form";
-import { clientHashFor, receiptKey, submitPersonalizedDeps } from "@/lib/custom-orders/runtime";
+import { clientHashFor, customOrderPaymentsOpen, receiptKey, submitPersonalizedDeps } from "@/lib/custom-orders/runtime";
 import { submitPersonalizedRequest } from "@/lib/custom-orders/submit-personalized";
 import { personalizeReceivedPath } from "@/lib/custom-orders/template-rules";
 import { RECEIPT_TTL_MS, sealReceipt } from "@/lib/custom-orders/upload-ticket";
@@ -97,7 +97,11 @@ export async function submitPersonalizedAction(
 
   let result: Awaited<ReturnType<typeof submitPersonalizedRequest>>;
   try {
-    result = await submitPersonalizedRequest(submitPersonalizedDeps(), raw, { clientHash, locale, siteLocale, consent });
+    result = await submitPersonalizedRequest(
+      submitPersonalizedDeps(await customOrderPaymentsOpen()),
+      raw,
+      { clientHash, locale, siteLocale, consent }
+    );
   } catch (error: unknown) {
     console.error("[Personalize] Submission failed:", error instanceof Error ? error.name : "UnknownError");
     return refuse(m.notSaved);
