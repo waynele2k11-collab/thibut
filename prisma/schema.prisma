@@ -1295,6 +1295,8 @@ model Order {
   items    OrderItem[]
   payments Payment[]
   designRequest DesignRequest?
+  /// Wave 5 production jobs (migration 0029). Relation only: adds no column to Order.
+  productionJobs ProductionJob[]
 
   placedAt    DateTime?
   cancelledAt DateTime?
@@ -1335,6 +1337,8 @@ model OrderItem {
   licenseGrant LicenseGrant?
   earning      CreatorEarning?
   snapshot     OrderItemSnapshot?
+  /// Wave 5 production jobs (migration 0029). Relation only: adds no column to OrderItem.
+  productionJobs ProductionJob[]
 
   createdAt DateTime @default(now())
 
@@ -1895,6 +1899,8 @@ model DesignRequest {
   /// Background concepts made for this request in the admin's editor (migration 0013). A
   /// relation only: it adds no column to this table.
   concepts   DesignRequestConcept[]
+  /// Wave 5 production jobs (migration 0029). Relation only: adds no column to DesignRequest.
+  productionJobs ProductionJob[]
 
   @@index([status, createdAt])
   @@index([tier, status])
@@ -2153,6 +2159,76 @@ model DesignRequestPaymentCredit {
   recordedAt    DateTime             @default(now())
 
   @@index([requestId])
+}
+
+/// Local subcontract maker or POD partner (migration 0029, Wave 5 / TB-M06).
+/// SQL CHECK constraints enforce adapterKind in ('LOCAL_SUBCONTRACT','POD'),
+/// defaultShippingRoute in ('VIA_THIBUT','DIRECT_FROM_MAKER'), and completedJobsCount >= 0.
+model ProductionMaker {
+  id                   String          @id @default(uuid())
+  code                 String          @unique
+  name                 String
+  adapterKind          String          @default("LOCAL_SUBCONTRACT")
+  defaultShippingRoute String          @default("VIA_THIBUT")
+  completedJobsCount   Int             @default(0)
+  active               Boolean         @default(true)
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+  jobs                 ProductionJob[]
+
+  @@index([active, adapterKind])
+}
+
+/// Auditable production & shipping job per order line or custom order (migration 0029, Wave 5 / TB-M06).
+/// Financial/production record: ON DELETE RESTRICT on all parents.
+/// SQL CHECK constraints enforce adapterKind, shippingRoute, and status enums.
+/// Partial unique indexes (`ProductionJob_active_item_uidx`, `ProductionJob_active_custom_uidx`)
+/// enforce at most one active job (status NOT IN ('CANCELLED','QC_FAILED')) per order line / custom order.
+model ProductionJob {
+  id                 String               @id @default(uuid())
+  orderId            String
+  order              Order                @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  orderItemId        String?
+  orderItem          OrderItem?           @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+  designRequestId    String?
+  designRequest      DesignRequest?       @relation(fields: [designRequestId], references: [id], onDelete: Restrict)
+  makerId            String
+  maker              ProductionMaker      @relation(fields: [makerId], references: [id], onDelete: Restrict)
+  adapterKind        String
+  shippingRoute      String               @default("VIA_THIBUT")
+  vendorReference    String?              @unique
+  idempotencyKey     String               @unique
+  approvedFileSha256 String?
+  packetSummaryJson  Json?
+  status             String               @default("PENDING")
+  trackingCarrier    String?
+  trackingNumber     String?
+  qcNotes            String?
+  dispatchedBy       String?
+  dispatchedAt       DateTime?
+  shippedAt          DateTime?
+  deliveredAt        DateTime?
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  events             ProductionJobEvent[]
+
+  @@index([orderId, status])
+  @@index([makerId, status])
+  @@index([status, createdAt])
+}
+
+/// Append-only audit log for a ProductionJob (migration 0029, Wave 5 / TB-M06).
+/// SQL CHECK constraint enforces actor in ('ADMIN','WEBHOOK','SYSTEM'). Never stores PII.
+model ProductionJobEvent {
+  id        String        @id @default(uuid())
+  jobId     String
+  job       ProductionJob @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  actor     String
+  type      String
+  detail    Json?
+  createdAt DateTime      @default(now())
+
+  @@index([jobId, createdAt])
 }
 
 model DesignRequestChange {

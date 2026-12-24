@@ -1,5 +1,38 @@
 # Thi Bút: where the project stands (updated 24 Dec 2026)
 
+## Wave 5 (TB-M06): Fulfillment Adapter (`LocalSubcontractAdapter` + `PodAdapter`), Admin Dispatch Queue & Tracking Webhooks (24 Dec 2026)
+
+Branch: `feat/wave-5-fulfillment-adapter` (stacked on `feat/wave-4b-balance-handoff` @ `7546044`). Independent adversarial review: `docs/WAVE5_FULFILLMENT_REVIEW.md` (3 Critical, 3 High, 4 Medium, 2 Low found; **all 12 fixed with regression tests**; verdict **GO**).
+
+### What changed
+- **Additive migration `0029_production_jobs`:** Adds three strictly additive tables (`ProductionMaker`, `ProductionJob`, `ProductionJobEvent`) with `ON DELETE RESTRICT`, SQL `CHECK` constraints, and partial unique indexes (`ProductionJob_active_item_uidx`, `ProductionJob_active_custom_uidx`) enforcing at most one active job per catalog item or custom order. Zero `ALTER`/`DROP` on existing tables; safe if deployed before migration (`/adm/admin/orders/fulfillment` displays a clear migration `0029` notice; `/api/webhooks/fulfillment` returns `503`).
+- **Unified `FulfillmentProvider` Interface (`src/lib/fulfillment/`):**
+  - `LocalSubcontractAdapter` (`LOCAL_SUBCONTRACT`, default local makers) and `PodAdapter` (`POD`, manual-packet default with pluggable API transport) behind one `FulfillmentProvider` contract.
+  - Mechanically enforces founder Dec 22, 2026 rule: a new maker's first order (`completedJobsCount < 1`) ALWAYS routes `VIA_THIBUT` for Thi Bút inspection; `VIA_THIBUT` jobs cannot be shipped without physical `QC_PASSED` by Admin, and webhooks can never self-complete `VIA_THIBUT` jobs.
+  - Service-layer `evaluateDispatchGates` runs inside `prisma.$transaction` under an `Order` lock (paid allowlist, zero disputed/refunded order or custom-deposit payments, physical item check, active artist rights + non-revoked license, full approved proof `sha256` binding, active maker).
+  - Vendor packets never carry buyer email, phone, or private link tokens; persisted `packetSummaryJson` redacts recipient street/name/ZIP PII (`redactVendorPacketForStorage`).
+  - Split-shipment `syncOrderFulfillmentFromJobsTx` requires ALL physical `OrderItem`s to reach `DELIVERED` / `SHIPPED` before completing/shipping the `Order` (never resurrecting refunded/cancelled orders), and sets `closedAt` + `linkExpiresAt: linkExpiryAfterClose(now)` + `DesignRequestEvent` on delivered custom orders for 365-day file retention.
+- **Signed Tracking Webhook (`POST /api/webhooks/fulfillment`):** Streaming 64 KB cap (`readBodyCapped`), HMAC-SHA256 signature + 5-minute Unix-seconds replay check (`FULFILLMENT_WEBHOOK_SECRET`), strict Zod validation (blocking URLs/control chars), race-free `WebhookEvent(provider: "FULFILLMENT")` lease, and `WEBHOOK_IGNORED` audit trail.
+- **Admin Dispatch Queue (`/adm/admin/orders/fulfillment`):** Stitch-compliant maker registry, paid-order dispatch panel, QC Pass/Fail + maker-reassignable reprint flow, and signed `CO-L6` admin notices. Linked from `/adm/admin/orders`.
+
+### Founder deploy steps (in order)
+1. **Verify target database (read-only):**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+   ```
+   Confirm `0028_custom_order_payment_credits` and `0029_production_jobs` are pending on Neon production (`neondb`).
+2. **Apply additive migrations (`0028` + `0029`):**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+   ```
+3. **Optional Environment Variable:** Add `FULFILLMENT_WEBHOOK_SECRET` (random >= 32-char secret) in Vercel ONLY when connecting an automated POD/maker tracking webhook. Until set, `/api/webhooks/fulfillment` safely fails closed (`503`) while manual admin dispatch, QC, and tracking work immediately.
+4. **Push & merge PR:** Push `feat/wave-5-fulfillment-adapter` (which stacks Wave 4b + Wave 5 cleanly on top of Wave 4a) and merge into `main` with **"Create a merge commit"**.
+
+### Rollback
+Revert the Wave 5 merge commit on `main`. The three additive tables (`ProductionMaker`, `ProductionJob`, `ProductionJobEvent`) remain safely unused without a DB restore.
+
+---
+
 ## Wave 4b (TB-M05b): Custom Order Balance Checkout, `creditedMinor` Snapshot & Frozen Order Handoff (24 Dec 2026)
 
 Branch: `feat/wave-4b-balance-handoff` (stacked on `feat/wave-4a-deposits-proofs` @ `4746667`). Independent adversarial review: `docs/WAVE4B_BALANCE_HANDOFF_REVIEW.md` (3 Critical, 3 High, 4 Medium, 2 Low found; **all 12 fixed with regression tests**; verdict **GO**).

@@ -149,6 +149,7 @@ const ROUTES: Record<string, RouteClass> = {
   "/api/checkout/gallery": { kind: "CLOSED" },
 
   "/api/webhooks/stripe": { kind: "WEBHOOK", proof: /constructEvent\(/ },
+  "/api/webhooks/fulfillment": { kind: "WEBHOOK", proof: /verifyFulfillmentWebhookSignature\(/ },
   "/api/inngest": { kind: "WEBHOOK", proof: /\bserve\(/ },
 
   "/api/checkout": {
@@ -761,6 +762,10 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/adm/admin/(panel)/custom-orders/actions.ts#saveImageServiceAction": "ADMIN",
   "src/app/adm/admin/(panel)/custom-orders/actions.ts#saveUpscaleSettingsAction": "ADMIN",
   "src/app/adm/admin/(panel)/finance/payments/actions.ts#saveOnlinePaymentsModeAction": "ADMIN",
+  "src/app/adm/admin/(panel)/orders/fulfillment/actions.ts#saveMakerAction": "ADMIN",
+  "src/app/adm/admin/(panel)/orders/fulfillment/actions.ts#dispatchProductionJobAction": "ADMIN",
+  "src/app/adm/admin/(panel)/orders/fulfillment/actions.ts#recordJobQcAction": "ADMIN",
+  "src/app/adm/admin/(panel)/orders/fulfillment/actions.ts#updateJobTrackingAction": "ADMIN",
   "src/app/adm/admin/(sign-in)/login/actions.ts#signInWithPasswordAction": SIGN_IN,
   "src/app/adm/admin/(sign-in)/login/actions.ts#verifySignInCodeAction": SIGN_IN,
   "src/app/adm/admin/(sign-in)/login/actions.ts#signOutAction": { public: "Ends the caller's own admin session, if there is one." },
