@@ -11,6 +11,8 @@ import prisma from "@/lib/prisma";
 import { CUSTOM_KEEPSAKE_PRODUCT_SLUG } from "@/lib/catalog/divisions";
 import { sizeLabel } from "@/lib/catalog/sizeLabel";
 import { loadVariantDimensions } from "@/lib/catalog/variantDimensions";
+import { creditedDepositsMinor } from "./deposit";
+import { proofSetFingerprint } from "./workflow";
 import { parseStoredQuoteLines, serializeQuoteLines, type StoredQuoteLine } from "./quote";
 import { planProofUpload } from "./proof-plan";
 import { DEFAULT_CUSTOM_ORDER_SETTINGS, type CustomOrderSettingsValues } from "./settings";
@@ -63,6 +65,7 @@ interface DesignRequestCols {
   approvedProofId: string | null;
   approvedAt: Date | null;
   approvedByEmail: string | null;
+  orderId: string | null;
   internalNotes: string | null;
   closeReason: string | null;
   reminderSentAt: Date | null;
@@ -108,9 +111,36 @@ interface DesignRequestQuoteCols {
 }
 
 interface DesignRequestPaymentCols {
+  id: string;
   requestId: string;
+  kind: string;
   amountMinor: bigint;
   status: string;
+  paidAt: Date | null;
+  createdAt: Date;
+}
+
+/** Added by migration 0028 (Wave 4b / W4A-L2). Tolerant reader when absent. */
+interface DesignRequestPaymentCreditCols {
+  paymentId: string;
+  requestId: string;
+  creditedMinor: bigint;
+}
+
+interface OrderCols {
+  id: string;
+  orderNumber: string;
+}
+
+interface LedgerTransactionCols {
+  id: string;
+  referenceType: string | null;
+  referenceId: string | null;
+}
+
+interface LedgerPostingCols {
+  transactionId: string;
+  amountMinor: bigint;
 }
 
 interface DesignRequestChangeCols {
@@ -222,6 +252,10 @@ interface Tables {
   designRequestReference: Table<DesignRequestReferenceCols>;
   designRequestQuote: Table<DesignRequestQuoteCols>;
   designRequestPayment: Table<DesignRequestPaymentCols>;
+  designRequestPaymentCredit?: Table<DesignRequestPaymentCreditCols>;
+  order: Table<OrderCols>;
+  ledgerTransaction?: Table<LedgerTransactionCols>;
+  ledgerPosting?: Table<LedgerPostingCols>;
   designRequestChange: Table<DesignRequestChangeCols>;
   designProof: Table<DesignProofCols>;
   designRequestEvent: Table<DesignRequestEventCols>;
@@ -257,6 +291,76 @@ async function attempt(work: (tx: Tables) => Promise<void>): Promise<boolean> {
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
+}
+
+function isPaymentCreditSchemaMissing(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  if (typeof error !== "object" || error === null) return false;
+  const code = (error as { code?: unknown }).code;
+  return code === "P2021" || code === "P2022";
+}
+
+const CREDIT_SCHEMA_BACKOFF_MS = 60_000;
+let paymentCreditMissingUntil = 0;
+
+/**
+ * Tolerant reader for migration 0028 (`DesignRequestPaymentCredit`, Wave 4b / W4A-L2).
+ * When code deploys ahead of migration 0028, falls back to empty Map for 60s so existing
+ * chronological floor replay continues seamlessly without errors.
+ */
+async function loadPaymentCreditsSafe(paymentIds: readonly string[]): Promise<Map<string, bigint>> {
+  if (paymentIds.length === 0) return new Map();
+  if (Date.now() < paymentCreditMissingUntil) return new Map();
+  const table = db().designRequestPaymentCredit;
+  if (!table || typeof table.findMany !== "function") {
+    paymentCreditMissingUntil = Date.now() + CREDIT_SCHEMA_BACKOFF_MS;
+    return new Map();
+  }
+  try {
+    const rows = await table.findMany({
+      where: { paymentId: { in: [...paymentIds] } },
+      select: { paymentId: true, creditedMinor: true },
+    });
+    return new Map(rows.map((r) => [r.paymentId, r.creditedMinor]));
+  } catch (error: unknown) {
+    if (isPaymentCreditSchemaMissing(error)) {
+      paymentCreditMissingUntil = Date.now() + CREDIT_SCHEMA_BACKOFF_MS;
+      return new Map();
+    }
+    throw error;
+  }
+}
+
+/**
+ * Loads cumulative refunded amounts per custom payment from `CUSTOM_REFUND` ledger postings
+ * (Wave 4b audit W4B-C2) so partial deposit refunds immediately reduce credited deposits.
+ */
+async function loadPaymentRefundsSafe(paymentIds: readonly string[]): Promise<Map<string, bigint>> {
+  if (paymentIds.length === 0) return new Map();
+  const txTable = db().ledgerTransaction;
+  const postTable = db().ledgerPosting;
+  if (!txTable || !postTable || typeof txTable.findMany !== "function") return new Map();
+  const refundTxs = await txTable.findMany({
+    where: { referenceType: "CUSTOM_REFUND", referenceId: { in: [...paymentIds] } },
+    select: { id: true, referenceId: true },
+  });
+  if (refundTxs.length === 0) return new Map();
+  const txToPayment = new Map<string, string>();
+  for (const r of refundTxs) {
+    if (r.referenceId) txToPayment.set(r.id, r.referenceId);
+  }
+  const postings = await postTable.findMany({
+    where: { transactionId: { in: refundTxs.map((r) => r.id) } },
+    select: { transactionId: true, amountMinor: true },
+  });
+  const totals = new Map<string, bigint>();
+  for (const p of postings) {
+    if (p.amountMinor <= 0n) continue;
+    const payId = txToPayment.get(p.transactionId);
+    if (!payId) continue;
+    totals.set(payId, (totals.get(payId) ?? 0n) + p.amountMinor);
+  }
+  return totals;
 }
 
 const SETTINGS_ROW_ID = 1;
@@ -313,6 +417,7 @@ const DETAIL_SELECT = {
   acceptedQuoteId: true,
   approvedProofId: true,
   approvedAt: true,
+  orderId: true,
   reminderSentAt: true,
   closedAt: true,
   quoteNeedsReview: true,
@@ -360,7 +465,7 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
   const row = await db().designRequest.findFirst({ where, select: DETAIL_SELECT });
   if (!row) return null;
   const requestId = row.id;
-  const [files, references, quotes, proofs, changes, events, payments, variants] = await Promise.all([
+  const [files, references, quotes, proofs, changes, recentEvents, approvalEvents, payments, variants] = await Promise.all([
     db().designRequestFile.findMany({
       where: { requestId },
       select: {
@@ -403,6 +508,7 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
         side: true,
         objectKey: true,
         mimeType: true,
+        sha256: true,
         sentAt: true,
         deletedAt: true,
         createdAt: true,
@@ -420,12 +526,32 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
       orderBy: { createdAt: "desc" },
       take: 100,
     }),
+    // Always fetch latest approval / reopen events outside the take:100 window (audit W4A-M2).
+    db().designRequestEvent.findMany({
+      where: { requestId, type: { in: ["DESIGN_APPROVED", "REOPENED"] } },
+      select: { actor: true, type: true, detail: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+      take: 4,
+    }),
     db().designRequestPayment.findMany({
       where: { requestId, status: "PAID" },
-      select: { amountMinor: true },
+      select: { id: true, kind: true, amountMinor: true, paidAt: true, createdAt: true },
+      orderBy: [{ paidAt: "asc" }, { createdAt: "asc" }],
     }),
     sizeLabels([row.catalogVariantId]),
   ]);
+
+  const paymentIds = payments.map((p) => p.id);
+  const [paymentCredits, paymentRefunds] = await Promise.all([
+    loadPaymentCreditsSafe(paymentIds),
+    loadPaymentRefundsSafe(paymentIds),
+  ]);
+  const linkedOrder = row.orderId
+    ? await db().order.findFirst({
+        where: { id: row.orderId },
+        select: { id: true, orderNumber: true },
+      })
+    : null;
 
   const designIds = references.map((r) => r.designId).filter((id): id is string => Boolean(id));
   const designs =
@@ -460,6 +586,29 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
     select: { id: true, doubleSidedMultiplierBps: true },
   });
 
+  const seenEventKeys = new Set(recentEvents.map((e) => `${e.type}:${e.createdAt.getTime()}`));
+  const events = [
+    ...recentEvents,
+    ...approvalEvents.filter((e) => !seenEventKeys.has(`${e.type}:${e.createdAt.getTime()}`)),
+  ];
+
+  const acceptedQuote = quotes.find((q) => q.id === row.acceptedQuoteId && q.status === "ACCEPTED") ?? null;
+  const paymentsWithCredits = payments.map((p) => ({
+    kind: p.kind,
+    amountMinor: p.amountMinor,
+    creditedMinor: paymentCredits.get(p.id) ?? null,
+    refundedMinor: paymentRefunds.get(p.id) ?? 0n,
+  }));
+  const paidDepositsMinor = acceptedQuote
+    ? creditedDepositsMinor(acceptedQuote.totalMinor, paymentsWithCredits)
+    : paymentsWithCredits
+        .filter((p) => p.kind === "DEPOSIT")
+        .reduce((sum, p) => {
+          const rem = p.amountMinor > p.refundedMinor ? p.amountMinor - p.refundedMinor : 0n;
+          const eff = p.creditedMinor !== null && p.creditedMinor < rem ? p.creditedMinor : rem;
+          return sum + eff;
+        }, 0n);
+
   return {
     id: row.id,
     requestNumber: row.requestNumber,
@@ -490,11 +639,13 @@ async function loadDetail(where: Where): Promise<RequestDetail | null> {
     acceptedQuoteId: row.acceptedQuoteId,
     approvedProofId: row.approvedProofId,
     approvedAt: row.approvedAt,
+    orderId: row.orderId,
+    orderNumber: linkedOrder?.orderNumber ?? null,
     reminderSentAt: row.reminderSentAt,
     closedAt: row.closedAt,
     doubleSidedMultiplierBps: product?.doubleSidedMultiplierBps ?? null,
     catalogBaseMinor: variant ? variant.baseRetailMinor : null,
-    paidDepositsMinor: payments.reduce((sum, p) => sum + p.amountMinor, 0n),
+    paidDepositsMinor,
     freeSwapsUsed: row.freeSwapsUsed,
     depositPercentAtSubmit: row.depositPercentAtSubmit,
     freePhotoSwapsAtSubmit: row.freePhotoSwapsAtSubmit,
@@ -743,6 +894,7 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
         where: {
           id: move.requestId,
           status: move.from,
+          ...(move.from === "APPROVED" ? { orderId: null } : {}),
           ...(move.expectTokenHash ? { linkTokenHash: move.expectTokenHash } : {}),
           // A held request is not answered, changed or expired (review PT-H1).
           ...(move.expectNotHeld ? { heldAt: null } : {}),
@@ -758,24 +910,60 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
         if (waiting > 0) throw new Lost();
       }
       if (move.expectLatestSentProof) {
-        const shown = await tx.designProof.count({
+        const expected = move.expectLatestSentProof;
+        const shownRows = await tx.designProof.findMany({
           where: {
-            id: move.expectLatestSentProof.id,
             requestId: move.requestId,
-            version: move.expectLatestSentProof.version,
+            version: expected.version,
             sentAt: { not: null },
             deletedAt: null,
           },
+          select: { id: true, version: true, side: true, sha256: true },
         });
+        const hasExpectedId = shownRows.some((r) => r.id === expected.id);
         const newer = await tx.designProof.count({
           where: {
             requestId: move.requestId,
-            version: { gt: move.expectLatestSentProof.version },
+            version: { gt: expected.version },
             sentAt: { not: null },
             deletedAt: null,
           },
         });
-        if (shown !== 1 || newer > 0) throw new Lost();
+        if (!hasExpectedId || newer > 0) throw new Lost();
+        if (expected.fingerprint) {
+          const canonical = proofSetFingerprint(
+            shownRows.map((r) => ({ ...r, side: r.side === "back" ? "back" : "front" }))
+          );
+          if (canonical !== expected.fingerprint) throw new Lost();
+        }
+      }
+      // Audit W4A-C4: never withdraw an AWAITING_DEPOSIT quote if a PAID deposit arrived concurrently,
+      // and void any PENDING deposit/change payments whenever quotes are superseded or request closes.
+      if (move.from === "AWAITING_DEPOSIT" && move.to === "SUBMITTED") {
+        const paidCount = await tx.designRequestPayment.count({
+          where: { requestId: move.requestId, status: "PAID" },
+        });
+        if (paidCount > 0) throw new Lost();
+      }
+      if (move.from === "APPROVED" && (move.to === "IN_DESIGN" || move.to === "CANCELLED")) {
+        const paidBalance = await tx.designRequestPayment.count({
+          where: { requestId: move.requestId, kind: "BALANCE", status: { in: ["PAID", "DISPUTED"] } },
+        });
+        if (paidBalance > 0) throw new Lost();
+      }
+      if (
+        move.supersedeSentQuotes ||
+        move.sendQuoteId ||
+        move.clearApproval ||
+        move.closing ||
+        move.to === "CANCELLED" ||
+        move.to === "EXPIRED" ||
+        move.to === "SUBMITTED"
+      ) {
+        await tx.designRequestPayment.updateMany({
+          where: { requestId: move.requestId, status: "PENDING" },
+          data: { status: "VOID" },
+        });
       }
       await applyExtras(tx, move.requestId, move, move.at);
       if (move.sendProofVersion !== undefined) {
@@ -785,8 +973,9 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
         });
         if (sent.count < 1) throw new Lost();
         if (move.sendProofCount !== undefined && sent.count !== move.sendProofCount) throw new Lost();
+        // Audit W4A-M4: mark both OPEN and PAID changes DONE once the revised proof is sent.
         await tx.designRequestChange.updateMany({
-          where: { requestId: move.requestId, status: "OPEN" },
+          where: { requestId: move.requestId, status: { in: ["OPEN", "PAID"] } },
           data: { status: "DONE" },
         });
       }
@@ -867,6 +1056,13 @@ export const prismaWorkflowStore: CustomOrderWorkflowStore = {
         data: Object.keys(data).length > 0 ? data : { status: expected },
       });
       if (touched.count !== 1) throw new Lost();
+      // Audit W4B-M3: void PENDING payments whenever quotes are sent, superseded, or accepted via touchRequest.
+      if (extras.sendQuoteId || extras.supersedeSentQuotes || extras.acceptQuoteId) {
+        await tx.designRequestPayment.updateMany({
+          where: { requestId, status: "PENDING" },
+          data: { status: "VOID" },
+        });
+      }
       await applyExtras(tx, requestId, extras, at);
       await tx.designRequestEvent.create({ data: eventData(requestId, event, at), select: { id: true } });
     });

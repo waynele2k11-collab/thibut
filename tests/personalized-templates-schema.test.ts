@@ -368,8 +368,11 @@ test("the Personalized form, its action and the private link do their checking o
   assert.match(action, /bucket: "custom-request-try-ip"/);
   assert.match(action, /honeypotTripped\(formData\)/);
   assert.match(action, /if \(!clientHash && process\.env\.NODE_ENV === "production"\) return refuse\(text\.FORM_REFUSED_FOR_NOW\)/);
-  // (Batch B: the language of the form travels with the address hash; nothing else was added.)
-  assert.match(action, /submitPersonalizedRequest\(submitPersonalizedDeps\(\), raw, \{ clientHash, locale, siteLocale, consent \}\)/);
+  // (Batch B + Wave 4a W4A-C2: live PaymentSettings switch + form language.)
+  assert.match(
+    action,
+    /submitPersonalizedRequest\(\s*submitPersonalizedDeps\(await customOrderPaymentsOpen\(\)\),\s*raw,\s*\{ clientHash, locale, siteLocale, consent \}\s*\)/
+  );
   // The number and the link travel in a sealed cookie, never in an address; nothing typed is logged
   assert.match(action, /sealReceipt\(/);
   assert.match(action, /httpOnly: true/);
@@ -442,8 +445,8 @@ test("the Personalized form, its action and the private link do their checking o
   assert.equal(/\bissueUploadSession\b/.test(linkPage), false);
   assert.ok(useCase.includes("openSwapUploadSession(rawSession, deps.ticketKey, now, detail.id, detail.linkTokenHash)"));
   assert.ok(useCase.includes("expectNotHeld: true"));
-  // Payments are still not built: the gate is the existing one, untouched
-  assert.match(read("src/lib/custom-orders/settings.ts"), /export const DEPOSIT_PAYMENT_BUILT = false;/);
+  // Wave 4a: deposit checkout is built and gated by PaymentSettings (`onlinePaymentsOpen()`).
+  assert.match(read("src/lib/custom-orders/settings.ts"), /export const DEPOSIT_PAYMENT_BUILT = true;/);
 });
 
 test("every new customer sentence lives in customer-text.ts", () => {

@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { adminPath } from "@/lib/admin-path";
 import { DEPOSIT_PERCENT_MAX, DEPOSIT_PERCENT_MIN } from "@/lib/custom-orders/deposit";
 import { ADMIN_LINK_COOKIE, ADMIN_LINK_COOKIE_TTL_MS } from "@/lib/custom-orders/admin-notice";
-import { adminLinkKey, signAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
+import { adminLinkKey, customOrderPaymentsOpen, signAdminNotice, workflowDeps } from "@/lib/custom-orders/runtime";
 import { depositStateText } from "@/lib/custom-orders/settings";
 import { toMm, type SizeUnit } from "@/lib/custom-orders/size";
 import { sealReceipt } from "@/lib/custom-orders/upload-ticket";
@@ -107,7 +107,7 @@ async function requestNumberOf(id: string): Promise<string> {
 export async function saveQuoteAction(formData: FormData) {
   await requireAdmin();
   const id = requestIdFrom(formData);
-  const deps = workflowDeps();
+  const deps = workflowDeps(await customOrderPaymentsOpen());
   const detail = await deps.store.getRequest(id);
   if (!detail) finish(QUEUE_PATH, "error", "That request was not found.");
   const parsed = quoteLinesFromForm(formData, {
@@ -124,7 +124,7 @@ export async function saveQuoteAction(formData: FormData) {
 export async function sendQuoteAction(formData: FormData) {
   await requireAdmin();
   const id = requestIdFrom(formData);
-  const deps = workflowDeps();
+  const deps = workflowDeps(await customOrderPaymentsOpen());
   const result = await sendQuote(deps, id);
   if (!result.ok) finish(detailPath(id), "error", result.message);
   await rememberLink(id, await requestNumberOf(id), result);
@@ -142,7 +142,7 @@ export async function withdrawQuoteAction(formData: FormData) {
 export async function sendDesignAction(formData: FormData) {
   await requireAdmin();
   const id = requestIdFrom(formData);
-  const deps = workflowDeps();
+  const deps = workflowDeps(await customOrderPaymentsOpen());
   const result = await sendDesign(deps, id);
   if (!result.ok) finish(detailPath(id), "error", result.message);
   await rememberLink(id, await requestNumberOf(id), result);
@@ -152,7 +152,7 @@ export async function sendDesignAction(formData: FormData) {
 export async function releaseHeldAction(formData: FormData) {
   await requireAdmin();
   const id = requestIdFrom(formData);
-  const deps = workflowDeps();
+  const deps = workflowDeps(await customOrderPaymentsOpen());
   const result = await releaseHeldRequest(deps, id);
   if (!result.ok) finish(detailPath(id), "error", result.message);
   await rememberLink(id, await requestNumberOf(id), result);
@@ -264,7 +264,7 @@ export async function deleteRequestFilesAction(formData: FormData) {
 
 export async function closeExpiredAction() {
   await requireAdmin();
-  const result = await runUnpaidSweep(workflowDeps());
+  const result = await runUnpaidSweep(workflowDeps(await customOrderPaymentsOpen()));
   finish(
     QUEUE_PATH,
     "notice",
@@ -366,7 +366,7 @@ export async function saveSettingsAction(formData: FormData) {
   if (!(percent >= DEPOSIT_PERCENT_MIN && percent <= DEPOSIT_PERCENT_MAX)) {
     finish(SETTINGS_PATH, "error", "The deposit must be a whole percent from 1 to 50.");
   }
-  const deps = workflowDeps();
+  const deps = workflowDeps(await customOrderPaymentsOpen());
   const result = await saveSettings(deps, {
     depositsEnabled: formData.get("depositsEnabled") === "on",
     depositPercent: percent,

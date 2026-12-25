@@ -199,14 +199,25 @@ test("every customer action re-validates the token and is rate limited; none is 
   assert.ok(shapeAt > 0 && shapeAt < limiterAt && limiterAt < lookupAt, "the limiter runs before the token is looked up");
   assert.equal(actions.split("await limited(token, lang);").length, 2, "the limiter is called in one place: validToken");
   const exported = [...actions.matchAll(/export async function (\w+)\(formData: FormData\) \{\n([\s\S]*?)\n\}/g)];
-  assert.deepEqual(exported.map((m) => m[1]).sort(), ["acceptQuoteAction", "approveDesignAction", "requestChangeAction"]);
+  assert.deepEqual(exported.map((m) => m[1]).sort(), [
+    "acceptQuoteAction",
+    "approveDesignAction",
+    "cancelPendingChangeAction",
+    "payBalanceAction",
+    "payChangeDepositAction",
+    "payDepositAction",
+    "requestChangeAction",
+  ]);
   for (const [, name, body] of exported) {
     assert.match(body.trimStart(), /^const \{ token, lang \} = await validToken\(formData\);/, name);
   }
   // Nothing about money or status is read from the form
   // (Batch B: "lang" is the language the page was being read in; it is "en" or "vi" or
   // ignored. Each field is read in exactly one place: the list is not de-duplicated.)
-  assert.deepEqual([...actions.matchAll(/formData\.get\("(\w+)"\)/g)].map((m) => m[1]).sort(), ["comment", "lang", "token"]);
+  assert.deepEqual(
+    [...actions.matchAll(/formData\.get\("(\w+)"\)/g)].map((m) => m[1]).sort(),
+    ["comment", "comment", "lang", "proofFingerprint", "token"]
+  );
   // A limited connection is answered in the language being read too (review B-L3).
   assert.match(actions, /if \(error instanceof RateLimitError\) back\(token, "problem", "busy", lang\);/);
   // The address after an action carries a fixed code only, and at most a language
@@ -350,7 +361,7 @@ test("CO-M5: the admin sees the deposit state on the queue and on each request; 
     assert.match(read(file), /depositStateText\(settings, (deps\.paymentsConfigured|payments)\)/, file);
   }
   const settings = read("src/lib/custom-orders/settings.ts");
-  assert.match(settings, /export const DEPOSIT_PAYMENT_BUILT = false;/);
+  assert.match(settings, /export const DEPOSIT_PAYMENT_BUILT = true;/);
   const workflow = withoutComments(read("src/lib/custom-orders/workflow.ts"));
   assert.match(workflow, /if \(blockedOnUnbuiltPayment\(settings, deps\.paymentsConfigured\)\) \{/);
   const runtime = withoutComments(read("src/lib/custom-orders/runtime.ts"));

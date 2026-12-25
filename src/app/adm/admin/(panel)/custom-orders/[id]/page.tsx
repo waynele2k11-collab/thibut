@@ -17,6 +17,7 @@ import { ShownOnceLink } from "@/components/admin/ShownOnceLink";
 import { ADMIN_LINK_COOKIE } from "@/lib/custom-orders/admin-notice";
 import {
   adminLinkKey,
+  customOrderPaymentsOpen,
   customRequestStore,
   readAdminNotice,
   templateStore,
@@ -105,7 +106,7 @@ export default async function AdminCustomOrderPage({
   const { notice, error } = await searchParams;
   if (!UUID.test(id)) notFound();
 
-  const deps = workflowDeps();
+  const deps = workflowDeps(await customOrderPaymentsOpen());
   const detail = await deps.store.getRequest(id);
   if (!detail) notFound();
   const sizeOptions = await customRequestStore.listCustomSizeOptions();
@@ -205,6 +206,14 @@ export default async function AdminCustomOrderPage({
         <h1 className="font-headline-md text-headline-md text-on-background">{detail.requestNumber}</h1>
         <Badge variant="outline">{ADMIN_STATUS_LABEL[detail.status]}</Badge>
         {detail.heldAt && <Badge variant="seal">Held for review</Badge>}
+        {detail.orderNumber && (
+          <Link
+            href={adminPath("/orders")}
+            className="inline-flex min-h-11 items-center rounded border border-outline-variant bg-surface-container-low px-3 py-1 font-label-caps text-label-caps uppercase text-primary hover:underline"
+          >
+            Order {detail.orderNumber}
+          </Link>
+        )}
       </div>
       <AdminNotice
         notice={readAdminNotice("notice", pagePath, notice) ?? undefined}

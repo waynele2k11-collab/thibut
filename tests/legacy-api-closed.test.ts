@@ -149,6 +149,7 @@ const ROUTES: Record<string, RouteClass> = {
   "/api/checkout/gallery": { kind: "CLOSED" },
 
   "/api/webhooks/stripe": { kind: "WEBHOOK", proof: /constructEvent\(/ },
+  "/api/webhooks/fulfillment": { kind: "WEBHOOK", proof: /verifyFulfillmentWebhookSignature\(/ },
   "/api/inngest": { kind: "WEBHOOK", proof: /\bserve\(/ },
 
   "/api/checkout": {
@@ -182,6 +183,11 @@ const ROUTES: Record<string, RouteClass> = {
     kind: "PUBLIC",
     reason: "Published catalog pictures at fixed widths.",
     accepts: "GET <image id>-<fixed width>.<type>; read only.",
+  },
+  "/custom/deposit-return": {
+    kind: "PUBLIC",
+    reason: "Tokenless Stripe Checkout return redirect; opens and clears a sealed HttpOnly cookie (W4A-C1).",
+    accepts: "GET ?result=deposit-paid|change-paid|cancelled; zero DB access, redirects 303 to private page or /custom.",
   },
   "/r/[token]/files/[proofId]": {
     kind: "PUBLIC",
@@ -756,6 +762,10 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/adm/admin/(panel)/custom-orders/actions.ts#saveImageServiceAction": "ADMIN",
   "src/app/adm/admin/(panel)/custom-orders/actions.ts#saveUpscaleSettingsAction": "ADMIN",
   "src/app/adm/admin/(panel)/finance/payments/actions.ts#saveOnlinePaymentsModeAction": "ADMIN",
+  "src/app/adm/admin/(panel)/orders/fulfillment/actions.ts#saveMakerAction": "ADMIN",
+  "src/app/adm/admin/(panel)/orders/fulfillment/actions.ts#dispatchProductionJobAction": "ADMIN",
+  "src/app/adm/admin/(panel)/orders/fulfillment/actions.ts#recordJobQcAction": "ADMIN",
+  "src/app/adm/admin/(panel)/orders/fulfillment/actions.ts#updateJobTrackingAction": "ADMIN",
   "src/app/adm/admin/(sign-in)/login/actions.ts#signInWithPasswordAction": SIGN_IN,
   "src/app/adm/admin/(sign-in)/login/actions.ts#verifySignInCodeAction": SIGN_IN,
   "src/app/adm/admin/(sign-in)/login/actions.ts#signOutAction": { public: "Ends the caller's own admin session, if there is one." },
@@ -773,6 +783,10 @@ const ACTIONS: Record<string, ActionClass> = {
   "src/app/r/[token]/actions.ts#acceptQuoteAction": PRIVATE_LINK,
   "src/app/r/[token]/actions.ts#approveDesignAction": PRIVATE_LINK,
   "src/app/r/[token]/actions.ts#requestChangeAction": PRIVATE_LINK,
+  "src/app/r/[token]/actions.ts#payDepositAction": PRIVATE_LINK,
+  "src/app/r/[token]/actions.ts#payChangeDepositAction": PRIVATE_LINK,
+  "src/app/r/[token]/actions.ts#cancelPendingChangeAction": PRIVATE_LINK,
+  "src/app/r/[token]/actions.ts#payBalanceAction": PRIVATE_LINK,
   "src/app/r/[token]/swap-actions.ts#swapPhotoAction": PRIVATE_LINK,
 };
 

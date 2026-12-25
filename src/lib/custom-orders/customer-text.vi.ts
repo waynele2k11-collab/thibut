@@ -109,6 +109,10 @@ export const CUSTOMER_DONE_TEXT = {
   "accepted-revised": "Cảm ơn bạn. Báo giá điều chỉnh đã được chấp nhận.",
   approved: "Cảm ơn bạn. Bản thiết kế của bạn đã được duyệt.",
   change: "Chúng tôi đã nhận yêu cầu chỉnh sửa và đang tiếp tục làm bản thiết kế của bạn.",
+  "deposit-paid": "Cảm ơn bạn. Chúng tôi đã nhận tiền đặt cọc và đang bắt đầu thiết kế cho bạn.",
+  "change-paid": "Cảm ơn bạn. Chúng tôi đã nhận khoản đặt cọc chỉnh sửa và đang cập nhật bản thiết kế của bạn.",
+  "change-cancelled": "Yêu cầu chỉnh sửa đang chờ của bạn đã được hủy. Bạn có thể duyệt bản thiết kế hiện tại bên dưới.",
+  "balance-paid": "Cảm ơn bạn. Chúng tôi đã nhận thanh toán phần còn lại và đơn hàng của bạn đã vào hàng chờ sản xuất.",
 } as const;
 
 export const CUSTOMER_PROBLEM_TEXT = {
@@ -116,9 +120,38 @@ export const CUSTOMER_PROBLEM_TEXT = {
   answered: "Việc này đã được trả lời rồi. Trang bên dưới cho biết tình trạng hiện tại.",
   comment: `Vui lòng cho biết cần chỉnh sửa gì, tối đa ${CHANGE_COMMENT_LIMIT.toLocaleString("vi-VN")} ký tự.`,
   "quote-first": "Vui lòng chấp nhận báo giá điều chỉnh trước, rồi mới duyệt bản thiết kế.",
+  "proof-changed":
+    "Một phiên bản mới hơn của bản thiết kế vừa được gửi trong lúc bạn đang xem. Vui lòng xem lại bản thiết kế mới nhất bên dưới trước khi duyệt.",
+  "payment-cancelled": "Thanh toán chưa hoàn tất. Chưa có khoản nào bị trừ; bạn có thể thử lại bên dưới.",
+  "payments-closed": "Thanh toán trực tuyến hiện chưa mở. Vui lòng gửi email cho chúng tôi nếu bạn cần hỗ trợ.",
   busy: "Có quá nhiều lượt thử từ kết nối này. Vui lòng thử lại sau ít phút.",
   unavailable: "Hiện chưa thực hiện được việc này. Trang bên dưới cho biết tình trạng hiện tại.",
 } as const;
+
+export function payDepositButtonLabel(amount: string): string {
+  return `Chấp nhận báo giá & đặt cọc (${amount})`;
+}
+export function personalizedPayDepositButtonLabel(amount: string): string {
+  return `Đặt cọc & bắt đầu bản xem trước (${amount})`;
+}
+export function payChangeDepositButtonLabel(amount: string): string {
+  return `Yêu cầu chỉnh sửa & đặt cọc (${amount})`;
+}
+export function resumeChangePaymentButtonLabel(amount: string): string {
+  return `Thanh toán đặt cọc chỉnh sửa (${amount})`;
+}
+export function payBalanceButtonLabel(amount: string): string {
+  return `Thanh toán phần còn lại & đặt hàng (${amount})`;
+}
+export function orderNumberSentence(orderNumber: string): string {
+  return `Mã đơn hàng: ${orderNumber}`;
+}
+export const CANCEL_CHANGE_BUTTON = "Hủy yêu cầu chỉnh sửa";
+export const DEPOSIT_CONFIRMING_TEXT =
+  "Chúng tôi đang xác nhận thanh toán của bạn. Vui lòng tải lại trang sau giây lát để xem cập nhật.";
+export function depositsCreditedSentence(amount: string): string {
+  return `Tiền đặt cọc đã ghi nhận: ${amount}`;
+}
 
 export const FORM_REFUSED_FOR_NOW =
   "Hiện chúng tôi chưa thể nhận yêu cầu này. Vui lòng thử lại sau, hoặc viết thư cho chúng tôi.";

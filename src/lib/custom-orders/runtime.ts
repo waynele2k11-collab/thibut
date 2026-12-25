@@ -8,6 +8,7 @@ import crypto from "node:crypto";
 import { occasionIndex } from "@/lib/catalog/categoryTree";
 import { loadCategoryTree } from "@/lib/catalog/categoryTreeLoader";
 import { UploadService } from "@/lib/services/UploadService";
+import { onlinePaymentsOpen } from "@/lib/payments/gate";
 import {
   deriveAdminLinkKey,
   deriveAdminNoticeKey,
@@ -28,6 +29,7 @@ import { MAX_STORED_IMAGE_BYTES, MAX_UPLOAD_DIMENSION } from "./upload-rules";
 import { sweepOrphanUploads, swapUploadStillOpen, type WorkflowDeps } from "./workflow";
 import { prismaWorkflowStore } from "./workflow-store";
 import {
+  deriveDepositReturnKey,
   deriveReceiptKey,
   deriveUploadTicketKey,
   newSwapUploadSession,
@@ -83,6 +85,12 @@ export function uploadTicketKey(): Uint8Array | null {
 export function receiptKey(): Uint8Array | null {
   const secret = serverSecret();
   return secret ? deriveReceiptKey(secret) : null;
+}
+
+/** Seals the tokenless Stripe deposit return cookie (audit W4A-C1). A key of its own. */
+export function depositReturnKey(): Uint8Array | null {
+  const secret = serverSecret();
+  return secret ? deriveDepositReturnKey(secret) : null;
 }
 
 /** Signs the pass of the private page's language redirect (view-pass.ts). A key of its own. */
@@ -168,14 +176,27 @@ export function paymentsConfigured(): boolean {
   return looksLikeRealStripeKey(process.env.STRIPE_SECRET_KEY);
 }
 
-/** Everything the admin pages, the customer link and the retention buttons need. */
-export function workflowDeps(): WorkflowDeps {
+/**
+ * Live per-environment gate for custom-order deposits (CLAUDE.md rule 6 / Wave 4a):
+ * true ONLY when PaymentSettings (`OFF | TEST | LIVE`) is open AND a matching Stripe key is
+ * loaded for this environment. Always returns false while PaymentSettings is OFF.
+ */
+export async function customOrderPaymentsOpen(): Promise<boolean> {
+  return onlinePaymentsOpen();
+}
+
+/**
+ * Everything the admin pages, the customer link and the retention buttons need.
+ * Defaults `paymentsOpen` to `false` (fail closed per CLAUDE.md rule 6 / audit W4A-C2):
+ * callers that need live payment state must pass `await customOrderPaymentsOpen()`.
+ */
+export function workflowDeps(paymentsOpen = false): WorkflowDeps {
   return {
     store: prismaWorkflowStore,
     notifier: customOrderNotifier,
     files: privateFileStore,
     now: () => new Date(),
-    paymentsConfigured: paymentsConfigured(),
+    paymentsConfigured: paymentsOpen,
     emailConfigured: customOrderEmailConfigured(),
     emailProblem: customOrderEmailProblem(),
     storeProof: (bytes) => storeIn(PROOF_FOLDER, bytes),
@@ -215,14 +236,14 @@ export function templateDeps(): TemplateDeps {
   };
 }
 
-export function submitPersonalizedDeps(): SubmitPersonalizedDeps {
+export function submitPersonalizedDeps(paymentsOpen = false): SubmitPersonalizedDeps {
   return {
     store: prismaCustomRequestStore,
     templates: prismaTemplateStore,
     notifier: customOrderNotifier,
     now: () => new Date(),
     ticketKey: uploadTicketKey(),
-    paymentsConfigured: paymentsConfigured(),
+    paymentsConfigured: paymentsOpen,
   };
 }
 
@@ -245,8 +266,8 @@ export function uploadFileDeps(): UploadFileDeps {
     ticketKey: uploadTicketKey(),
     // A small, bounded clean-up of abandoned images rides along with each accepted upload.
     afterAccepted: () => sweepOrphanUploads(workflowDeps()),
-    // A replacement photo uploads only while its request can still take one (review PT-M4).
-    swapStillOpen: (swap) => swapUploadStillOpen(workflowDeps(), swap),
+    // A replacement photo uploads only while its request can still take one (review PT-M4, W4A-C2).
+    swapStillOpen: async (swap) => swapUploadStillOpen(workflowDeps(await customOrderPaymentsOpen()), swap),
   };
 }
 

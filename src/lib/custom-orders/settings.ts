@@ -178,11 +178,12 @@ export function depositsActive(
 }
 
 /**
- * Phase 1a has no way to pay a deposit. Phase 1b builds it and flips this to true. While it is
- * false and deposits are active, the customer's page says payment is being set up, and the
- * unpaid sweep leaves such a request alone: it is waiting on us, not on the customer.
+ * Wave 4a (TB-M05a): deposit and change-deposit checkout via Stripe is built and gated by
+ * the per-environment PaymentSettings switch (`onlinePaymentsOpen()`). When online payments
+ * are OFF (the default), `depositsActive` is false and custom orders stay quote-first without
+ * charging; when TEST or LIVE is open and `depositsEnabled` is true, customers pay via Stripe.
  */
-export const DEPOSIT_PAYMENT_BUILT = false;
+export const DEPOSIT_PAYMENT_BUILT = true;
 
 /** True when a request cannot move on only because paying a deposit is not built yet. */
 export function blockedOnUnbuiltPayment(

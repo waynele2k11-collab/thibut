@@ -2008,7 +2008,7 @@ test("no outside fulfilment provider is left: Stripe is the only webhook, and th
   const root = process.cwd();
   const exists = (rel: string) => fs.existsSync(path.join(root, rel));
 
-  // The only inbound webhook is Stripe's.
+  // Inbound webhooks: Stripe + Wave 5 signed fulfillment tracking webhook (never legacy Printful).
   const webhookRoutes = fs
     .readdirSync(path.join(root, "src", "app", "api", "webhooks"), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
@@ -2017,8 +2017,9 @@ test("no outside fulfilment provider is left: Stripe is the only webhook, and th
       fs.readdirSync(path.join(root, "src", "app", "api", "webhooks", name), {
         recursive: true,
       }).some((file) => String(file).endsWith("route.ts"))
-    );
-  assert.deepEqual(webhookRoutes, ["stripe"]);
+    )
+    .sort();
+  assert.deepEqual(webhookRoutes, ["fulfillment", "stripe"]);
 
   for (const gone of [
     "src/app/api/webhooks/fulfillment/printful/route.ts",
@@ -2044,12 +2045,12 @@ test("no outside fulfilment provider is left: Stripe is the only webhook, and th
   assert.equal(studioProducts.includes("providerVariants"), false);
   assert.match(studioProducts, /const candidateMinor = v\.baseRetailMinor;/);
 
-  // The webhook lease only knows Stripe. Old rows keep whatever provider text they hold.
+  // The webhook lease only knows Stripe and Wave 5 Fulfillment (never legacy Printful).
   const lease = fs.readFileSync(
     path.join(root, "src", "lib", "services", "stripe", "webhookLease.ts"),
     "utf8"
   );
-  assert.match(lease, /provider: "STRIPE";/);
+  assert.match(lease, /provider: "STRIPE" \| "FULFILLMENT";/);
   assert.equal(/printful/i.test(lease), false);
 
   // No source file names the provider's settings.

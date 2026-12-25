@@ -13,7 +13,7 @@ import {
 import type { DesignRequestStatus } from "../../src/lib/custom-orders/status";
 import { planProofUpload } from "../../src/lib/custom-orders/proof-plan";
 import { hashLinkToken } from "../../src/lib/custom-orders/token";
-import type { WorkflowDeps } from "../../src/lib/custom-orders/workflow";
+import { proofSetFingerprint, type WorkflowDeps } from "../../src/lib/custom-orders/workflow";
 import type {
   CustomOrderWorkflowStore,
   CustomerEmailKind,
@@ -238,8 +238,12 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
     if (move.expectLatestSentProof) {
       const expected = move.expectLatestSentProof;
       const live = row.proofs.filter((p) => p.sentAt && !p.deletedAt);
-      const shown = live.some((p) => p.id === expected.id && p.version === expected.version);
-      if (!shown || live.some((p) => p.version > expected.version)) return false;
+      const shown = live.filter((p) => p.version === expected.version);
+      const hasExpectedId = shown.some((p) => p.id === expected.id);
+      if (!hasExpectedId || live.some((p) => p.version > expected.version)) return false;
+      if (expected.fingerprint && proofSetFingerprint(shown) !== expected.fingerprint) {
+        return false;
+      }
     }
     if (move.sendProofVersion !== undefined) {
       const ready = row.proofs.filter((p) => p.version === move.sendProofVersion && !p.sentAt && !p.deletedAt);
@@ -255,7 +259,7 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
     }
     if (move.sendProofVersion !== undefined) {
       for (const p of row.proofs) if (p.version === move.sendProofVersion && !p.sentAt) p.sentAt = move.at;
-      for (const c of row.changes) if (c.status === "OPEN") c.status = "DONE";
+      for (const c of row.changes) if (c.status === "OPEN" || c.status === "PAID") c.status = "DONE";
     }
     if (move.approval) {
       row.approvedProofId = move.approval.proofId;
@@ -375,6 +379,7 @@ export class FakeWorkflowStore implements CustomOrderWorkflowStore {
       side: proof.side,
       objectKey: proof.objectKey,
       mimeType: proof.mimeType,
+      sha256: proof.sha256,
       sentAt: null,
       deletedAt: null,
       createdAt: new Date(),

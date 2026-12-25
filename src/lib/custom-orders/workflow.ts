@@ -198,6 +198,100 @@ export async function resolveCustomerRequest(
   return detail;
 }
 
+const SHA256_HEX = /^[a-f0-9]{64}$/i;
+
+/**
+ * Deterministic SHA-256 fingerprint over all sent sides of one proof version (APR-004 / Wave 4a).
+ * Bound into the customer's Approve form and verified inside the approval transaction so a
+ * concurrent proof swap or tampering can never be approved silently.
+ */
+export function proofSetFingerprint(
+  proofs: readonly Pick<ProofRow, "id" | "version" | "side" | "sha256">[]
+): string {
+  const canonical = [...proofs]
+    .sort((a, b) => a.version - b.version || a.side.localeCompare(b.side) || a.id.localeCompare(b.id))
+    .map((p) => `${p.id}:${p.version}:${p.side}:${p.sha256.toLowerCase()}`)
+    .join("|");
+  return crypto.createHash("sha256").update(canonical, "utf8").digest("hex");
+}
+
+export type ProofBindingCheck =
+  | {
+      ok: true;
+      proofVersion: number;
+      proofIds: string[];
+      sha256s: string[];
+      fingerprint: string;
+    }
+  | { ok: false; reason: string };
+
+const APPROVED_OR_LATER_STATUSES: ReadonlySet<DesignRequestStatus> = new Set([
+  "APPROVED",
+  "PAID",
+  "IN_PRODUCTION",
+  "SHIPPED",
+  "DELIVERED",
+]);
+
+/**
+ * Production / balance checkout gate (TB-M05 / audit W4A-M2): verifies that the request is in
+ * an approved-or-later state and that its recorded approval still matches the latest non-deleted
+ * sent proof version, its exact SHA-256 checksum(s), and an un-reopened DESIGN_APPROVED event.
+ * Uploading & sending any newer proof version or reopening automatically invalidates approval.
+ */
+export function verifyApprovedProofBinding(
+  detail: Pick<RequestDetail, "status" | "approvedProofId" | "proofs" | "events">
+): ProofBindingCheck {
+  if (!APPROVED_OR_LATER_STATUSES.has(detail.status)) {
+    return { ok: false, reason: "Request is not in an approved status." };
+  }
+  if (!detail.approvedProofId) {
+    return { ok: false, reason: "No design proof has been approved yet." };
+  }
+  const latest = proofView(detail).latestSent;
+  if (latest.length === 0) {
+    return { ok: false, reason: "No sent proof exists for this request." };
+  }
+  const matched = latest.find((p) => p.id === detail.approvedProofId);
+  if (!matched) {
+    return { ok: false, reason: "Approval is superseded by a newer proof version." };
+  }
+  if (latest.some((p) => !SHA256_HEX.test(p.sha256))) {
+    return { ok: false, reason: "Approved proof is missing a valid SHA-256 checksum." };
+  }
+  const fingerprint = proofSetFingerprint(latest);
+  const byNewest = [...detail.events].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const approvalEvent = byNewest.find((e) => e.type === "DESIGN_APPROVED");
+  if (!approvalEvent) {
+    return { ok: false, reason: "Approval record event is missing." };
+  }
+  const reopenEvent = byNewest.find((e) => e.type === "REOPENED");
+  if (reopenEvent && reopenEvent.createdAt.getTime() >= approvalEvent.createdAt.getTime()) {
+    return { ok: false, reason: "Approval was cleared when the design was reopened." };
+  }
+  const recordedVersion =
+    approvalEvent.detail && typeof approvalEvent.detail.proofVersion === "number"
+      ? approvalEvent.detail.proofVersion
+      : null;
+  if (recordedVersion !== null && recordedVersion !== matched.version) {
+    return { ok: false, reason: "Recorded approval version does not match the latest proof." };
+  }
+  const recordedFingerprint =
+    approvalEvent.detail && typeof approvalEvent.detail.proofFingerprint === "string"
+      ? approvalEvent.detail.proofFingerprint
+      : null;
+  if (!recordedFingerprint || recordedFingerprint.toLowerCase() !== fingerprint) {
+    return { ok: false, reason: "Approved proof checksum does not match the recorded approval." };
+  }
+  return {
+    ok: true,
+    proofVersion: matched.version,
+    proofIds: latest.map((p) => p.id),
+    sha256s: latest.map((p) => p.sha256.toLowerCase()),
+    fingerprint,
+  };
+}
+
 export interface CustomerPageModel {
   requestNumber: string;
   headline: string;
@@ -210,17 +304,33 @@ export interface CustomerPageModel {
   /** Shown beside the quote when deposits are ACTIVE (switched on and payments set up). */
   depositPercent: number | null;
   depositMinor: bigint | null;
+  /** Credited deposits already paid toward this request. */
+  paidDepositsMinor: bigint;
   canAcceptQuote: boolean;
+  /** Wave 4a: customer can accept quote & pay the first deposit via Stripe Checkout. */
+  canPayDeposit: boolean;
   /** Deposits are active but paying is not available yet: the customer waits for an email. */
   paymentPending: boolean;
   /** Deposits are not active and the customer is asked to agree to a price: nothing is charged. */
   noPaymentNow: boolean;
   canApprove: boolean;
+  /** Deterministic SHA-256 fingerprint of the latest sent proofs shown for approval. */
+  proofFingerprint: string | null;
   canRequestChange: boolean;
+  /** Wave 4a: customer can submit a change comment and pay the change deposit via Stripe. */
+  canPayChangeDeposit: boolean;
+  /** Wave 4a: customer is in CHANGE_AWAITING_DEPOSIT and can pay/resume Stripe Checkout. */
+  canResumeChangePayment: boolean;
+  /** Wave 4a: customer can cancel an unpaid pending change request and return to DESIGN_READY. */
+  canCancelPendingChange: boolean;
   /** What a change would cost once payments exist, when deposits are active. */
   changeDeposit: { amountMinor: bigint; credited: boolean } | null;
   /** After approval: the quote minus deposits paid. Shipping and tax come at checkout. */
   balanceMinor: bigint | null;
+  /** Wave 4b: customer can pay the final balance for an approved proof via Stripe Checkout. */
+  canPayBalance: boolean;
+  /** Linked Order number once the final balance has been settled (Wave 4b). */
+  orderNumber: string | null;
   proofs: ProofRow[];
   earlierProofs: ProofRow[];
   /** A Personalized request: a fixed price (no quote table) and a photo swap instead of a change. */
@@ -306,13 +416,21 @@ function heldPageModel(detail: RequestDetail, text: CustomerText): CustomerPageM
     quoteIsRevised: false,
     depositPercent: null,
     depositMinor: null,
+    paidDepositsMinor: 0n,
     canAcceptQuote: false,
+    canPayDeposit: false,
     paymentPending: false,
     noPaymentNow: false,
     canApprove: false,
+    proofFingerprint: null,
     canRequestChange: false,
+    canPayChangeDeposit: false,
+    canResumeChangePayment: false,
+    canCancelPendingChange: false,
     changeDeposit: null,
     balanceMinor: null,
+    canPayBalance: false,
+    orderNumber: null,
     proofs: [],
     earlierProofs: [],
   };
@@ -363,7 +481,9 @@ export function customerPageModel(
       capReached,
       percent: standing.percent,
       amountMinor: quotes.accepted ? depositAmountMinor(quotes.accepted.totalMinor, standing.percent) : null,
-      charged: active && DEPOSIT_PAYMENT_BUILT,
+      // Paid extra photo-swap checkout is not wired yet (only first deposit & custom change deposits
+      // are built in Wave 4a), so keep charged=false and paymentPending honest (PT-M5).
+      charged: false,
       canSend: !capReached && (free || !active),
       notChargedNow: !capReached && !free && !active,
       paymentPending: !capReached && !free && active,
@@ -388,21 +508,49 @@ export function customerPageModel(
       active && quote
         ? depositAmountMinor(quote.totalMinor, terms.depositPercent)
         : null,
+    paidDepositsMinor: detail.paidDepositsMinor,
     // A first quote needs the deposit when deposits are active. A revised quote is only an
     // agreement on the new price: no payment is taken for it.
     canAcceptQuote: mayAnswerQuote && (revised || !active),
-    // At review a custom change needs its deposit; a Personalized swap says so in its own block.
+    canPayDeposit:
+      active &&
+      DEPOSIT_PAYMENT_BUILT &&
+      detail.status === "AWAITING_DEPOSIT" &&
+      mayAnswerQuote &&
+      !revised,
+    // When DEPOSIT_PAYMENT_BUILT is true, deposit & change payments use Stripe Checkout.
     paymentPending:
       active &&
+      !DEPOSIT_PAYMENT_BUILT &&
       ((mayAnswerQuote && !revised) ||
         (atReview && !revised && !personalized) ||
         detail.status === "CHANGE_AWAITING_DEPOSIT"),
     noPaymentNow: !active && mayAnswerQuote,
     canApprove: atReview && !revised,
+    proofFingerprint: proofs.latestSent.length > 0 ? proofSetFingerprint(proofs.latestSent) : null,
     // A Personalized design is fixed: the customer approves it or sends a different photo.
     canRequestChange: atReview && !active && !personalized,
+    canPayChangeDeposit:
+      active &&
+      DEPOSIT_PAYMENT_BUILT &&
+      atReview &&
+      !revised &&
+      !personalized &&
+      quotes.accepted !== null,
+    canResumeChangePayment:
+      active &&
+      DEPOSIT_PAYMENT_BUILT &&
+      detail.status === "CHANGE_AWAITING_DEPOSIT" &&
+      !revised &&
+      quotes.accepted !== null &&
+      detail.changes.some((c) => c.status === "OPEN"),
+    canCancelPendingChange:
+      detail.status === "CHANGE_AWAITING_DEPOSIT" &&
+      !revised &&
+      !personalized &&
+      detail.changes.some((c) => c.status === "OPEN"),
     changeDeposit:
-      atReview && active && quotes.accepted && !personalized
+      (atReview || detail.status === "CHANGE_AWAITING_DEPOSIT") && active && quotes.accepted && !personalized
         ? changeDepositDecision({
             quoteTotalMinor: quotes.accepted.totalMinor,
             creditedPaidMinor: detail.paidDepositsMinor,
@@ -413,6 +561,16 @@ export function customerPageModel(
       detail.status === "APPROVED" && quotes.accepted
         ? balanceDueMinor(quotes.accepted.totalMinor, detail.paidDepositsMinor)
         : null,
+    canPayBalance:
+      paymentsConfigured &&
+      DEPOSIT_PAYMENT_BUILT &&
+      detail.status === "APPROVED" &&
+      !detail.orderId &&
+      !revised &&
+      quotes.accepted !== null &&
+      verifyApprovedProofBinding(detail).ok &&
+      balanceDueMinor(quotes.accepted.totalMinor, detail.paidDepositsMinor) > 0n,
+    orderNumber: detail.orderNumber ?? null,
     proofs: proofs.latestSent,
     earlierProofs: proofs.earlier,
   };
@@ -458,13 +616,35 @@ export async function acceptQuote(deps: WorkflowDeps, token: unknown): Promise<C
       detail.status === "DESIGN_READY" ||
       detail.status === "CHANGE_AWAITING_DEPOSIT")
   ) {
-    done = await deps.store.touchRequest(
-      detail.id,
-      detail.status,
-      { acceptQuoteId: quotes.pending.id, expectTokenHash: detail.linkTokenHash, expectNotHeld: true },
-      at,
-      { actor: "CUSTOMER", type: "REVISED_QUOTE_ACCEPTED", detail: { version: quotes.pending.version } }
-    );
+    // Audit W4A-H3: if a CHANGE deposit was already PAID while this revised quote was pending,
+    // accepting the revised quote unblocks the request into IN_DESIGN instead of deadlocking.
+    const latestChange = [...detail.changes].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+    const shouldResumeDesign =
+      detail.status === "CHANGE_AWAITING_DEPOSIT" && latestChange?.status === "PAID";
+    if (shouldResumeDesign) {
+      done = await deps.store.moveStatus({
+        requestId: detail.id,
+        from: "CHANGE_AWAITING_DEPOSIT",
+        to: "IN_DESIGN",
+        at,
+        acceptQuoteId: quotes.pending.id,
+        expectTokenHash: detail.linkTokenHash,
+        expectNotHeld: true,
+        event: {
+          actor: "CUSTOMER",
+          type: "REVISED_QUOTE_ACCEPTED",
+          detail: { version: quotes.pending.version, resumedDesign: true },
+        },
+      });
+    } else {
+      done = await deps.store.touchRequest(
+        detail.id,
+        detail.status,
+        { acceptQuoteId: quotes.pending.id, expectTokenHash: detail.linkTokenHash, expectNotHeld: true },
+        at,
+        { actor: "CUSTOMER", type: "REVISED_QUOTE_ACCEPTED", detail: { version: quotes.pending.version } }
+      );
+    }
   } else {
     return refuse("There is no quote waiting for your answer.");
   }
@@ -473,8 +653,15 @@ export async function acceptQuote(deps: WorkflowDeps, token: unknown): Promise<C
   return { ok: true };
 }
 
-/** "Approve design" (APR-004): records the proof version, the time and the email. */
-export async function approveDesign(deps: WorkflowDeps, token: unknown): Promise<CustomerActionResult> {
+export const PROOF_CHANGED_MESSAGE =
+  "The design was updated while you were viewing it. Reload the page to review the latest version.";
+
+/** "Approve design" (APR-004): strictly requires a valid 64-hex proofFingerprint matching the live sent proofs (W4A-H1). */
+export async function approveDesign(
+  deps: WorkflowDeps,
+  token: unknown,
+  expectedProofFingerprint?: unknown
+): Promise<CustomerActionResult> {
   const detail = await resolveCustomerRequest(deps, token);
   if (!detail) return refuse(LINK_GONE);
   if (detail.heldAt) return refuse(HELD_FOR_NOW);
@@ -485,6 +672,15 @@ export async function approveDesign(deps: WorkflowDeps, token: unknown): Promise
   const approvedSides = proofView(detail).latestSent;
   const proof = approvedSides[0];
   if (!proof) return refuse("There is no design waiting for your approval.");
+  const fingerprint = proofSetFingerprint(approvedSides);
+  // Fail closed whenever the caller omitted, emptied, or sent a non-matching fingerprint (W4A-H1).
+  if (
+    typeof expectedProofFingerprint !== "string" ||
+    !SHA256_HEX.test(expectedProofFingerprint.trim()) ||
+    expectedProofFingerprint.trim().toLowerCase() !== fingerprint
+  ) {
+    return refuse(PROOF_CHANGED_MESSAGE);
+  }
   if (!canTransition("DESIGN_READY", "APPROVED", "CUSTOMER")) return refuse(MOVED);
   const done = await deps.store.moveStatus({
     requestId: detail.id,
@@ -492,17 +688,25 @@ export async function approveDesign(deps: WorkflowDeps, token: unknown): Promise
     to: "APPROVED",
     at: deps.now(),
     approval: { proofId: proof.id, byEmail: detail.email },
-    // Repeated inside the write: the same link, the same design version, no open quote.
+    // Repeated inside the write: same link, same design version, exact canonical fingerprint, no open quote.
     expectTokenHash: detail.linkTokenHash,
-    expectLatestSentProof: { id: proof.id, version: proof.version },
+    expectLatestSentProof: {
+      id: proof.id,
+      version: proof.version,
+      fingerprint,
+    },
     expectNoSentQuote: true,
     expectNotHeld: true,
-    // The record of what was approved: the version and every picture of it (front, and back if any).
-    // Each picture's content hash is on its proof row and on its PROOF_ATTACHED event.
+    // The record of what was approved: version, ids, primary sha256, and combined proofFingerprint.
     event: {
       actor: "CUSTOMER",
       type: "DESIGN_APPROVED",
-      detail: { proofVersion: proof.version, proofIds: approvedSides.map((p) => p.id).join(",") },
+      detail: {
+        proofVersion: proof.version,
+        proofIds: approvedSides.map((p) => p.id).join(","),
+        proofSha256: proof.sha256,
+        proofFingerprint: fingerprint,
+      },
     },
   });
   if (!done) return refuse("This was already answered. Reload the page to see where things stand.");

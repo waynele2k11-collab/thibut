@@ -55,6 +55,12 @@ export default async function AdminOrdersPage({
             Track customer orders, payments, and fulfillment status.
           </p>
         </div>
+        <Link
+          href={adminPath("/orders/fulfillment")}
+          className="inline-flex min-h-11 items-center justify-center rounded border border-outline-variant bg-surface-container-low px-4 py-2 font-label-caps text-label-caps uppercase text-primary hover:bg-surface-container transition-colors"
+        >
+          Production &amp; Dispatch Queue
+        </Link>
       </div>
 
       <AdminNotice notice={notice} error={error} />

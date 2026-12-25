@@ -67,6 +67,8 @@ import {
   addProofImage,
   approveDesign,
   customerPageModel,
+  proofSetFingerprint,
+  proofView,
   releaseHeldRequest,
   requestChange,
   requestPhotoSwap,
@@ -686,14 +688,15 @@ test("deposits active: the fixed price shows its deposit, and the stand-in is re
   assert.equal(model.depositPercent, 10);
   assert.equal(model.depositMinor, 990n);
   assert.equal(model.canAcceptQuote, false);
-  assert.equal(model.paymentPending, true);
-  // Paying is not built: the page does not ask the customer to confirm or pay anything
-  assert.match(personalizedHeadline("AWAITING_DEPOSIT", true), /Payment is being set up; we will email you/);
+  assert.equal(model.canPayDeposit, true);
+  assert.equal(model.paymentPending, false);
+  // Wave 4a: deposit payment is built, so the page tells the customer work starts once paid
+  assert.match(personalizedHeadline("AWAITING_DEPOSIT", true), /once the deposit is paid/);
   assert.equal(/confirm/i.test(personalizedHeadline("AWAITING_DEPOSIT", true)), false);
   assert.equal(model.headline, personalizedHeadline("AWAITING_DEPOSIT", true));
-  assert.match(personalizedHeadline("AWAITING_DEPOSIT", true, true), /once the deposit is paid/);
-  // Paying is not built yet, so nothing can move: the existing gating, unchanged
-  assert.equal(DEPOSIT_PAYMENT_BUILT, false);
+  assert.match(personalizedHeadline("AWAITING_DEPOSIT", true, false), /Payment is being set up; we will email you/);
+  // Direct free acceptance is still refused when deposits are active; customer pays via Stripe checkout
+  assert.equal(DEPOSIT_PAYMENT_BUILT, true);
   assert.equal(refused(await acceptQuote(h.deps, TOKEN_A)), PAYMENT_PENDING_MESSAGE);
   assert.equal((await h.store.getRequest(request.id))?.status, "AWAITING_DEPOSIT");
 });
@@ -716,7 +719,7 @@ test("the preview: approve records the version; a free-text change is not offere
   assert.match(refused(await requestChange(h.deps, token, "Please change the verse")), /no design to change/);
   assert.equal((await h.store.getRequest(request.id))?.status, "DESIGN_READY");
 
-  ok(await approveDesign(h.deps, token));
+  ok(await approveDesign(h.deps, token, proofSetFingerprint(proofView(detail).latestSent)));
   const approved = await h.store.getRequest(request.id);
   assert.equal(approved?.status, "APPROVED");
   assert.equal(h.store.approvals[0].byEmail, "an@example.com");
@@ -908,8 +911,9 @@ test("two tabs: two swaps at once use one free swap, and a swap and an approval 
   const second = personalized(race);
   const link = await previewSent(race, second.id, TOKEN_A);
   const rs = raceKit.session();
+  const raceFp = proofSetFingerprint(proofView((await race.store.getRequest(second.id))!).latestSent);
   const both = await Promise.all([
-    approveDesign(race.deps, link),
+    approveDesign(race.deps, link, raceFp),
     requestPhotoSwap(race.deps, link, rs.sealed, [raceKit.ticket(rs.id)]),
   ]);
   assert.equal(both.filter((r) => r.ok).length, 1);

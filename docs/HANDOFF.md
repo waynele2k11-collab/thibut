@@ -1,4 +1,102 @@
-# Thi Bút: where the project stands (updated 23 Dec 2026)
+# Thi Bút: where the project stands (updated 24 Dec 2026)
+
+## Wave 5 (TB-M06): Fulfillment Adapter (`LocalSubcontractAdapter` + `PodAdapter`), Admin Dispatch Queue & Tracking Webhooks (24 Dec 2026)
+
+Branch: `feat/wave-5-fulfillment-adapter` (stacked on `feat/wave-4b-balance-handoff` @ `7546044`). Independent adversarial review: `docs/WAVE5_FULFILLMENT_REVIEW.md` (3 Critical, 3 High, 4 Medium, 2 Low found; **all 12 fixed with regression tests**; verdict **GO**).
+
+### What changed
+- **Additive migration `0029_production_jobs`:** Adds three strictly additive tables (`ProductionMaker`, `ProductionJob`, `ProductionJobEvent`) with `ON DELETE RESTRICT`, SQL `CHECK` constraints, and partial unique indexes (`ProductionJob_active_item_uidx`, `ProductionJob_active_custom_uidx`) enforcing at most one active job per catalog item or custom order. Zero `ALTER`/`DROP` on existing tables; safe if deployed before migration (`/adm/admin/orders/fulfillment` displays a clear migration `0029` notice; `/api/webhooks/fulfillment` returns `503`).
+- **Unified `FulfillmentProvider` Interface (`src/lib/fulfillment/`):**
+  - `LocalSubcontractAdapter` (`LOCAL_SUBCONTRACT`, default local makers) and `PodAdapter` (`POD`, manual-packet default with pluggable API transport) behind one `FulfillmentProvider` contract.
+  - Mechanically enforces founder Dec 22, 2026 rule: a new maker's first order (`completedJobsCount < 1`) ALWAYS routes `VIA_THIBUT` for Thi Bút inspection; `VIA_THIBUT` jobs cannot be shipped without physical `QC_PASSED` by Admin, and webhooks can never self-complete `VIA_THIBUT` jobs.
+  - Service-layer `evaluateDispatchGates` runs inside `prisma.$transaction` under an `Order` lock (paid allowlist, zero disputed/refunded order or custom-deposit payments, physical item check, active artist rights + non-revoked license, full approved proof `sha256` binding, active maker).
+  - Vendor packets never carry buyer email, phone, or private link tokens; persisted `packetSummaryJson` redacts recipient street/name/ZIP PII (`redactVendorPacketForStorage`).
+  - Split-shipment `syncOrderFulfillmentFromJobsTx` requires ALL physical `OrderItem`s to reach `DELIVERED` / `SHIPPED` before completing/shipping the `Order` (never resurrecting refunded/cancelled orders), and sets `closedAt` + `linkExpiresAt: linkExpiryAfterClose(now)` + `DesignRequestEvent` on delivered custom orders for 365-day file retention.
+- **Signed Tracking Webhook (`POST /api/webhooks/fulfillment`):** Streaming 64 KB cap (`readBodyCapped`), HMAC-SHA256 signature + 5-minute Unix-seconds replay check (`FULFILLMENT_WEBHOOK_SECRET`), strict Zod validation (blocking URLs/control chars), race-free `WebhookEvent(provider: "FULFILLMENT")` lease, and `WEBHOOK_IGNORED` audit trail.
+- **Admin Dispatch Queue (`/adm/admin/orders/fulfillment`):** Stitch-compliant maker registry, paid-order dispatch panel, QC Pass/Fail + maker-reassignable reprint flow, and signed `CO-L6` admin notices. Linked from `/adm/admin/orders`.
+
+### Founder deploy steps (in order)
+1. **Verify target database (read-only):**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+   ```
+   Confirm `0028_custom_order_payment_credits` and `0029_production_jobs` are pending on Neon production (`neondb`).
+2. **Apply additive migrations (`0028` + `0029`):**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+   ```
+3. **Optional Environment Variable:** Add `FULFILLMENT_WEBHOOK_SECRET` (random >= 32-char secret) in Vercel ONLY when connecting an automated POD/maker tracking webhook. Until set, `/api/webhooks/fulfillment` safely fails closed (`503`) while manual admin dispatch, QC, and tracking work immediately.
+4. **Push & merge PR:** Push `feat/wave-5-fulfillment-adapter` (which stacks Wave 4b + Wave 5 cleanly on top of Wave 4a) and merge into `main` with **"Create a merge commit"**.
+
+### Rollback
+Revert the Wave 5 merge commit on `main`. The three additive tables (`ProductionMaker`, `ProductionJob`, `ProductionJobEvent`) remain safely unused without a DB restore.
+
+---
+
+## Wave 4b (TB-M05b): Custom Order Balance Checkout, `creditedMinor` Snapshot & Frozen Order Handoff (24 Dec 2026)
+
+Branch: `feat/wave-4b-balance-handoff` (stacked on `feat/wave-4a-deposits-proofs` @ `4746667`). Independent adversarial review: `docs/WAVE4B_BALANCE_HANDOFF_REVIEW.md` (3 Critical, 3 High, 4 Medium, 2 Low found; **all 12 fixed with regression tests**; verdict **GO**).
+
+### What changed
+- **Additive migration `0028_custom_order_payment_credits` (`W4A-L2`):** Adds side-table `DesignRequestPaymentCredit` (`paymentId` PK → `DesignRequestPayment(id) ON DELETE RESTRICT`, `requestId`, `quoteId`, `creditedMinor BIGINT CHECK >= 0`, `currency = 'USD'`, `recordedAt`) with zero `ALTER`/`DROP` on existing tables. Safe if deployed ahead of migration (`loadPaymentCreditsSafe` and `isPaymentCreditTableAvailable` tolerate `P2021`/`P2022`/`TypeError` with 60s backoff outside Postgres transactions).
+- **Immutable Deposit Credit Snapshots & Partial Refund Deduction (`W4B-C2`, `W4B-H3`):**
+  - `computePaymentCreditedMinor` & `creditedDepositsMinor` (`src/lib/custom-orders/deposit.ts`) freeze settled deposit/change credits so later quote revisions never drift credited totals, and deduct partial `CUSTOM_REFUND` ledger totals immediately. Unprogressed/late `VOID` payments snapshot `creditedMinor: 0n`.
+  - Refunding or disputing a `DEPOSIT`/`CHANGE` voids open `PENDING` `BALANCE` payments and best-effort expires their Stripe Checkout sessions.
+- **Final Balance Checkout (`APPROVED -> PAID` + Frozen `Order` Handoff):**
+  - `startBalanceCheckout` (`src/lib/custom-orders/deposit-checkout.ts`) + `prepareBalancePayment` (`src/lib/payments/customOrderDepositRuntime.ts`) strictly enforce `PaymentSettings` (`onlinePaymentsOpen()`), full transactional `verifyApprovedProofBinding` (including two-sided `front`/`back` check and `REOPENED` check), live `balanceDueMinor` under `DesignRequest` lock, `shipping_address_collection: { allowed_countries: ["US"] }`, deterministic `custom-balance:<paymentId>` idempotency, and tokenless `/custom/deposit-return?result=balance-paid`.
+  - `StripeWebhookService.ts`: locks `DesignRequest` first (no AB-BA deadlocks, fresh `wasVoid`, zero `tx.order.delete`), posts balanced `CUSTOM_BALANCE` ledger (`STRIPE_CLEARING`, `PLATFORM_PRODUCT_REVENUE`, `SHIPPING_REVENUE`, `TAX_PAYABLE`), creates frozen `Order` (`TBO-...`), transitions `DesignRequest -> PAID` (`orderId`), logs `BALANCE_PAID` with `approvedProofFingerprint` + `approvedProofSha256s`, or flags `LATE_BALANCE_NEEDS_REVIEW` + `LATE_PAYMENT_REVIEW` email without corrupting state.
+  - Multi-step partial & full `BALANCE` refunds/lost disputes use telescoping pro-rata `buildCustomOrderBalanceRefundPostings` across `TAX_PAYABLE`, `SHIPPING_REVENUE`, and `PLATFORM_PRODUCT_REVENUE` (reading authoritative `CUSTOM_PAYMENT` ledger postings), and gate linked `Order` status updates on matching `stripeCheckoutSessionId` (`W4B-C3`).
+- **Bilingual Customer & Admin UI:** `/r/[token]` renders `payBalanceAction`, `DEPOSIT_CONFIRMING_TEXT` while awaiting webhook, and `orderNumberSentence` once paid (EN + VI `"bạn"` voice); `/adm/admin/custom-orders/[id]` displays linked `Order` badge.
+
+### Founder deploy steps (in order)
+1. **Verify target database (read-only):**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate status
+   ```
+   Confirm `0000`–`0027` applied and `0028_custom_order_payment_credits` pending.
+2. **Apply additive migration `0028`:**
+   ```bash
+   node --env-file=.env.local node_modules/prisma/build/index.js migrate deploy
+   ```
+3. **Environment variables:** No new Vercel environment variables needed. Online payments stay **OFF** by default.
+4. **Push & merge PR:** Push `feat/wave-4b-balance-handoff` and merge into `main` with **"Create a merge commit"**.
+
+### Rollback
+Revert the Wave 4b merge commit on `main` (or toggle `PaymentSettings` to `OFF`). The additive `DesignRequestPaymentCredit` table remains safely unused without a DB restore.
+
+---
+
+## Wave 4a (TB-M05a): Custom Order Deposits, Proof `sha256` Binding & Zero-Sum Stripe Settlement (23 Dec 2026)
+
+Branch: `feat/wave-4a-deposits-proofs` (stacked on `feat/wave-2-discovery-filters` @ `7cd111c`). Independent adversarial review: `docs/WAVE4A_DEPOSITS_PROOFS_REVIEW.md` (4 Critical, 4 High, 5 Medium, 4 Low found; **all 16 actionable findings fixed with regression tests**; `W4A-L2` documented for Wave 4b; verdict **GO**).
+
+### What changed
+- **Zero new migrations required:** Reuses existing `DesignRequestPayment`, `DesignProof.sha256`, `LedgerTransaction`/`LedgerPosting` (`INV-009` zero-sum trigger + `R-204` immutability trigger), and `PaymentSettings` (`OFF | TEST | LIVE`).
+- **Custom & Personalized Deposit / Change-Deposit Checkout:**
+  - Pure domain use cases in `src/lib/custom-orders/deposit-checkout.ts` (`startDepositCheckout`, `startChangeDepositCheckout`, `cancelPendingChange`) + Prisma/Stripe adapter in `src/lib/payments/customOrderDepositRuntime.ts` (outside `src/lib/custom-orders/` boundary, using `toStripeUnitAmount` BigInt-to-int conversion without `Number(*Minor)`).
+  - Strictly gated on live `PaymentSettings` (`onlinePaymentsOpen()`): `workflowDeps(paymentsOpen = false)` and `submitPersonalizedDeps(paymentsOpen = false)` fail closed by default, and all 10 page/action/runtime callers pass `await customOrderPaymentsOpen()`.
+  - Deterministic Stripe idempotency keys (zero timestamps), `payment_method_types: ["card"]`, fail-closed `inspectSession` (`open | complete | expired | error`), atomic `attachCheckoutSession` with concurrent-tab convergence + losing-session expiry.
+- **Tokenless Stripe Return Route (`W4A-C1`):** `src/app/custom/deposit-return/route.ts` + sealed `HttpOnly` cookie (`DEPOSIT_RETURN_COOKIE` in `src/lib/custom-orders/upload-ticket.ts`). Stripe `success_url` / `cancel_url` and `WebhookEvent.payloadJson` NEVER receive `/r/[token]`; the return handler decrypts and clears the cookie with `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer`, and `X-Robots-Tag: noindex`, then 303-redirects to `/r/[token]`.
+- **Proof `(proofId, version, sha256)` Binding (`APR-004`):** `proofSetFingerprint()` in `src/lib/custom-orders/workflow.ts` binds customer proof approvals to the exact canonical set of `(id, version, side, sha256)` hashes. Both `approveDesignAction` and `approveDesign` fail closed on missing/malformed/stale fingerprints; `verifyApprovedProofBinding` verifies approved-or-later status, latest `DESIGN_APPROVED` newer than any `REOPENED`, matching version/checksums, and no newer superseding proof version.
+- **Zero-Sum Ledger & Hardened Stripe Webhook Settlement (`INV-009`):**
+  - `src/lib/services/LedgerService.ts`: `buildCustomOrderDepositPostings` (`STRIPE_CLEARING +` / `PLATFORM_PRODUCT_REVENUE -`), `buildCustomOrderDepositRefundPostings` (`STRIPE_CLEARING -` / `PLATFORM_PRODUCT_REVENUE +`, netting revenue back to `0n`), and dispute hold/release postings (`STRIPE_CLEARING` ↔ `DISPUTE_RESERVE`).
+  - `src/lib/services/stripe/StripeWebhookService.ts`: settles `custom_order_deposit` on `checkout.session.completed` & `checkout.session.async_payment_succeeded` (including late `VOID` payments into ledger + `LATE_DEPOSIT_NEEDS_REVIEW` without corrupting dead/superseded requests), handles cumulative multi-step partial refunds, and handles full custom-order `charge.dispute.*` holds/releases/losses.
+- **Bilingual Private Order Page (`/r/[token]`):** Wired `payDepositAction`, `payChangeDepositAction`, `cancelPendingChangeAction`, `DEPOSIT_CONFIRMING_TEXT` (when returning before webhook commit), independent Cancel Change Request button, and `"bạn"` Vietnamese voice parity.
+
+### Founder deploy steps (in order)
+1. **Database:** No new migrations (`0000`–`0027` already applied on Neon production). No migration command needed.
+2. **Environment variables:** No new Vercel environment variables needed. Online payments remain **OFF** by default (`PaymentSettings.mode = OFF`).
+3. **Push & merge PR:** Push `feat/wave-4a-deposits-proofs` and merge into `main` with **"Create a merge commit"**. Confirm both `verify` and `playwright-e2e` CI jobs are green.
+4. **Optional `TEST`-mode smoke check (only when ready to test Stripe):**
+   - In `/adm/admin/finance/payments`, switch `PaymentSettings` to `TEST` (confirm Stripe test keys + test webhook secret are configured), and enable Deposits in `/adm/admin/custom-orders/settings`.
+   - Create a `TEST —` custom request, send a quote, click **Pay deposit** on `/r/[token]`, verify Stripe Checkout URL has `/custom/deposit-return` (never `/r/[token]`), complete with Stripe test card `4242...`, confirm webhook settles `DesignRequestPayment -> PAID`, posts a zero-sum `CUSTOM_DEPOSIT` ledger entry, and advances request to `IN_DESIGN`.
+   - Upload & send a proof, approve it on `/r/[token]`, verify `DESIGN_APPROVED` event records `proofVersion` + `proofFingerprint` + `proofSha256`.
+   - Switch `PaymentSettings` back to `OFF` when done testing.
+
+### Rollback
+Revert the Wave 4a merge commit on `main` (or toggle `PaymentSettings` back to `OFF` in `/adm/admin/finance/payments` to disable checkout immediately without a deploy). No database changes were introduced.
+
+---
 
 ## Wave 2 (Stage 2a-3): Public Discovery, Multi-Facet Filters, Bilingual Search & Verse Picker (23 Dec 2026)
 

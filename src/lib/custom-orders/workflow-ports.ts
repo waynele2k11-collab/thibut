@@ -66,6 +66,7 @@ export interface ProofRow {
   side: ProofSide;
   objectKey: string;
   mimeType: string;
+  sha256: string;
   sentAt: Date | null;
   deletedAt: Date | null;
   createdAt: Date;
@@ -108,6 +109,9 @@ export interface RequestDetail extends RequestSummary {
   acceptedQuoteId: string | null;
   approvedProofId: string | null;
   approvedAt: Date | null;
+  /** Linked production Order once the final balance is paid (Wave 4b / TB-M05b). */
+  orderId?: string | null;
+  orderNumber?: string | null;
   reminderSentAt: Date | null;
   closedAt: Date | null;
   /** The brief was edited after a quote was sent or accepted: the price may no longer fit. */
@@ -185,8 +189,8 @@ export interface StatusMove {
    * close: a held request is not answered, changed or expired (review PT-H1).
    */
   expectNotHeld?: boolean;
-  /** A customer's write: this proof must still be the newest one sent. */
-  expectLatestSentProof?: { id: string; version: number };
+  /** A customer's write: this proof (and its canonical sha256 fingerprint) must still be the newest one sent. */
+  expectLatestSentProof?: { id: string; version: number; fingerprint?: string };
   /** A customer's approval: no quote may be waiting for an answer. */
   expectNoSentQuote?: boolean;
   /** Records the approval (APR-004). */
@@ -380,7 +384,9 @@ export type FounderEmailKind =
   | "CHANGE_REQUESTED"
   | "DESIGN_APPROVED"
   | "QUOTE_ACCEPTED"
-  | "PHOTO_SWAP_REQUESTED";
+  | "PHOTO_SWAP_REQUESTED"
+  | "BALANCE_PAID"
+  | "LATE_PAYMENT_REVIEW";
 
 export interface CustomerNotice {
   requestNumber: string;

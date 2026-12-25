@@ -423,7 +423,9 @@ test("proof wording: the promise is about content, true of every proof, in both 
 test("what was approved is on record: the attached file's hash, and every picture of the approved version", () => {
   const workflow = read("src/lib/custom-orders/workflow.ts");
   assert.match(workflow, /type: "PROOF_ATTACHED", detail: \{ side, sha256: stored\.image\.sha256 \}/);
-  assert.match(workflow, /detail: \{ proofVersion: proof\.version, proofIds: approvedSides\.map\(\(p\) => p\.id\)\.join\(","\) \},/);
+  assert.match(workflow, /proofVersion: proof\.version,\s+proofIds: approvedSides\.map\(\(p\) => p\.id\)\.join\(","\),/);
+  assert.match(workflow, /proofSha256: proof\.sha256,/);
+  assert.match(workflow, /proofFingerprint: fingerprint,/);
   assert.match(workflow, /const approvedSides = proofView\(detail\)\.latestSent;\s+const proof = approvedSides\[0\];/);
 });
 

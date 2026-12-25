@@ -90,6 +90,98 @@ export function balanceDueMinor(quoteTotalMinor: bigint, creditedPaidMinor: bigi
   return balance < 0n ? 0n : balance;
 }
 
+export interface PaidDepositRecord {
+  /** "DEPOSIT" | "CHANGE" | "PHOTO_SWAP" | "BALANCE" */
+  kind: string;
+  amountMinor: bigint;
+  /**
+   * Immutable credited snapshot recorded at settlement time (migration 0028 / W4A-L2).
+   * When present (`bigint`), takes precedence over dynamic floor replay so later quote
+   * revisions never retroactively alter how much a settled deposit counted toward the price.
+   */
+  creditedMinor?: bigint | null;
+  /**
+   * Cumulative refunded amount against this payment from `CUSTOM_REFUND` ledger rows
+   * (Wave 4b audit W4B-C2). Deducted immediately so partial refunds lower credited balance.
+   */
+  refundedMinor?: bigint | null;
+}
+
+/**
+ * Pure settlement-time snapshot calculation (Wave 4b / W4A-L2): how much of a newly settled
+ * payment counts toward the request's final price.
+ *  - "DEPOSIT": full `amountMinor`.
+ *  - "CHANGE": full `amountMinor` iff crediting it leaves at least BALANCE_FLOOR_PERCENT (10%)
+ *    of `quoteTotalMinor` remaining; otherwise `0n` (charged on top).
+ *  - "PHOTO_SWAP" / "BALANCE": `0n` (never credited as a deposit).
+ */
+export function computePaymentCreditedMinor(input: {
+  kind: string;
+  amountMinor: bigint;
+  quoteTotalMinor: bigint;
+  priorCreditedMinor: bigint;
+}): bigint {
+  if (typeof input.amountMinor !== "bigint" || input.amountMinor <= 0n) return 0n;
+  if (typeof input.quoteTotalMinor !== "bigint" || input.quoteTotalMinor < 0n) {
+    throw new RangeError("The quote total must be a non-negative whole number of cents");
+  }
+  if (typeof input.priorCreditedMinor !== "bigint" || input.priorCreditedMinor < 0n) {
+    throw new RangeError("Credited deposits must be a non-negative whole number of cents");
+  }
+  if (input.kind === "DEPOSIT") return input.amountMinor;
+  if (input.kind === "CHANGE") {
+    const floor = balanceFloorMinor(input.quoteTotalMinor);
+    const balanceAfter = input.quoteTotalMinor - input.priorCreditedMinor - input.amountMinor;
+    return balanceAfter >= floor ? input.amountMinor : 0n;
+  }
+  return 0n;
+}
+
+/**
+ * Computes total credited deposits toward the quote total (founder answers 7 & 8, W4A-L2, W4B-C2):
+ *  - Any `refundedMinor` on a payment reduces its remaining net paid amount immediately, so
+ *    partial deposit refunds can never over-credit the final balance.
+ *  - If a payment carries an immutable `creditedMinor` snapshot (migration 0028), that exact
+ *    snapshot (clamped to remaining net paid) is used so later quote revisions never alter
+ *    settled credits.
+ *  - Otherwise falls back to chronological floor replay for legacy/pre-0028 rows.
+ *  - "PHOTO_SWAP" and "BALANCE" are never credited as deposits.
+ */
+export function creditedDepositsMinor(
+  quoteTotalMinor: bigint,
+  paidPayments: readonly PaidDepositRecord[]
+): bigint {
+  if (typeof quoteTotalMinor !== "bigint" || quoteTotalMinor < 0n) {
+    throw new RangeError("The quote total must be a non-negative whole number of cents");
+  }
+  const floor = balanceFloorMinor(quoteTotalMinor);
+  let credited = 0n;
+  for (const payment of paidPayments) {
+    if (typeof payment.amountMinor !== "bigint" || payment.amountMinor <= 0n) continue;
+    if (payment.kind === "BALANCE" || payment.kind === "PHOTO_SWAP") continue;
+    const refunded =
+      typeof payment.refundedMinor === "bigint" && payment.refundedMinor > 0n
+        ? payment.refundedMinor
+        : 0n;
+    const netRemaining = payment.amountMinor > refunded ? payment.amountMinor - refunded : 0n;
+    if (netRemaining <= 0n) continue;
+    if (typeof payment.creditedMinor === "bigint") {
+      if (payment.creditedMinor > 0n) {
+        credited += payment.creditedMinor > netRemaining ? netRemaining : payment.creditedMinor;
+      }
+      continue;
+    }
+    if (payment.kind === "DEPOSIT") {
+      credited += netRemaining;
+    } else if (payment.kind === "CHANGE") {
+      if (quoteTotalMinor - credited - netRemaining >= floor) {
+        credited += netRemaining;
+      }
+    }
+  }
+  return credited > quoteTotalMinor ? quoteTotalMinor : credited;
+}
+
 export const FREE_PHOTO_SWAPS_MIN = 0;
 export const FREE_PHOTO_SWAPS_MAX = 5;
 /** Personalized: photo changes per order, the free ones included (review PT-M3). */

@@ -17,6 +17,7 @@ import {
   deleteRequestFilesNow,
   discardProof,
   issueNewLink,
+  proofSetFingerprint,
   proofView,
   releaseHeldRequest,
   requestChange,
@@ -181,7 +182,8 @@ test("deposits active: acceptance is refused with the payment sentence and nothi
   assert.equal(after.quotes[0].status, "SENT");
   const model = customerPageModel(after, h.store.settings, true);
   assert.equal(model.canAcceptQuote, false);
-  assert.equal(model.paymentPending, true);
+  assert.equal(model.canPayDeposit, true);
+  assert.equal(model.paymentPending, false);
   assert.equal(model.depositMinor, 1100n);
 });
 
@@ -248,7 +250,8 @@ test("approve design records the proof, the time and the email (APR-004); the fo
   const h = harness();
   noDeposits(h);
   const { id, token } = await designSent(h);
-  ok(await approveDesign(h.deps, token));
+  const fp = proofSetFingerprint(proofView((await h.store.getRequest(id))!).latestSent);
+  ok(await approveDesign(h.deps, token, fp));
   const after = (await h.store.getRequest(id))!;
   assert.equal(after.status, "APPROVED");
   assert.equal(after.approvedProofId, after.proofs[0].id);
@@ -265,7 +268,8 @@ test("two tabs, one approves and one asks for a change: only one of them wins", 
   const h = harness();
   noDeposits(h);
   const { id, token } = await designSent(h);
-  const results = await Promise.all([approveDesign(h.deps, token), requestChange(h.deps, token, "Make the names larger")]);
+  const fp = proofSetFingerprint(proofView((await h.store.getRequest(id))!).latestSent);
+  const results = await Promise.all([approveDesign(h.deps, token, fp), requestChange(h.deps, token, "Make the names larger")]);
   assert.equal(results.filter((r) => r.ok).length, 1);
   const after = (await h.store.getRequest(id))!;
   assert.ok(after.status === "APPROVED" || after.status === "IN_DESIGN");
@@ -307,8 +311,9 @@ test("request a change with deposits active: blocked, with the rule amount shown
   assert.equal(after.changes.length, 0);
   const model = customerPageModel(after, h.store.settings, true);
   assert.equal(model.canRequestChange, false);
+  assert.equal(model.canPayChangeDeposit, true);
   assert.deepEqual(model.changeDeposit, { amountMinor: 1100n, credited: true });
-  assert.equal(model.paymentPending, true);
+  assert.equal(model.paymentPending, false);
   // Approving costs nothing and stays possible
   assert.equal(model.canApprove, true);
 });
@@ -327,7 +332,8 @@ test("a revised quote: sent mid-design, must be accepted before approval, takes 
   assert.equal(model.quote!.totalMinor, 15000n);
   assert.equal(model.canAcceptQuote, true);
   assert.equal(model.canApprove, false);
-  assert.match(refused(await approveDesign(h.deps, linkOf(h, sent))), /revised quote first/);
+  const fp = proofSetFingerprint(proofView(detail).latestSent);
+  assert.match(refused(await approveDesign(h.deps, linkOf(h, sent), fp)), /revised quote first/);
 
   ok(await acceptQuote(h.deps, linkOf(h, sent)));
   detail = (await h.store.getRequest(id))!;
@@ -336,7 +342,7 @@ test("a revised quote: sent mid-design, must be accepted before approval, takes 
   assert.equal(detail.acceptedQuoteId, detail.quotes.find((q) => q.version === 2)!.id);
   model = customerPageModel(detail, h.store.settings, true);
   assert.equal(model.canApprove, true);
-  ok(await approveDesign(h.deps, linkOf(h, sent)));
+  ok(await approveDesign(h.deps, linkOf(h, sent), fp));
   assert.equal(customerPageModel((await h.store.getRequest(id))!, h.store.settings, true).balanceMinor, 15000n);
 });
 
@@ -483,7 +489,8 @@ test("status changes are limited to the allowed admin moves", async () => {
 
   const { id, token } = await designSent(h, { requestNumber: "TBR-44444444", linkTokenHash: hashLinkToken("Q".repeat(43)) });
   assert.match(refused(await adminMove(h.deps, id, "decline", "late")), /Cancel it instead/);
-  ok(await approveDesign(h.deps, token));
+  const fp = proofSetFingerprint(proofView((await h.store.getRequest(id))!).latestSent);
+  ok(await approveDesign(h.deps, token, fp));
   ok(await adminMove(h.deps, id, "reopen"));
   const reopened = (await h.store.getRequest(id))!;
   assert.equal(reopened.status, "IN_DESIGN");
@@ -592,7 +599,7 @@ function withFiles(h: Harness, status: "CANCELLED" | "DELIVERED" | "IN_DESIGN", 
       { id: `${tag}-ref`, purpose: "REFERENCE", objectKey: `${tag}/ref`, mimeType: "image/webp", width: 1, height: 1, sizeBytes: 1, deletedAt: null },
     ],
     proofs: [
-      { id: `${tag}-proof`, version: 1, side: "front", objectKey: `${tag}/proof`, mimeType: "image/webp", sentAt: new Date(), deletedAt: null, createdAt: new Date() },
+      { id: `${tag}-proof`, version: 1, side: "front", objectKey: `${tag}/proof`, mimeType: "image/webp", sha256: "a".repeat(64), sentAt: new Date(), deletedAt: null, createdAt: new Date() },
     ],
     quotes: [{ id: `${tag}-quote`, version: 1, lines: LINES, totalMinor: 11000n, status: "SUPERSEDED", sentAt: null, acceptedAt: null }],
   });
@@ -773,21 +780,18 @@ test("CO-M4: a design image cannot be attached once the request has left design"
   assert.equal(await h.store.addProof(id, ["IN_DESIGN"], { side: "front", objectKey: "x", mimeType: "image/webp", sha256: "s" }, { actor: "ADMIN", type: "PROOF_ATTACHED" }), null);
 });
 
-test("CO-M5: while paying a deposit is not built, the unpaid sweep closes and reminds nobody", async () => {
-  assert.equal(DEPOSIT_PAYMENT_BUILT, false);
+test("CO-M5 (Wave 4a): once DEPOSIT_PAYMENT_BUILT is true, unpaid sweep resumes normal reminders/closing", async () => {
+  assert.equal(DEPOSIT_PAYMENT_BUILT, true);
   const h = harness({ payments: true });
-  assert.equal(blockedOnUnbuiltPayment(h.store.settings, true), h.store.settings.depositsEnabled);
+  assert.equal(blockedOnUnbuiltPayment(h.store.settings, true), false);
   h.store.settings.depositsEnabled = true;
   const { id, token } = await quoted(h);
+  // Direct quote acceptance without paying is still refused when deposits are active; customer pays via Stripe.
   assert.equal(refused(await acceptQuote(h.deps, token)), PAYMENT_PENDING_MESSAGE);
   h.clock.now = new Date(h.clock.now.getTime() + 100 * DAY);
-  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 0, reminded: 0, remindersSkipped: 0, waitingOnUs: 1 });
+  assert.deepEqual(await runUnpaidSweep(h.deps), { closed: 1, reminded: 0, remindersSkipped: 0, waitingOnUs: 0 });
   const after = (await h.store.getRequest(id))!;
-  assert.equal(after.status, "AWAITING_DEPOSIT");
-  assert.ok(await resolveCustomerRequest(h.deps, token), "the customer's link is untouched");
-  // With deposits off the same request is swept as before
-  h.store.settings.depositsEnabled = false;
-  assert.equal((await runUnpaidSweep(h.deps)).closed, 1);
+  assert.equal(after.status, "EXPIRED");
 });
 
 test("CO-M6: the customer's page promises only what will happen", async () => {
@@ -800,13 +804,15 @@ test("CO-M6: the customer's page promises only what will happen", async () => {
   assert.deepEqual([inactive.depositPercent, inactive.depositMinor], [null, null]);
   assert.equal(inactive.noPaymentNow, true);
   assert.equal(inactive.canAcceptQuote, true);
+  assert.equal(inactive.canPayDeposit, false);
   assert.doesNotMatch(inactive.headline, /deposit|pay the/i);
   assert.match(inactive.headline, /No payment is taken at this step/);
-  // Active: the deposit is shown and the customer is told payment is being set up
+  // Active (Wave 4a): deposit is shown and the customer can pay the deposit directly
   const active = customerPageModel(detail, h.store.settings, true);
   assert.equal(active.depositPercent, h.store.settings.depositPercent);
   assert.equal(active.noPaymentNow, false);
-  assert.equal(active.paymentPending, true);
+  assert.equal(active.canPayDeposit, true);
+  assert.equal(active.paymentPending, false);
   // Approved: no instruction to pay a balance that cannot be paid yet
   const approved = customerPageModel({ ...detail, status: "APPROVED" }, h.store.settings, false);
   assert.doesNotMatch(approved.headline, /Pay the balance/);
